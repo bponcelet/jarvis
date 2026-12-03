@@ -47,8 +47,8 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - Every event carries `lang` and an id; timestamps are UTC.
 
 **Acceptance criteria**
-- [ ] JSON round-trip tests for every event, including the `utterance` example from technical spec section 4.
-- [ ] JSON Schemas exported to `docs/schemas/` by a script, checked in CI.
+- [x] JSON round-trip tests for every event, including the `utterance` example from technical spec section 4.
+- [x] JSON Schemas exported to `docs/schemas/` by a script, checked in CI.
 
 ---
 

@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "Priority": {
+      "enum": [
+        "info",
+        "useful",
+        "urgent"
+      ],
+      "title": "Priority",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A message a scheduler rule proposes; the usefulness filter decides (spec, section 9).",
+  "properties": {
+    "channel": {
+      "default": "both",
+      "enum": [
+        "voice",
+        "telegram",
+        "both"
+      ],
+      "title": "Channel",
+      "type": "string"
+    },
+    "content": {
+      "additionalProperties": true,
+      "title": "Content",
+      "type": "object"
+    },
+    "created_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "expires_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^pro_[0-9A-Za-z]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "lang": {
+      "description": "ISO 639-1 language code",
+      "pattern": "^[a-z]{2}$",
+      "title": "Lang",
+      "type": "string"
+    },
+    "priority": {
+      "$ref": "#/$defs/Priority"
+    },
+    "recipient_profile_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Recipient Profile Id"
+    },
+    "rule": {
+      "title": "Rule",
+      "type": "string"
+    },
+    "type": {
+      "const": "proactive_candidate",
+      "default": "proactive_candidate",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "lang",
+    "created_at",
+    "type",
+    "id",
+    "rule",
+    "recipient_profile_id",
+    "priority",
+    "content",
+    "expires_at",
+    "channel"
+  ],
+  "title": "ProactiveCandidate",
+  "type": "object"
+}
