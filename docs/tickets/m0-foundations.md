@@ -75,8 +75,8 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - French messages for the prototype.
 
 **Acceptance criteria**
-- [ ] Missing key raises in tests, logs a warning in production.
-- [ ] A test fails if a string literal is passed to the TTS from business code (simple AST check is enough).
+- [x] Missing key raises in tests, logs a warning in production.
+- [x] A test fails if a string literal is passed to the TTS from business code (simple AST check is enough).
 
 ---
 

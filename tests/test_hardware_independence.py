@@ -63,7 +63,7 @@ def test_business_code_has_no_vendor_imports() -> None:
     violations = [
         f"{path.relative_to(SRC.parent)}:{line} imports {module}"
         for path in files
-        for line, module in vendor_imports(path.read_text(encoding="utf-8"))
+        for line, module in vendor_imports(path.read_text(encoding="utf-8-sig"))
     ]
     assert violations == [], "move vendor code to jarvis/backends/:\n" + "\n".join(violations)
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from jarvis.__main__ import main
+from jarvis.shared.i18n import t
 
 DEV_LAPTOP = Path(__file__).resolve().parents[1] / "config" / "dev-laptop.yaml"
 
@@ -36,6 +37,17 @@ def test_invalid_config_stops_startup_with_a_clear_message(  # type: ignore[no-u
     err = capsys.readouterr().err
     assert "hardware" in err and "quantum" in err
     assert "Traceback" not in err
+
+
+def test_startup_sets_message_fallback_to_first_language(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = isolated / "en-first.yaml"
+    config.write_text("languages: [en, fr]\nllm: {model: x}\n", encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+
+    main(["check"])
+    assert t("memory.saved", "nl") == "Got it."
 
 
 def test_missing_config_stops_startup(capsys) -> None:  # type: ignore[no-untyped-def]
