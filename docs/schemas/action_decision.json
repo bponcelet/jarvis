@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "Decision": {
+      "enum": [
+        "allowed",
+        "needs_approval",
+        "denied"
+      ],
+      "title": "Decision",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`policy`'s decision on a tool call; approvals refer to its `id`.",
+  "properties": {
+    "approver_profile_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Approver Profile Id"
+    },
+    "call_id": {
+      "title": "Call Id",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "id": {
+      "pattern": "^dec_[0-9A-Za-z]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "lang": {
+      "description": "ISO 639-1 language code",
+      "pattern": "^[a-z]{2}$",
+      "title": "Lang",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    },
+    "type": {
+      "const": "action_decision",
+      "default": "action_decision",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "lang",
+    "created_at",
+    "type",
+    "id",
+    "call_id",
+    "decision",
+    "reason",
+    "approver_profile_id"
+  ],
+  "title": "ActionDecision",
+  "type": "object"
+}

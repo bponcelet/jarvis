@@ -1,0 +1,79 @@
+{
+  "$defs": {
+    "ToolStatus": {
+      "enum": [
+        "done",
+        "unverified",
+        "failed"
+      ],
+      "title": "ToolStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Normalised tool response (technical spec, section 10).\n\nJarvis only announces success when `status` is `done` (AGENTS rule 8).",
+  "properties": {
+    "call_id": {
+      "title": "Call Id",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    },
+    "id": {
+      "pattern": "^res_[0-9A-Za-z]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "lang": {
+      "description": "ISO 639-1 language code",
+      "pattern": "^[a-z]{2}$",
+      "title": "Lang",
+      "type": "string"
+    },
+    "source": {
+      "title": "Source",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/ToolStatus"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "type": {
+      "const": "tool_result",
+      "default": "tool_result",
+      "title": "Type",
+      "type": "string"
+    },
+    "untrusted": {
+      "default": true,
+      "title": "Untrusted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "lang",
+    "created_at",
+    "type",
+    "id",
+    "call_id",
+    "status",
+    "summary",
+    "data",
+    "source",
+    "untrusted"
+  ],
+  "title": "ToolResult",
+  "type": "object"
+}

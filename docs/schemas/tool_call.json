@@ -1,0 +1,65 @@
+{
+  "additionalProperties": false,
+  "description": "A tool call submitted to `policy` (AGENTS rule 3), built from the model's request.",
+  "properties": {
+    "arguments": {
+      "additionalProperties": true,
+      "title": "Arguments",
+      "type": "object"
+    },
+    "conversation_id": {
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^call_[0-9A-Za-z]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "lang": {
+      "description": "ISO 639-1 language code",
+      "pattern": "^[a-z]{2}$",
+      "title": "Lang",
+      "type": "string"
+    },
+    "profile_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Profile Id"
+    },
+    "tool": {
+      "title": "Tool",
+      "type": "string"
+    },
+    "type": {
+      "const": "tool_call",
+      "default": "tool_call",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "lang",
+    "created_at",
+    "type",
+    "id",
+    "conversation_id",
+    "profile_id",
+    "tool",
+    "arguments"
+  ],
+  "title": "ToolCall",
+  "type": "object"
+}

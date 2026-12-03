@@ -132,6 +132,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
 
 ```json
 {
+  "type": "utterance",
   "id": "utt_01J9...",
   "device_id": "living-1",
   "room": "living_room",
@@ -140,9 +141,12 @@ The server is a single Python monorepo, run as several processes. Services talk 
   "speaker": {"profile_id": "ben", "confidence": 0.91},
   "started_at": "2026-12-02T08:41:12.300Z",
   "ended_at": "2026-12-02T08:41:15.020Z",
-  "conversation_id": "conv_01J9..."
+  "conversation_id": "conv_01J9...",
+  "created_at": "2026-12-02T08:41:15.310Z"
 }
 ```
+
+Every event carries `type`, `id` (prefixed per type), `lang` (ISO 639-1) and `created_at`; timestamps are UTC. The JSON Schemas of all events are generated into [`docs/schemas/`](schemas/).
 
 Below a speaker confidence of 0.75, the request runs with "guest" permissions, and Jarvis may ask "who is this?" if the action requires it.
 

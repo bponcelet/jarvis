@@ -1,0 +1,52 @@
+{
+  "additionalProperties": false,
+  "description": "Jarvis's complete answer to an utterance.",
+  "properties": {
+    "conversation_id": {
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^rep_[0-9A-Za-z]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "in_reply_to": {
+      "title": "In Reply To",
+      "type": "string"
+    },
+    "lang": {
+      "description": "ISO 639-1 language code",
+      "pattern": "^[a-z]{2}$",
+      "title": "Lang",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "type": {
+      "const": "assistant_reply",
+      "default": "assistant_reply",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "lang",
+    "created_at",
+    "type",
+    "id",
+    "conversation_id",
+    "in_reply_to",
+    "text"
+  ],
+  "title": "AssistantReply",
+  "type": "object"
+}

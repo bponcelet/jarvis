@@ -1,0 +1,115 @@
+{
+  "$defs": {
+    "Speaker": {
+      "additionalProperties": false,
+      "description": "Who spoke an utterance, as identified by voice. Part of `Utterance`.",
+      "properties": {
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "profile_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None when the voice is unknown",
+          "title": "Profile Id"
+        }
+      },
+      "required": [
+        "profile_id",
+        "confidence"
+      ],
+      "title": "Speaker",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A transcribed request from a family member (voice hub, or a channel).",
+  "properties": {
+    "conversation_id": {
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "device_id": {
+      "title": "Device Id",
+      "type": "string"
+    },
+    "ended_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Ended At",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^utt_[0-9A-Za-z]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "lang": {
+      "description": "ISO 639-1 language code",
+      "pattern": "^[a-z]{2}$",
+      "title": "Lang",
+      "type": "string"
+    },
+    "room": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Room"
+    },
+    "speaker": {
+      "$ref": "#/$defs/Speaker"
+    },
+    "started_at": {
+      "description": "ISO 8601, timezone-aware, normalised to UTC",
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "type": {
+      "const": "utterance",
+      "default": "utterance",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "lang",
+    "created_at",
+    "type",
+    "id",
+    "device_id",
+    "room",
+    "text",
+    "speaker",
+    "started_at",
+    "ended_at",
+    "conversation_id"
+  ],
+  "title": "Utterance",
+  "type": "object"
+}
