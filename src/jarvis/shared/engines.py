@@ -4,7 +4,20 @@ Business code only depends on these protocols. Implementations live in
 `jarvis.backends` and are the only place allowed to know about CUDA, ROCm,
 Metal or any other vendor-specific runtime.
 
-Audio convention everywhere: mono, float32 samples in [-1.0, 1.0].
+Conventions shared by every engine:
+
+- Audio is mono, float32, samples in [-1.0, 1.0], wrapped in `AudioChunk`.
+- Audio going *into* an engine (transcription, speaker embedding) is captured at
+  `CAPTURE_SAMPLE_RATE` (16 kHz). Capture resamples once, at the edge; engines
+  never resample and raise `ValueError` on any other rate.
+- Audio coming *out* of an engine (speech synthesis) keeps the engine's native
+  rate, carried by each chunk; playback opens the device at that rate.
+- An engine that cannot be reached (model server down, GPU runtime missing,
+  device gone) raises `EngineUnavailableError`; invalid input raises `ValueError`.
+- Streams (`LLMClient.stream_chat`, `Synthesizer.synthesize`) may be abandoned
+  by the consumer at any point (barge-in): breaking out of the loop, calling
+  `aclose()` or cancelling the task must stop the work and release resources.
+- Audio only lives in memory (AGENTS rule 4): engines never write it to disk or logs.
 """
 
 from __future__ import annotations
@@ -18,29 +31,108 @@ import numpy.typing as npt
 
 AudioArray = npt.NDArray[np.float32]
 
+CAPTURE_SAMPLE_RATE = 16_000
+"""Sample rate (Hz) of captured speech, as streamed by satellites (technical spec, section 5)."""
 
-@dataclass(frozen=True, slots=True)
+
+class EngineUnavailableError(RuntimeError):
+    """An engine (model server, GPU runtime, audio device) cannot be reached."""
+
+
+class UnsupportedLanguageError(ValueError):
+    """The engine has no model or voice for the requested language."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class AudioChunk:
-    """A block of mono float32 audio."""
+    """A block of mono float32 audio, samples in [-1.0, 1.0].
+
+    Raises `ValueError` if the samples are not a 1-D float32 array or the
+    sample rate is not positive. An empty array is valid.
+    """
 
     samples: AudioArray
     sample_rate: int
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.samples, np.ndarray) or self.samples.dtype != np.float32:
+            raise ValueError("audio samples must be a float32 numpy array")
+        if self.samples.ndim != 1:
+            raise ValueError(f"audio must be mono (1-D), got shape {self.samples.shape}")
+        if self.sample_rate <= 0:
+            raise ValueError(f"sample rate must be positive, got {self.sample_rate}")
+
+    @property
+    def duration_s(self) -> float:
+        return len(self.samples) / self.sample_rate
+
+
+def require_capture_rate(audio: AudioChunk) -> None:
+    """Raise `ValueError` unless `audio` is at `CAPTURE_SAMPLE_RATE`. For engine adapters."""
+    if audio.sample_rate != CAPTURE_SAMPLE_RATE:
+        raise ValueError(
+            f"expected {CAPTURE_SAMPLE_RATE} Hz audio, got {audio.sample_rate} Hz; "
+            "resample at capture, not in the engine"
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Transcript:
+    """Result of one transcription.
+
+    `lang` is an ISO 639-1 code among the requested languages; `confidence` is in
+    [0, 1]; `duration_s` is the length of the transcribed audio. Silence gives
+    `text=""` and `confidence=0.0`.
+    """
+
     text: str
     lang: str
     confidence: float
     duration_s: float
 
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.confidence <= 1.0:
+            raise ValueError(f"confidence must be in [0, 1], got {self.confidence}")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallRequest:
+    """A complete tool call requested by the model.
+
+    It is only a request: the orchestrator turns it into a `ToolCall` event that
+    `policy` decides on (AGENTS rule 3). `arguments` is the parsed JSON object.
+    When the model produced arguments that are not a JSON object, `arguments` is
+    empty and `invalid_arguments` holds the raw text: the call must not be executed.
+    """
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    invalid_arguments: str | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class ChatMessage:
+    """One message of the conversation sent to the model (OpenAI chat format).
+
+    - `assistant` messages may carry the `tool_calls` the model requested;
+    - `tool` messages carry one tool result and the `tool_call_id` it answers.
+
+    Raises `ValueError` if `tool_calls` is set on a non-assistant message or a
+    `tool` message has no `tool_call_id`.
+    """
+
     role: Literal["system", "user", "assistant", "tool"]
-    content: str
+    content: str = ""
     tool_call_id: str | None = None
     name: str | None = None
+    tool_calls: tuple[ToolCallRequest, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.tool_calls and self.role != "assistant":
+            raise ValueError("only assistant messages can carry tool calls")
+        if self.role == "tool" and not self.tool_call_id:
+            raise ValueError("a tool message must reference the call it answers")
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,15 +144,26 @@ class ToolSpec:
     parameters: dict[str, Any] = field(default_factory=dict)
 
 
+FinishReason = Literal["stop", "tool_calls", "length"]
+"""Why the model stopped: answer complete, tools requested, or `max_tokens` reached."""
+
+
 @dataclass(frozen=True, slots=True)
 class LLMDelta:
-    """One streamed piece of the model's answer: text, or a tool call request."""
+    """One streamed item of the model's answer.
+
+    Exactly one field is set: a piece of `text`, one complete `tool_call`, or
+    the `finish_reason` of the final item. Raises `ValueError` otherwise.
+    """
 
     text: str = ""
-    tool_name: str | None = None
-    tool_arguments: str | None = None  # JSON string, accumulated by the caller
-    tool_call_id: str | None = None
-    finished: bool = False
+    tool_call: ToolCallRequest | None = None
+    finish_reason: FinishReason | None = None
+
+    def __post_init__(self) -> None:
+        set_fields = sum((bool(self.text), self.tool_call is not None, bool(self.finish_reason)))
+        if set_fields != 1:
+            raise ValueError("an LLMDelta carries exactly one of text, tool_call, finish_reason")
 
 
 @runtime_checkable
@@ -75,7 +178,23 @@ class LLMClient(Protocol):
         temperature: float = 0.4,
         max_tokens: int = 512,
     ) -> AsyncIterator[LLMDelta]:
-        """Stream the answer. Raises `EngineUnavailableError` if the server is unreachable."""
+        """Stream the model's answer to `messages`, offering it `tools` for this turn.
+
+        Inputs: the conversation in order (system, user, assistant with tool calls,
+        tool results); `temperature` and `max_tokens` (generation limit, in tokens).
+
+        Output: an async iterator of `LLMDelta`. Text arrives as soon as it is
+        generated (a token or a few). Tool calls arrive whole: the adapter
+        reassembles streamed fragments and parses their JSON arguments. The last
+        item, and only it, has a `finish_reason`: "stop" (answer complete),
+        "tool_calls" (run the tools, then call again with their results) or
+        "length" (cut at `max_tokens`; never present it as a complete answer).
+
+        Raises `ValueError` if `messages` is empty, and `EngineUnavailableError`
+        if the model server is unreachable or the model is missing, before or
+        during the stream. Closing the stream early stops generation and
+        releases the connection.
+        """
         ...
 
 
@@ -84,8 +203,17 @@ class Transcriber(Protocol):
     """Speech-to-text (faster-whisper, whisper.cpp...)."""
 
     async def transcribe(self, audio: AudioChunk, languages: Sequence[str]) -> Transcript:
-        """Transcribe one utterance. `languages` restricts detection to the household's
-        enabled languages; the detected one is returned in `Transcript.lang`."""
+        """Transcribe one complete utterance.
+
+        Inputs: mono float32 audio at `CAPTURE_SAMPLE_RATE` (16 kHz); `languages`,
+        the household's enabled ISO 639-1 codes, which restrict detection.
+
+        Output: a `Transcript` whose `lang` is one of `languages`. Silence or empty
+        audio gives `text=""` with `confidence=0.0`, not an error.
+
+        Raises `ValueError` for another sample rate or an empty `languages`, and
+        `EngineUnavailableError` if the model cannot be loaded or run.
+        """
         ...
 
 
@@ -96,7 +224,20 @@ class Synthesizer(Protocol):
     def synthesize(
         self, text: str, lang: str, voice: str | None = None
     ) -> AsyncIterator[AudioChunk]:
-        """Stream audio for one sentence. Callers split text into sentences."""
+        """Stream speech for one sentence; callers split text into sentences.
+
+        Inputs: `text`, `lang` (ISO 639-1), and `voice` (engine-specific name;
+        `None` uses the configured voice for `lang`).
+
+        Output: an async iterator of mono float32 `AudioChunk`s at the engine's
+        native rate (24 kHz for Kokoro), the same rate for every chunk of a
+        sentence. Empty or blank text yields no chunk.
+
+        Raises, when iteration starts: `UnsupportedLanguageError` if there is no
+        voice for `lang`, `ValueError` for an unknown `voice`, and
+        `EngineUnavailableError` if the model cannot be loaded or run. Closing
+        the stream early (barge-in) stops synthesis.
+        """
         ...
 
 
@@ -105,12 +246,22 @@ class SpeakerEncoder(Protocol):
     """Speaker embedding (ECAPA-TDNN...) used to identify family members."""
 
     @property
-    def dimension(self) -> int: ...
-
-    async def embed(self, audio: AudioChunk) -> npt.NDArray[np.float32]:
-        """Return an L2-normalised embedding of length `dimension`."""
+    def dimension(self) -> int:
+        """Length of the embeddings (192 for ECAPA-TDNN)."""
         ...
 
+    async def embed(self, audio: AudioChunk) -> npt.NDArray[np.float32]:
+        """Embed the voice in one utterance.
 
-class EngineUnavailableError(RuntimeError):
-    """An engine (model server, GPU runtime, audio device) cannot be reached."""
+        Input: mono float32 audio at `CAPTURE_SAMPLE_RATE` (16 kHz), the same
+        audio given to the transcriber.
+
+        Output: a 1-D float32 array of length `dimension`, L2-normalised, so the
+        dot product of two embeddings is their cosine similarity. The same audio
+        always gives the same embedding. Judging whether the audio is long or
+        clean enough is the caller's job (voiceprint quality).
+
+        Raises `ValueError` for empty audio or another sample rate, and
+        `EngineUnavailableError` if the model cannot be loaded or run.
+        """
+        ...
