@@ -1,8 +1,15 @@
-"""Deterministic fake engines for tests: no network, GPU or microphone."""
+"""Deterministic fake engines for tests: no network, GPU or microphone.
+
+Each fake follows the contract in `jarvis.shared.engines`, including its errors,
+so business code can be tested against failures as well as successes.
+Pass `available=False` to make an engine raise `EngineUnavailableError`.
+"""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import AsyncIterator, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
@@ -10,15 +17,36 @@ import numpy.typing as npt
 from jarvis.shared.engines import (
     AudioChunk,
     ChatMessage,
+    EngineUnavailableError,
     LLMDelta,
+    ToolCallRequest,
     ToolSpec,
     Transcript,
+    UnsupportedLanguageError,
+    require_capture_rate,
 )
 
 
 class FakeLLM:
-    def __init__(self, reply: str = "D'accord.") -> None:
+    """Scripted model.
+
+    If `tool_calls` is given, a turn whose last message is not a tool result gets
+    those calls (finish reason "tool_calls"); otherwise the model streams `reply`
+    word by word, one word per token, and stops ("stop", or "length" when
+    `max_tokens` is reached). Every conversation received is kept in `requests`.
+    """
+
+    def __init__(
+        self,
+        reply: str = "D'accord.",
+        *,
+        tool_calls: Sequence[ToolCallRequest] = (),
+        available: bool = True,
+    ) -> None:
         self.reply = reply
+        self.tool_calls = tuple(tool_calls)
+        self.available = available
+        self.requests: list[list[ChatMessage]] = []
 
     async def stream_chat(
         self,
@@ -28,36 +56,92 @@ class FakeLLM:
         temperature: float = 0.4,
         max_tokens: int = 512,
     ) -> AsyncIterator[LLMDelta]:
-        for word in self.reply.split(" "):
+        if not self.available:
+            raise EngineUnavailableError("fake LLM is unavailable")
+        if not messages:
+            raise ValueError("the conversation is empty")
+        self.requests.append(list(messages))
+
+        if self.tool_calls and messages[-1].role != "tool":
+            for call in self.tool_calls:
+                yield LLMDelta(tool_call=call)
+            yield LLMDelta(finish_reason="tool_calls")
+            return
+
+        for index, word in enumerate(self.reply.split()):
+            if index >= max_tokens:
+                yield LLMDelta(finish_reason="length")
+                return
             yield LLMDelta(text=word + " ")
-        yield LLMDelta(finished=True)
+        yield LLMDelta(finish_reason="stop")
 
 
 class FakeTranscriber:
-    def __init__(self, text: str = "bonjour", lang: str = "fr") -> None:
-        self.text, self.lang = text, lang
+    """Returns `text` for any non-silent audio, in `lang` if enabled."""
+
+    def __init__(self, text: str = "bonjour", lang: str = "fr", *, available: bool = True) -> None:
+        self.text, self.lang, self.available = text, lang, available
 
     async def transcribe(self, audio: AudioChunk, languages: Sequence[str]) -> Transcript:
+        if not self.available:
+            raise EngineUnavailableError("fake transcriber is unavailable")
+        if not languages:
+            raise ValueError("at least one language must be enabled")
+        require_capture_rate(audio)
+
         lang = self.lang if self.lang in languages else languages[0]
-        duration = len(audio.samples) / audio.sample_rate
-        return Transcript(text=self.text, lang=lang, confidence=1.0, duration_s=duration)
+        if not np.any(audio.samples):
+            return Transcript(text="", lang=lang, confidence=0.0, duration_s=audio.duration_s)
+        return Transcript(text=self.text, lang=lang, confidence=1.0, duration_s=audio.duration_s)
 
 
 class FakeSynthesizer:
-    sample_rate = 24000
+    """Streams one chunk of silence (50 ms) per word, at Kokoro's 24 kHz."""
+
+    sample_rate = 24_000
+
+    def __init__(self, languages: Sequence[str] = ("fr", "en"), *, available: bool = True) -> None:
+        self.languages, self.available = tuple(languages), available
 
     async def synthesize(
         self, text: str, lang: str, voice: str | None = None
     ) -> AsyncIterator[AudioChunk]:
-        n = int(self.sample_rate * 0.05 * max(1, len(text.split())))
-        yield AudioChunk(samples=np.zeros(n, dtype=np.float32), sample_rate=self.sample_rate)
+        if not self.available:
+            raise EngineUnavailableError("fake synthesizer is unavailable")
+        if lang not in self.languages:
+            raise UnsupportedLanguageError(f"no fake voice for {lang!r}")
+        for _word in text.split():
+            samples = np.zeros(self.sample_rate // 20, dtype=np.float32)
+            yield AudioChunk(samples=samples, sample_rate=self.sample_rate)
 
 
 class FakeSpeakerEncoder:
+    """Embedding derived from the audio content: same audio, same vector."""
+
+    def __init__(self, *, available: bool = True) -> None:
+        self.available = available
+
     @property
     def dimension(self) -> int:
         return 192
 
     async def embed(self, audio: AudioChunk) -> npt.NDArray[np.float32]:
-        vec = np.ones(self.dimension, dtype=np.float32)
-        return vec / np.linalg.norm(vec)
+        if not self.available:
+            raise EngineUnavailableError("fake speaker encoder is unavailable")
+        require_capture_rate(audio)
+        if audio.samples.size == 0:
+            raise ValueError("cannot embed empty audio")
+
+        seed = int.from_bytes(hashlib.sha256(audio.samples.tobytes()).digest()[:8], "little")
+        vector = np.random.default_rng(seed).standard_normal(self.dimension).astype(np.float32)
+        return (vector / np.linalg.norm(vector)).astype(np.float32)
+
+
+if TYPE_CHECKING:
+    # mypy checks full signatures here; `isinstance` on the protocols only checks names.
+    from jarvis.shared.engines import LLMClient, SpeakerEncoder, Synthesizer, Transcriber
+
+    _llm: LLMClient = FakeLLM()
+    _transcriber: Transcriber = FakeTranscriber()
+    _synthesizer: Synthesizer = FakeSynthesizer()
+    _speaker_encoder: SpeakerEncoder = FakeSpeakerEncoder()

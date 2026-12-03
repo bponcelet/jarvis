@@ -16,9 +16,9 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - Pre-commit hooks for ruff format and ruff check.
 
 **Acceptance criteria**
-- [ ] `uv run pytest` passes on Windows and in CI.
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass.
-- [ ] README quick start works from a fresh clone.
+- [x] `uv run pytest` passes on Windows and in CI.
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass.
+- [x] README quick start works from a fresh clone.
 
 ---
 
@@ -32,9 +32,9 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - Fake implementations in `src/jarvis/backends/fake.py` for tests.
 
 **Acceptance criteria**
-- [ ] Each interface has a docstring stating inputs, outputs, units (sample rate, dtype) and error behaviour.
-- [ ] Fakes satisfy the protocols (checked by a test with `isinstance` on `runtime_checkable` protocols).
-- [ ] No vendor-specific import anywhere in `shared/`.
+- [x] Each interface has a docstring stating inputs, outputs, units (sample rate, dtype) and error behaviour.
+- [x] Fakes satisfy the protocols (checked by a test with `isinstance` on `runtime_checkable` protocols).
+- [x] No vendor-specific import anywhere in `shared/`.
 
 ---
 
