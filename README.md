@@ -19,11 +19,21 @@ Status: **starter package** — contracts, documentation and tooling are in plac
 ## Quick start (Windows, PowerShell)
 
 ```powershell
-uv sync                  # Python 3.12 and dev dependencies
-uv run pytest            # contracts and fakes
-docker compose up -d     # optional: PostgreSQL, Valkey, SearXNG
+git clone https://github.com/bponcelet/jarvis.git
+cd jarvis
+uv sync                       # Python 3.12 and dev dependencies
+uv run pre-commit install     # ruff check and ruff format before each commit
+uv run pytest                 # contracts and fakes
+```
+
+Coming with later tickets:
+
+```powershell
+docker compose up -d     # optional: PostgreSQL, Valkey, SearXNG (ticket M0-06)
 uv run jarvis check      # verifies prerequisites (ticket P-09)
 ```
+
+`main` is protected: every change goes through a pull request with green CI (Ubuntu and Windows).
 
 The voice prototype needs the `voice` extra once its tickets are implemented: `uv sync --extra voice`.
 

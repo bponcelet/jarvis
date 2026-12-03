@@ -18,3 +18,13 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
       # TODO (M0-07): dependency license check and vulnerability audit.
+
+  # The laptop runs Windows; catch platform-specific breakage (paths, encodings, line endings).
+  tests-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+      - run: uv sync --group dev
+      - run: uv run pytest
