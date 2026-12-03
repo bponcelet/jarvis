@@ -1,0 +1,79 @@
+# Usable prototype (target: December 13, 2026)
+
+Goal: Ben talks to Jarvis on the laptop every day, even imperfectly, and every failure feeds the improvement loop ([ADR 0008](../adr/0008-prototype-first.md)).
+
+Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Docker or database required (SQLite); uses the M0 interfaces, events, config and locales so later milestones split it into services without rewriting.
+
+---
+
+## P-01 — Audio I/O on Windows
+
+**Scope**: microphone capture (16 kHz mono) and playback with `sounddevice`; push-to-talk on a configurable key (default: right Ctrl); device selection in config.
+
+**Acceptance criteria**
+- [ ] Holding the key records, releasing it ends the utterance.
+- [ ] `uv run jarvis devices` lists input and output devices.
+
+## P-02 — Transcription backend
+
+**Scope**: `Transcriber` implementation with faster-whisper (`large-v3-turbo`, CUDA, int8); language restricted to `languages` from config; whisper.cpp left for later.
+
+**Acceptance criteria**
+- [ ] A 5 s French utterance is transcribed in under 300 ms on the RTX 5090 (logged).
+- [ ] Falls back to CPU with a warning if CUDA is unavailable.
+
+## P-03 — LLM client
+
+**Scope**: `LLMClient` over the OpenAI-compatible API of Ollama (`base_url` from config), streaming tokens, tool calling.
+
+**Acceptance criteria**
+- [ ] Streams the first token in under 400 ms for a short prompt on the laptop (logged).
+- [ ] The model name is configuration only; switching models needs no code change.
+
+## P-04 — Speech synthesis with sentence streaming
+
+**Scope**: `Synthesizer` with Kokoro (ONNX), French voice from config; split the LLM stream into sentences and synthesize each as soon as it is complete.
+
+**Acceptance criteria**
+- [ ] First audio plays in under 1.8 s after release of the push-to-talk key for a simple question (median over 20 runs).
+- [ ] Pressing the key during playback stops it (barge-in).
+
+## P-05 — Prototype tools
+
+**Scope**: three MCP-style tools behind a minimal in-process tool registry using the manifest format: `time_and_timers` (local), `weather` (Open-Meteo), `web_search` (SearXNG if running, otherwise disabled with a spoken notice).
+
+**Acceptance criteria**
+- [ ] "Mets un minuteur de 10 minutes pour les pâtes" starts a named timer that rings and repeats until "stop".
+- [ ] "Quel temps fera-t-il demain ?" answers from Open-Meteo for the household's coordinates.
+- [ ] Tool results use the normalised envelope; Jarvis only claims success on `done`.
+
+## P-06 — Simple memory
+
+**Scope**: "souviens-toi que…" stores a fact in SQLite; facts are retrieved by keyword overlap (vector search comes in M5); "qu'est-ce que tu sais sur moi ?" lists them; "oublie que…" deletes.
+
+**Acceptance criteria**
+- [ ] A stored fact is used in a later answer after restart.
+- [ ] Deletion is effective immediately.
+
+## P-07 — Personality core v0
+
+**Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.
+
+**Acceptance criteria**
+- [ ] Changing `assistant_name` in config changes how Jarvis refers to itself.
+
+## P-08 — Turn log and trial log
+
+**Scope**: every turn appended to `data/turns.jsonl` with text in/out, language, tool calls and per-stage latencies; "Jarvis, note que ça n'a pas marché" copies the previous turn into `trial-log.md` with a timestamp.
+
+**Acceptance criteria**
+- [ ] Each turn shows end-of-speech, STT, LLM first sentence, TTS first audio timings.
+- [ ] The trial-log command works by voice.
+
+## P-09 — Entry point and smoke test
+
+**Scope**: `uv run jarvis` starts the loop; `uv run jarvis check` verifies Ollama, the model, CUDA, audio devices and SearXNG, and prints what is missing.
+
+**Acceptance criteria**
+- [ ] On a fresh laptop following `docs/getting-started-windows.md`, `uv run jarvis check` reports every prerequisite as OK.
+- [ ] An end-to-end test with fake engines runs in CI.

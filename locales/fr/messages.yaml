@@ -1,0 +1,11 @@
+# Textes prononcés ou affichés à la famille (français).
+greeting.morning: "Bonjour {name}."
+wake.ack: "Oui ?"
+error.engine_unavailable: "Je n'arrive pas à réfléchir pour l'instant, mon modèle ne répond pas."
+tool.web_search_disabled: "La recherche web n'est pas disponible pour le moment."
+tool.checking: "Je regarde."
+timer.started: "C'est parti pour {minutes} minutes, minuteur {name}."
+timer.done: "Le minuteur {name} est terminé."
+memory.saved: "C'est noté."
+memory.forgotten: "C'est oublié."
+trial.noted: "C'est noté, je garde cet échange pour qu'on l'améliore."

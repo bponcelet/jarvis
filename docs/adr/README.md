@@ -1,0 +1,27 @@
+# Architecture Decision Records
+
+Short records of decisions that shape the code. Each ADR is immutable once accepted; a later ADR can supersede it.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-python-orchestrator.md) | Python for the server and orchestration | Accepted |
+| [0002](0002-hardware-independence.md) | Hardware independence through four engine interfaces | Accepted |
+| [0003](0003-local-first.md) | Local first: the brain stays home, tools may go out | Accepted |
+| [0004](0004-mcp-plugins.md) | Every integration is an MCP plugin with a manifest | Accepted |
+| [0005](0005-wake-word-and-tts-licensing.md) | Train our own wake word; Kokoro for speech synthesis | Accepted |
+| [0006](0006-english-code-multilingual-product.md) | English for code and docs; multilingual product through locale files | Accepted |
+| [0007](0007-agent-driven-development.md) | Coding agents write, Ben merges | Accepted |
+| [0008](0008-prototype-first.md) | A usable single-process prototype before the full service split | Accepted |
+
+Template for a new ADR:
+
+```markdown
+# NNNN. Title
+
+- Status: Proposed | Accepted | Superseded by NNNN
+- Date: YYYY-MM-DD
+
+## Context
+## Decision
+## Consequences
+```

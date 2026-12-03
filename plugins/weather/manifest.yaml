@@ -1,0 +1,15 @@
+id: weather
+version: 0.1.0
+scope: household            # personal | household
+transport: stdio            # MCP server started by tool-hub
+command: ["python", "-m", "plugins.weather.server"]
+secrets: []
+tools:
+  - name: weather.forecast
+    description: Weather forecast for the household's location, today and the next 6 days.
+    category: info
+    side_effect: none       # none | reversible | irreversible
+    egress: [api.open-meteo.com]
+notes: >
+  Sends only approximate coordinates of the house. Check Open-Meteo terms before any
+  commercial use.

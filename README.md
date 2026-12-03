@@ -1,0 +1,52 @@
+# Jarvis
+
+A local-first family voice assistant. It recognises each family member by voice, answers questions, plans the days, speaks up on its own when it is useful, and keeps everything that matters (voice, memory, profiles) at home.
+
+Status: **starter package** — contracts, documentation and tooling are in place; the prototype is built from the tickets in `docs/tickets/`.
+
+## Documentation
+
+| Document | Content |
+| --- | --- |
+| [docs/technical-spec.md](docs/technical-spec.md) | Reference specification: architecture, stack, services, data model, permissions, memory and personality, proactivity, plugins, targets, tests, plan M0–M12, scope traceability (section 17) |
+| [docs/functional-spec.md](docs/functional-spec.md) | What the family can do (F01–F35), hardware, hologram box variants, benchmark of similar projects |
+| [docs/roadmap.md](docs/roadmap.md) | Milestones M0–M6 to V1 (Feb 15, 2027), then M7–M12 (V2, mobile app, face and box, dedicated server, V3, product), and the ticket index |
+| [docs/tickets/](docs/tickets/) | Tickets with acceptance criteria: M0 foundations, usable prototype |
+| [docs/adr/](docs/adr/) | Architecture decision records |
+| [docs/getting-started-windows.md](docs/getting-started-windows.md) | Laptop setup: uv, Ollama, Docker Desktop, Claude Code, corporate proxy |
+| [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) | Rules and workflow for coding agents |
+
+## Quick start (Windows, PowerShell)
+
+```powershell
+uv sync                  # Python 3.12 and dev dependencies
+uv run pytest            # contracts and fakes
+docker compose up -d     # optional: PostgreSQL, Valkey, SearXNG
+uv run jarvis check      # verifies prerequisites (ticket P-09)
+```
+
+The voice prototype needs the `voice` extra once its tickets are implemented: `uv sync --extra voice`.
+
+## Repository layout
+
+```text
+src/jarvis/
+  shared/        contracts: engines.py, events.py, config.py, i18n.py
+  backends/      hardware adapters (only place allowed to know CUDA, ROCm, Metal); fake.py for tests
+  services/      gateway, voice_hub, fast_intents, orchestrator, policy, tool_hub, memory, scheduler, channel_telegram
+  satellite/     satellite client (laptop now, Raspberry Pi later)
+plugins/         one folder per MCP plugin with manifest.yaml
+locales/         user-facing text per language
+personality/     core.md, hand-written personality core
+config/          dev-laptop.yaml, example.env
+evals/           evaluation suites and results
+tests/           mirrors src/
+```
+
+## Working with Claude Code
+
+Open the folder in VS Code with the Claude Code extension, then run `/next-ticket`. Claude Code reads `CLAUDE.md`, plans the ticket, waits for approval, writes tests first, and opens a branch; Ben reviews and merges. `/review` checks a branch against the rules; `/eval` runs the evaluation suites.
+
+## Principles
+
+Local first · hardware-independent · every integration is a plugin · every action goes through `policy` · no audio on disk · English code, multilingual product. Details in [AGENTS.md](AGENTS.md) and [docs/adr/](docs/adr/).

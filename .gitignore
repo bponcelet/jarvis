@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+data/
+models/
+*.log
+.env
+.env.*
+!config/example.env
+secrets/
+evals/results/*.json

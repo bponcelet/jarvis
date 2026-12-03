@@ -1,0 +1,18 @@
+# Configuration for development on the RTX 5090 laptop (Windows).
+hardware: nvidia-cuda        # nvidia-cuda | amd-rocm | vulkan | apple-metal | cpu
+languages: [fr]
+assistant_name: Jarvis
+llm:
+  base_url: http://localhost:11434/v1
+  model: to-be-chosen-at-milestone-1
+  context_tokens: 16384
+stt:
+  backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan
+  model: large-v3-turbo
+tts:
+  backend: kokoro-onnx
+  voice: null                # to be chosen
+speaker_id:
+  backend: ecapa-onnx
+  threshold: 0.75
+quiet_hours: ["21:30", "07:00"]

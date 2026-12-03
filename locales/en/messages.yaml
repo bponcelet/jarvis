@@ -1,0 +1,11 @@
+# Text spoken or shown to the family (English).
+greeting.morning: "Good morning, {name}."
+wake.ack: "Yes?"
+error.engine_unavailable: "I can't think right now, my model isn't responding."
+tool.web_search_disabled: "Web search isn't available right now."
+tool.checking: "Let me check."
+timer.started: "Starting {minutes} minutes, {name} timer."
+timer.done: "The {name} timer is done."
+memory.saved: "Got it."
+memory.forgotten: "Forgotten."
+trial.noted: "Noted, I'm keeping this exchange so we can improve it."

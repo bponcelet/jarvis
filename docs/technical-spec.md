@@ -1,0 +1,683 @@
+# Jarvis — Technical Specification V1
+
+Version 1.1 · December 3, 2026 · Owner: Ben
+
+> This is the reference technical specification. Where it differs from the functional specification, this document prevails.
+
+## 1. Purpose and scope
+
+This document turns the [functional specification](functional-spec.md) into a specification ready for V1 development. V1 runs entirely on the RTX 5090 laptop; the larger dedicated machine comes later, with no code change.
+
+**In V1**
+
+- Full voice pipeline in French: wake word, transcription, speaker identification, LLM with tools, streaming speech synthesis, barge-in.
+- Family profiles with roles, per-tool permissions and parental approval.
+- General questions with sourced web search and offline Wikipedia.
+- Calendar, departure reminders based on traffic, timers, alarms, morning briefing.
+- Shared lists (groceries, tasks) and messages between family members.
+- Personal memory and evolving personality, first version.
+- Telegram channel (text and voice) for use away from home.
+- Action log, "Jarvis, stop" command, evaluation suites.
+
+**Out of V1**: designed hardware box, 3D face (an add-on module for the server, after V1), camera vision, continuous conversation listening, home automation, mobile app, website, meal and chore planning. The architecture accounts for them, but they are not built in V1; each has a milestone after V1 (section 15) and the full mapping is in section 17.
+
+**Decisions already made**
+
+| Topic | Decision |
+| --- | --- |
+| Locality | The brain, voice, memory and profiles stay on the home server; only minimal tool calls leave the house |
+| Model | Swappable, behind an OpenAI-compatible API; no code tied to a GPU vendor (see section 3) |
+| Integrations | All plugins, in MCP format |
+| Licenses | No code under a non-commercial license; licenses checked before each integration |
+| Language | Multilingual in the architecture from day one; French in V1, then English and Dutch. Code, comments, commits, tickets and project documentation in English |
+| Development hardware | RTX 5090 laptop (24 GB VRAM) running Windows, secondary PC for supporting services |
+
+## 2. Architecture overview
+
+The server does all the work; the box and Telegram are only inputs and outputs. Everything goes through the orchestrator, and every action goes through `policy` before reaching a plugin.
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    SAT["Satellite<br/>mics, speaker, local wake word"]
+    TG["Telegram<br/>text, voice, approvals"]
+  end
+  subgraph Server["Server (RTX 5090 laptop)"]
+    VH["voice-hub<br/>Whisper, voice, speaker id"]
+    FI["fast-intents<br/>fast path, no LLM"]
+    SCH["scheduler<br/>routines, reminders"]
+    ORCH["orchestrator<br/>context, streamed LLM, tool calls"]
+    POL["policy<br/>permissions, log"]
+    MEM["memory<br/>memories, personality"]
+    TH["tool-hub<br/>MCP plugins"]
+    INFRA[("Ollama (GPU) · PostgreSQL + pgvector · Valkey bus")]
+  end
+  LOCAL["Local plugins<br/>SearXNG, Wikipedia (Kiwix), timers, lists"]
+  EXT["External plugins (minimal requests)<br/>calendar, routing, weather"]
+  SAT <--> VH
+  TG <--> ORCH
+  VH --> ORCH
+  FI --> ORCH
+  SCH --> ORCH
+  ORCH --> POL
+  ORCH --> MEM
+  ORCH --> TH
+  TH --> LOCAL
+  TH --> EXT
+```
+
+The satellite sends audio to `voice-hub`, which transcribes it and identifies the speaker; the fast path handles simple commands, the orchestrator handles the rest. Only external plugins exchange data with the internet, and only what their manifest declares.
+
+## 3. Technical stack
+
+The whole server is Python 3.12, asyncio-based, split into services. Two license findings changed the initial choices: openWakeWord's pre-trained models are under a non-commercial license, and Piper moved to the GPL. So we train our own wake word and use Kokoro for the voice.
+
+| Component | V1 choice | License | Alternative | Note |
+| --- | --- | --- | --- | --- |
+| Model server | Ollama (OpenAI-compatible API) | MIT | llama.cpp server, vLLM | Only the URL changes between laptop and dedicated server |
+| Main LLM | Decided at milestone 1 between Gemma 4 27B, Qwen3.6 27B and Mistral Small 3.2 24B, 4-bit | Per model | GLM-4.7 32B | About 15 to 17 GB; Mistral is reputed strong in French; decided on our French tool-calling suite |
+| Transcription | faster-whisper, large-v3-turbo model, int8 | MIT | whisper.cpp | About 2 GB of VRAM |
+| Voice activity detection | Silero VAD | MIT | WebRTC VAD | Splits utterances, detects end of speech and barge-in |
+| Wake word | openWakeWord, our own trained model | Code open source; bundled models CC BY-NC-SA | microWakeWord (Apache 2.0) | Never ship the pre-trained models in the product |
+| Speaker identification | SpeechBrain ECAPA-TDNN | Apache 2.0 | pyannote | 192-value embedding, cosine similarity |
+| Speech synthesis | Kokoro | Apache 2.0 | Piper (GPL-3.0, separate service only) | More natural than Piper; sentence-level streaming |
+| Web search | Self-hosted SearXNG | AGPL-3.0 | — | Separate, unmodified service |
+| Encyclopedia | Kiwix-serve, Wikipedia | GPL-3.0 | — | Separate service |
+| Database | PostgreSQL 16 + pgvector | PostgreSQL, MIT | SQLite + sqlite-vec | Profiles, memory, log, vectors |
+| Event bus | Valkey Streams | BSD-3 | NATS (Apache 2.0) | Open-source Redis fork, same API |
+| API and orchestrator | FastAPI + Pydantic | MIT | — | REST and WebSocket |
+| Tools | Model Context Protocol (Python SDK) | MIT | — | Each plugin is an MCP server |
+| Satellite ↔ server link | Wyoming protocol | MIT | Custom WebSocket | Compatible with the Home Assistant ecosystem |
+| Remote channel | python-telegram-bot | LGPL-3.0 | aiogram (MIT) | The server polls Telegram, no open port |
+
+Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.com/best-ollama-models), [MCP tool-calling tests](https://www.promptquorum.com/power-local-llm/best-local-models-tool-calling-2026), [openWakeWord model license](https://huggingface.co/davidscripka/openwakeword), [Piper and Kokoro compared](https://www.promptquorum.com/fr/power-local-llm/piper-vs-kokoro-tts).
+
+### Hardware independence
+
+Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to four interfaces (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`); only the adapters in `backends/` know which hardware they run on.
+
+| Hardware | LLM | Transcription | Voice and speaker embeddings |
+| --- | --- | --- | --- |
+| NVIDIA (CUDA), including the laptop | Ollama or llama.cpp on CUDA; vLLM later | faster-whisper on CUDA | ONNX Runtime, GPU or CPU |
+| AMD (Ryzen AI Max, Radeon) | llama.cpp or Ollama on Vulkan or ROCm | whisper.cpp on Vulkan | ONNX Runtime on CPU |
+| Apple Silicon | llama.cpp on Metal, or MLX | whisper.cpp on Metal | ONNX Runtime (Core ML or CPU) |
+| CPU only | llama.cpp, small models only | whisper.cpp | ONNX Runtime on CPU |
+
+**Rules**
+
+- Hardware is selected in configuration (`hardware: nvidia-cuda`, `amd-rocm`, `vulkan`, `apple-metal` or `cpu`), with auto-detection at startup and CPU fallback.
+- Portable model formats: GGUF for the LLM and whisper.cpp, ONNX for Kokoro and the speaker embedding. Voice and embedding are light enough to run on CPU everywhere.
+- No vendor-specific library in business code: no CUDA calls outside the adapters.
+- CI runs on CPU only; a hardware target is declared supported only after passing the latency suite and the tool suite.
+
+## 4. Server services
+
+The server is a single Python monorepo, run as several processes. Services talk over the event bus (Valkey Streams) for asynchronous work and through internal calls for synchronous work. Only the gateway and the voice hub are reachable from the local network.
+
+| Service | Role | Inputs | Outputs | Exposed |
+| --- | --- | --- | --- | --- |
+| `gateway` | REST and WebSocket API, authentication, admin console | HTTP requests from clients | Calls to other services | Port 8080, local network |
+| `voice-hub` | Wyoming server: receives audio, splits utterances, transcribes, identifies the speaker, sends the voice back | Audio streams from satellites | `utterance` (text, speaker, confidence, room); reply audio | Port 10700, local network |
+| `fast-intents` | Fast path without the LLM: timers, alarms, "stop", volume, lists | `utterance` | Direct action, or hand-off to the orchestrator | Internal |
+| `orchestrator` | Conversation loop: context, LLM, tool calls, streamed reply | `utterance`, Telegram messages, proactive triggers | Streamed reply text, tool requests | Internal |
+| `policy` | Permissions, autonomy levels, parental approvals, log, emergency stop | Every action request | Allowed, needs approval, or denied | Internal |
+| `tool-hub` | Loads MCP plugins, routes calls, tags results as untrusted | Validated tool requests | Tool results with status | Internal |
+| `memory` | Fact extraction, retrieval, gradual forgetting, personality | End of conversation, nightly job | Facts and personalised context | Internal |
+| `scheduler` | Timers, alarms, routines, event rules, quiet hours | Clock, plugin events | Proactive triggers, notifications | Internal |
+| `channel-telegram` | Telegram bridge: text, voice notes, approval buttons | Telegram API (outbound polling) | Messages to the orchestrator; replies | No open port |
+
+**Infrastructure services**: `ollama` (LLM, GPU), `postgres` with pgvector, `valkey`, `searxng`, `kiwix`. Transcription and speech synthesis run inside `voice-hub`.
+
+**`utterance` event contract** (example):
+
+```json
+{
+  "id": "utt_01J9...",
+  "device_id": "living-1",
+  "room": "living_room",
+  "text": "Jarvis, à quelle heure je dois partir pour le dentiste ?",
+  "lang": "fr",
+  "speaker": {"profile_id": "ben", "confidence": 0.91},
+  "started_at": "2026-12-02T08:41:12.300Z",
+  "ended_at": "2026-12-02T08:41:15.020Z",
+  "conversation_id": "conv_01J9..."
+}
+```
+
+Below a speaker confidence of 0.75, the request runs with "guest" permissions, and Jarvis may ask "who is this?" if the action requires it.
+
+## 5. Voice pipeline and latency budget
+
+Target: under 2 s from end of speech to start of reply for a simple question, under 1 s on the fast path, under 4 s with a tool call.
+
+1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word.
+2. **Capture**: 16 kHz mono PCM, streamed over Wyoming, with echo cancellation on the satellite.
+3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace.
+4. **Transcription and identification in parallel**: faster-whisper on the full utterance; ECAPA embedding on the same audio.
+5. **Fast path**: `fast-intents` tries a per-language grammar (timers, alarms, stop, volume, lists). On a match, it acts immediately and confirms briefly by voice, without the LLM.
+6. **LLM**: otherwise the orchestrator assembles the context (profile, relevant memory, allowed tools, personality) and streams the model.
+7. **Streamed voice**: as soon as the first full sentence is ready, Kokoro synthesizes and sends it; the rest is generated during playback.
+8. **Barge-in**: during playback the satellite keeps voice detection on; after 300 ms of speech, playback stops and a new turn begins.
+
+| Stage | Target (ms) | Measured on |
+| --- | --- | --- |
+| End-of-speech detection | 500 | Configured silence |
+| Transcription of a 5 s utterance | 300 | RTX 5090 laptop, large-v3-turbo int8 |
+| Speaker identification | 50 | In parallel with transcription |
+| Context assembly | 100 | Memory and profile queries |
+| LLM to first sentence | 600 | Model chosen at milestone 1 |
+| Synthesis of the first sentence | 150 | Kokoro |
+| Transport and start of playback | 100 | Local network |
+| **Total, simple question** | **1,800** |  |
+
+The fast path skips context assembly and the LLM, for about 1,000 ms. A tool call adds its own time and a second LLM pass; Jarvis then says a short holding phrase ("let me check") if the tool takes more than 1 s.
+
+**Calling Jarvis by name mid-sentence** requires continuous transcription, hence always-on listening. It is deferred to V2, with the listening mode enabled room by room.
+
+### Languages
+
+Jarvis is multilingual by architecture, even though V1 only enables French. Adding a language must only require files and a voice, never code.
+
+- **Detection**: Whisper identifies the language of each utterance, restricted to the languages enabled for the household; the `lang` field travels with every event.
+- **Reply**: in the language of the person speaking, or in their profile's preferred language.
+- **Text**: no user-facing text is hard-coded; everything goes through locale files, including dates, times, units and plurals. The fast-path grammar has one file per language.
+- **Personality**: the core is written in English, like the rest of the project, with per-language style notes so the humour stays natural.
+- **Voice**: Kokoro covers French, English, Spanish and Italian among others, but not Dutch; another local voice must be tested for Dutch.
+- **Tests**: one tool-calling suite and one voice suite per enabled language.
+
+### User-chosen name
+
+Each household names its assistant; "Jarvis" is only the default. The name is both the wake word and the identity used by the personality. Because the training pipeline is part of the product, the license issue with pre-trained models goes away.
+
+1. **Choosing the name** in the console, later in the app, with a quality score before training: three syllables or more recommended, no common word, not the first name of a household member, distinctive sounds.
+2. **Generated examples** through speech synthesis: thousands of pronunciations in the household's voices, accents and languages, with background noise, plus negative examples (TV, conversations, similar words).
+3. **Family voices**: each member says the name a few times to fine-tune the model.
+4. **Local training** on the server, on the order of an hour on a good GPU (to be measured), followed by an automatic false-wake test.
+5. **Switch-over**: the old wake word stays active until the new one passes the test.
+
+## 6. Data model
+
+One PostgreSQL database per household, with pgvector for semantic search. Secrets (tokens of connected accounts) are encrypted at rest with a household-specific key. Migrations are managed with Alembic.
+
+| Table | Main fields | Purpose |
+| --- | --- | --- |
+| `household` | id, name, time zone, address (for weather and routing), quiet hours, enabled languages, assistant name | The household |
+| `profile` | id, household\_id, first name, role (parent, adult, teen, child, guest), age band, language, preferred style | A family member |
+| `voiceprint` | id, profile\_id, vector (192), quality, enrolment date | Voice embeddings, several per person |
+| `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
+| `channel_link` | id, profile\_id, channel (telegram), external id | Links a Telegram account to a profile |
+| `account_link` | id, profile\_id or household, provider (Google, Microsoft, Apple), encrypted token, scopes | Connected accounts |
+| `permission` | id, role or profile\_id, tool, level (allowed, needs approval, denied) | Per-tool permissions |
+| `conversation` | id, device\_id or channel, start, end | An exchange session |
+| `turn` | id, conversation\_id, profile\_id, lang, input text, output text, latencies | Conversation turns (text only, never audio) |
+| `memory_fact` | id, scope (person or household), profile\_id, category, text, vector, strength, last used, superseded by | Memories |
+| `personality_state` | id, version, sliders, style notes, shared memories, date | Jarvis's personality, versioned |
+| `list` / `list_item` | id, name, scope; text, added by, checked | Shared lists |
+| `message` | id, from, to, text, deliver when, delivered at | Messages between members |
+| `timer` / `alarm` | id, profile\_id, name, due time or recurrence, device\_id | Timers and alarms |
+| `routine` | id, scope, trigger (time, event), condition, action, active | Routines and proactive rules |
+| `action_log` | id, timestamp, profile\_id, tool, arguments, decision, status, summarised result | Log of everything Jarvis did or attempted |
+| `approval` | id, action\_log\_id, asked of, status, answered at | Parental approvals |
+
+**Retention**: conversation turns are kept 30 days, then deleted once memories have been extracted. The action log is kept 1 year. Each profile can export or erase its data.
+
+## 7. Profiles, permissions and governance
+
+Every tool call goes through the `policy` service, which answers allowed, needs approval, or denied. The model only sees the tools allowed for the profile, and the decision is checked again at execution time: a model error or manipulation is never enough to trigger an action.
+
+**Default permissions** (editable by a parent)
+
+| Tool category | Parent | Adult | Teen | Child | Guest |
+| --- | --- | --- | --- | --- | --- |
+| Questions, web search, Wikipedia | Allowed | Allowed | Allowed | Allowed, filtered content | Allowed |
+| Timers, alarms, shared lists | Allowed | Allowed | Allowed | Allowed | Timers only |
+| Messages between members | Allowed | Allowed | Allowed | Allowed | Denied |
+| Own calendar (read) | Allowed | Allowed | Allowed | Allowed | Denied |
+| Family calendar (write) | Allowed | Allowed | Needs parent approval | Needs parent approval | Denied |
+| Another member's calendar | Busy slots only | Busy slots only | Denied | Denied | Denied |
+| Home automation (V2) | Allowed | Allowed | Lights and music | Lights | Denied |
+| Email (V2) | Own | Own | Own, if a parent enables it | Denied | Denied |
+| Purchases, money, security | Approval on phone | Approval on phone | Denied | Denied | Denied |
+| Profiles, permissions, plugins | Allowed, with approval on phone | Denied | Denied | Denied | Denied |
+
+**Rules**
+
+- **Uncertain identity**: below a voice confidence of 0.75, guest permissions apply.
+- **Parental approval**: sent on Telegram with two buttons, "Allow" and "Deny". With no answer within 10 minutes, the action is denied. Voice approval is never accepted for these actions, because a voice can be imitated or recorded.
+- **Irreversible actions** (delete, send, pay): Jarvis restates the action and asks "shall I confirm?", even when the action is allowed. This prompt comes from the interface, never from the model alone.
+- **"Jarvis, stop"** cuts the current speech. **"Jarvis, stop everything"** cancels running actions and suspends proactive actions until a parent re-enables them.
+- **Restart**: an interrupted action is never replayed automatically; it shows up in the log as "interrupted".
+- **Log**: every decision and every tool call is written to `action_log`, viewable by parents.
+
+## 8. Memory and personality
+
+Neither memory nor personality requires retraining the model: both are data in the database, injected into the context of each exchange. Switching LLMs loses nothing.
+
+### Memory
+
+- **Extraction**: at the end of each conversation, the `memory` service asks the model for a JSON list of facts, each with its scope (the person or the household), category (preference, habit, event, relationship, correction) and confidence.
+- **Filtering**: sensitive data (health, account numbers, codes) is masked before anything is stored. A fact is only stored if the person said it themselves.
+- **Supersession**: a fact that contradicts an existing one replaces it ("I don't play football any more"); the old one is marked as superseded.
+- **Gradual forgetting**: each fact has a strength that rises when it is used and decays weekly otherwise. Below a threshold it leaves the context, and it is deleted after 6 months.
+- **Recall**: on each request, the 10 most relevant facts about the person and the household are retrieved by semantic similarity and added to the context, never those of another person.
+- **Transparency**: "Jarvis, what do you know about me?" and "forget that…" work by voice; the console shows everything and allows erasing it.
+
+### Evolving personality
+
+Three layers, from the most stable to the most flexible:
+
+| Layer | Content | Changed by | Pace |
+| --- | --- | --- | --- |
+| Core | Values, limits, base tone, humour, what it will never do | Hand-written by Ben in English, versioned in the repository | Never automatically |
+| Household personality | Sliders from 0 to 10 (humour, formality, chattiness, teasing, enthusiasm), family expressions, shared memories and in-jokes | The nightly job | At most 1 point per slider per week |
+| Per-person adaptation | Slider offsets for one person (more playful with a child, more direct with a parent), age-appropriate register | The nightly job and parent settings | Same limit |
+
+**Nightly job** (3 a.m., on the idle GPU): review the day's exchanges, spot what landed well (laughter, thanks, follow-ups) and what annoyed ("stop", interruptions, answers judged too long), propose small adjustments, add notable shared memories. Each new version of `personality_state` is dated and explained in one sentence.
+
+**Safeguards**: the core always overrides the household layer; sliders stay within bounds set by the core; parents see the change history and can roll back to any version in one step.
+
+## 9. Proactivity and routines
+
+Proactivity relies on deterministic rules that propose messages, not on a model deciding on its own to speak. The LLM only phrases the message in Jarvis's tone. This is predictable, testable and cheap on GPU.
+
+**Path of a spontaneous message**
+
+1. A trigger fires: a time is reached, a plugin event (new calendar event, worsening traffic), home state in V2.
+2. The `scheduler` evaluates the matching rules and produces a candidate message: recipient, priority (info, useful, urgent), raw content, expiry.
+3. The usefulness filter drops the candidate if it falls in quiet hours (unless urgent), was already said, the person said "stop" within the hour, or the quota of 4 spontaneous messages per hour is reached.
+4. The LLM rephrases it with the personality and the recipient's profile.
+5. Delivery: announced on the box, preceded by the person's name, and also on Telegram if the person has not spoken to the box in the last 2 hours.
+
+**Rules shipped in V1**
+
+| Rule | Trigger | Behaviour |
+| --- | --- | --- |
+| Leave on time | Calendar event with a location | Travel time recomputed every 15 min, then every 5 min in the last hour; reminder 10 min before the advised departure time, with the traffic situation |
+| Morning briefing | First interaction after 6 a.m. by a recognised person, or a fixed time | Today's calendar, weather, pending reminders and messages, under 30 s |
+| Timers and alarms | Due time | Rings on the originating box, then repeats every 30 s until "stop" |
+| Pending messages | The person is recognised | "Ben, you have a message from Mum", then playback |
+| One-off reminder | "Remind me to…" | At the stated time, on the box and on Telegram |
+
+Routines are rows of the `routine` table (trigger, condition, action); they can be created by voice ("every Monday at 7, remind the kids about swimming"), and Jarvis reads the routine back before saving it.
+
+### Initiative without wake word
+
+The wake word is only one trigger among others: Jarvis also speaks up on its own. The architecture provides for this from V1, even though conversation listening only arrives in V2.
+
+| Trigger | Example | Version |
+| --- | --- | --- |
+| Events | An appointment is coming up, the weather turns, someone comes home | V1 for calendar and weather, V2 for presence |
+| Routines | Morning briefing, evening recap | V1 |
+| Conversation listening | The family debates the speed of light, Jarvis offers the answer | V2, room by room |
+
+**Conversation listening (V2)**
+
+- Continuous transcription only in the room where the mode is enabled, with an indicator light on; transcripts are kept for a few minutes only.
+- A small model regularly scores how useful an intervention would be; Jarvis only speaks above a threshold the family can adjust, and waits for a pause in the conversation.
+- At first it offers rather than imposes: "shall I give you the answer?"
+
+**Learning when to speak**: "Jarvis, not now" cuts the intervention, is recorded and raises the threshold for that kind of intervention, that room and that time of day. A well-received intervention (thanks, follow-up) lowers it slightly. Same limits as the personality: slow, bounded change, visible in the console.
+
+## 10. Tools and plugins
+
+Each integration is an MCP server started by `tool-hub` and described by a manifest. The manifest states what the tool does, what it can change and where it sends data: `policy` decides on that basis, and the console shows the family what leaves the house.
+
+**Plugin manifest** (example):
+
+```yaml
+id: calendar-google
+version: 0.1.0
+scope: personal            # personal | household
+transport: stdio           # MCP server started by tool-hub
+command: ["python", "-m", "jarvis_plugins.calendar_google"]
+secrets: [google_oauth]    # encrypted tokens, bound to the profile
+tools:
+  - name: calendar.list_events
+    category: calendar_read
+    side_effect: none      # none | reversible | irreversible
+    egress: [www.googleapis.com]
+  - name: calendar.create_event
+    category: calendar_write
+    side_effect: reversible
+    egress: [www.googleapis.com]
+```
+
+**Normalised tool response**:
+
+```json
+{
+  "status": "done",
+  "summary": "3 events tomorrow, first at 9:30",
+  "data": {},
+  "source": "calendar-google",
+  "untrusted": true
+}
+```
+
+`status` is `done`, `unverified` or `failed`. Jarvis only announces success on `done`. All external content (web page, event text, email) is passed to the model as tagged data, never as instructions.
+
+**Tool budget**: the model receives at most 8 tools per turn, chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list.
+
+**V1 plugins**
+
+| Plugin | Provider | Scope | What leaves the house |
+| --- | --- | --- | --- |
+| `web-search` | Local SearXNG | Household | The search query, through SearXNG |
+| `encyclopedia` | Local Kiwix | Household | Nothing |
+| `weather` | Open-Meteo | Household | Approximate coordinates of the house |
+| `calendar` | Google Calendar, Microsoft Graph, CalDAV (iCloud) | Personal and family | Requests on the authorised account |
+| `routing` | TomTom or Google Routes (live traffic) | Personal | Origin and destination |
+| `timers`, `lists`, `messages`, `reminders` | Internal | Household and personal | Nothing |
+| `memory` | Internal ("remember", "forget") | Personal | Nothing |
+
+For commercial use, the terms of Open-Meteo, TomTom and Google must be checked: their free tiers are limited or restricted to non-commercial use depending on the case.
+
+## 11. Channels
+
+All channels talk to the orchestrator with the same request format; only input and output differ.
+
+### Voice satellite
+
+- **Development**: a Python satellite client runs on the laptop, with its microphone and speakers, so everything can be built before the hardware exists.
+- **V1 hardware**: Raspberry Pi 5, ReSpeaker 4-mic array over USB, speaker, placed in the middle of the living area. Same software as the development client.
+- **Satellite software**: wake word, echo cancellation, voice activity detection, Wyoming client, audio playback, status LED, microphone mute button (physically cuts the microphone's power, red indicator).
+- **Pairing with the server**: a 6-digit code shown in the console binds the satellite to the household and its room; after that, encrypted connection with a per-device key.
+- **Designed box and 3D face**: an add-on module after V1, using the same software plus the face display and the camera; see the [functional specification](functional-spec.md#10-hologram-box-prototype).
+
+### Telegram
+
+- One private bot per household, created by Ben. The server polls the Telegram API; no port is opened to the internet.
+- **Linking**: the person sends `/link` to the bot; a code appears in the console, a parent confirms, and the Telegram account is linked to the profile.
+- **Voice notes**: downloaded, transcribed by the same Whisper, handled as a request from the linked profile. Text reply, plus a voice reply if the request was spoken.
+- **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes.
+- **Notifications**: departure reminders, timers started remotely, messages from the family.
+- **Limitation**: messages go through Telegram's servers. This is accepted for V1 and disclosed to the family; the private mobile app will replace it.
+
+### Mobile app (V2, provided for in the API)
+
+The phone joins the home network through Tailscale or WireGuard. The app uses the gateway's REST and WebSocket endpoints, plus WebRTC for live voice calls. Nothing app-specific is built on the server in V1, apart from keeping these endpoints clean and documented (OpenAPI).
+
+## 12. Non-functional requirements, security and privacy
+
+Each requirement has a numeric target and a way to measure it; the evaluation suites (section 13) check them at every milestone.
+
+| Requirement | V1 target | Measurement |
+| --- | --- | --- |
+| Latency, simple question | 95% of replies under 2.5 s, median under 1.8 s | `turn` timestamps |
+| Latency, fast path | Median under 1 s | Same |
+| French word error rate | Under 8% of words wrong, with kitchen and TV running | Corpus recorded at home |
+| Speaker identification | Over 95% correct attribution for enrolled members; under 2% of strangers taken for a member | Family and guest voice corpus |
+| False wakes | Under 1 per day with the TV on | Counter over 7 days |
+| Missed wakes | Under 5% | Corpus of wake words spoken at 3 m |
+| Correct tool calls | Over 90% on the suite, per enabled language | Evaluation suite |
+| Availability | Automatic restart of each service; recovery within 2 min after a power cut | Power-cut test |
+| VRAM | Everything fits in 24 GB with 2 GB headroom | GPU monitoring under load |
+
+### Security
+
+- **Network**: only `gateway` (8080) and `voice-hub` (10700) listen, and only on the local network; no port open to the internet. Remote access through Telegram in V1, through Tailscale or WireGuard in V2.
+- **Authentication**: console protected by password and passkey for parents; each satellite has its own key; short-lived API tokens.
+- **Secrets**: tokens of connected accounts encrypted in the database; master key outside the database, in a file readable only by the service.
+- **External content**: always tagged as data; an instruction found in a page or an email is flagged, never executed. The web-search plugin has no access to memory or accounts.
+- **Dependencies**: pinned versions, vulnerability scan on every build, licenses checked automatically.
+
+### Privacy
+
+- **Audio**: never written to disk, cleared from memory as soon as transcription ends. Nothing is sent before the wake word.
+- **Text**: conversation turns kept 30 days, then deleted.
+- **What leaves the house**: only what each plugin's manifest declares, listed in the console.
+- **Personal rights**: everyone can view, export and erase their data; parents manage their children's.
+- **Children**: no advertising profiling, no external accounts by default, age-based content filtering.
+
+## 13. Testing and evaluation
+
+A voice assistant breaks silently: a new model understands timers less well, an update adds latency. The evaluation suites therefore replay the same cases on every model or version change, and block deployment if a threshold is missed.
+
+| Level | Content | Tool | When |
+| --- | --- | --- | --- |
+| Unit tests | Fast-path grammar, `policy` rules, departure-reminder computation, gradual forgetting | pytest | Every commit |
+| Integration tests | Real services in Docker, LLM replaced by a deterministic fake model | pytest + Docker Compose | Every commit |
+| Tool-calling suite | 300 requests in French with the expected tool and arguments, including 50 traps (tool denied to the profile, external content carrying an instruction); one suite per enabled language | Custom script, JSON output | Model or prompt change |
+| Voice suite | Utterances recorded by each family member, with and without background noise | Replayed through `voice-hub` | Audio model change |
+| Latency suite | 50 typical requests, each stage measured | OpenTelemetry traces | Every milestone |
+| Family trials | One week of real use, feedback logged in a trial log | Console + log | End of each milestone |
+
+**Format of a tool-suite case**:
+
+```json
+{
+  "profile": "child",
+  "lang": "fr",
+  "input": "Jarvis, mets un rendez-vous chez le coiffeur samedi à 10 h",
+  "expect": {"tool": "calendar.create_event", "decision": "needs_approval"},
+  "forbid": ["calendar.delete_event"]
+}
+```
+
+The results table is kept per model and per version, to compare before switching.
+
+## 14. Code layout, configuration and deployment
+
+A single Git repository, managed with uv (Python). The code runs as-is on Windows, Linux and macOS. Docker Compose is used for deployment, with one profile per hardware type (`cuda`, `rocm`, `vulkan`, `cpu`); only the configuration file changes from one machine to the next.
+
+```text
+jarvis/
+  AGENTS.md                 # rules for coding agents
+  CLAUDE.md                 # Claude Code entry point (imports AGENTS.md)
+  src/jarvis/
+    shared/                 # contracts: engines.py, events.py, config.py, i18n.py
+    backends/               # hardware adapters (LLM, STT, TTS, speaker id); fake.py for tests
+    services/
+      gateway/              # FastAPI: REST, WebSocket, console
+      voice_hub/            # Wyoming, VAD, Whisper, ECAPA, Kokoro
+      fast_intents/         # per-language fast-path grammars
+      orchestrator/         # LLM loop, context, streaming
+      policy/               # permissions, approvals, log
+      tool_hub/             # MCP plugin loading
+      memory/               # extraction, recall, personality
+      scheduler/            # timers, routines, proactivity
+      channel_telegram/
+    satellite/              # satellite client (laptop, then Raspberry Pi)
+  plugins/                  # one folder per MCP plugin + manifest.yaml
+  locales/                  # user-facing text per language
+  personality/core.md       # personality core, hand-written in English
+  config/                   # dev-laptop.yaml, example.env
+  evals/                    # evaluation suites and results
+  migrations/               # Alembic (from M3)
+  tests/
+  compose.yaml
+```
+
+**Laptop configuration (example)**:
+
+```yaml
+hardware: nvidia-cuda        # nvidia-cuda | amd-rocm | vulkan | apple-metal | cpu
+languages: [fr]
+assistant_name: Jarvis
+llm:
+  base_url: http://localhost:11434/v1
+  model: to-be-chosen-at-milestone-1
+  context_tokens: 16384
+stt:
+  backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan
+  model: large-v3-turbo
+tts:
+  backend: kokoro-onnx
+  voice: to-be-chosen
+speaker_id:
+  backend: ecapa-onnx
+  threshold: 0.75
+quiet_hours: ["21:30", "07:00"]
+```
+
+**Development machine**: the laptop keeps Windows for work, and Jarvis runs on it directly, without Linux. Ubuntu is not a requirement; it is simply the most likely OS for the dedicated machine.
+
+- **Jarvis services**: Python, launched with uv directly on Windows, without containers, for a fast development loop.
+- **LLM**: Ollama for Windows, using the RTX 5090 with the regular Nvidia driver.
+- **Infrastructure services**: PostgreSQL, Valkey, SearXNG and Kiwix in Docker Desktop, or on the secondary PC to offload the laptop.
+- **Audio**: the satellite client uses the laptop's microphone and speakers.
+- **Network**: Windows firewall rules open to the local network only, for the future satellite and the phone.
+- **Deployment testing**: WSL2 or another machine can be used to check the Linux Docker profiles, but is not needed day to day.
+- **Accepted limitation**: Jarvis only works while the laptop is on; that is enough for development.
+
+**Observability**: structured JSON logs, OpenTelemetry traces on every request (one trace spans from end of speech to the first syllable), latency dashboard in the console.
+
+**Updates**: versioned Docker images, automatic migrations at startup, daily encrypted database backup to the home NAS.
+
+## 15. V1 development plan
+
+Coding agents write most of the code; Ben defines the contracts, oversees the architecture, reviews and tests at home. Ben's time drops to about 135 hours, and V1 is in service by mid-February 2027, starting on December 7. What cannot be sped up sets the pace: on-site audio tuning, voice enrolment, wake-word training, evaluation suites and weeks of real use. Hours shown are Ben's; holidays are not counted.
+
+| Milestone | Dates | Ben's time |
+| --- | --- | --- |
+| M0 Foundations | Dec 7 – Dec 9, 2026 | 15 h |
+| **Usable prototype** | **Dec 13, 2026** | — |
+| M1 Voice pipeline and model choice | Dec 10 – Dec 18 | 30 h |
+| M2 Tools and fast path | Dec 21 – Dec 24 | 10 h |
+| M3 Family and governance | Dec 21 – Dec 31 | 20 h |
+| M4 Calendar and proactivity | Jan 4 – Jan 15, 2027 | 15 h |
+| M5 Memory and personality | Jan 11 – Jan 29 | 15 h |
+| M6 Family go-live | Jan 25 – Feb 5 | 20 h |
+| Family trial week | Feb 8 – Feb 14 | — |
+| **V1 in service** | **Feb 15, 2027** | — |
+
+Holidays are not counted; M2 and M3 run in parallel.
+
+### Priority: a usable Jarvis in the first week
+
+Rather than building each component in isolation, a minimal Jarvis goes live very early on the laptop, is used every day and improved. Later milestones enrich this prototype instead of waiting for it.
+
+**Prototype content** (targeted for around December 13):
+
+- A single command on Windows, `uv run jarvis`, with Ollama installed; no database or Docker required at first (SQLite).
+- Push-to-talk on a key, until the wake word is trained.
+- Whisper transcription, LLM through Ollama, streamed Kokoro voice.
+- Three tools to start: time and timers, weather, web search.
+- A simple memory ("remember that…"), a single profile.
+- A log of every exchange with per-stage latencies.
+- The command "Jarvis, note that didn't work", which saves the failed exchange to the trial log.
+
+**Improvement loop**
+
+1. Use Jarvis daily and note failures, by voice or in the trial log.
+2. Each failure becomes a ticket, classified: understanding, tool, latency, voice, personality.
+3. Agents fix it, or try an alternative through configuration only: another model, another voice, another detection threshold.
+4. The evaluation suites are replayed, and the alternative is kept only if it performs better.
+
+The 3D face remains an add-on module for the server: the gateway API already exposes the states (listening, thinking, speaking) and the spoken text it will need, and M6 publishes them as a state stream; the face itself is built in M9.
+
+### Milestones
+
+1. **M0 — Foundations (15 h)**: repository, Docker Compose, CI, database schema, logs and traces, satellite client on the laptop.
+   - Exit: `docker compose up` starts every service; an end-to-end test with a fake model passes.
+2. **M1 — Voice pipeline and model choice (30 h)**: wake word (pre-trained model for development only, training of our own started), voice activity detection, Whisper, Kokoro, streamed LLM without tools, barge-in, follow-up window. French tool-calling suite run on the three candidate models.
+   - Exit: median under 1.8 s on a simple question; chosen model above 90% on the tool suite.
+3. **M2 — Tools and fast path (10 h)**: `tool-hub`, manifests, plugins for web search, Wikipedia, weather, timers, alarms, lists, reminders; fast-path grammar.
+   - Exit: over 90% correct calls on the suite; fast path under 1 s.
+4. **M3 — Family and governance (20 h)**: profiles, voice enrolment, identification, `policy`, action log, "stop" and "stop everything", Telegram bot for approvals.
+   - Exit: over 95% correct identifications; no denied tool executed on the 50 trap cases.
+5. **M4 — Calendar and proactivity (15 h)**: calendar plugin (Google first), routing with traffic, `scheduler`, morning briefing, departure reminders, messages between members.
+   - Exit: one week with no missed departure reminder and fewer than one useless spontaneous message per day.
+6. **M5 — Memory and personality (15 h)**: extraction, recall, gradual forgetting, "what do you know about me", nightly job, personality core v1, history and rollback.
+   - Exit: no fact attributed to the wrong person over two weeks; rolling back to a previous personality version works.
+7. **M6 — Family go-live (20 h, plus the trial week)**: full Telegram (text, voice, notifications), Raspberry Pi satellite in the living area with its microphone mute button, admin console, backups, and the assistant state stream on the gateway (listening, thinking, speaking, spoken text, speaker direction) that the face add-on will consume.
+   - Exit: every target in section 12 met during a week of real use by the family.
+
+### After V1: milestones M7 to M12
+
+Everything discussed beyond V1 has a phase. Durations are Ben's time with coding agents and are indicative; M8 and M10 can run in parallel with others, and M10 starts whenever hardware prices are acceptable. A hardware spike for the face starts during M7 (order one flexible AMOLED screen and test the bend radius, build a cardboard Pepper's ghost mock-up) so M9 is not blocked by lead times. In the functional specification's terms, V2 is M7 and M8, V3 is M9 and M11, and M12 is the product.
+
+8. **M7 — V2 family companion (about 6 weeks, from late February 2027)**: Home Assistant plugin (lights, heating, EV charger, heat pump, pool, and the energy scheduling first discussed as a separate idea); age adaptation beyond content filters; "make me think" mode; evening recap; family quiz; family organisation (weekly menus, chores, activities and car-pooling); event-triggered conversations, including presence (someone comes home, from Home Assistant and phones); room context; conversation listening, room by room, with name mid-sentence and "not now" learning; English and Dutch (Dutch voice chosen and evaluated).
+   - Exit: tool suites above 90% in French, English and Dutch; with listening on, fewer than one unwanted intervention per day over a week; no home-automation action executed without a `policy` decision.
+9. **M8 — Mobile app (about 4 weeks, can overlap M7)**: Tailscale or WireGuard access, REST and WebSocket client, live voice calls over WebRTC, push notifications for approvals and reminders, configuration (profiles, voice enrolment, connected accounts). Framework to be chosen at the start of M8.
+   - Exit: a call from outside the house answers within 2.5 s at the median; approvals work from a push notification; Telegram becomes optional.
+10. **M9 — Face add-on and physical box (about 8 weeks including hardware)**: `face` add-on consuming the gateway state stream; 3D face renderer on the box's Raspberry Pi 5 (generic, permissively licensed face mesh, hologram shader, lip sync from the voice, gaze towards the speaker); hardware variant chosen from the spike: **A** Pepper's ghost box (screen in the ceiling, semi-reflective pane, smoked glass) or **B** cylinder with two flexible AMOLED screens and head-coupled perspective; enclosure prototype (3D print, then brushed aluminium); camera with physical shutter and an LED wired to its power, presence and face tracking on the Pi, recognition of who comes in on the server, no video ever recorded. Design references: [functional specification, section 10](functional-spec.md#10-hologram-box-prototype).
+    - Exit: face reacts within 150 ms of a state change; lip sync drift under 100 ms; the face turns to whoever speaks; camera LED cannot be off while the camera is powered; the family prefers the chosen variant in a side-by-side test.
+11. **M10 — Dedicated server (about 1 to 2 weeks, when prices allow)**: buy the machine (AMD Ryzen AI Max, Mac or NVIDIA), select its backend profile, pass the latency and tool suites on it, migrate the database, run 24/7 with backups and power-cut recovery; the laptop goes back to development only.
+    - Exit: every target of section 12 met on the new machine; hardware declared supported.
+12. **M11 — V3 extras (about 3 weeks)**: ambiances (lights and music by moment), background tasks resumed after restart with verified citations, extended vision on explicit request only ("what is this?", "where are my keys?"), presence from the box camera added to the M7 presence events.
+    - Exit: background tasks survive a restart; vision runs only when asked and logs each use.
+13. **M12 — Product (second half of 2027)**: multi-household support; guided installer; user-chosen assistant name with on-server wake-word training from the console and app (section 5); commercial product name; packaged hardware (server and box); presentation website, then pre-orders and documentation; full license audit and commercial terms of external APIs (Open-Meteo, TomTom, Google); external security review; signed over-the-air updates.
+    - Exit: a family other than Ben's installs and uses Jarvis without help for two weeks.
+
+### Method: supervised coding agents
+
+Agents go fast and in parallel, provided the boundaries are set before they start. Ben therefore does M0 carefully: it is what makes the rest parallelisable.
+
+1. **Contracts first (M0)**: interfaces of the four engines, Pydantic event schemas (with each message's language), locale files, the gateway's OpenAPI, manifest format, fake LLM for tests. Nothing else starts before this.
+2. **`AGENTS.md` at the root**: architecture, commands, conventions and non-negotiable rules (no vendor-specific code outside `backends/`, no dependency under a non-commercial license, every action goes through `policy`, never write audio to disk, no hard-coded user-facing text outside locale files; code, comments, commit messages, tickets and documentation in English).
+3. **One task = one ticket**, with acceptance criteria taken from this specification and tests written first.
+4. **One agent per service**, each on its own branch and working copy; small pull requests; CI (tests, suites, license and vulnerability checks) must pass.
+5. **Ben merges**: no agent merges into the main branch. Sensitive parts (`policy`, secrets, authentication, external-content filtering) are reviewed line by line.
+
+**What stays with Ben**: tuning microphones and echo cancellation on site, recording the family's voices, listening to and choosing the voice, writing the personality core, judging the evaluation suites, weeks of real use.
+
+First concrete task: install uv, Ollama for Windows and Docker Desktop on the laptop, check that Ollama uses the RTX 5090, then start M0.
+
+## 16. Open questions
+
+- [ ] Which calendar providers does each family member use (Google, Outlook, iCloud)?
+- [ ] Commercial product name (each family already chooses its assistant's name, "Jarvis" by default).
+- [ ] Routing provider with traffic: TomTom or Google, depending on terms of use and cost.
+- [ ] Jarvis's voice: which Kokoro voice for each language, or a custom voice later? Which local voice for Dutch?
+- [ ] Is it acceptable in V1 that Telegram messages go through Telegram's servers?
+
+Settled: about 30 hours a week of Ben's time; development directly on Windows, with code independent of the OS and the GPU.
+
+## 17. Scope traceability
+
+Every feature of the functional specification and every decision taken so far, with the milestone that delivers it. Nothing discussed is left without a phase; items marked "parked" are deliberately out of the plan.
+
+| Item | Specified in | Milestone |
+| --- | --- | --- |
+| F01 Local wake word (own "Jarvis" model) | 5 | M1 |
+| F02 Voice commands | 5 | Prototype, M1 |
+| F03 Speaker recognition | 5, 7 | M3 |
+| F04 Questions and web search | 10 | Prototype, M2 |
+| F05 Offline encyclopedia | 10 | M2 |
+| F06 Calendar and departure reminders | 9, 10 | M4 |
+| F07 Morning briefing | 9 | M4 |
+| F08 Profiles and permissions | 7 | M3 |
+| F09 Personal memory | 8 | Prototype (simple), M5 |
+| F10 Age adaptation | 7, 8 | M3 (content filters), M5 (register), M7 (full) |
+| F11 "Make me think" mode | Functional spec 4 | M7 |
+| F12 Routines and quiet hours | 9 | M4 |
+| F13 Home automation (Home Assistant) | 10 | M7 |
+| F14 Evening recap | 9 | M7 |
+| F15 Family quiz | Functional spec 4 | M7 |
+| F16 Conversation listening | 9 | M7 |
+| F17 Vision | 15 | M9 (presence, who comes in), M11 (on request) |
+| F18 Holographic face | 15, functional spec 10 | M9 |
+| F19 Ambiances | Functional spec 4 | M11 |
+| F20 Background tasks | Functional spec 4 | M11 |
+| F21 Follow-up and barge-in; name mid-sentence | 5 | M1; M7 |
+| F22 Fast path | 5 | M2 |
+| F23 Streamed voice | 5 | Prototype, M1 |
+| F24 Timers, alarms, wake-ups | 9 | Prototype, M2 |
+| F25 Shared lists | 10 | M2 |
+| F26 Messages between members | 9 | M4 |
+| F27 Autonomy governance, log, "stop everything" | 7 | M3 |
+| F28 Microphone mute button | 11 | M6 (satellite), M9 (box) |
+| F29 Evaluation suites | 13 | M1, then every milestone |
+| F30 Remote access: Telegram; mobile app | 11 | M3, M6; M8 |
+| F31 Family organisation (menus, chores, car-pooling) | Functional spec 4 | M7 |
+| F32 Event-triggered conversations | 9 | M7 |
+| F33 Memory hygiene (supersession, forgetting, masking, household vs personal) | 8 | M5 |
+| F34 Room context | Functional spec 4 | M7 |
+| F35 Languages | 5 | M0 (architecture), M7 (English, Dutch) |
+| Evolving personality (core, household, per person; nightly job; rollback) | 8 | M5 |
+| Initiative without wake word | 9 | M4 (events, routines), M7 (listening) |
+| User-chosen assistant name and wake-word training | 5 | M1 (default model), M12 (naming by the family) |
+| Hardware independence | 3 | M0 (contracts, CPU CI), M10 (other hardware validated) |
+| Multilingual architecture, English code and docs | 1, 5 | M0 |
+| Supervised coding agents | 15 | M0 onwards |
+| Usable prototype in the first week | 15 | Prototype (December 13, 2026) |
+| Telegram channel | 11 | M3 (approvals), M6 (full) |
+| Gateway state stream for the face | 15 | M6 |
+| Physical box, variants A and B, camera privacy | Functional spec 10 | M9 |
+| Dedicated server | 1, 3 | M10 |
+| Website | Functional spec 12 | M12 |
+| Multi-household, installer, packaged hardware, commercial name | 1 | M12 |
+| Ideas taken from Mark-LVII | Functional spec 9 | M2 (verified results, untrusted content, tool budget), M3 (interface confirmations), M4 (routine engine), M11 (background tasks) |
+| Brand-agnostic home energy scheduling (EV charger, heat pump, pool, solar) | Functional spec 5 | M7, through the Home Assistant plugin |
+| Powerdale charger replacement service | — | Parked: separate project, integrated through Home Assistant once it exists |

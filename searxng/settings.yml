@@ -1,0 +1,9 @@
+# Minimal SearXNG settings: JSON output enabled for the web-search plugin.
+use_default_settings: true
+server:
+  secret_key: "change-me-local-dev-only"
+  limiter: false
+  image_proxy: false
+search:
+  formats: [html, json]
+  default_lang: "fr"

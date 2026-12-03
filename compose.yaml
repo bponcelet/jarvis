@@ -1,0 +1,40 @@
+# Infrastructure services for development. Bound to localhost only.
+# Jarvis services themselves run with `uv run` during development (docs/getting-started-windows.md).
+name: jarvis
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: jarvis
+      POSTGRES_PASSWORD: jarvis-dev-only
+      POSTGRES_DB: jarvis
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jarvis"]
+      interval: 10s
+      retries: 5
+
+  valkey:
+    image: valkey/valkey:8
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      retries: 5
+
+  searxng:
+    image: searxng/searxng:latest
+    ports: ["127.0.0.1:8888:8080"]
+    volumes: ["./searxng:/etc/searxng:rw"]
+
+  kiwix:
+    image: ghcr.io/kiwix/kiwix-serve:latest
+    command: "*.zim"
+    ports: ["127.0.0.1:8889:8080"]
+    volumes: ["./data/kiwix:/data"]
+    profiles: ["kiwix"]   # start once a Wikipedia .zim file is in data/kiwix
+
+volumes:
+  pgdata:
