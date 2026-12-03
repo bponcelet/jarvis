@@ -1,30 +1,83 @@
 name: CI
 
+# Every job below is a required check on `main` (branch protection): renaming or
+# removing one blocks every PR until the protection is updated.
+
 on:
   pull_request:
   push:
     branches: [main]
 
+# Third-party packages are installed and run here: keep the token read-only.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: uv python install 3.12
-      - run: uv sync --group dev
+      - run: uv sync --locked --group dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest
-      # TODO (M0-07): dependency license check and vulnerability audit.
 
   # The laptop runs Windows; catch platform-specific breakage (paths, encodings, line endings).
   tests-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: uv python install 3.12
-      - run: uv sync --group dev
+      - run: uv sync --locked --group dev
       - run: uv run pytest
+
+  # AGENTS rule 2: every locked package, on every platform and extra, against
+  # docs/license-allowlist.md.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
+      - run: uv python install 3.12
+      - run: uv sync --locked --group dev
+      - run: uv run python -m jarvis.devtools.licenses
+
+  # Known vulnerabilities (OSV / PyPI advisories) in every locked package. Platform
+  # markers are stripped so Windows- and macOS-only packages are audited too.
+  # To ignore one advisory, add `--ignore-vuln <ID>` below with a comment giving
+  # the reason and Ben's approval.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
+      - run: |
+          uv export --locked --format requirements-txt --all-extras --all-groups \
+            --no-emit-project --no-hashes --no-annotate --no-header --quiet \
+            | sed 's/ *;.*//' | sort -u > requirements-audit.txt
+      - run: uvx pip-audit==2.10.1 -r requirements-audit.txt --no-deps --disable-pip --progress-spinner off
+
+  # Infrastructure services in Docker (ticket M0-06): health, pgvector, Valkey,
+  # SearXNG JSON search, Kiwix.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
+      - run: uv python install 3.12
+      - run: uv sync --locked --group dev
+      - run: pwsh scripts/fetch-kiwix.ps1
+      - run: docker compose up -d --wait
+      - run: uv run pytest -m integration
+      - if: failure()
+        run: docker compose ps --all && docker compose logs --no-color --tail 100
+      - if: always()
+        run: docker compose down --volumes
