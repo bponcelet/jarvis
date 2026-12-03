@@ -35,14 +35,14 @@ Working from the home network avoids all of this.
 
 ```powershell
 cd $HOME\dev
-# unzip the starter package here, then:
+git clone https://github.com/bponcelet/jarvis.git
 cd jarvis
-git init
-git add .
-git commit -m "chore: starter package"
 uv sync
+uv run pre-commit install
 uv run pytest
 ```
+
+`main` is protected on GitHub: work on a `ticket/<id>-<slug>` branch and open a pull request.
 
 ## 4. Pull candidate models
 
