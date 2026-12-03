@@ -89,8 +89,8 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - Health checks; volumes; local-network binding only.
 
 **Acceptance criteria**
-- [ ] `docker compose up -d` brings all four services to healthy on Docker Desktop for Windows.
-- [ ] SearXNG answers a JSON search on `localhost`.
+- [x] `docker compose up -d` brings all four services to healthy on Docker Desktop for Windows.
+- [x] SearXNG answers a JSON search on `localhost`.
 
 ---
 

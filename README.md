@@ -26,10 +26,17 @@ uv run pre-commit install     # ruff check and ruff format before each commit
 uv run pytest                 # contracts and fakes
 ```
 
-Coming with later tickets:
+Optional infrastructure services (PostgreSQL, Valkey, SearXNG, Kiwix), with Docker Desktop running:
 
 ```powershell
-docker compose up -d     # optional: PostgreSQL, Valkey, SearXNG (ticket M0-06)
+scripts/fetch-kiwix.ps1           # once: Wikipedia sample for Kiwix
+docker compose up -d --wait       # waits until all four are healthy
+uv run pytest -m integration      # checks them
+```
+
+Coming with a later ticket:
+
+```powershell
 uv run jarvis check      # verifies prerequisites (ticket P-09)
 ```
 
