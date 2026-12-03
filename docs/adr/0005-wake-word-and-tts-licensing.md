@@ -14,3 +14,9 @@ We train our own wake-word models (the training pipeline is part of the product,
 ## Consequences
 
 A license check runs in CI. Dutch needs another local voice to be evaluated.
+
+## Open question (2026-12-03): Kokoro's phonemizer is GPL
+
+The first CI license check (M0-07) found that the Kokoro model is Apache-2.0 but `kokoro-onnx` phonemizes text in-process with `phonemizer` (GPL-3.0-or-later) and `espeakng-loader`, whose wheels bundle the espeak-ng library (GPL-3.0). That is the same constraint that ruled out Piper: GPL code may only run as a separate, unmodified service.
+
+Both packages are temporary exceptions in `docs/license-allowlist.md` (development only). P-04 must resolve this before anything ships, either by running speech synthesis as a separate service (as for Piper), or by using a non-GPL grapheme-to-phoneme step for French; the choice is recorded as a new ADR.
