@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: uv python install 3.12
       - run: uv sync --locked --group dev
       - run: uv run ruff check .
@@ -34,7 +34,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: uv python install 3.12
       - run: uv sync --locked --group dev
       - run: uv run pytest
@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: uv python install 3.12
       - run: uv sync --locked --group dev
       - run: uv run python -m jarvis.devtools.licenses
@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: |
           uv export --locked --format requirements-txt --all-extras --all-groups \
             --no-emit-project --no-hashes --no-annotate --no-header --quiet \
@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # this action publishes no floating major tag
       - run: uv python install 3.12
       - run: uv sync --locked --group dev
       - run: pwsh scripts/fetch-kiwix.ps1
