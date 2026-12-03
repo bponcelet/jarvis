@@ -13,6 +13,7 @@ dependencies = [
     "openai>=1.40",
     "numpy>=1.26",
     "python-dotenv>=1.0",
+    "updatecitation>=0.2.4",
 ]
 
 [project.optional-dependencies]
