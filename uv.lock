@@ -806,6 +806,7 @@ dependencies = [
     { name = "openai" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "python-dotenv" },
     { name = "pyyaml" },
 ]
 
@@ -859,6 +860,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-settings", specifier = ">=2.3" },
     { name = "pynput", marker = "extra == 'voice'" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "python-telegram-bot", marker = "extra == 'server'" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "sounddevice", marker = "extra == 'voice'" },

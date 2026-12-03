@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+from jarvis.shared.config import ConfigError, load_config
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -18,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
         help="run the prototype loop (default), check prerequisites, or list audio devices",
     )
     args = parser.parse_args(argv)
+    try:
+        load_config()
+    except ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
     # Implemented by tickets P-01 (devices), P-09 (check) and the prototype loop (P-01 to P-08).
     print(f"'jarvis {args.command}' is not implemented yet: see docs/tickets/prototype.md")
     return 1
