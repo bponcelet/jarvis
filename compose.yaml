@@ -1,40 +1,72 @@
-# Infrastructure services for development. Bound to localhost only.
+# Infrastructure services for development (technical spec, section 14).
 # Jarvis services themselves run with `uv run` during development (docs/getting-started-windows.md).
+#
+# Start:  scripts/fetch-kiwix.ps1 (once), then `docker compose up -d --wait`
+# Check:  uv run pytest -m integration
+#
+# Every port is bound to 127.0.0.1: these services are never reachable from the
+# local network (only the gateway and voice hub will be, spec section 4).
+# Secrets come from .env (see config/example.env); the defaults are for local
+# development only.
+#
+# Reserved profiles for the future Jarvis server images, one per hardware type
+# (ADR 0002): cuda, rocm, vulkan, cpu. Infrastructure services have no profile so
+# that `docker compose up` always starts them.
 name: jarvis
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.7-pg16  # PostgreSQL license
     environment:
       POSTGRES_USER: jarvis
-      POSTGRES_PASSWORD: jarvis-dev-only
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jarvis-dev-only}  # only applied on first start
       POSTGRES_DB: jarvis
     ports: ["127.0.0.1:5432:5432"]
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U jarvis"]
+      test: ["CMD-SHELL", "pg_isready -U jarvis -d jarvis"]
       interval: 10s
+      timeout: 5s
       retries: 5
+      start_period: 20s
 
   valkey:
-    image: valkey/valkey:8
+    image: valkey/valkey:8.1.12  # BSD-3-Clause
+    command: ["valkey-server", "--appendonly", "yes"]  # keep pending events across restarts
     ports: ["127.0.0.1:6379:6379"]
+    volumes: ["valkeydata:/data"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 10s
+      timeout: 5s
       retries: 5
 
   searxng:
-    image: searxng/searxng:latest
+    image: searxng/searxng:2026.12.1-21ec6283b  # AGPL-3.0, separate unmodified service
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-jarvis-dev-only-secret}
     ports: ["127.0.0.1:8888:8080"]
-    volumes: ["./searxng:/etc/searxng:rw"]
+    # Only the settings file, read-only: the entrypoint would chown a mounted folder.
+    volumes: ["./searxng/settings.yml:/etc/searxng/settings.yml:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   kiwix:
-    image: ghcr.io/kiwix/kiwix-serve:latest
-    command: "*.zim"
+    image: ghcr.io/kiwix/kiwix-serve:3.8.2  # GPL-3.0, separate unmodified service
+    command: "*.zim"  # every ZIM file in data/kiwix (scripts/fetch-kiwix.ps1)
     ports: ["127.0.0.1:8889:8080"]
-    volumes: ["./data/kiwix:/data"]
-    profiles: ["kiwix"]   # start once a Wikipedia .zim file is in data/kiwix
+    volumes: ["./data/kiwix:/data:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   pgdata:
+  valkeydata:

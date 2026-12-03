@@ -59,12 +59,24 @@ Check the GPU is used: run `ollama run <model> "Bonjour"` and look for the GPU i
 
 ## 5. Optional: infrastructure services
 
+PostgreSQL (pgvector), Valkey, SearXNG and Kiwix run in Docker Desktop, bound to `127.0.0.1` only. Start Docker Desktop first.
+
 ```powershell
-docker compose up -d
-docker compose ps
+scripts/fetch-kiwix.ps1          # once: a 6 MB French Wikipedia sample for Kiwix
+docker compose up -d --wait      # returns when all four services are healthy
+uv run pytest -m integration     # checks each service, including a JSON search
 ```
 
-SearXNG then answers on `http://localhost:8888`. The prototype works without it (web search is simply disabled).
+| Service | Address |
+| --- | --- |
+| PostgreSQL | `localhost:5432`, user and database `jarvis` |
+| Valkey | `localhost:6379` |
+| SearXNG | `http://localhost:8888` |
+| Kiwix | `http://localhost:8889` |
+
+For the full French Wikipedia, run `scripts/fetch-kiwix.ps1 -Name <file>` with a file from [download.kiwix.org](https://download.kiwix.org/zim/wikipedia/) (for example `wikipedia_fr_all_nopic_2026-05.zim`, 12 GB). Passwords and secrets can be set in `.env` (see `config/example.env`). Stop everything with `docker compose down`; data is kept in Docker volumes.
+
+The prototype works without these services (web search is simply disabled).
 
 ## 6. Start Claude Code
 
