@@ -103,5 +103,5 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - License check fails on non-commercial or unknown licenses unless listed in `docs/license-allowlist.md`.
 
 **Acceptance criteria**
-- [ ] CI runs on every PR and blocks merge when red.
-- [ ] A deliberately added non-commercial dependency makes CI fail.
+- [x] CI runs on every PR and blocks merge when red.
+- [x] A deliberately added non-commercial dependency makes CI fail.
