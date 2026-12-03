@@ -61,8 +61,8 @@ Each ticket: write the tests first, keep the PR small, CI green, Ben merges.
 - `JARVIS_CONFIG` selects the file; env vars override (`JARVIS__LLM__MODEL=...`).
 
 **Acceptance criteria**
-- [ ] `config/dev-laptop.yaml` loads and validates.
-- [ ] An invalid value (unknown `hardware`) fails at startup with a clear message.
+- [x] `config/dev-laptop.yaml` loads and validates.
+- [x] An invalid value (unknown `hardware`) fails at startup with a clear message.
 
 ---
 

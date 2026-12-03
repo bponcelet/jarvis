@@ -1,28 +1,164 @@
+"""Typed configuration: YAML file, `.env` and environment variables (ticket M0-04)."""
+
+import os
+from datetime import time
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
-from jarvis.shared.config import load_config
+from jarvis.shared.config import ConfigError, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
+DEV_LAPTOP = ROOT / "config" / "dev-laptop.yaml"
+MINIMAL = "llm: {model: test-model}\n"
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run each test in an empty folder, ignoring the developer's `.env` and JARVIS* variables."""
+    for name in list(os.environ):
+        if name.upper().startswith("JARVIS"):
+            monkeypatch.delenv(name)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _write(folder: Path, text: str, name: str = "jarvis.yaml") -> Path:
+    path = folder / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _error(folder: Path, yaml_text: str) -> str:
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(_write(folder, yaml_text))
+    return str(excinfo.value)
+
+
+# --- Loading ----------------------------------------------------------------------------
 
 
 def test_dev_laptop_config_loads() -> None:
-    cfg = load_config(ROOT / "config" / "dev-laptop.yaml")
+    cfg = load_config(DEV_LAPTOP)
+
     assert cfg.hardware == "nvidia-cuda"
     assert cfg.languages == ["fr"]
     assert cfg.speaker_id.threshold == 0.75
+    assert cfg.quiet_hours == (time(21, 30), time(7, 0))
+
+
+def test_jarvis_config_selects_the_file(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS_CONFIG", str(_write(isolated, "llm: {model: chosen}\n")))
+    assert load_config().llm.model == "chosen"
 
 
 def test_env_overrides_file(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JARVIS__LLM__MODEL", "mistral-small3.2:24b")
-    cfg = load_config(ROOT / "config" / "dev-laptop.yaml")
+    monkeypatch.setenv("JARVIS__LANGUAGES", '["fr", "en"]')
+    cfg = load_config(DEV_LAPTOP)
+
     assert cfg.llm.model == "mistral-small3.2:24b"
+    assert cfg.llm.base_url == "http://localhost:11434/v1"  # rest of the section kept
+    assert cfg.languages == ["fr", "en"]
 
 
-def test_unknown_hardware_is_rejected(tmp_path: Path) -> None:
-    bad = tmp_path / "bad.yaml"
-    bad.write_text("hardware: quantum\nllm: {model: x}\n", encoding="utf-8")
-    with pytest.raises(ValidationError):
-        load_config(bad)
+def test_dotenv_overrides_file_and_env_overrides_dotenv(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(
+        isolated,
+        "JARVIS__LLM__MODEL=from-dotenv\n"
+        "JARVIS__ASSISTANT_NAME=Alfred\n"
+        "TELEGRAM_BOT_TOKEN=unrelated-and-ignored\n",
+        name=".env",
+    )
+    monkeypatch.setenv("JARVIS__ASSISTANT_NAME", "Friday")
+    cfg = load_config(_write(isolated, MINIMAL))
+
+    assert cfg.llm.model == "from-dotenv"
+    assert cfg.assistant_name == "Friday"
+
+
+def test_dotenv_can_select_the_file(isolated: Path) -> None:
+    config = _write(isolated, "llm: {model: via-dotenv}\n", name="other.yaml")
+    _write(isolated, f"JARVIS_CONFIG={config.as_posix()}\n", name=".env")
+
+    assert load_config().llm.model == "via-dotenv"
+
+
+# --- Clear failures ---------------------------------------------------------------------
+
+
+def test_unknown_hardware_names_file_field_value_and_choices(isolated: Path) -> None:
+    message = _error(isolated, "hardware: quantum\n" + MINIMAL)
+
+    assert "jarvis.yaml" in message
+    assert "hardware" in message
+    assert "quantum" in message
+    assert "nvidia-cuda" in message and "cpu" in message
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected"),
+    [
+        ("llm: {modle: x, model: y}\n", "llm.modle"),  # typo in a section
+        ("halucinate: true\n" + MINIMAL, "halucinate"),  # unknown top-level key
+        ("tts: {voise: ff_siwis}\n" + MINIMAL, "tts.voise"),
+    ],
+)
+def test_unknown_keys_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
+    message = _error(isolated, yaml_text)
+    assert expected in message
+    assert "unknown key" in message
+
+
+def test_unquoted_quiet_hours_suggest_quotes(isolated: Path) -> None:
+    # YAML reads 21:30 without quotes as the number 1290.
+    message = _error(isolated, MINIMAL + "quiet_hours: [21:30, 07:00]\n")
+    assert "quiet_hours" in message
+    assert "quotes" in message
+
+
+@pytest.mark.parametrize("value", ["'25:99'", "'9h30'", "'21:30:00'"])
+def test_invalid_quiet_hours_are_rejected(isolated: Path, value: str) -> None:
+    message = _error(isolated, MINIMAL + f"quiet_hours: [{value}, '07:00']\n")
+    assert "quiet_hours" in message
+
+
+@pytest.mark.parametrize("languages", ["[French]", "[FR]", "[fr-BE]", "[]", "[fr, fr]"])
+def test_invalid_languages_are_rejected(isolated: Path, languages: str) -> None:
+    assert "languages" in _error(isolated, MINIMAL + f"languages: {languages}\n")
+
+
+def test_base_url_needs_a_scheme(isolated: Path) -> None:
+    message = _error(isolated, "llm: {model: x, base_url: 'localhost:11434'}\n")
+    assert "llm.base_url" in message
+    assert "http://" in message
+
+
+def test_missing_model_is_reported(isolated: Path) -> None:
+    assert "llm" in _error(isolated, "hardware: cpu\n")
+
+
+def test_invalid_yaml_is_reported(isolated: Path) -> None:
+    message = _error(isolated, "llm: {model: x\n")
+    assert "jarvis.yaml" in message
+    assert "YAML" in message
+
+
+def test_yaml_must_be_a_mapping(isolated: Path) -> None:
+    assert "mapping" in _error(isolated, "- hardware\n- cpu\n")
+
+
+def test_missing_file_suggests_jarvis_config(isolated: Path) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        load_config()  # default config/dev-laptop.yaml does not exist in the empty folder
+    message = str(excinfo.value)
+
+    assert "dev-laptop.yaml" in message
+    assert "JARVIS_CONFIG" in message
+
+
+def test_one_line_per_problem(isolated: Path) -> None:
+    message = _error(isolated, "hardware: quantum\nlanguages: [French]\nllm: {model: x}\n")
+    assert len([line for line in message.splitlines() if line.startswith("  - ")]) == 2
