@@ -8,7 +8,10 @@ llm:
   context_tokens: 16384
 stt:
   backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan
-  model: large-v3-turbo
+  model: large-v3-turbo      # MIT; downloaded once (~1.6 GB) to the Hugging Face cache
+  compute_type: int8_float16 # GPU; cpu_compute_type (int8) if CUDA is unavailable
+  beam_size: 1
+  vad_filter: true
 tts:
   backend: kokoro-onnx
   voice: null                # to be chosen

@@ -94,7 +94,24 @@ To use another device, set `audio.input_device` or `audio.output_device` to its 
 
 The key works whatever window has the focus: Jarvis installs a keyboard hook that only reacts to the push-to-talk key and drops every other key without storing it.
 
-## 7. Start Claude Code
+## 7. Speech-to-text on the GPU
+
+```powershell
+uv sync --extra voice --extra cuda
+uv run jarvis listen
+```
+
+The `cuda` extra adds NVIDIA's cuBLAS 12 libraries (about 550 MB, NVIDIA proprietary license, see `docs/license-allowlist.md`): faster-whisper's engine bundles cuDNN but not cuBLAS, so without it the GPU cannot be used. A system-wide CUDA Toolkit 12 works too. Only install it on NVIDIA machines.
+
+The first `jarvis listen` downloads the `large-v3-turbo` model (about 1.6 GB, MIT license) to the Hugging Face cache (`%USERPROFILE%\.cache\huggingface`; `stt.model_dir` changes it). Later starts take about 4 seconds.
+
+Hold right Ctrl, speak, release: the transcript is printed with the audio duration, the transcription time, the language and a confidence score. Ctrl+C prints the median time, overall and for utterances of 4 to 6 seconds; the target is under 300 ms on the RTX 5090. The recording stays in memory and the text is never logged.
+
+The startup line says `ready on cuda`. If it says `cannot use CUDA ... falling back to the CPU` instead, transcription takes several seconds: check that the `cuda` extra is installed and the NVIDIA driver is up to date. Timings depend on the laptop's power profile: measure on mains power in the Performance or Turbo profile of Armoury Crate, not Silent.
+
+To run the tests that load the real model (not run in CI): `uv run pytest -m model`.
+
+## 8. Start Claude Code
 
 Open the `jarvis` folder in VS Code, open the Claude Code panel, and start with:
 

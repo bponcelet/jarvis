@@ -105,3 +105,32 @@ def test_devices_without_the_voice_extra_gives_an_install_hint(  # type: ignore[
     assert main(["devices"]) == 1
     err = capsys.readouterr().err
     assert "uv sync --extra voice" in err and "Traceback" not in err
+
+
+# --- listen (ticket P-02) --------------------------------------------------------------------
+
+
+def test_listen_without_the_voice_extra_gives_an_install_hint(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    config = isolated / "jarvis.yaml"
+    config.write_text("hardware: cpu\nllm: {model: m}\n", encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+    monkeypatch.setattr(devices, "query", device_table)
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)  # import fails as if not installed
+
+    assert main(["listen"]) == 1
+    err = capsys.readouterr().err
+    assert "uv sync --extra voice" in err and "Traceback" not in err
+
+
+def test_listen_with_an_unknown_backend_explains(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    config = isolated / "jarvis.yaml"
+    config.write_text("llm: {model: m}\nstt: {backend: whisper.cpp}\n", encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+    monkeypatch.setattr(devices, "query", device_table)
+
+    assert main(["listen"]) == 2
+    assert "whisper.cpp" in capsys.readouterr().err
