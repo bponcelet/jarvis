@@ -29,9 +29,20 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 **Acceptance criteria**
 - [ ] Measured after at least 3 s of idle, the median time from key release to final transcript for 4–6 s French utterances is under 300 ms on the RTX 5090, with `jarvis listen` (Ben's voice) and in a `model` test (logged).
+  Model test (SAPI speech with pauses): median 94 ms. Ben's voice: 2–65 ms when text was committed at pauses, but 160–317 ms in fluent speech, where pauses of 0.2–0.3 s are rarely detected (most utterances had 0 commits). Taken over by P-02c (commits without pauses, ADR 0010).
 - [x] No word is lost or repeated at commit points: on French sentences with internal pauses, the incremental transcript matches a single-pass transcription of the same audio (model test).
 - [x] `jarvis listen` shows the partial text while the key is held.
 - [x] `cancel` stops background passes and drops the audio; silence still gives an empty transcript.
+
+## P-02c — Commit on agreement
+
+**Scope**: commit transcribed text where two consecutive background passes agree, not only at pauses ([ADR 0010](../adr/0010-commit-on-agreement.md)). Background passes request word timestamps; the agreed prefix, minus the last `commit_holdback_s` of audio, is committed by cutting at the widest gap between the last agreed words; pause commits keep priority. Config `stt.commit_on_agreement` (true) and `stt.commit_holdback_s` (1.0). Logs give pause commits, agreement commits and the pause lengths seen by the voice filter (numbers only).
+
+**Acceptance criteria**
+- [ ] On fluent French speech without pauses (model test: 5–8 s sentences without punctuation, after 3 s of idle), utterances longer than 3 s get at least one commit, and the median final pass is under 150 ms.
+- [ ] With Ben's voice (`jarvis listen`, about 15 utterances of 4–8 s spoken fluently, a few seconds apart), the median time from release to final transcript is under 300 ms; P-02b's first criterion is then ticked.
+- [ ] No word is lost or repeated at cuts: with and without pauses, the incremental transcript stays within 5% word differences of a single pass (model test).
+- [ ] The cost of word timestamps on background passes is measured and reported in the PR.
 
 ## P-03 — LLM client
 

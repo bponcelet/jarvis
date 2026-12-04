@@ -13,6 +13,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0007](0007-agent-driven-development.md) | Coding agents write, Ben merges | Accepted |
 | [0008](0008-prototype-first.md) | A usable single-process prototype before the full service split | Accepted |
 | [0009](0009-incremental-transcription.md) | Incremental transcription while the person speaks | Accepted |
+| [0010](0010-commit-on-agreement.md) | Commit transcribed text on agreement, not only at pauses (extends 0009) | Accepted |
 
 Template for a new ADR:
 
