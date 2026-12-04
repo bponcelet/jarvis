@@ -24,6 +24,12 @@ voice = [
     "kokoro-onnx",
     "onnxruntime",
 ]
+# NVIDIA GPU runtime for faster-whisper (ticket P-02): cuBLAS 12, which CTranslate2 loads
+# but does not bundle (cuDNN 9 is bundled). NVIDIA proprietary license, redistributable:
+# see docs/license-allowlist.md. 12.9.3 dropped the Windows wheel.
+cuda = [
+    "nvidia-cublas-cu12>=12.4,<12.9.3; sys_platform == 'win32' or sys_platform == 'linux'",
+]
 # Full server (milestones M1 onwards). Check each license before adding more.
 server = [
     "fastapi",
@@ -72,8 +78,12 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # Integration tests need Docker services: `uv run pytest -m integration`.
-addopts = ["-m", "not integration", "--strict-markers"]
-markers = ["integration: needs the Docker services of compose.yaml (docker compose up -d --wait)"]
+# Model tests need the voice extra and real models (GPU for latency): `uv run pytest -m model`.
+addopts = ["-m", "not integration and not model", "--strict-markers"]
+markers = [
+    "integration: needs the Docker services of compose.yaml (docker compose up -d --wait)",
+    "model: loads real models (voice extra, ~1.6 GB download, NVIDIA GPU for latency)",
+]
 
 [tool.mypy]
 python_version = "3.12"
@@ -83,5 +93,5 @@ mypy_path = "src"
 
 # The voice extra is not installed in CI; these packages ship no type information.
 [[tool.mypy.overrides]]
-module = ["sounddevice", "pynput", "pynput.*"]
+module = ["sounddevice", "pynput", "pynput.*", "faster_whisper"]
 ignore_missing_imports = true

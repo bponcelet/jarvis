@@ -204,3 +204,34 @@ def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatc
 )
 def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
     assert expected in _error(isolated, MINIMAL + yaml_text)
+
+
+# --- Speech-to-text (ticket P-02) ---------------------------------------------------------
+
+
+def test_stt_defaults(isolated: Path) -> None:
+    stt = load_config(_write(isolated, MINIMAL)).stt
+
+    assert (stt.backend, stt.model) == ("faster-whisper", "large-v3-turbo")
+    assert (stt.compute_type, stt.cpu_compute_type) == ("int8_float16", "int8")
+    assert stt.beam_size == 1  # measured on the RTX 5090: beam 5 costs ~40 ms for no gain
+    assert stt.vad_filter is True
+    assert stt.model_dir is None  # Hugging Face cache
+
+
+def test_dev_laptop_transcribes_on_the_gpu() -> None:
+    config = load_config(DEV_LAPTOP)
+    assert config.hardware == "nvidia-cuda"
+    assert config.stt.backend == "faster-whisper"
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected"),
+    [
+        ("stt: {beam_size: 0}\n", "stt.beam_size"),
+        ("stt: {compute_type: ''}\n", "stt.compute_type"),
+        ("stt: {vad: true}\n", "stt.vad"),
+    ],
+)
+def test_invalid_stt_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
+    assert expected in _error(isolated, MINIMAL + yaml_text)

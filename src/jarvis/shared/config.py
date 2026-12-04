@@ -97,8 +97,22 @@ class LLMSettings(_Section):
 
 
 class STTSettings(_Section):
+    """Speech-to-text (ticket P-02). The device follows `hardware`: the GPU for nvidia-cuda
+    (CPU fallback with a warning), the CPU otherwise until whisper.cpp exists."""
+
     backend: Literal["faster-whisper", "whisper.cpp", "fake"] = "faster-whisper"
+    # faster-whisper: a model name on Hugging Face (downloaded once) or a local folder.
     model: str = "large-v3-turbo"
+    # CTranslate2 compute types on the GPU and on the CPU. int8_float16 was the fastest on
+    # the RTX 5090 (about 220 ms for 5 s of French, against 260-300 ms for float16 or int8).
+    compute_type: str = Field(default="int8_float16", min_length=1)
+    cpu_compute_type: str = Field(default="int8", min_length=1)
+    # 1 is greedy decoding. 5 cost about 40 ms more for the same text on the laptop.
+    beam_size: int = Field(default=1, ge=1, le=10)
+    # Drop non-speech before decoding (Silero VAD, MIT): Whisper invents text on silence.
+    vad_filter: bool = True
+    # Where models are downloaded; None is the Hugging Face cache.
+    model_dir: str | None = None
 
 
 class TTSSettings(_Section):

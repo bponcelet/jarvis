@@ -19,8 +19,8 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 **Scope**: `Transcriber` implementation with faster-whisper (`large-v3-turbo`, CUDA, int8); language restricted to `languages` from config; whisper.cpp left for later.
 
 **Acceptance criteria**
-- [ ] A 5 s French utterance is transcribed in under 300 ms on the RTX 5090 (logged).
-- [ ] Falls back to CPU with a warning if CUDA is unavailable.
+- [x] A 5 s French utterance is transcribed in under 300 ms on the RTX 5090 (logged).
+- [x] Falls back to CPU with a warning if CUDA is unavailable.
 
 ## P-03 — LLM client
 

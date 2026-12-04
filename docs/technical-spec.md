@@ -505,6 +505,9 @@ llm:
 stt:
   backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan
   model: large-v3-turbo
+  compute_type: int8_float16 # GPU; the CPU fallback uses cpu_compute_type (int8)
+  beam_size: 1
+  vad_filter: true           # Whisper invents text on silence without it
 tts:
   backend: kokoro-onnx
   voice: to-be-chosen

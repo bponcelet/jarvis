@@ -1,4 +1,4 @@
-"""Command-line entry point: `uv run jarvis [run|check|devices|echo]`.
+"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen]`.
 
 Messages printed here are for the operator (English), not for the family.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import sys
 
 from jarvis.satellite import devices
@@ -23,9 +24,10 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "check", "devices", "echo"],
+        choices=["run", "check", "devices", "echo", "listen"],
         help="run the prototype loop (default), check prerequisites, list audio devices, "
-        "or test the microphone, push-to-talk key and speaker (echo)",
+        "test the microphone, push-to-talk key and speaker (echo), "
+        "or transcribe what you say and time it (listen)",
     )
     parser.add_argument(
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
@@ -42,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
         return _devices(config, show_all=args.all)
     if args.command == "echo":
         return _echo(config)
+    if args.command == "listen":
+        return _listen(config)
     # Implemented by tickets P-09 (check) and the prototype loop (P-01 to P-08).
     print(f"'jarvis {args.command}' is not implemented yet: see docs/tickets/prototype.md")
     return 1
@@ -86,6 +90,43 @@ def _echo(config: JarvisConfig) -> int:
     except (devices.AudioDeviceError, ValueError) as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1 if isinstance(exc, devices.AudioSupportMissingError) else 2
+    return 0
+
+
+def _listen(config: JarvisConfig) -> int:
+    from jarvis.backends import BackendMissingError
+    from jarvis.backends.factory import make_transcriber
+    from jarvis.satellite.keys import PynputKeyListener
+    from jarvis.satellite.listen import run_listen
+    from jarvis.shared.engines import EngineUnavailableError
+
+    # Shows the model load, the CPU fallback warning and the logged latency (P-02).
+    # Jarvis at INFO; libraries (model download checks, per-call details) at WARNING.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("jarvis").setLevel(logging.INFO)
+    try:
+        table = devices.query()
+        print(
+            f"Loading speech-to-text ({config.stt.backend}, {config.stt.model}); "
+            "the first run downloads the model.",
+            flush=True,
+        )
+        transcriber = make_transcriber(config)
+        keys = PynputKeyListener(config.audio.push_to_talk_key)
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(
+                run_listen(
+                    config.audio,
+                    table,
+                    keys=keys,
+                    transcriber=transcriber,
+                    languages=config.languages,
+                )
+            )
+    except (EngineUnavailableError, ValueError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        missing = (devices.AudioSupportMissingError, BackendMissingError)
+        return 1 if isinstance(exc, missing) else 2
     return 0
 
 
