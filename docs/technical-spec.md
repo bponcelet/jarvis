@@ -155,7 +155,7 @@ Below a speaker confidence of 0.75, the request runs with "guest" permissions, a
 Target: under 2 s from end of speech to start of reply for a simple question, under 1 s on the fast path, under 4 s with a tool call.
 
 1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word.
-2. **Capture**: 16 kHz mono PCM, streamed over Wyoming, with echo cancellation on the satellite.
+2. **Capture**: 16 kHz mono PCM, streamed over Wyoming, with echo cancellation on the satellite. The sound card runs at its native rate (48 or 44.1 kHz); the satellite downmixes and resamples in Python (`jarvis.shared.resample`), and playback converts synthesized audio to the device rate the same way.
 3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace.
 4. **Transcription and identification in parallel**: faster-whisper on the full utterance; ECAPA embedding on the same audio.
 5. **Fast path**: `fast-intents` tries a per-language grammar (timers, alarms, stop, volume, lists). On a match, it acts immediately and confirms briefly by voice, without the LLM.

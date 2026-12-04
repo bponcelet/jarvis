@@ -80,3 +80,8 @@ python_version = "3.12"
 strict = true
 packages = ["jarvis"]
 mypy_path = "src"
+
+# The voice extra is not installed in CI; these packages ship no type information.
+[[tool.mypy.overrides]]
+module = ["sounddevice", "pynput", "pynput.*"]
+ignore_missing_imports = true

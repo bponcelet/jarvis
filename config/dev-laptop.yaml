@@ -15,4 +15,9 @@ tts:
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75
+audio:                       # list devices with: uv run jarvis devices
+  host_api: wasapi           # 3 ms latency on this laptop, against 90 ms with MME
+  input_device: null         # index or part of the name; null = default of host_api
+  output_device: null
+  push_to_talk_key: ctrl_r   # right Ctrl
 quiet_hours: ["21:30", "07:00"]

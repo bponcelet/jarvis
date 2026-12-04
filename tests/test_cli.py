@@ -1,12 +1,16 @@
 """Command-line entry point (`uv run jarvis`)."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from jarvis.__main__ import main
+from jarvis.satellite import devices
 from jarvis.shared.i18n import t
+
+from .satellite.fakes import device_table
 
 DEV_LAPTOP = Path(__file__).resolve().parents[1] / "config" / "dev-laptop.yaml"
 
@@ -53,3 +57,51 @@ def test_startup_sets_message_fallback_to_first_language(
 def test_missing_config_stops_startup(capsys) -> None:  # type: ignore[no-untyped-def]
     assert main(["check"]) == 2
     assert "JARVIS_CONFIG" in capsys.readouterr().err
+
+
+# --- jarvis devices (ticket P-01) -------------------------------------------------------------
+
+
+def test_devices_lists_inputs_and_outputs(monkeypatch: pytest.MonkeyPatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))  # host_api: wasapi
+    monkeypatch.setattr(devices, "query", device_table)
+
+    assert main(["devices"]) == 0
+    out = capsys.readouterr().out
+    assert "Input devices" in out and "Output devices" in out
+    assert "Microphone Array (Realtek(R) Audio)" in out and "Speakers (Realtek(R) Audio)" in out
+
+
+def test_devices_all_lists_every_host_api(monkeypatch: pytest.MonkeyPatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))
+    monkeypatch.setattr(devices, "query", device_table)
+
+    assert main(["devices", "--all"]) == 0
+    assert "Microphone Array (Realtek(R) Au" in capsys.readouterr().out  # an MME device
+
+
+def test_devices_still_lists_when_the_configured_device_is_wrong(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    config = isolated / "jarvis.yaml"
+    config.write_text(
+        "llm: {model: x}\naudio: {host_api: wasapi, input_device: jabra}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+    monkeypatch.setattr(devices, "query", device_table)
+
+    assert main(["devices"]) == 2
+    captured = capsys.readouterr()
+    assert "Microphone Array (Realtek(R) Audio)" in captured.out  # to pick the right one
+    assert "audio.input_device" in captured.err and "jabra" in captured.err
+
+
+def test_devices_without_the_voice_extra_gives_an_install_hint(  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))
+    monkeypatch.setitem(sys.modules, "sounddevice", None)  # import fails as if not installed
+
+    assert main(["devices"]) == 1
+    err = capsys.readouterr().err
+    assert "uv sync --extra voice" in err and "Traceback" not in err

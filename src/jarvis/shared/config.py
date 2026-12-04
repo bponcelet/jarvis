@@ -23,7 +23,15 @@ from typing import Annotated, Any, Literal
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from jarvis.shared.events import Lang
@@ -56,6 +64,17 @@ def _http_url(value: str) -> str:
     return value
 
 
+def _device(value: Any) -> Any:
+    # Environment variables are strings: JARVIS__AUDIO__INPUT_DEVICE=24 means device 24.
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            raise ValueError("leave it out (or null) for the default device; '' is not a name")
+        if value.isdigit():
+            return int(value)
+    return value
+
+
 def _no_repeats(values: list[str]) -> list[str]:
     if len(set(values)) != len(values):
         raise ValueError("a language is listed twice")
@@ -63,6 +82,7 @@ def _no_repeats(values: list[str]) -> list[str]:
 
 
 ClockTime = Annotated[time, BeforeValidator(_clock_time)]
+DeviceSpec = Annotated[int | str | None, BeforeValidator(_device)]
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
 
 
@@ -91,6 +111,29 @@ class SpeakerIdSettings(_Section):
     threshold: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
+class AudioSettings(_Section):
+    """Sound card and push-to-talk (ticket P-01). `uv run jarvis devices` lists the choices."""
+
+    # Host API (Windows: wasapi, mme, directsound, wdm-ks; Linux: alsa), matched on part of
+    # its name; None is the system default. Every device appears once per host API.
+    host_api: str | None = None
+    # Device index, or part of its name within host_api; None is the host API's default.
+    input_device: DeviceSpec = None
+    output_device: DeviceSpec = None
+    # pynput key name (ctrl_r, alt_gr, f8, scroll_lock...) or a single character.
+    push_to_talk_key: str = Field(default="ctrl_r", pattern=r"^([a-z][a-z0-9_]*|.)$")
+    min_utterance_s: float = Field(default=0.3, ge=0.0)  # shorter presses are ignored as taps
+    max_utterance_s: float = Field(default=30.0, gt=0.0)  # longer recordings are cut
+    # Audio kept from just before the press, so a word started with the press is not clipped.
+    pre_roll_s: float = Field(default=0.2, ge=0.0, le=2.0)
+
+    @model_validator(mode="after")
+    def _durations(self) -> AudioSettings:
+        if self.min_utterance_s >= self.max_utterance_s:
+            raise ValueError("min_utterance_s must be lower than max_utterance_s")
+        return self
+
+
 class JarvisConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="JARVIS__",
@@ -112,6 +155,7 @@ class JarvisConfig(BaseSettings):
     stt: STTSettings = Field(default_factory=STTSettings)
     tts: TTSSettings = Field(default_factory=TTSSettings)
     speaker_id: SpeakerIdSettings = Field(default_factory=SpeakerIdSettings)
+    audio: AudioSettings = Field(default_factory=AudioSettings)
     quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @classmethod

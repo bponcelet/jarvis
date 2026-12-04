@@ -11,8 +11,8 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 **Scope**: microphone capture (16 kHz mono) and playback with `sounddevice`; push-to-talk on a configurable key (default: right Ctrl); device selection in config.
 
 **Acceptance criteria**
-- [ ] Holding the key records, releasing it ends the utterance.
-- [ ] `uv run jarvis devices` lists input and output devices.
+- [x] Holding the key records, releasing it ends the utterance.
+- [x] `uv run jarvis devices` lists input and output devices.
 
 ## P-02 — Transcription backend
 

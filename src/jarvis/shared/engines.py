@@ -11,7 +11,9 @@ Conventions shared by every engine:
   `CAPTURE_SAMPLE_RATE` (16 kHz). Capture resamples once, at the edge; engines
   never resample and raise `ValueError` on any other rate.
 - Audio coming *out* of an engine (speech synthesis) keeps the engine's native
-  rate, carried by each chunk; playback opens the device at that rate.
+  rate, carried by each chunk; playback converts it to the device's rate.
+- Sound cards run at their native rate; capture and playback convert in Python
+  (`jarvis.shared.resample`), the same way with every host API and platform.
 - An engine that cannot be reached (model server down, GPU runtime missing,
   device gone) raises `EngineUnavailableError`; invalid input raises `ValueError`.
 - Streams (`LLMClient.stream_chat`, `Synthesizer.synthesize`) may be abandoned
