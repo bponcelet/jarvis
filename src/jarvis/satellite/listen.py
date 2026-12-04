@@ -1,17 +1,22 @@
-"""`jarvis listen`: hold the push-to-talk key, speak, release, read the transcript (ticket P-02).
+"""`jarvis listen`: hold the push-to-talk key, speak, release, read the transcript.
 
-A manual check of speech-to-text before the voice loop exists, and the way to measure
-transcription latency on real speech (target: 5 s of French in under 300 ms on the
-RTX 5090). The recording stays in memory and is dropped after transcription (AGENTS
-rule 4). The transcript is shown to the operator only, never logged.
+A manual check of speech-to-text before the voice loop exists (ticket P-02), and the
+way to measure transcription latency on real speech. Speech is transcribed while the
+key is held (ticket P-02b, ADR 0009): the partial text is shown as it comes, and the
+time printed runs from the key release to the final transcript (target: under 300 ms
+for 5 s of French on the RTX 5090). Audio stays in memory and is dropped after
+transcription (AGENTS rule 4). The text is shown to the operator only, never logged.
 """
 
 from __future__ import annotations
 
+import asyncio
+import collections
+import shutil
 import statistics
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TextIO
 
 from jarvis.satellite import streams
@@ -19,7 +24,13 @@ from jarvis.satellite.capture import Microphone, PushToTalk, utterances
 from jarvis.satellite.devices import DeviceTable, select_device
 from jarvis.satellite.keys import KeyListener
 from jarvis.shared.config import AudioSettings
-from jarvis.shared.engines import Transcriber
+from jarvis.shared.engines import (
+    CAPTURE_SAMPLE_RATE,
+    AudioArray,
+    AudioChunk,
+    Transcriber,
+    TranscriptionSession,
+)
 
 TARGET_MS = 300
 TARGET_RANGE_S = (4.0, 6.0)  # "a 5 s utterance"
@@ -44,28 +55,112 @@ async def run_listen(
         flush=True,
     )
 
+    def show_partial(text: str) -> None:
+        # One line, rewritten in place: it must not wrap, or "\r" stops overwriting it.
+        width = _line_width()
+        shown = text if len(text) <= width else "..." + text[-(width - 3) :]
+        out.write("\r" + shown.ljust(width))
+        out.flush()
+
+    live = LiveTranscription(transcriber, languages, show_partial)
     push_to_talk = PushToTalk(
         min_utterance_s=settings.min_utterance_s,
         max_utterance_s=settings.max_utterance_s,
         pre_roll_s=settings.pre_roll_s,
+        clock=time.perf_counter,  # time.monotonic ticks every ~16 ms on Windows
+        live=live,
     )
     timings: list[tuple[float, float]] = []
     try:
         microphone = Microphone(device, open_input=open_input)
         async for recording in utterances(microphone, keys, push_to_talk):
-            started = time.perf_counter()
-            transcript = await transcriber.transcribe(recording.audio, languages)
-            elapsed_ms = (time.perf_counter() - started) * 1000
+            if live.shown:  # clear the partial line before logs and the final transcript
+                out.write("\r" + " " * _line_width() + "\r")
+                live.shown = ""
+            session = live.take()
+            if session is None:  # not expected: PushToTalk always starts one first
+                session = transcriber.open_session(languages)
+                session.feed(recording.audio)
+            transcript = await session.finish()
+            # From the key release (end of speech) to the final transcript.
+            elapsed_ms = (time.perf_counter() - recording.ended_monotonic) * 1000
             timings.append((recording.audio.duration_s, elapsed_ms))
             print(
-                f"{recording.audio.duration_s:.1f} s -> {elapsed_ms:.0f} ms "
+                f"{recording.audio.duration_s:.1f} s -> {elapsed_ms:.0f} ms after release "
                 f"[{transcript.lang}, confidence {transcript.confidence:.2f}] "
                 f"{transcript.text or '(nothing heard)'}",
                 file=out,
                 flush=True,
             )
     finally:
+        await live.close()
         print(summarize(timings), file=out, flush=True)
+
+
+class LiveTranscription:
+    """Feeds the recording to a transcription session while the key is held (`LiveAudio`)."""
+
+    def __init__(
+        self,
+        transcriber: Transcriber,
+        languages: Sequence[str],
+        show_partial: Callable[[str], None],
+    ) -> None:
+        self._transcriber = transcriber
+        self._languages = list(languages)
+        self._show_partial = show_partial
+        self._session: TranscriptionSession | None = None
+        # Sessions of recordings that ended, in order: the next press may start while
+        # the previous transcript is still being finished.
+        self._ended: collections.deque[TranscriptionSession] = collections.deque()
+        self._cancelling: set[asyncio.Future[None]] = set()
+        self.shown = ""
+
+    def started(self) -> None:
+        self._session = self._transcriber.open_session(self._languages)
+        self.shown = ""
+
+    def recorded(self, samples: AudioArray) -> None:
+        if self._session is None:
+            return
+        self._session.feed(AudioChunk(samples, CAPTURE_SAMPLE_RATE))
+        text = self._session.partial()
+        if text and text != self.shown:
+            self.shown = text
+            self._show_partial(text)
+
+    def ended(self) -> None:
+        if self._session is not None:
+            self._ended.append(self._session)
+            self._session = None
+
+    def abandoned(self) -> None:
+        session, self._session = self._session, None
+        if session is not None:
+            self._cancel(session)
+
+    def take(self) -> TranscriptionSession | None:
+        """The session of the oldest recording not yet transcribed."""
+        return self._ended.popleft() if self._ended else None
+
+    async def close(self) -> None:
+        """Cancel every session not finished: their audio is dropped."""
+        sessions = [*self._ended, *([self._session] if self._session else [])]
+        self._ended.clear()
+        self._session = None
+        for session in sessions:
+            self._cancel(session)
+        if self._cancelling:
+            await asyncio.gather(*self._cancelling, return_exceptions=True)
+
+    def _cancel(self, session: TranscriptionSession) -> None:
+        task = asyncio.ensure_future(session.cancel())
+        self._cancelling.add(task)
+        task.add_done_callback(self._cancelling.discard)
+
+
+def _line_width() -> int:
+    return max(20, shutil.get_terminal_size().columns - 1)
 
 
 def summarize(timings: Sequence[tuple[float, float]]) -> str:

@@ -113,6 +113,13 @@ class STTSettings(_Section):
     vad_filter: bool = True
     # Where models are downloaded; None is the Hugging Face cache.
     model_dir: str | None = None
+    # Transcribe while the person speaks (ADR 0009); false waits for the end, as in P-02.
+    # Pauses are always found with the voice filter, whatever vad_filter says.
+    incremental: bool = True
+    # Seconds of new audio between two background passes.
+    pass_interval_s: float = Field(default=1.0, ge=0.25, le=10.0)
+    # Silence inside an utterance at which text is committed (never cuts a word).
+    commit_pause_s: float = Field(default=0.3, ge=0.1, le=2.0)
 
 
 class TTSSettings(_Section):

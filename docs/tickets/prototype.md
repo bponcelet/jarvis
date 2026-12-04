@@ -29,9 +29,9 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 **Acceptance criteria**
 - [ ] Measured after at least 3 s of idle, the median time from key release to final transcript for 4–6 s French utterances is under 300 ms on the RTX 5090, with `jarvis listen` (Ben's voice) and in a `model` test (logged).
-- [ ] No word is lost or repeated at commit points: on French sentences with internal pauses, the incremental transcript matches a single-pass transcription of the same audio (model test).
-- [ ] `jarvis listen` shows the partial text while the key is held.
-- [ ] `cancel` stops background passes and drops the audio; silence still gives an empty transcript.
+- [x] No word is lost or repeated at commit points: on French sentences with internal pauses, the incremental transcript matches a single-pass transcription of the same audio (model test).
+- [x] `jarvis listen` shows the partial text while the key is held.
+- [x] `cancel` stops background passes and drops the audio; silence still gives an empty transcript.
 
 ## P-03 — LLM client
 

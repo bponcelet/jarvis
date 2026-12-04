@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import numpy.typing as npt
 
+from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.engines import (
     AudioChunk,
     ChatMessage,
@@ -81,6 +82,9 @@ class FakeTranscriber:
 
     def __init__(self, text: str = "bonjour", lang: str = "fr", *, available: bool = True) -> None:
         self.text, self.lang, self.available = text, lang, available
+
+    def open_session(self, languages: Sequence[str]) -> BufferedSession:
+        return BufferedSession(self, languages)
 
     async def transcribe(self, audio: AudioChunk, languages: Sequence[str]) -> Transcript:
         if not self.available:

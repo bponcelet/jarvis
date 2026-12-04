@@ -184,3 +184,76 @@ async def test_utterances_yields_one_recording_per_key_hold() -> None:
     assert recording.audio.duration_s == pytest.approx(0.5, abs=0.01)
     assert isinstance(recording.started_at, datetime)
     assert keys.stopped and fake_input.stream.closed  # nothing keeps listening afterwards
+
+
+# --- Live audio for incremental transcription (ticket P-02b) ---------------------------------
+
+
+class Live:
+    """Records the live events PushToTalk sends while the key is held."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.samples: list[np.ndarray] = []
+
+    def started(self) -> None:
+        self.events.append("started")
+
+    def recorded(self, samples: np.ndarray) -> None:
+        self.events.append("recorded")
+        self.samples.append(samples)
+
+    def ended(self) -> None:
+        self.events.append("ended")
+
+    def abandoned(self) -> None:
+        self.events.append("abandoned")
+
+
+def test_live_audio_follows_the_recording_including_pre_roll() -> None:
+    clock, live = FakeClock(), Live()
+    ptt = PushToTalk(
+        min_utterance_s=0.3, max_utterance_s=30.0, pre_roll_s=0.1, clock=clock, live=live
+    )
+
+    for value in (0.5, 0.6, 0.7, 0.8, 0.9, 0.95):
+        ptt.audio(block(value))
+    assert live.events == []  # nothing is sent before the press
+    ptt.key_down()
+    ptt.key_down()  # auto-repeat
+    speak(ptt, clock, 0.4)
+    recording = ptt.key_up()
+
+    assert recording is not None
+    assert live.events[0] == "started" and live.events.count("started") == 1
+    assert live.events[-1] == "ended" and "abandoned" not in live.events
+    np.testing.assert_array_equal(np.concatenate(live.samples), recording.audio.samples)
+
+
+def test_live_audio_stops_at_the_maximum_duration() -> None:
+    clock, live = FakeClock(), Live()
+    ptt = PushToTalk(
+        min_utterance_s=0.0, max_utterance_s=1.0, pre_roll_s=0.0, clock=clock, live=live
+    )
+    ptt.key_down()
+    for _ in range(70):
+        clock.advance(0.02)
+        ptt.audio(block(0.1, frames=BLOCK + 13))
+
+    assert sum(len(s) for s in live.samples) == CAPTURE_SAMPLE_RATE  # exactly 1.0 s
+    assert live.events.count("ended") == 1
+
+
+def test_a_tap_too_short_is_abandoned() -> None:
+    clock, live = FakeClock(), Live()
+    ptt = PushToTalk(
+        min_utterance_s=0.3, max_utterance_s=30.0, pre_roll_s=0.0, clock=clock, live=live
+    )
+    ptt.key_down()
+    speak(ptt, clock, 0.1)
+
+    assert ptt.key_up() is None
+    assert live.events[0] == "started" and live.events[-1] == "abandoned"
+    assert "ended" not in live.events
+    ptt.key_up()  # a stray release abandons nothing more
+    assert live.events.count("abandoned") == 1

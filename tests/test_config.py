@@ -217,6 +217,8 @@ def test_stt_defaults(isolated: Path) -> None:
     assert stt.beam_size == 1  # measured on the RTX 5090: beam 5 costs ~40 ms for no gain
     assert stt.vad_filter is True
     assert stt.model_dir is None  # Hugging Face cache
+    assert stt.incremental is True  # ADR 0009
+    assert (stt.pass_interval_s, stt.commit_pause_s) == (1.0, 0.3)
 
 
 def test_dev_laptop_transcribes_on_the_gpu() -> None:
@@ -231,6 +233,8 @@ def test_dev_laptop_transcribes_on_the_gpu() -> None:
         ("stt: {beam_size: 0}\n", "stt.beam_size"),
         ("stt: {compute_type: ''}\n", "stt.compute_type"),
         ("stt: {vad: true}\n", "stt.vad"),
+        ("stt: {pass_interval_s: 0.1}\n", "stt.pass_interval_s"),
+        ("stt: {commit_pause_s: 0}\n", "stt.commit_pause_s"),
     ],
 )
 def test_invalid_stt_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:

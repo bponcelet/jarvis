@@ -20,6 +20,8 @@ Conventions shared by every engine:
   by the consumer at any point (barge-in): breaking out of the loop, calling
   `aclose()` or cancelling the task must stop the work and release resources.
 - Audio only lives in memory (AGENTS rule 4): engines never write it to disk or logs.
+- Speech is transcribed while it is spoken (`Transcriber.open_session`, ADR 0009);
+  `transcribe` remains for complete audio such as voice notes.
 """
 
 from __future__ import annotations
@@ -201,8 +203,61 @@ class LLMClient(Protocol):
 
 
 @runtime_checkable
+class TranscriptionSession(Protocol):
+    """One utterance transcribed while it is spoken (ADR 0009).
+
+    Audio is fed as it is captured; the engine may transcribe in the background so
+    that `finish` only has a short final pass left. Use it from the event loop. After
+    `finish` or `cancel` the session is closed and its audio is gone.
+    """
+
+    def feed(self, audio: AudioChunk) -> None:
+        """Append mono float32 audio at `CAPTURE_SAMPLE_RATE` (16 kHz). Non-blocking.
+
+        Raises `ValueError` for another sample rate and `RuntimeError` once closed.
+        """
+        ...
+
+    def partial(self) -> str:
+        """Text recognised so far, for display only: never logged or sent to the LLM.
+
+        May be empty, and may change until `finish` (unlike committed text).
+        """
+        ...
+
+    async def finish(self) -> Transcript:
+        """End the utterance and return its transcript, as `Transcriber.transcribe` would.
+
+        The transcript covers all the float32 16 kHz audio fed; silence gives `text=""`
+        with `confidence=0.0`. Raises `EngineUnavailableError` if the model failed
+        (including during a background pass) and `RuntimeError` once closed.
+        """
+        ...
+
+    async def cancel(self) -> None:
+        """Abandon the utterance: stop background work and drop the audio. Idempotent.
+
+        Raises nothing: an `EngineUnavailableError` from a background pass is discarded.
+        A `finish` already running is not stopped: cancel the task awaiting it instead,
+        which drops the audio as well.
+        """
+        ...
+
+
+@runtime_checkable
 class Transcriber(Protocol):
     """Speech-to-text (faster-whisper, whisper.cpp...)."""
+
+    def open_session(self, languages: Sequence[str]) -> TranscriptionSession:
+        """Start an utterance transcribed while it is spoken (ADR 0009).
+
+        `languages` restricts detection as in `transcribe`. Engines without an
+        incremental path return a `BufferedSession`, which transcribes at `finish`.
+
+        Raises `ValueError` for an empty `languages` (`UnsupportedLanguageError` for
+        one the engine does not know), and `EngineUnavailableError` if it cannot run.
+        """
+        ...
 
     async def transcribe(self, audio: AudioChunk, languages: Sequence[str]) -> Transcript:
         """Transcribe one complete utterance.

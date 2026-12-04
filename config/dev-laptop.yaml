@@ -12,6 +12,7 @@ stt:
   compute_type: int8_float16 # GPU; cpu_compute_type (int8) if CUDA is unavailable
   beam_size: 1
   vad_filter: true
+  incremental: true          # transcribe while speaking (ADR 0009)
 tts:
   backend: kokoro-onnx
   voice: null                # to be chosen
