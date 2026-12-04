@@ -13,6 +13,8 @@ stt:
   beam_size: 1
   vad_filter: true
   incremental: true          # transcribe while speaking (ADR 0009)
+  commit_pause_s: 0.3        # pause (s) at which text is committed while speaking
+  pass_interval_s: 1.0       # seconds of new audio between two background passes
 tts:
   backend: kokoro-onnx
   voice: null                # to be chosen
