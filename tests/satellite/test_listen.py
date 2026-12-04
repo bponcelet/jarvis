@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 from collections.abc import Sequence
 
 import numpy as np
 import pytest
 
 from jarvis.backends.fake import FakeTranscriber
+from jarvis.satellite import listen
 from jarvis.satellite.listen import run_listen, summarize
 from jarvis.shared.config import AudioSettings
 from jarvis.shared.engines import AudioChunk, Transcript, TranscriptionSession
@@ -216,3 +218,44 @@ async def test_each_recording_is_finished_with_its_own_session() -> None:
     assert transcriber.log.count("cancel") == 1  # the unfinished session 2, at quit
     fed = [s.fed for s in transcriber.sessions]
     assert fed[0] < fed[1] < fed[2]
+
+
+async def test_partial_text_fits_the_terminal_and_is_cleared_before_the_final(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Wider than the terminal, a line wraps and "\r" no longer overwrites it.
+    monkeypatch.setattr(listen.shutil, "get_terminal_size", lambda *_: os.terminal_size((40, 20)))
+    fake_input, keys, out = FakeInput(), FakeKeys(), io.StringIO()
+    transcriber = LiveTranscriber()
+    long_text = "Est-il vraiment nécessaire que la totalité de la phrase soit réécrite"
+    monkeypatch.setattr(LiveSession, "partial", lambda self: long_text[: self.fed // 150])
+    settings = AudioSettings(host_api="wasapi", min_utterance_s=0.0, pre_roll_s=0.0)
+    task = asyncio.ensure_future(
+        run_listen(
+            settings,
+            device_table(),
+            keys=keys,
+            transcriber=transcriber,
+            languages=["fr"],
+            open_input=fake_input,
+            out=out,
+        )
+    )
+    await asyncio.sleep(0)
+    keys.press()
+    await asyncio.sleep(0)
+    for _ in range(40):
+        fake_input.feed(np.full((960, 4), 0.2, np.float32))
+        await asyncio.sleep(0)
+    keys.release()
+    for _ in range(20):
+        await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+    live_part = out.getvalue().partition("ms after release")[0]
+    *rewrites, cleared, final = live_part.split("\r")[1:]  # each rewrite of the line
+    assert rewrites and all(len(line) < 40 for line in rewrites)
+    assert rewrites[-1].startswith("...") and rewrites[-1].rstrip().endswith("réécrite")
+    assert cleared.strip() == ""  # cleared before the final transcript is printed
+    assert final.startswith("0.8 s ->")

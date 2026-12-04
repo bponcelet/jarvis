@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import shutil
 import statistics
 import sys
 import time
@@ -33,7 +34,6 @@ from jarvis.shared.engines import (
 
 TARGET_MS = 300
 TARGET_RANGE_S = (4.0, 6.0)  # "a 5 s utterance"
-LINE_WIDTH = 79
 
 
 async def run_listen(
@@ -56,8 +56,10 @@ async def run_listen(
     )
 
     def show_partial(text: str) -> None:
-        shown = text if len(text) <= LINE_WIDTH else "..." + text[-(LINE_WIDTH - 3) :]
-        out.write("\r" + shown.ljust(LINE_WIDTH))
+        # One line, rewritten in place: it must not wrap, or "\r" stops overwriting it.
+        width = _line_width()
+        shown = text if len(text) <= width else "..." + text[-(width - 3) :]
+        out.write("\r" + shown.ljust(width))
         out.flush()
 
     live = LiveTranscription(transcriber, languages, show_partial)
@@ -72,6 +74,9 @@ async def run_listen(
     try:
         microphone = Microphone(device, open_input=open_input)
         async for recording in utterances(microphone, keys, push_to_talk):
+            if live.shown:  # clear the partial line before logs and the final transcript
+                out.write("\r" + " " * _line_width() + "\r")
+                live.shown = ""
             session = live.take()
             if session is None:  # not expected: PushToTalk always starts one first
                 session = transcriber.open_session(languages)
@@ -80,8 +85,6 @@ async def run_listen(
             # From the key release (end of speech) to the final transcript.
             elapsed_ms = (time.perf_counter() - recording.ended_monotonic) * 1000
             timings.append((recording.audio.duration_s, elapsed_ms))
-            if live.shown:
-                out.write("\r" + " " * LINE_WIDTH + "\r")
             print(
                 f"{recording.audio.duration_s:.1f} s -> {elapsed_ms:.0f} ms after release "
                 f"[{transcript.lang}, confidence {transcript.confidence:.2f}] "
@@ -154,6 +157,10 @@ class LiveTranscription:
         task = asyncio.ensure_future(session.cancel())
         self._cancelling.add(task)
         task.add_done_callback(self._cancelling.discard)
+
+
+def _line_width() -> int:
+    return max(20, shutil.get_terminal_size().columns - 1)
 
 
 def summarize(timings: Sequence[tuple[float, float]]) -> str:
