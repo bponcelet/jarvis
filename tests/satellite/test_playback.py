@@ -95,3 +95,27 @@ async def test_speaker_can_play_again_after_stop() -> None:
         out = await drain(fake, task)
         assert await task is True
         assert np.abs(out).max() > 0.1
+
+
+async def test_stop_does_not_wait_for_the_next_synthesized_chunk() -> None:
+    # The synthesizer may be busy for a whole sentence; barge-in must not wait for it.
+    fake = FakeOutput()
+    closed = asyncio.Event()
+
+    async def slow_synthesizer() -> AsyncIterator[AudioChunk]:
+        try:
+            yield chunk(0.3, 0.1)
+            await asyncio.Event().wait()  # next sentence never comes
+            yield chunk(0.3, 0.1)
+        finally:
+            closed.set()
+
+    with Speaker(device_table().devices[WASAPI_SPEAKERS], open_output=fake) as speaker:
+        task = asyncio.ensure_future(speaker.play(slow_synthesizer()))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        speaker.stop()
+
+        assert await asyncio.wait_for(task, timeout=1) is False
+        assert closed.is_set()  # synthesizer stream released
+        assert np.all(fake.pull(480) == 0)

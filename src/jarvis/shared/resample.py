@@ -2,8 +2,8 @@
 
 Sound cards run at their native rate (48 or 44.1 kHz), speech engines want
 `CAPTURE_SAMPLE_RATE` (16 kHz) and speech synthesis produces its own rate
-(24 kHz for Kokoro). ADR 0002: audio is converted once, at the edge (capture
-and playback), never inside an engine.
+(24 kHz for Kokoro). Following the engine conventions in `jarvis.shared.engines`,
+audio is converted once, at the edge (capture and playback), never inside an engine.
 
 `Resampler` is a streaming polyphase resampler with a Kaiser-windowed sinc
 low-pass filter, in numpy only:

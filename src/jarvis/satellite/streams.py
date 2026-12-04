@@ -10,6 +10,7 @@ Tests replace `open_input` and `open_output` with fakes (no sound card needed).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -22,6 +23,8 @@ from jarvis.satellite.devices import (
     AudioDeviceError,
     AudioSupportMissingError,
 )
+
+log = logging.getLogger(__name__)
 
 BLOCK_S = 0.02
 """Input block duration: 20 ms keeps key-release precision without much overhead."""
@@ -64,14 +67,38 @@ def _channels(sd: Any, device: AudioDevice, *, output: bool) -> int:
         return device.output_channels if output else device.input_channels
 
 
+class _CountedInput:
+    """Input stream that counts overflows (audio dropped because it was not read in time)."""
+
+    def __init__(self, device: AudioDevice) -> None:
+        self.device = device
+        self.overflows = 0
+        self.stream: Any = None
+
+    def start(self) -> None:
+        self.stream.start()
+
+    def close(self) -> None:
+        self.stream.close()
+        if self.overflows:
+            log.warning(
+                "%s: %d input overflows, audio was dropped", self.device.label(), self.overflows
+            )
+
+
 def open_input(device: AudioDevice, *, on_block: InputCallback) -> Stream:
     sd = _sounddevice()
+    counted = _CountedInput(device)
 
     def callback(indata: Any, frames: int, time: Any, status: Any) -> None:
+        if status.input_overflow:
+            counted.overflows += 1
+            if counted.overflows == 1:
+                log.warning("%s: input overflow, audio was dropped", device.label())
         on_block(indata.copy())  # PortAudio reuses its buffer
 
     try:
-        stream: Stream = sd.InputStream(
+        counted.stream = sd.InputStream(
             device=device.index,
             samplerate=device.sample_rate,
             channels=_channels(sd, device, output=False),
@@ -82,7 +109,7 @@ def open_input(device: AudioDevice, *, on_block: InputCallback) -> Stream:
         )
     except sd.PortAudioError as exc:
         raise AudioDeviceError(f"cannot open {device.label()} ({device.host_api}): {exc}") from None
-    return stream
+    return counted
 
 
 def open_output(device: AudioDevice, *, fill: OutputCallback) -> Stream:

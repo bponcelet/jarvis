@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import threading
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Iterable
 from types import TracebackType
 
 from jarvis.satellite import streams
@@ -77,6 +77,7 @@ class Speaker:
         self._drained: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopped = False
+        self._stop_requested = asyncio.Event()
 
     def __enter__(self) -> Speaker:
         self._stream = self._open(self.device, fill=self._fill)
@@ -103,13 +104,12 @@ class Speaker:
         self._stopped = False
         self._loop = asyncio.get_running_loop()
         self._drained = asyncio.Event()
+        self._stop_requested = asyncio.Event()
         source = _aiter(chunks)
         resampler: Resampler | None = None
         finished = False
         try:
-            async for chunk in source:
-                if self._stopped:
-                    return False
+            while (chunk := await self._next(source)) is not None:
                 if resampler is None or resampler.from_rate != chunk.sample_rate:
                     if resampler is not None:
                         self._buffer.push(resampler.flush())
@@ -130,10 +130,30 @@ class Speaker:
             if aclose is not None:
                 await aclose()
 
+    async def _next(self, source: AsyncIterator[AudioChunk]) -> AudioChunk | None:
+        """The next chunk; None at the end of the stream, or as soon as `stop()` is called.
+
+        Barge-in must not wait for the synthesizer to finish its current sentence:
+        on stop, the pending read is cancelled, which stops the synthesizer stream.
+        """
+        if self._stopped:
+            return None
+        pending = asyncio.ensure_future(anext(source, None))
+        stop_requested = asyncio.ensure_future(self._stop_requested.wait())
+        try:
+            await asyncio.wait({pending, stop_requested}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stop_requested.cancel()
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+        return None if pending.cancelled() else pending.result()
+
     def stop(self) -> None:
         """Silence the speaker now and make the current `play` return False. Call on the loop."""
         self._stopped = True
         self._buffer.clear()
+        self._stop_requested.set()
         if self._drained is not None:
             self._drained.set()
 
