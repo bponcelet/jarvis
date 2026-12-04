@@ -1,0 +1,198 @@
+"""Microphone capture with push-to-talk (ticket P-01).
+
+Holding the key records; releasing it ends the utterance. The microphone stream
+stays open so recording starts without delay and a short pre-roll catches a word
+started together with the press. Audio only lives in memory (AGENTS rule 4):
+what is not part of a recording is dropped as soon as it leaves the pre-roll.
+
+Threads: PortAudio and the keyboard hook call back on their own threads; every
+event is handed to the asyncio loop with `call_soon_threadsafe`, and
+`PushToTalk` only runs on the loop, so it needs no lock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections import deque
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
+
+import numpy as np
+
+from jarvis.satellite import streams
+from jarvis.satellite.devices import AudioDevice
+from jarvis.satellite.keys import KeyListener
+from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioArray, AudioChunk
+from jarvis.shared.resample import Resampler
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class Recording:
+    """One push-to-talk utterance at `CAPTURE_SAMPLE_RATE`.
+
+    `audio` starts up to `pre_roll_s` before the key press. `ended_monotonic`
+    (`time.monotonic()`) is the end of speech, the start of the latency budget.
+    """
+
+    audio: AudioChunk
+    started_at: datetime
+    ended_at: datetime
+    ended_monotonic: float
+    truncated: bool = False
+
+
+class PushToTalk:
+    """Turns key presses and 16 kHz audio blocks into recordings. Runs on the event loop."""
+
+    def __init__(
+        self,
+        *,
+        min_utterance_s: float,
+        max_utterance_s: float,
+        pre_roll_s: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if not 0 <= min_utterance_s < max_utterance_s:
+            raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
+        self._min_s = min_utterance_s
+        self._max_samples = round(max_utterance_s * CAPTURE_SAMPLE_RATE)
+        self._pre_roll_samples = round(pre_roll_s * CAPTURE_SAMPLE_RATE)
+        self._clock = clock
+        self._state: Literal["idle", "recording", "capped"] = "idle"
+        self._pre_roll: deque[AudioArray] = deque()
+        self._pre_roll_length = 0
+        self._blocks: list[AudioArray] = []
+        self._held = 0  # samples recorded since the press
+        self._started_at = datetime.now(UTC)
+        self._started_monotonic = 0.0
+
+    def key_down(self) -> None:
+        if self._state != "idle":
+            return  # auto-repeat while the key is held
+        self._state = "recording"
+        self._blocks = list(self._pre_roll)
+        self._held = 0
+        self._pre_roll.clear()
+        self._pre_roll_length = 0
+        self._started_at = datetime.now(UTC)
+        self._started_monotonic = self._clock()
+
+    def key_up(self) -> Recording | None:
+        state, self._state = self._state, "idle"
+        if state != "recording":
+            return None  # already cut at max_utterance_s, or a stray release
+        if self._clock() - self._started_monotonic < self._min_s:
+            log.debug("push-to-talk press shorter than min_utterance_s ignored")
+            self._blocks = []
+            return None
+        return self._finish(truncated=False)
+
+    def audio(self, samples: AudioArray) -> Recording | None:
+        if self._state == "idle":
+            self._keep_pre_roll(samples)
+        elif self._state == "recording":
+            room = self._max_samples - self._held
+            self._blocks.append(samples[:room])
+            self._held += min(len(samples), room)
+            if self._held >= self._max_samples:
+                self._state = "capped"
+                log.warning("push-to-talk recording cut at max_utterance_s")
+                return self._finish(truncated=True)
+        return None
+
+    def _keep_pre_roll(self, samples: AudioArray) -> None:
+        if self._pre_roll_samples == 0:
+            return
+        self._pre_roll.append(samples)
+        self._pre_roll_length += len(samples)
+        while self._pre_roll_length - len(self._pre_roll[0]) >= self._pre_roll_samples:
+            self._pre_roll_length -= len(self._pre_roll.popleft())
+        excess = self._pre_roll_length - self._pre_roll_samples
+        if excess > 0:
+            self._pre_roll[0] = self._pre_roll[0][excess:]
+            self._pre_roll_length -= excess
+
+    def _finish(self, *, truncated: bool) -> Recording:
+        samples = np.concatenate(self._blocks) if self._blocks else np.zeros(0, np.float32)
+        self._blocks = []
+        return Recording(
+            audio=AudioChunk(samples.astype(np.float32, copy=False), CAPTURE_SAMPLE_RATE),
+            started_at=self._started_at,
+            ended_at=datetime.now(UTC),
+            ended_monotonic=self._clock(),
+            truncated=truncated,
+        )
+
+
+class Microphone:
+    """Input device opened at its native rate, delivering mono 16 kHz blocks on the event loop."""
+
+    def __init__(
+        self, device: AudioDevice, *, open_input: streams.InputOpener = streams.open_input
+    ):
+        self.device = device
+        self._open = open_input
+        self._stream: streams.Stream | None = None
+
+    def start(self, sink: Callable[[AudioArray], None]) -> None:
+        """Start capturing; `sink` is called on the running event loop for each block."""
+        loop = asyncio.get_running_loop()
+        resampler = Resampler(self.device.sample_rate, CAPTURE_SAMPLE_RATE)
+
+        def deliver(block: AudioArray) -> None:  # event loop
+            mono = block.mean(axis=1, dtype=np.float32) if block.ndim == 2 else block
+            sink(resampler.process(mono))
+
+        def on_block(block: AudioArray) -> None:  # PortAudio thread
+            _call_soon(loop, deliver, block)
+
+        self._stream = self._open(self.device, on_block=on_block)
+        self._stream.start()
+
+    def close(self) -> None:
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
+
+
+async def utterances(
+    microphone: Microphone, keys: KeyListener, push_to_talk: PushToTalk
+) -> AsyncIterator[Recording]:
+    """Yield a recording each time the push-to-talk key is held then released."""
+    loop = asyncio.get_running_loop()
+    ready: asyncio.Queue[Recording] = asyncio.Queue()
+
+    def release() -> None:
+        if (recording := push_to_talk.key_up()) is not None:
+            ready.put_nowait(recording)
+
+    def audio(samples: AudioArray) -> None:
+        if (recording := push_to_talk.audio(samples)) is not None:
+            ready.put_nowait(recording)
+
+    keys.start(
+        on_down=lambda: _call_soon(loop, push_to_talk.key_down),
+        on_up=lambda: _call_soon(loop, release),
+    )
+    try:
+        microphone.start(audio)
+        while True:
+            yield await ready.get()
+    finally:
+        microphone.close()
+        keys.stop()
+
+
+def _call_soon[*Ts](
+    loop: asyncio.AbstractEventLoop, callback: Callable[[*Ts], object], *args: *Ts
+) -> None:
+    # When the loop is closing, late events from the device threads are dropped.
+    with contextlib.suppress(RuntimeError):
+        loop.call_soon_threadsafe(callback, *args)

@@ -162,3 +162,45 @@ def test_missing_file_suggests_jarvis_config(isolated: Path) -> None:
 def test_one_line_per_problem(isolated: Path) -> None:
     message = _error(isolated, "hardware: quantum\nlanguages: [French]\nllm: {model: x}\n")
     assert len([line for line in message.splitlines() if line.startswith("  - ")]) == 2
+
+
+# --- Audio (ticket P-01) ------------------------------------------------------------------
+
+
+def test_dev_laptop_uses_wasapi_and_right_ctrl() -> None:
+    audio = load_config(DEV_LAPTOP).audio
+
+    assert audio.host_api == "wasapi"
+    assert audio.push_to_talk_key == "ctrl_r"
+
+
+def test_audio_defaults(isolated: Path) -> None:
+    audio = load_config(_write(isolated, MINIMAL)).audio
+
+    assert audio.host_api is None  # system default: MME on Windows, ALSA on a Raspberry Pi
+    assert audio.input_device is None and audio.output_device is None
+    assert audio.push_to_talk_key == "ctrl_r"
+    assert (audio.min_utterance_s, audio.max_utterance_s) == (0.3, 30.0)
+    assert 0 < audio.pre_roll_s <= 0.5
+
+
+def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS__AUDIO__INPUT_DEVICE", "24")  # environment values are strings
+    audio = load_config(_write(isolated, MINIMAL + "audio: {output_device: Realtek}\n")).audio
+
+    assert audio.input_device == 24
+    assert audio.output_device == "Realtek"
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected"),
+    [
+        ("audio: {push_to_talk_key: Right Ctrl}\n", "audio.push_to_talk_key"),
+        ("audio: {min_utterance_s: 5, max_utterance_s: 2}\n", "max_utterance_s"),
+        ("audio: {max_utterance_s: 0}\n", "audio.max_utterance_s"),
+        ("audio: {input_device: ''}\n", "audio.input_device"),
+        ("audio: {micro: 1}\n", "audio.micro"),
+    ],
+)
+def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
+    assert expected in _error(isolated, MINIMAL + yaml_text)

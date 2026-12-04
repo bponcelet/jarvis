@@ -42,7 +42,13 @@ uv run jarvis check      # verifies prerequisites (ticket P-09)
 
 `main` is protected: every change goes through a pull request with green CI (Ubuntu and Windows).
 
-The voice prototype needs the `voice` extra once its tickets are implemented: `uv sync --extra voice`.
+Audio on the laptop (microphone, push-to-talk, speaker) needs the `voice` extra:
+
+```powershell
+uv sync --extra voice        # sounddevice, pynput, faster-whisper, Kokoro (several hundred MB)
+uv run jarvis devices        # list microphones and speakers (--all: every host API)
+uv run jarvis echo           # hold right Ctrl, speak, release: you hear yourself
+```
 
 ## Repository layout
 

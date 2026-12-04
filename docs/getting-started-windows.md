@@ -78,7 +78,23 @@ For the full French Wikipedia, run `scripts/fetch-kiwix.ps1 -Name <file>` with a
 
 The prototype works without these services (web search is simply disabled).
 
-## 6. Start Claude Code
+## 6. Audio: microphone, push-to-talk and speaker
+
+```powershell
+uv sync --extra voice
+uv run jarvis devices
+uv run jarvis echo
+```
+
+`jarvis devices` lists the microphones and speakers of the host API set in `audio.host_api` (`--all` lists every host API). Windows shows each device once per host API; `config/dev-laptop.yaml` uses WASAPI (3 ms latency on the RTX 5090 laptop, against 90 ms with MME). The line marked `>` is the device Jarvis will use, `*` the Windows default.
+
+To use another device, set `audio.input_device` or `audio.output_device` to its index or to part of its name, for example `input_device: USB` for a USB headset. The push-to-talk key is `audio.push_to_talk_key` (default `ctrl_r`, right Ctrl).
+
+`jarvis echo` checks the whole chain: hold right Ctrl, speak, release, and the recording is played back (from memory, never written to disk). It prints the duration and peak level of each recording; a peak below about -40 dBFS means the wrong microphone or a muted one. Stop with Ctrl+C.
+
+The key works whatever window has the focus: Jarvis installs a keyboard hook that only reacts to the push-to-talk key and drops every other key without storing it.
+
+## 7. Start Claude Code
 
 Open the `jarvis` folder in VS Code, open the Claude Code panel, and start with:
 
