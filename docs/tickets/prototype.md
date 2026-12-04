@@ -20,7 +20,18 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 **Acceptance criteria**
 - [x] A 5 s French utterance is transcribed in under 300 ms on the RTX 5090 (logged).
+  Met back to back with synthesized speech (220–280 ms), not in real use: Ben's voice through `jarvis listen` gave a median of 346–392 ms for natural sentences (about 150 ms for short commands). Taken over by P-02b ([ADR 0009](../adr/0009-incremental-transcription.md)).
 - [x] Falls back to CPU with a warning if CUDA is unavailable.
+
+## P-02b — Incremental transcription
+
+**Scope**: transcribe while the person holds the key, so releasing it only leaves a short final pass ([ADR 0009](../adr/0009-incremental-transcription.md)). `Transcriber.open_session(languages)` with `feed`, `partial`, `finish` and `cancel` in `engines.py`; a buffered session for engines without an incremental path (fake, later whisper.cpp); the faster-whisper incremental session, committing text at pauses of 300 ms or more; `jarvis listen` shows the partial text and times the final pass. Commit thresholds and pass interval in config.
+
+**Acceptance criteria**
+- [ ] Measured after at least 3 s of idle, the median time from key release to final transcript for 4–6 s French utterances is under 300 ms on the RTX 5090, with `jarvis listen` (Ben's voice) and in a `model` test (logged).
+- [ ] No word is lost or repeated at commit points: on French sentences with internal pauses, the incremental transcript matches a single-pass transcription of the same audio (model test).
+- [ ] `jarvis listen` shows the partial text while the key is held.
+- [ ] `cancel` stops background passes and drops the audio; silence still gives an empty transcript.
 
 ## P-03 — LLM client
 
