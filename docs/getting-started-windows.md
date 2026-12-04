@@ -105,7 +105,7 @@ The `cuda` extra adds NVIDIA's cuBLAS 12 libraries (about 550 MB, NVIDIA proprie
 
 The first `jarvis listen` downloads the `large-v3-turbo` model (about 1.6 GB, MIT license) to the Hugging Face cache (`%USERPROFILE%\.cache\huggingface`; `stt.model_dir` changes it). Later starts take about 4 seconds.
 
-Hold right Ctrl, speak, release: the transcript is printed with the audio duration, the transcription time, the language and a confidence score. Ctrl+C prints the median time, overall and for utterances of 4 to 6 seconds; the target is under 300 ms on the RTX 5090. The recording stays in memory and the text is never logged.
+Hold right Ctrl and speak: the text appears while you talk, because Jarvis transcribes as you speak and commits each part at your pauses ([ADR 0009](adr/0009-incremental-transcription.md)). Release: the final transcript is printed with the audio duration, the time from the release to the transcript, the language and a confidence score. Ctrl+C prints the median time, overall and for utterances of 4 to 6 seconds; the target is under 300 ms on the RTX 5090. Wait a few seconds between utterances, as in real use: back-to-back measurements look better than they are. The recording stays in memory and the text is never logged. `stt.incremental: false` transcribes only after the release, for comparison.
 
 The startup line says `ready on cuda`. If it says `cannot use CUDA ... falling back to the CPU` instead, transcription takes several seconds: check that the `cuda` extra is installed and the NVIDIA driver is up to date. Timings depend on the laptop's power profile: measure on mains power in the Performance or Turbo profile of Armoury Crate, not Silent.
 

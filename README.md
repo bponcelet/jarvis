@@ -49,7 +49,7 @@ uv sync --extra voice        # sounddevice, pynput, faster-whisper, Kokoro (seve
 uv run jarvis devices        # list microphones and speakers (--all: every host API)
 uv run jarvis echo           # hold right Ctrl, speak, release: you hear yourself
 uv sync --extra voice --extra cuda   # NVIDIA GPU only: adds cuBLAS for faster-whisper
-uv run jarvis listen         # hold right Ctrl, speak, release: transcript and timing
+uv run jarvis listen         # hold right Ctrl, speak (text appears live), release: timing
 ```
 
 ## Repository layout

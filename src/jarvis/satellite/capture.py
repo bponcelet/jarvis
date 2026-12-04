@@ -5,6 +5,9 @@ stays open so recording starts without delay and a short pre-roll catches a word
 started together with the press. Audio only lives in memory (AGENTS rule 4):
 what is not part of a recording is dropped as soon as it leaves the pre-roll.
 
+While the key is held, the audio can also be followed live (`LiveAudio`), so speech is
+transcribed as it is spoken (ticket P-02b, ADR 0009).
+
 Threads: PortAudio and the keyboard hook call back on their own threads; every
 event is handed to the asyncio loop with `call_soon_threadsafe`, and
 `PushToTalk` only runs on the loop, so it needs no lock.
@@ -20,7 +23,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, Protocol
 
 import numpy as np
 
@@ -33,12 +36,32 @@ from jarvis.shared.resample import Resampler
 log = logging.getLogger(__name__)
 
 
+class LiveAudio(Protocol):
+    """Follows a recording while the key is held. Called on the event loop."""
+
+    def started(self) -> None:
+        """The key was pressed: a recording begins."""
+
+    def recorded(self, samples: AudioArray) -> None:
+        """16 kHz mono audio added to the recording, pre-roll included, in order."""
+
+    def ended(self) -> None:
+        """The recording is complete (key released or `max_utterance_s` reached).
+
+        Its `Recording` follows through `utterances`, in the same order.
+        """
+
+    def abandoned(self) -> None:
+        """The press was shorter than `min_utterance_s`: no recording will come."""
+
+
 @dataclass(frozen=True, slots=True)
 class Recording:
     """One push-to-talk utterance at `CAPTURE_SAMPLE_RATE`.
 
-    `audio` starts up to `pre_roll_s` before the key press. `ended_monotonic`
-    (`time.monotonic()`) is the end of speech, the start of the latency budget.
+    `audio` starts up to `pre_roll_s` before the key press. `ended_monotonic` (the
+    `PushToTalk` clock, `time.monotonic()` by default) is the end of speech, the start
+    of the latency budget.
     """
 
     audio: AudioChunk
@@ -58,6 +81,7 @@ class PushToTalk:
         max_utterance_s: float,
         pre_roll_s: float,
         clock: Callable[[], float] = time.monotonic,
+        live: LiveAudio | None = None,
     ) -> None:
         if not 0 <= min_utterance_s < max_utterance_s:
             raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
@@ -65,6 +89,7 @@ class PushToTalk:
         self._max_samples = round(max_utterance_s * CAPTURE_SAMPLE_RATE)
         self._pre_roll_samples = round(pre_roll_s * CAPTURE_SAMPLE_RATE)
         self._clock = clock
+        self._live = live
         self._state: Literal["idle", "recording", "capped"] = "idle"
         self._pre_roll: deque[AudioArray] = deque()
         self._pre_roll_length = 0
@@ -83,6 +108,10 @@ class PushToTalk:
         self._pre_roll_length = 0
         self._started_at = datetime.now(UTC)
         self._started_monotonic = self._clock()
+        if self._live is not None:
+            self._live.started()
+            for block in self._blocks:
+                self._live.recorded(block)
 
     def key_up(self) -> Recording | None:
         state, self._state = self._state, "idle"
@@ -91,6 +120,8 @@ class PushToTalk:
         if self._clock() - self._started_monotonic < self._min_s:
             log.debug("push-to-talk press shorter than min_utterance_s ignored")
             self._blocks = []
+            if self._live is not None:
+                self._live.abandoned()
             return None
         return self._finish(truncated=False)
 
@@ -100,6 +131,8 @@ class PushToTalk:
         elif self._state == "recording":
             room = self._max_samples - self._held
             self._blocks.append(samples[:room])
+            if self._live is not None:
+                self._live.recorded(samples[:room])
             self._held += min(len(samples), room)
             if self._held >= self._max_samples:
                 self._state = "capped"
@@ -122,6 +155,8 @@ class PushToTalk:
     def _finish(self, *, truncated: bool) -> Recording:
         samples = np.concatenate(self._blocks) if self._blocks else np.zeros(0, np.float32)
         self._blocks = []
+        if self._live is not None:
+            self._live.ended()
         return Recording(
             audio=AudioChunk(samples.astype(np.float32, copy=False), CAPTURE_SAMPLE_RATE),
             started_at=self._started_at,

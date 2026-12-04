@@ -93,5 +93,5 @@ mypy_path = "src"
 
 # The voice extra is not installed in CI; these packages ship no type information.
 [[tool.mypy.overrides]]
-module = ["sounddevice", "pynput", "pynput.*", "faster_whisper"]
+module = ["sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*"]
 ignore_missing_imports = true

@@ -18,6 +18,7 @@ from jarvis.shared.engines import (
     ToolCallRequest,
     Transcriber,
     Transcript,
+    TranscriptionSession,
     UnsupportedLanguageError,
 )
 
@@ -205,6 +206,32 @@ async def test_fake_transcriber_requires_languages() -> None:
 async def test_fake_transcriber_unavailable() -> None:
     with pytest.raises(EngineUnavailableError):
         await FakeTranscriber(available=False).transcribe(_tone(), ["fr"])
+
+
+async def test_fake_transcriber_session_gives_the_same_transcript() -> None:
+    # ADR 0009: an engine without an incremental path buffers and transcribes at finish.
+    transcriber = FakeTranscriber("quelle heure est-il")
+    session = transcriber.open_session(["fr"])
+    for start in range(0, 16_000, 320):
+        session.feed(AudioChunk(_tone(1.0).samples[start : start + 320], CAPTURE_SAMPLE_RATE))
+
+    assert isinstance(session, TranscriptionSession)
+    assert await session.finish() == await transcriber.transcribe(_tone(1.0), ["fr"])
+
+
+def test_fake_transcriber_session_requires_languages() -> None:
+    with pytest.raises(ValueError):
+        FakeTranscriber().open_session([])
+
+
+def test_transcription_session_documents_units_and_errors() -> None:
+    doc = " ".join(
+        getattr(TranscriptionSession, name).__doc__ or ""
+        for name in ("feed", "partial", "finish", "cancel")
+    )
+    assert "float32" in doc and "kHz" in doc
+    assert "Raises" in doc and "EngineUnavailableError" in doc
+    assert "ADR 0009" in (TranscriptionSession.__doc__ or "")
 
 
 # --- Synthesizer ----------------------------------------------------------------------
