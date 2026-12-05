@@ -102,5 +102,6 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 module = [
     "sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*", "onnxruntime",
+    "huggingface_hub",
 ]
 ignore_missing_imports = true
