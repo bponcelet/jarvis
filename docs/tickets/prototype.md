@@ -29,12 +29,16 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 **Acceptance criteria**
 - [ ] Measured after at least 3 s of idle, the median time from key release to final transcript for 4–6 s French utterances is under 300 ms on the RTX 5090, with `jarvis listen` (Ben's voice) and in a `model` test (logged).
-  Model test (SAPI speech with pauses): median 94 ms. Ben's voice: 2–65 ms when text was committed at pauses, but 160–317 ms in fluent speech, where pauses of 0.2–0.3 s are rarely detected (most utterances had 0 commits). Taken over by P-02c (commits without pauses, ADR 0010).
+  Model test (SAPI speech with pauses): median 94 ms. Ben's voice: 2–65 ms when text was committed at pauses, but 160–317 ms in fluent speech, where pauses of 0.2–0.3 s are rarely detected (most utterances had 0 commits). P-02c (commits without pauses) was measured and rejected ([ADR 0010](../adr/0010-commit-on-agreement.md)): any final pass over speech costs about 150 ms (encoder on 30 s of padded audio), so fluent speech released at once stays at about 150–230 ms. Closed as is; follow-ups below P-02c.
 - [x] No word is lost or repeated at commit points: on French sentences with internal pauses, the incremental transcript matches a single-pass transcription of the same audio (model test).
 - [x] `jarvis listen` shows the partial text while the key is held.
 - [x] `cancel` stops background passes and drops the audio; silence still gives an empty transcript.
 
-## P-02c — Commit on agreement
+## P-02c — Commit on agreement (rejected)
+
+**Outcome (2026-12-05)**: not implemented. Real Whisper word timestamps touch and split words, so cuts between words broke the text (12.9% word difference, repeated words), and forcing the agreed text as `prefix` saved 0–25 ms. The final pass has a floor of about 150 ms. Measurements in [ADR 0010](../adr/0010-commit-on-agreement.md#rejection-2026-12-05). The criteria below are left as written and unticked.
+
+**Follow-ups (not scheduled)**: start a background pass as soon as the voice filter sees about 200 ms of trailing silence, instead of waiting for the next `pass_interval_s`; with the wake word, run the final pass inside the end-of-utterance silence; compare `float16` with `int8_float16` in the Performance profile.
 
 **Scope**: commit transcribed text where two consecutive background passes agree, not only at pauses ([ADR 0010](../adr/0010-commit-on-agreement.md)). Background passes request word timestamps; the agreed prefix, minus the last `commit_holdback_s` of audio, is committed by cutting at the widest gap between the last agreed words; pause commits keep priority. Config `stt.commit_on_agreement` (true) and `stt.commit_holdback_s` (1.0). Logs give pause commits, agreement commits and the pause lengths seen by the voice filter (numbers only).
 
