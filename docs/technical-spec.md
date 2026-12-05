@@ -500,7 +500,7 @@ languages: [fr]
 assistant_name: Jarvis
 llm:
   base_url: http://localhost:11434/v1
-  model: to-be-chosen-at-milestone-1
+  model: mistral-small3.2:24b # prototype choice; decided at milestone 1
   context_tokens: 16384
 stt:
   backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan

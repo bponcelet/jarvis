@@ -802,6 +802,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "numpy" },
     { name = "openai" },
     { name = "pydantic" },
@@ -854,12 +855,13 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'server'" },
     { name = "faster-whisper", marker = "extra == 'voice'" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "httpx2", specifier = ">=2.12" },
     { name = "kokoro-onnx", marker = "extra == 'voice'" },
     { name = "mcp", marker = "extra == 'server'" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "nvidia-cublas-cu12", marker = "(sys_platform == 'linux' and extra == 'cuda') or (sys_platform == 'win32' and extra == 'cuda')", specifier = ">=12.4,<12.9.3" },
     { name = "onnxruntime", marker = "extra == 'voice'" },
-    { name = "openai", specifier = ">=1.40" },
+    { name = "openai", specifier = ">=3.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'server'" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-settings", specifier = ">=2.3" },

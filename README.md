@@ -52,6 +52,12 @@ uv sync --extra voice --extra cuda   # NVIDIA GPU only: adds cuBLAS for faster-w
 uv run jarvis listen         # hold right Ctrl, speak (text appears live), release: timing
 ```
 
+The LLM runs in Ollama (`ollama pull mistral-small3.2:24b`, the prototype's model):
+
+```powershell
+uv run jarvis ask "Quelle est la capitale de la Belgique ?"   # streamed answer and first-token time
+```
+
 ## Repository layout
 
 ```text

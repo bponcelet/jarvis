@@ -57,6 +57,14 @@ ollama list
 
 Check the GPU is used: run `ollama run <model> "Bonjour"` and look for the GPU in `ollama ps`.
 
+The prototype uses `mistral-small3.2:24b` (Apache-2.0, `llm.model` in `config/dev-laptop.yaml`). Check Jarvis reaches it; the answer streams and the log gives the time to the first token:
+
+```powershell
+uv run jarvis ask "Quelle est la capitale de la Belgique ?"
+```
+
+The first question after a while loads the model into GPU memory (several seconds); Ollama unloads it after 5 minutes without use (`OLLAMA_KEEP_ALIVE`). `uv run pytest -m model tests/backends/test_openai_compatible_model.py` measures the first-token time and checks a French tool call.
+
 ## 5. Optional: infrastructure services
 
 PostgreSQL (pgvector), Valkey, SearXNG and Kiwix run in Docker Desktop, bound to `127.0.0.1` only. Start Docker Desktop first.

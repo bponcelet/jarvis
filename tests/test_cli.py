@@ -134,3 +134,45 @@ def test_listen_with_an_unknown_backend_explains(  # type: ignore[no-untyped-def
 
     assert main(["listen"]) == 2
     assert "whisper.cpp" in capsys.readouterr().err
+
+
+# --- ask (ticket P-03) ------------------------------------------------------------------
+
+
+def _llm_config(isolated: Path, monkeypatch: pytest.MonkeyPatch, backend: str = "fake") -> None:
+    config = isolated / "llm.yaml"
+    config.write_text(f"llm: {{model: test-model, backend: {backend}}}\n", encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+
+
+def test_ask_streams_the_answer(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _llm_config(isolated, monkeypatch)
+
+    assert main(["ask", "Quelle", "heure", "est-il", "?"]) == 0
+    out = capsys.readouterr().out
+    assert "test-model" in out
+    assert "D'accord." in out  # FakeLLM's reply
+
+
+def test_ask_needs_a_question(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _llm_config(isolated, monkeypatch)
+    assert main(["ask"]) == 2
+    assert "needs a question" in capsys.readouterr().err
+
+
+def test_ask_reports_an_unavailable_server(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    from jarvis.backends import factory
+    from jarvis.backends.fake import FakeLLM
+
+    _llm_config(isolated, monkeypatch, backend="openai-compatible")
+    monkeypatch.setattr(factory, "make_llm", lambda config: FakeLLM(available=False))
+
+    assert main(["ask", "Bonjour"]) == 2
+    err = capsys.readouterr().err
+    assert "unavailable" in err and "Traceback" not in err

@@ -91,9 +91,16 @@ class _Section(BaseModel):
 
 
 class LLMSettings(_Section):
+    """Chat model behind an OpenAI-compatible API (ticket P-03). Switching models or
+    servers is a change here only: Ollama on the laptop, any compatible server later."""
+
+    backend: Literal["openai-compatible", "fake"] = "openai-compatible"
     base_url: HttpUrl = "http://localhost:11434/v1"
     model: str
     context_tokens: int = Field(default=16384, gt=0)
+    # Longest wait for the server, per read: the first request after a while may have to
+    # load the model into memory (about 15 GB from disk).
+    request_timeout_s: float = Field(default=120.0, gt=0)
 
 
 class STTSettings(_Section):
