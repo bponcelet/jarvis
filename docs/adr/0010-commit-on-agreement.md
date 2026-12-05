@@ -1,6 +1,6 @@
 # 0010. Commit transcribed text on agreement, not only at pauses
 
-- Status: Accepted
+- Status: Rejected (2026-12-05, after measurement; see [Rejection](#rejection-2026-12-05))
 - Date: 2026-12-04
 - Extends: [ADR 0009](0009-incremental-transcription.md), commit policy
 
@@ -55,3 +55,35 @@ A background pass can commit text in two ways. A **pause commit**, as in ADR 000
   - latency measured after idle.
 
   Engines without word timings keep pause-only commits or the buffered session.
+
+## Rejection (2026-12-05)
+
+Not implemented. The prototype keeps ADR 0009 unchanged: commits at pauses only. Measured with large-v3-turbo, int8_float16, on the RTX 5090, 3 s of idle before each pass, on synthesized French sentences spoken without pauses.
+
+**Cutting the audio between words breaks the text.**
+
+- Whisper's word timestamps touch: one word ends exactly where the next starts, so there is no gap to cut in.
+- Whisper splits words: "d'acheter" came back as " d" + "'acheter". The agreement committed "Rappelle-moi d" and cut inside the word.
+- On audio that starts mid-word, Whisper copied its prompt instead of transcribing. One final transcript was "Rappelle-moi d Rappelle-moi Rappelle-moi"; the incremental text was 12.9% away from a single pass (target: 5%).
+- Word timestamps made each background pass 60% slower, not 10–20%.
+
+**Committing text without cutting the audio does not pay either.** The variant forced the agreed text as the decoder `prefix` on uncut audio. The text stayed right, but a 5.2 s pass went from 253 to 228 ms on one sentence and from 240 to 239–366 ms on another. Forcing the whole sentence made Whisper invent an ending ("… prêtes. Merci.").
+
+**The final pass has a floor that commits cannot remove.**
+
+| Audio | Silero | Features | Encoder | Whole pass |
+| --- | --- | --- | --- | --- |
+| 1 s | 2 ms | 1 ms | 95 ms | 150 ms |
+| 3 s | 4 ms | 2 ms | 93 ms | 207 ms |
+| 5 s | 6 ms | 4 ms | 92 ms | 225 ms |
+
+The encoder always sees 30 s of padded audio, so it costs about 93 ms whatever is left to transcribe. With fixed overhead, any final pass over speech takes about 150 ms. Committing text early only saves the generated tokens: at best about 75 ms on a 5 s sentence. The 150 ms target of ticket P-02c was out of reach, and the gain did not justify a second commit mechanism that can damage the text.
+
+**Where the latency can really go.** When the person stops speaking before the end of the utterance, the work can start in that silence:
+
+- Pause commits already do this with push-to-talk: 2–65 ms with Ben's voice when a pause was committed before the key release.
+- Wake-word use ends the utterance on 300–500 ms of silence, enough to run the final pass inside it.
+
+These are recorded as follow-ups, not as this ADR. Speaking in one breath and releasing the key at once stays at about 150–230 ms.
+
+**Measuring.** The laptop's Armoury Crate profile matters: in "Silent" the GPU stays at 180 MHz (P8) and the same pass takes 220 ms or 800 ms depending on the moment. Measure latency in the "Performance" profile.
