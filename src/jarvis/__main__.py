@@ -1,4 +1,4 @@
-"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen]`.
+"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask]`.
 
 Messages printed here are for the operator (English), not for the family.
 """
@@ -24,11 +24,13 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "check", "devices", "echo", "listen"],
+        choices=["run", "check", "devices", "echo", "listen", "ask"],
         help="run the prototype loop (default), check prerequisites, list audio devices, "
         "test the microphone, push-to-talk key and speaker (echo), "
-        "or transcribe what you say and time it (listen)",
+        "transcribe what you say and time it (listen), "
+        "or send a question to the LLM and time the answer (ask)",
     )
+    parser.add_argument("question", nargs="*", help="ask: the question to send to the LLM")
     parser.add_argument(
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
     )
@@ -46,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
         return _echo(config)
     if args.command == "listen":
         return _listen(config)
+    if args.command == "ask":
+        return _ask(config, " ".join(args.question).strip())
     # Implemented by tickets P-09 (check) and the prototype loop (P-01 to P-08).
     print(f"'jarvis {args.command}' is not implemented yet: see docs/tickets/prototype.md")
     return 1
@@ -127,6 +131,40 @@ def _listen(config: JarvisConfig) -> int:
         print(f"jarvis: {exc}", file=sys.stderr)
         missing = (devices.AudioSupportMissingError, BackendMissingError)
         return 1 if isinstance(exc, missing) else 2
+    return 0
+
+
+def _ask(config: JarvisConfig, question: str) -> int:
+    from jarvis.backends.factory import make_llm
+    from jarvis.shared.engines import ChatMessage, EngineUnavailableError
+
+    if not question:
+        print(
+            'jarvis: ask needs a question, e.g. jarvis ask "Quelle heure est-il ?"', file=sys.stderr
+        )
+        return 2
+    # The log line gives the first-token time (P-03); libraries stay at WARNING.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("jarvis").setLevel(logging.INFO)
+    llm = make_llm(config)
+
+    async def stream() -> str | None:
+        finish = None
+        async for delta in llm.stream_chat([ChatMessage(role="user", content=question)]):
+            if delta.text:
+                print(delta.text, end="", flush=True)
+            finish = delta.finish_reason or finish
+        print(flush=True)
+        return finish
+
+    print(f"Asking {config.llm.model} at {config.llm.base_url}", flush=True)
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            if asyncio.run(stream()) == "length":
+                print("(answer cut at the token limit)", flush=True)
+    except EngineUnavailableError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

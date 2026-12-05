@@ -1,14 +1,23 @@
-"""Build engines from the configuration (ticket P-02).
+"""Build engines from the configuration (tickets P-02, P-03).
 
-Business code asks for a `Transcriber`; which implementation and which device it gets
-is decided here and in the backend, from `stt.backend` and `hardware`.
+Business code asks for a `Transcriber` or an `LLMClient`; which implementation and which
+device it gets is decided here and in the backend, from the configuration.
 """
 
 from __future__ import annotations
 
-from jarvis.backends.fake import FakeTranscriber
+from jarvis.backends.fake import FakeLLM, FakeTranscriber
 from jarvis.shared.config import JarvisConfig
-from jarvis.shared.engines import EngineUnavailableError, Transcriber
+from jarvis.shared.engines import EngineUnavailableError, LLMClient, Transcriber
+
+
+def make_llm(config: JarvisConfig) -> LLMClient:
+    """The configured chat model client. Fast: nothing is contacted until the first turn."""
+    if config.llm.backend == "fake":
+        return FakeLLM()
+    from jarvis.backends.openai_compatible import OpenAICompatibleLLM
+
+    return OpenAICompatibleLLM(config.llm)
 
 
 def make_transcriber(config: JarvisConfig) -> Transcriber:

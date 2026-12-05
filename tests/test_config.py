@@ -53,11 +53,11 @@ def test_jarvis_config_selects_the_file(isolated: Path, monkeypatch: pytest.Monk
 
 
 def test_env_overrides_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("JARVIS__LLM__MODEL", "mistral-small3.2:24b")
+    monkeypatch.setenv("JARVIS__LLM__MODEL", "qwen3.6:27b")
     monkeypatch.setenv("JARVIS__LANGUAGES", '["fr", "en"]')
     cfg = load_config(DEV_LAPTOP)
 
-    assert cfg.llm.model == "mistral-small3.2:24b"
+    assert cfg.llm.model == "qwen3.6:27b"
     assert cfg.llm.base_url == "http://localhost:11434/v1"  # rest of the section kept
     assert cfg.languages == ["fr", "en"]
 
@@ -162,6 +162,33 @@ def test_missing_file_suggests_jarvis_config(isolated: Path) -> None:
 def test_one_line_per_problem(isolated: Path) -> None:
     message = _error(isolated, "hardware: quantum\nlanguages: [French]\nllm: {model: x}\n")
     assert len([line for line in message.splitlines() if line.startswith("  - ")]) == 2
+
+
+# --- LLM (ticket P-03) --------------------------------------------------------------------
+
+
+def test_llm_defaults(isolated: Path) -> None:
+    llm = load_config(_write(isolated, MINIMAL)).llm
+
+    assert llm.backend == "openai-compatible"
+    assert llm.base_url == "http://localhost:11434/v1"  # Ollama
+    assert llm.request_timeout_s == 120.0
+
+
+def test_dev_laptop_uses_mistral_small_on_ollama() -> None:
+    llm = load_config(DEV_LAPTOP).llm
+    assert (llm.backend, llm.model) == ("openai-compatible", "mistral-small3.2:24b")
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected"),
+    [
+        ("llm: {model: x, backend: anthropic}\n", "llm.backend"),
+        ("llm: {model: x, request_timeout_s: 0}\n", "llm.request_timeout_s"),
+    ],
+)
+def test_invalid_llm_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
+    assert expected in _error(isolated, yaml_text)
 
 
 # --- Audio (ticket P-01) ------------------------------------------------------------------
