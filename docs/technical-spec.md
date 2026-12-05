@@ -509,8 +509,8 @@ stt:
   beam_size: 1
   vad_filter: true           # Whisper invents text on silence without it
 tts:
-  backend: kokoro-onnx
-  voice: to-be-chosen
+  backend: kokoro-onnx       # Kokoro ONNX on the CPU; phonemes from the espeak-ng program (ADR 0011)
+  voice: ff_siwis
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75

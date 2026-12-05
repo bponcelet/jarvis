@@ -46,8 +46,5 @@ Each exception needs a reason and Ben's approval (name and date); rows with an e
 
 | Package | License | Reason | Approved |
 | --- | --- | --- | --- |
-| kokoro-onnx | MIT | No license metadata on PyPI; MIT in the repository LICENSE (github.com/thewh1teagle/kokoro-onnx), checked for 0.6.1 | Ben, 2026-12-03 |
-| espeakng-loader | MIT AND GPL-3.0-only | TEMPORARY, development only. Loader code is MIT (github.com/thewh1teagle/espeakng-loader) but the wheels bundle the espeak-ng library (GPL-3.0), loaded in-process by kokoro-onnx. Must be resolved before shipping: P-04 decides between running TTS as a separate service and a non-GPL phonemizer (ADR 0005) | Ben, 2026-12-03 |
-| phonemizer | GPL-3.0-or-later | TEMPORARY, development only. Imported in-process by kokoro-onnx for phonemization. Same resolution as espeakng-loader (P-04, ADR 0005) | Ben, 2026-12-03 |
 | nvidia-cublas-cu12 | LicenseRef-NVIDIA-Proprietary | GPU runtime for faster-whisper (P-02), in the optional `cuda` extra only; CTranslate2 bundles cuDNN but not cuBLAS. NVIDIA CUDA Toolkit EULA: commercial use allowed, cuBLAS is in the redistributable runtime list (Attachment A). Not open source: never vendored or modified, installed from PyPI as published by NVIDIA. Alternative without the exception: a system-wide CUDA Toolkit 12 | Ben, 2026-12-04 |
 | nvidia-cuda-nvrtc-cu12 | LicenseRef-NVIDIA-Proprietary | Pulled in by nvidia-cublas-cu12 (no license metadata on PyPI). Same NVIDIA CUDA Toolkit EULA, NVRTC is also in the redistributable runtime list. Same terms and extra as nvidia-cublas-cu12 | Ben, 2026-12-04 |

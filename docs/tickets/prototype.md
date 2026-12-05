@@ -60,7 +60,7 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 **Scope**: `Synthesizer` with Kokoro (ONNX), French voice from config; split the LLM stream into sentences and synthesize each as soon as it is complete.
 
-**License**: `kokoro-onnx` phonemizes in-process with GPL code (`phonemizer`, espeak-ng via `espeakng-loader`), allowed only as a temporary development exception. Resolve it with a new ADR: TTS as a separate service, or a non-GPL French phonemizer ([ADR 0005](../adr/0005-wake-word-and-tts-licensing.md#open-question-2026-12-03-kokoros-phonemizer-is-gpl)); then remove the two exceptions from `docs/license-allowlist.md`.
+**License**: resolved by [ADR 0011](../adr/0011-espeak-as-a-separate-program.md). espeak-ng runs as a separate program; Jarvis runs the Kokoro ONNX model itself; `kokoro-onnx` and the GPL phonemizer chain are gone, and so are their exceptions. `jarvis talk` is the voice loop: push-to-talk, transcription, LLM, synthesis sentence by sentence, barge-in, per-stage timings.
 
 **Acceptance criteria**
 - [ ] First audio plays in under 1.8 s after release of the push-to-talk key for a simple question (median over 20 runs).

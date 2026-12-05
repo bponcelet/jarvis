@@ -22,8 +22,10 @@ voice = [
     "sounddevice",
     "pynput",
     "faster-whisper",
-    "kokoro-onnx",
+    # Kokoro speech synthesis (P-04, ADR 0011): the ONNX model run directly, files from
+    # Hugging Face; phonemes come from the separate espeak-ng program, not a package.
     "onnxruntime",
+    "huggingface-hub",
 ]
 # NVIDIA GPU runtime for faster-whisper (ticket P-02): cuBLAS 12, which CTranslate2 loads
 # but does not bundle (cuDNN 9 is bundled). NVIDIA proprietary license, redistributable:
@@ -74,6 +76,10 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Phonetic symbols (IPA) are the point of these files, not look-alike letters.
+"**/*kokoro*.py" = ["RUF001", "RUF002", "RUF003"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
@@ -94,5 +100,7 @@ mypy_path = "src"
 
 # The voice extra is not installed in CI; these packages ship no type information.
 [[tool.mypy.overrides]]
-module = ["sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*"]
+module = [
+    "sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*", "onnxruntime",
+]
 ignore_missing_imports = true

@@ -71,9 +71,8 @@ def test_repository_allowlist_is_valid() -> None:
     allowlist = parse_allowlist(ALLOWLIST.read_text(encoding="utf-8"))
     assert {"MIT", "BSD-3-Clause", "Apache-2.0", "ISC", "MPL-2.0", "PSF-2.0"} <= allowlist.accepted
     assert not any("NC" in spdx.split("-") for spdx in allowlist.accepted)
-    # Agreed in the M0-07 plan: kokoro-onnx (MIT, no metadata) and the GPL phonemizer chain
-    # (temporary, until P-04 resolves ADR 0005).
-    assert {"kokoro-onnx", "espeakng-loader", "phonemizer"} <= allowlist.exceptions.keys()
+    # ADR 0011 removed the GPL phonemizer chain: espeak-ng is a separate program, not a package.
+    assert not {"kokoro-onnx", "espeakng-loader", "phonemizer"} & allowlist.exceptions.keys()
 
 
 # --- Detecting the license from metadata ------------------------------------------------
@@ -221,4 +220,4 @@ def test_non_registry_package_is_unknown(allowlist: Allowlist) -> None:
 def test_repository_lock_is_readable() -> None:
     packages = locked_packages((ROOT / "uv.lock").read_text(encoding="utf-8"))
     assert any(p.name == "pydantic" for p in packages)
-    assert any(p.name == "kokoro-onnx" for p in packages)  # extras are included
+    assert any(p.name == "onnxruntime" for p in packages)  # extras are included

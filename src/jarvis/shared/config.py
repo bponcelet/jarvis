@@ -130,8 +130,19 @@ class STTSettings(_Section):
 
 
 class TTSSettings(_Section):
+    """Speech synthesis (ticket P-04, ADR 0011): Kokoro-82M in ONNX on the CPU, with the
+    phonemes from the espeak-ng program."""
+
     backend: Literal["kokoro-onnx", "fake"] = "kokoro-onnx"
+    # Kokoro voice for its own language (prefix "f": French); None: ff_siwis for French.
     voice: str | None = None
+    # Hugging Face repository (Apache-2.0) and model file; voices come from the same one.
+    model: str = "onnx-community/Kokoro-82M-v1.0-ONNX"
+    model_file: str = "onnx/model_quantized.onnx"
+    model_dir: str | None = None  # None: the Hugging Face cache
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    # espeak-ng program; None: found on the PATH or in its default Windows folder.
+    espeak_path: str | None = None
 
 
 class SpeakerIdSettings(_Section):

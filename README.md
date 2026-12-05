@@ -45,7 +45,7 @@ uv run jarvis check      # verifies prerequisites (ticket P-09)
 Audio on the laptop (microphone, push-to-talk, speaker) needs the `voice` extra:
 
 ```powershell
-uv sync --extra voice        # sounddevice, pynput, faster-whisper, Kokoro (several hundred MB)
+uv sync --extra voice        # sounddevice, pynput, faster-whisper, onnxruntime (several hundred MB)
 uv run jarvis devices        # list microphones and speakers (--all: every host API)
 uv run jarvis echo           # hold right Ctrl, speak, release: you hear yourself
 uv sync --extra voice --extra cuda   # NVIDIA GPU only: adds cuBLAS for faster-whisper
@@ -56,6 +56,13 @@ The LLM runs in Ollama (`ollama pull mistral-small3.2:24b`, the prototype's mode
 
 ```powershell
 uv run jarvis ask "Quelle est la capitale de la Belgique ?"   # streamed answer and first-token time
+```
+
+Jarvis speaks with Kokoro; it needs the separate eSpeak NG program for phonemes (ADR 0011):
+
+```powershell
+winget install eSpeak-NG.eSpeak-NG
+uv run jarvis talk           # hold right Ctrl, ask, release: Jarvis answers aloud; press to interrupt
 ```
 
 ## Repository layout

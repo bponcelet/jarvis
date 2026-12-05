@@ -1,4 +1,4 @@
-"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask]`.
+"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk]`.
 
 Messages printed here are for the operator (English), not for the family.
 """
@@ -24,11 +24,12 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "check", "devices", "echo", "listen", "ask"],
+        choices=["run", "check", "devices", "echo", "listen", "ask", "talk"],
         help="run the prototype loop (default), check prerequisites, list audio devices, "
         "test the microphone, push-to-talk key and speaker (echo), "
         "transcribe what you say and time it (listen), "
-        "or send a question to the LLM and time the answer (ask)",
+        "send a question to the LLM and time the answer (ask), "
+        "or talk with Jarvis by voice and time each answer (talk)",
     )
     parser.add_argument("question", nargs="*", help="ask: the question to send to the LLM")
     parser.add_argument(
@@ -50,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         return _listen(config)
     if args.command == "ask":
         return _ask(config, " ".join(args.question).strip())
+    if args.command == "talk":
+        return _talk(config)
     # Implemented by tickets P-09 (check) and the prototype loop (P-01 to P-08).
     print(f"'jarvis {args.command}' is not implemented yet: see docs/tickets/prototype.md")
     return 1
@@ -165,6 +168,47 @@ def _ask(config: JarvisConfig, question: str) -> int:
     except EngineUnavailableError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _talk(config: JarvisConfig) -> int:
+    from jarvis.backends import BackendMissingError
+    from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
+    from jarvis.satellite.keys import PynputKeyListener
+    from jarvis.satellite.talk import run_talk
+    from jarvis.shared.engines import EngineUnavailableError
+
+    # Jarvis at INFO (model loads, per-stage timings); libraries at WARNING.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("jarvis").setLevel(logging.INFO)
+    try:
+        table = devices.query()
+        print(
+            f"Loading speech-to-text ({config.stt.model}) and speech synthesis "
+            f"({config.tts.backend}); the first run downloads the models.",
+            flush=True,
+        )
+        transcriber = make_transcriber(config)
+        synthesizer = make_synthesizer(config)
+        llm = make_llm(config)
+        keys = PynputKeyListener(config.audio.push_to_talk_key)
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(
+                run_talk(
+                    config.audio,
+                    table,
+                    keys=keys,
+                    transcriber=transcriber,
+                    llm=llm,
+                    synthesizer=synthesizer,
+                    languages=config.languages,
+                    assistant_name=config.assistant_name,
+                )
+            )
+    except (EngineUnavailableError, ValueError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        missing = (devices.AudioSupportMissingError, BackendMissingError)
+        return 1 if isinstance(exc, missing) else 2
     return 0
 
 
