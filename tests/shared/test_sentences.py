@@ -49,7 +49,7 @@ def test_a_sentence_is_complete_only_once_the_next_one_starts() -> None:
     ],
 )
 def test_abbreviations_initials_and_numbers_do_not_end_a_sentence(text: str) -> None:
-    assert split(text) == [text]
+    assert split(text, first_clause_chars=1000) == [text]  # no cut at a comma here
 
 
 def test_ellipsis_written_as_three_dots() -> None:
@@ -81,6 +81,16 @@ def test_a_long_first_sentence_is_cut_at_a_comma_to_speak_sooner() -> None:
 
 def test_a_short_first_clause_is_not_cut() -> None:
     assert split("Oui, il est dix heures.", first_clause_chars=40) == ["Oui, il est dix heures."]
+
+
+def test_by_default_the_first_clause_is_cut_after_20_characters() -> None:
+    # P-04 measurement: the first audio waits for the whole first piece to be written and
+    # synthesized, at about 40 ms per character on the dev laptop.
+    assert split("Oui, il est dix heures.") == ["Oui, il est dix heures."]
+    assert split("Pour un œuf dur bien cuit, compte dix minutes dans l'eau bouillante.") == [
+        "Pour un œuf dur bien cuit,",
+        "compte dix minutes dans l'eau bouillante.",
+    ]
 
 
 def test_text_without_any_break_is_cut_at_a_space() -> None:

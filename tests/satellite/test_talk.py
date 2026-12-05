@@ -69,7 +69,12 @@ class EndlessLLM:
 
 class Harness:
     def __init__(
-        self, *, llm: Any = None, synthesizer: Any = None, heard: str = "Quelle heure est-il ?"
+        self,
+        *,
+        llm: Any = None,
+        synthesizer: Any = None,
+        heard: str = "Quelle heure est-il ?",
+        warm_up: bool = False,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -88,6 +93,7 @@ class Harness:
                 open_input=self.input,
                 open_output=self.output,
                 out=self.out,
+                warm_up=warm_up,
             )
         )
         self.played: list[np.ndarray] = []
@@ -202,6 +208,28 @@ async def test_silence_is_not_sent_to_the_model() -> None:
 
     assert harness.llm.requests == []
     assert "(nothing heard)" in harness.printed
+
+
+async def test_the_model_is_warmed_up_before_the_first_question() -> None:
+    harness = Harness(warm_up=True)
+    await asyncio.sleep(0.05)
+    # Loads the model and caches the system prompt: the first answer is not a cold start.
+    (warm_up,) = harness.llm.requests
+    assert warm_up[0].role == "system" and "Jarvis" in warm_up[0].content
+    assert "Warming up" in harness.printed
+    await harness.quit()
+    assert harness.synthesizer.spoken == []  # nothing is said
+
+
+async def test_an_unavailable_model_at_warm_up_does_not_stop_the_loop() -> None:
+    synthesizer = RecordingSynthesizer()
+    harness = Harness(llm=FakeLLM(available=False), synthesizer=synthesizer, warm_up=True)
+    await asyncio.sleep(0.05)
+    assert "unavailable" in harness.printed
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    assert synthesizer.spoken == [(t("error.engine_unavailable", "fr"), "fr")]
 
 
 def test_summary_reports_the_median_first_audio() -> None:

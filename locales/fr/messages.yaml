@@ -3,7 +3,7 @@ greeting.morning: "Bonjour {name}."
 wake.ack: "Oui ?"
 
 # Consigne système du modèle (prototype, P-04) ; remplacée par la personnalité en P-07.
-prompt.system: "Tu es {name}, l'assistant vocal d'une famille. Tes réponses sont lues à voix haute : réponds en français, en une à trois phrases courtes, sans listes ni mise en forme."
+prompt.system: "Tu es {name}, l'assistant vocal d'une famille. Tes réponses sont lues à voix haute : réponds en français, en une à trois phrases courtes, sans listes ni mise en forme. Commence par une phrase très courte qui répond directement."
 
 error.engine_unavailable: "Je n'arrive pas à réfléchir pour l'instant, mon modèle ne répond pas."
 error.not_understood: "Je n'ai pas compris, tu peux répéter ?"

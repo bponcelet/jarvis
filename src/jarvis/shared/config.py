@@ -141,6 +141,8 @@ class TTSSettings(_Section):
     model_file: str = "onnx/model_quantized.onnx"
     model_dir: str | None = None  # None: the Hugging Face cache
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    # CPU threads for the model. 8 beats every core on hybrid processors (P-04 measurement).
+    cpu_threads: int = Field(default=8, ge=1, le=64)
     # espeak-ng program; None: found on the PATH or in its default Windows folder.
     espeak_path: str | None = None
 

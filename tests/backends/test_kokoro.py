@@ -266,9 +266,25 @@ def test_punctuation_is_kept_between_phonemized_runs() -> None:
     assert stdin.decode() == "Bonjour\nça va\nTrès bien"
 
 
+def test_french_quotes_become_the_quotes_kokoro_knows() -> None:
+    espeak = FakeEspeak()
+    phonemes = EspeakPhonemizer("espeak-ng", run=espeak)(
+        "J'ai ajouté « du pain » à la liste.", "fr"
+    )
+
+    # Kokoro has no « »; an opening quote sticks to the next word, a closing one to the last.
+    assert phonemes == "[J'ai ajouté] “[du pain]” [à la liste]."
+
+
 def test_ties_and_language_flags_are_converted() -> None:
     espeak = FakeEspeak(lambda line: "(en)t^ʃˈat(fr) d^ʒˈo")
     assert EspeakPhonemizer("espeak-ng", run=espeak)("chat", "fr") == "ʧˈat ʤˈo"
+
+
+def test_espeak_word_joins_are_dropped() -> None:
+    # Real espeak-ng 1.52 output for "du pain": "-" joins an unstressed word to the next.
+    espeak = FakeEspeak(lambda line: "dy- pˈɛ̃")
+    assert EspeakPhonemizer("espeak-ng", run=espeak)("du pain", "fr") == "dy pˈɛ̃"
 
 
 def test_espeak_failure() -> None:
@@ -280,3 +296,34 @@ def test_espeak_failure() -> None:
 def test_espeak_has_no_voice_for_the_language() -> None:
     with pytest.raises(UnsupportedLanguageError):
         EspeakPhonemizer("espeak-ng", run=FakeEspeak())("Hallo", "nl")
+
+
+def test_the_cpu_session_uses_the_configured_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On hybrid processors onnxruntime's default (every core) is slower than 8 threads.
+    created: list[tuple[str, Any, list[str]]] = []
+
+    class Options:
+        intra_op_num_threads = 0
+        log_severity_level = 2
+
+    class FakeOnnxRuntime:
+        SessionOptions = Options
+
+        @staticmethod
+        def InferenceSession(path: str, sess_options: Any, providers: list[str]) -> Any:
+            created.append((path, sess_options, providers))
+            return FakeSession()
+
+    monkeypatch.setitem(__import__("sys").modules, "onnxruntime", FakeOnnxRuntime)
+    monkeypatch.setattr(kokoro.os, "cpu_count", lambda: 16)
+    kokoro._onnx_session("model.onnx", threads=6)
+
+    ((path, options, providers),) = created
+    assert path == "model.onnx" and providers == ["CPUExecutionProvider"]
+    assert options.intra_op_num_threads == 6
+
+
+def test_cpu_threads_default_and_bounds() -> None:
+    assert TTSSettings().cpu_threads == 8
+    with pytest.raises(ValueError):
+        TTSSettings(cpu_threads=0)

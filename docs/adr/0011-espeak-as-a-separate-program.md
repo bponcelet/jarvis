@@ -32,6 +32,6 @@ Three options were considered (2026-12-05):
 
 - No GPL code runs inside Jarvis. The license check no longer needs a temporary exception for speech synthesis.
 - **New prerequisite.** espeak-ng must be installed on every machine that speaks. `jarvis check` (P-09) will report it. A Docker image of the voice service will install the distribution's espeak-ng package next to Jarvis, as a separate program.
-- **One process start per sentence.** It costs a few tens of milliseconds on Windows, measured in P-04. If it matters, a long-running espeak-ng process fed line by line is the next step, still a separate program.
+- **One process start per sentence.** Measured in P-04: about 45 ms per run of espeak-ng 1.52 on Windows, against about 330 ms for Kokoro to synthesize a first clause. If it ever matters, a long-running espeak-ng process fed line by line is the next step, still a separate program.
 - **Punctuation.** espeak-ng drops punctuation from its phoneme output, but Kokoro uses it for prosody. Jarvis splits the text at punctuation, phonemizes the runs in one espeak-ng call, one line per run, and puts the punctuation back.
 - Kokoro still has no Dutch voice. Another local voice for Dutch remains open (ADR 0005).

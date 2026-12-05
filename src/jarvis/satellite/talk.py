@@ -217,8 +217,13 @@ async def run_talk(
     open_input: streams.InputOpener = streams.open_input,
     open_output: streams.OutputOpener = streams.open_output,
     out: TextIO = sys.stdout,
+    warm_up: bool = True,
 ) -> list[TurnTimings]:
-    """Run until cancelled (Ctrl+C), then print the latency summary."""
+    """Run until cancelled (Ctrl+C), then print the latency summary.
+
+    `warm_up`: ask the model for one token first, so that the first question does not
+    wait for the model to load (15 s with Ollama) and finds the system prompt cached.
+    """
     input_device = select_device(table, settings.input_device, "input", host_api=settings.host_api)
     output_device = select_device(
         table, settings.output_device, "output", host_api=settings.host_api
@@ -239,6 +244,9 @@ async def run_talk(
         out.flush()
 
     conversation = Conversation(system=t("prompt.system", languages[0], name=assistant_name))
+    if warm_up:
+        print("Warming up the language model...", file=out, flush=True)
+        await _warm_up(llm, conversation, out)
     with Speaker(output_device, open_output=open_output) as speaker:
         talk = Talk(
             llm=llm, synthesizer=synthesizer, speaker=speaker, conversation=conversation, out=out
@@ -268,6 +276,19 @@ async def run_talk(
             await live.close()
             print(summarize(talk.timings), file=out, flush=True)
     return talk.timings
+
+
+async def _warm_up(llm: LLMClient, conversation: Conversation, out: TextIO) -> None:
+    started = time.perf_counter()
+    try:
+        stream = llm.stream_chat(conversation.messages("."), max_tokens=1)
+        async with _closing(stream):
+            async for _ in stream:
+                pass
+    except EngineUnavailableError as exc:
+        print(f"jarvis: {exc}", file=out, flush=True)  # each answer will apologize
+        return
+    print(f"Language model ready in {time.perf_counter() - started:.1f} s.", file=out, flush=True)
 
 
 @asynccontextmanager

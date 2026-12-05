@@ -29,12 +29,13 @@ _SPACE = re.compile(r"\s+")
 class SentenceSplitter:
     """Accumulates streamed text and returns the sentences it completes.
 
-    `first_clause_chars`: a first sentence longer than this is cut at its first comma,
-    semicolon or colon past this length. `max_chars`: text with no break at all is cut
-    at a space before this length (the synthesizer has a phoneme limit).
+    `first_clause_chars`: the first sentence is cut at its first comma, semicolon or
+    colon past this length, so that the first audio does not wait for a long sentence.
+    `max_chars`: text with no break at all is cut at a space before this length (the
+    synthesizer has a phoneme limit).
     """
 
-    def __init__(self, *, first_clause_chars: int = 60, max_chars: int = 300) -> None:
+    def __init__(self, *, first_clause_chars: int = 20, max_chars: int = 300) -> None:
         self._buffer = ""
         self._first_clause_chars = first_clause_chars
         self._max_chars = max_chars
@@ -109,7 +110,7 @@ def speakable(text: str) -> str:
 
 
 async def sentences(
-    chunks: AsyncIterable[str], *, first_clause_chars: int = 60
+    chunks: AsyncIterable[str], *, first_clause_chars: int = 20
 ) -> AsyncIterator[str]:
     """Speakable sentences from streamed text, each as soon as it is complete.
 

@@ -55,6 +55,8 @@ _TIES = [
 ]  # fmt: skip
 # Punctuation Kokoro knows; espeak drops it, so it is put back between phonemized runs.
 _PUNCTUATION = re.compile(r'\s*([;:,.!?—…"()“”«»]+)\s*')
+_OPENERS = "“("  # punctuation that sticks to the next word
+_QUOTES = str.maketrans({"«": "“", "»": "”"})  # Kokoro has no French quotes
 _LANGUAGE_FLAG = re.compile(r"\([a-z-]+\)")  # espeak marks a language switch: "(en)"
 
 
@@ -100,7 +102,7 @@ class EspeakPhonemizer:
         out: list[str] = []
         for index, part in enumerate(parts):
             if index % 2:
-                out.append(part)
+                out.append(part.translate(_QUOTES))
             elif part.strip():
                 out.append(next(phonemized))
         return _join(out)
@@ -131,15 +133,18 @@ def _clean(phonemes: str) -> str:
     phonemes = _LANGUAGE_FLAG.sub("", phonemes)
     for tied, symbol in _TIES:
         phonemes = phonemes.replace(tied, symbol)
-    return phonemes.replace("^", "").replace("_", " ")
+    # "-" joins an unstressed word to the next ("dy- pˈɛ̃"); Kokoro has no such symbol.
+    return phonemes.replace("^", "").replace("_", " ").replace("-", "")
 
 
 def _join(parts: list[str]) -> str:
     """Phoneme runs and punctuation, spaced as Kokoro expects: "bɔ̃ʒˈuʁ, sa vˈa?"."""
     text = ""
     for part in parts:
-        if _PUNCTUATION.fullmatch(part) or part[:1] in ";:,.!?…”»)":
-            text = text.rstrip() + part + " "
+        if _PUNCTUATION.fullmatch(part):
+            if part[0] not in _OPENERS:
+                text = text.rstrip()
+            text += part + ("" if part[-1] in _OPENERS else " ")
         else:
             text += part + " "
     return re.sub(r"\s+", " ", text).strip()
@@ -191,7 +196,10 @@ class KokoroSynthesizer:
             return np.fromfile(path, dtype=np.float32).reshape(-1, STYLE_DIM)
 
         try:
-            session = (open_session or _onnx_session)(model_path)
+            if open_session is None:
+                session = _onnx_session(model_path, threads=settings.cpu_threads)
+            else:
+                session = open_session(model_path)
         except BackendMissingError:
             raise
         except Exception as exc:
@@ -314,13 +322,14 @@ def _vocab(tokenizer_path: str) -> dict[str, int]:
     return vocab
 
 
-def _onnx_session(path: str) -> Session:
+def _onnx_session(path: str, *, threads: int) -> Session:
     try:
         import onnxruntime
     except ImportError as exc:
         raise BackendMissingError(f"onnxruntime is not installed: run `{INSTALL_HINT}`") from exc
     options = onnxruntime.SessionOptions()
     options.log_severity_level = 3  # errors only
+    options.intra_op_num_threads = min(threads, os.cpu_count() or threads)
     session: Session = onnxruntime.InferenceSession(
         path, sess_options=options, providers=["CPUExecutionProvider"]
     )

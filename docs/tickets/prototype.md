@@ -66,6 +66,13 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 - [ ] First audio plays in under 1.8 s after release of the push-to-talk key for a simple question (median over 20 runs).
 - [ ] Pressing the key during playback stops it (barge-in).
 
+**Measured (2026-12-05, dev laptop, without the microphone)**: from the question sent to the first audio, median 1.1 s, max 1.5 s over 10 questions (Mistral Small 3.2 on Ollama, GPU held at about 88 W). The final transcription pass adds about 150 ms (P-02b). Three changes got there from 1.9 s:
+- the model is warmed up when `jarvis talk` starts (the first answer otherwise waits 15 s for Ollama to load it);
+- the first sentence is cut at its first comma past 20 characters;
+- the system prompt asks for a very short first sentence.
+
+Kokoro runs on the CPU with 8 threads (`tts.cpu_threads`), which is faster than onnxruntime's default of every core on this hybrid processor. A first clause takes about 330 ms with `model_quantized.onnx` and about 450 ms with `model.onnx`. Whisper understands both models equally well, missing 0 of 39 words (`tests/backends/test_kokoro_model.py`), so the quantized model stays the default.
+
 ## P-05 — Prototype tools
 
 **Scope**: three MCP-style tools behind a minimal in-process tool registry using the manifest format: `time_and_timers` (local), `weather` (Open-Meteo), `web_search` (SearXNG if running, otherwise disabled with a spoken notice).
