@@ -57,6 +57,13 @@ _TIES = [
 _PUNCTUATION = re.compile(r'\s*([;:,.!?—…"()“”«»]+)\s*')
 _OPENERS = "“("  # punctuation that sticks to the next word
 _QUOTES = str.maketrans({"«": "“", "»": "”"})  # Kokoro has no French quotes
+# The model pads its speech with about 400 ms of silence on each side (P-04 listening:
+# 800 ms gaps between sentences). It is trimmed to a pause that fits the punctuation.
+TRIM_DB = 60  # below the loudest 10 ms: silence (the padding is about 1e-7)
+LEAD_S = 0.02
+# Added to the fading end of the last syllable (about 100 ms): conversational pauses.
+PAUSES_S = {",": 0.08, ";": 0.08, ":": 0.08, "—": 0.08, ".": 0.18, "!": 0.18, "?": 0.18, "…": 0.18}
+WORD_PAUSE_S = 0.04  # a batch that ends inside a sentence
 _LANGUAGE_FLAG = re.compile(r"\([a-z-]+\)")  # espeak marks a language switch: "(en)"
 
 
@@ -164,6 +171,7 @@ class KokoroSynthesizer:
     ) -> None:
         self._session = session
         self._vocab = dict(vocab)
+        self._symbols = {index: symbol for symbol, index in self._vocab.items()}
         self._load_voice = voices
         self._voices: dict[str, npt.NDArray[np.float32]] = {}
         self._phonemize = phonemizer
@@ -227,6 +235,7 @@ class KokoroSynthesizer:
         for tokens in self._batches(phonemes):
             started = time.perf_counter()
             samples = await asyncio.to_thread(self._infer, tokens, style_table)
+            samples = _trim(samples, pause_s=self._pause_after(tokens))
             elapsed_ms = (time.perf_counter() - started) * 1000
             duration_s = len(samples) / SAMPLE_RATE
             log.info(
@@ -280,6 +289,10 @@ class KokoroSynthesizer:
             tokens = tokens[cut:]
         return [*batches, tokens] if tokens else batches
 
+    def _pause_after(self, tokens: list[int]) -> float:
+        ending = "".join(self._symbols.get(t, "") for t in tokens[-3:]).rstrip(' "”)')
+        return PAUSES_S.get(ending[-1:], WORD_PAUSE_S)
+
     def _infer(self, tokens: list[int], style_table: npt.NDArray[np.float32]) -> Any:
         style = style_table[min(len(tokens), len(style_table) - 1)][np.newaxis, :]
         feed = {
@@ -299,6 +312,22 @@ class KokoroSynthesizer:
         name = self._settings.voice or DEFAULT_VOICES["fr"]
         tokens = [self._vocab[s] for s in "bɔ̃ʒˈuʁ" if s in self._vocab]
         self._infer(tokens, self._voice(name))
+
+
+def _trim(samples: npt.NDArray[np.float32], *, pause_s: float) -> npt.NDArray[np.float32]:
+    """The speech without the model's silent padding, followed by `pause_s` of silence."""
+    frame = SAMPLE_RATE // 100
+    frames = len(samples) // frame
+    if frames == 0:
+        return samples
+    rms = np.sqrt(np.mean(np.square(samples[: frames * frame].reshape(frames, frame)), axis=1))
+    loud = np.flatnonzero(rms > rms.max() * 10 ** (-TRIM_DB / 20))
+    if not loud.size:
+        return samples
+    start = max(0, loud[0] * frame - int(LEAD_S * SAMPLE_RATE))
+    end = min(len(samples), (loud[-1] + 1) * frame)
+    pause = np.zeros(int(pause_s * SAMPLE_RATE), dtype=np.float32)
+    return np.concatenate([samples[start:end], pause]).astype(np.float32)
 
 
 def _hugging_face(settings: TTSSettings) -> Callable[[str], str]:
