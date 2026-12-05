@@ -327,3 +327,36 @@ def test_cpu_threads_default_and_bounds() -> None:
     assert TTSSettings().cpu_threads == 8
     with pytest.raises(ValueError):
         TTSSettings(cpu_threads=0)
+
+
+class PaddedSession(FakeSession):
+    """Speech between 400 ms of near silence on both sides, as the real model returns."""
+
+    def run(self, output_names: Any, input_feed: Mapping[str, Any]) -> list[Any]:
+        (speech,) = super().run(output_names, input_feed)
+        quiet = np.full((1, 9_600), 1e-7, np.float32)
+        return [np.concatenate([quiet, speech + 0.2, quiet], axis=1)]
+
+
+def silence_ms(samples: npt.NDArray[np.float32]) -> tuple[float, float]:
+    loud = np.flatnonzero(np.abs(samples) > 0.01)
+    return loud[0] / 24, (len(samples) - 1 - loud[-1]) / 24
+
+
+@pytest.mark.parametrize(
+    ("text", "pause_ms"),
+    [("bonjour,", 80), ("bonjour.", 180), ("bonjour !", 180), ("bonjour", 40)],
+)
+async def test_the_model_silences_are_trimmed_to_a_pause_that_fits_the_punctuation(
+    text: str, pause_ms: float
+) -> None:
+    # P-04 listening: 400 ms of silence on each side made 800 ms gaps between sentences.
+    (chunk,) = await collect(synthesizer(session=PaddedSession()), text)
+    lead, trail = silence_ms(chunk.samples)
+    assert lead <= 25
+    assert trail == pytest.approx(pause_ms, abs=12)
+
+
+async def test_trimming_keeps_all_of_the_speech() -> None:
+    (chunk,) = await collect(synthesizer(session=PaddedSession()), "bonjour")
+    assert np.count_nonzero(chunk.samples > 0.25) == 9 * 100  # 7 symbols + 2 padding tokens

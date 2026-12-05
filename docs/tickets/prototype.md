@@ -73,6 +73,8 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 Kokoro runs on the CPU with 8 threads (`tts.cpu_threads`), which is faster than onnxruntime's default of every core on this hybrid processor. A first clause takes about 330 ms with `model_quantized.onnx` and about 450 ms with `model.onnx`. Whisper understands both models equally well, missing 0 of 39 words (`tests/backends/test_kokoro_model.py`), so the quantized model stays the default.
 
+First listening session (Ben, 6 answers with the microphone): first audio median 1.19 s, max 1.31 s. The speech felt slow and choppy. The model pads every piece with about 400 ms of silence on each side, which made gaps of 800 ms between sentences. The padding is now trimmed to a pause that fits the punctuation (80 ms after a comma, 180 ms after a sentence, on top of the fading last syllable). This also brings the first audio about 350 ms earlier. The dev laptop's voice speed is set to 1.1.
+
 ## P-05 — Prototype tools
 
 **Scope**: three MCP-style tools behind a minimal in-process tool registry using the manifest format: `time_and_timers` (local), `weather` (Open-Meteo), `web_search` (SearXNG if running, otherwise disabled with a spoken notice).

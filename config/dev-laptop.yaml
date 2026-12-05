@@ -18,6 +18,7 @@ stt:
 tts:
   backend: kokoro-onnx       # Kokoro-82M (Apache-2.0) on the CPU; phonemes from espeak-ng (ADR 0011)
   voice: ff_siwis            # the French Kokoro voice
+  speed: 1.1                 # ff_siwis is a little slow at 1.0 (P-04 listening)
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75
