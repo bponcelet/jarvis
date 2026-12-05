@@ -1,7 +1,8 @@
 """The LLM client against the real Ollama (ticket P-03). Not run in CI: `uv run pytest -m model`.
 
 Needs Ollama running with the model of `config/dev-laptop.yaml` pulled
-(`ollama pull mistral-small3.2:24b`); skipped otherwise.
+(`ollama pull mistral-small3.2:24b`); skipped otherwise. Measure latency with the
+laptop in its "Performance" profile: in "Silent" the GPU is capped near 40 W.
 """
 
 from __future__ import annotations
@@ -23,6 +24,9 @@ pytestmark = pytest.mark.model
 DEV_LAPTOP = Path(__file__).resolve().parents[2] / "config" / "dev-laptop.yaml"
 SETTINGS = load_config(DEV_LAPTOP).llm
 IDLE_S = 3.0
+# Jarvis always sends its own system prompt, which replaces the long default one of the
+# Ollama model (about 500 tokens for mistral-small3.2). A short stand-in for the persona:
+SYSTEM = ChatMessage(role="system", content="Tu es Jarvis, un assistant vocal familial.")
 PROMPTS = [
     "Réponds en une phrase : quelle est la capitale de la Belgique ?",
     "Réponds en une phrase : combien font douze fois douze ?",
@@ -33,7 +37,7 @@ PROMPTS = [
 
 
 @pytest.fixture(scope="module")
-def llm() -> OpenAICompatibleLLM:
+def ollama_ready() -> None:
     root = SETTINGS.base_url.removesuffix("/v1")
     try:
         tags = httpx.get(f"{root}/api/tags", timeout=3).json()
@@ -41,6 +45,11 @@ def llm() -> OpenAICompatibleLLM:
         pytest.skip(f"Ollama is not running at {root}")
     if SETTINGS.model not in {model["name"] for model in tags.get("models", [])}:
         pytest.skip(f"model {SETTINGS.model} is not pulled: ollama pull {SETTINGS.model}")
+
+
+@pytest.fixture
+def llm(ollama_ready: None) -> OpenAICompatibleLLM:
+    # One client per test: its connection pool belongs to the test's event loop.
     return OpenAICompatibleLLM(SETTINGS)
 
 
@@ -48,7 +57,7 @@ async def first_token_ms(llm: OpenAICompatibleLLM, prompt: str) -> tuple[float, 
     started = time.perf_counter()
     first: float | None = None
     text = ""
-    async for delta in llm.stream_chat([ChatMessage(role="user", content=prompt)]):
+    async for delta in llm.stream_chat([SYSTEM, ChatMessage(role="user", content=prompt)]):
         if delta.text:
             first = first if first is not None else (time.perf_counter() - started) * 1000
             text += delta.text
@@ -86,7 +95,12 @@ async def test_a_french_request_becomes_a_tool_call(llm: OpenAICompatibleLLM) ->
     deltas = [
         delta
         async for delta in llm.stream_chat(
-            [ChatMessage(role="user", content="Mets un minuteur de cinq minutes pour les pâtes.")],
+            [
+                SYSTEM,
+                ChatMessage(
+                    role="user", content="Mets un minuteur de cinq minutes pour les pâtes."
+                ),
+            ],
             [timer],
             temperature=0.0,
         )
