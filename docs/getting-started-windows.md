@@ -119,7 +119,20 @@ The startup line says `ready on cuda`. If it says `cannot use CUDA ... falling b
 
 To run the tests that load the real model (not run in CI): `uv run pytest -m model`.
 
-## 8. Start Claude Code
+## 8. Talk with Jarvis
+
+Jarvis speaks with Kokoro (Apache-2.0). Kokoro reads phonemes, which come from the eSpeak NG program (GPL-3.0). eSpeak NG is installed separately and Jarvis only runs it, never loads it ([ADR 0011](adr/0011-espeak-as-a-separate-program.md)):
+
+```powershell
+winget install eSpeak-NG.eSpeak-NG   # or the MSI from github.com/espeak-ng/espeak-ng/releases
+uv run jarvis talk
+```
+
+Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espeak_path` points elsewhere. The first `jarvis talk` downloads the Kokoro model and the French voice `ff_siwis` (about 100 MB) to the Hugging Face cache.
+
+Hold right Ctrl, ask a question, release: Jarvis answers aloud, sentence by sentence, while the model is still writing. Press the key while it speaks to interrupt it and ask something else. Each turn prints the time from the release to the transcript, to the first token, to the first sentence and to the first audio; Ctrl+C prints the median time to the first audio (target: under 1.8 s). Measure in the laptop's "Performance" profile. Ollama must be running with the model of `llm.model` (section 4).
+
+## 9. Start Claude Code
 
 Open the `jarvis` folder in VS Code, open the Claude Code panel, and start with:
 

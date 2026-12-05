@@ -14,6 +14,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0008](0008-prototype-first.md) | A usable single-process prototype before the full service split | Accepted |
 | [0009](0009-incremental-transcription.md) | Incremental transcription while the person speaks | Accepted |
 | [0010](0010-commit-on-agreement.md) | Commit transcribed text on agreement, not only at pauses (extends 0009) | Rejected |
+| [0011](0011-espeak-as-a-separate-program.md) | Kokoro's phonemes from espeak-ng run as a separate program (resolves 0005's open question) | Accepted |
 
 Template for a new ADR:
 

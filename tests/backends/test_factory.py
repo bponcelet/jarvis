@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from jarvis.backends import factory, faster_whisper
-from jarvis.backends.fake import FakeLLM, FakeTranscriber
+from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.backends.openai_compatible import OpenAICompatibleLLM
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import EngineUnavailableError
@@ -51,3 +51,8 @@ def test_openai_compatible_llm_uses_the_configured_model() -> None:
     llm = factory.make_llm(config({"model": "mistral-small3.2:24b"}))
     assert isinstance(llm, OpenAICompatibleLLM)
     assert llm.model == "mistral-small3.2:24b"
+
+
+def test_fake_synthesizer() -> None:
+    cfg = JarvisConfig(llm={"model": "test"}, tts={"backend": "fake"})  # type: ignore[arg-type]
+    assert isinstance(factory.make_synthesizer(cfg), FakeSynthesizer)

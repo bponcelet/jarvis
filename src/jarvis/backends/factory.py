@@ -1,14 +1,24 @@
-"""Build engines from the configuration (tickets P-02, P-03).
+"""Build engines from the configuration (tickets P-02, P-03, P-04).
 
-Business code asks for a `Transcriber` or an `LLMClient`; which implementation and which
-device it gets is decided here and in the backend, from the configuration.
+Business code asks for a `Transcriber`, an `LLMClient` or a `Synthesizer`; which
+implementation and which device it gets is decided here and in the backend, from the
+configuration.
 """
 
 from __future__ import annotations
 
-from jarvis.backends.fake import FakeLLM, FakeTranscriber
+from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.shared.config import JarvisConfig
-from jarvis.shared.engines import EngineUnavailableError, LLMClient, Transcriber
+from jarvis.shared.engines import EngineUnavailableError, LLMClient, Synthesizer, Transcriber
+
+
+def make_synthesizer(config: JarvisConfig) -> Synthesizer:
+    """Load the configured speech synthesis. Slow the first time (model download)."""
+    if config.tts.backend == "fake":
+        return FakeSynthesizer()
+    from jarvis.backends.kokoro import KokoroSynthesizer
+
+    return KokoroSynthesizer.load(config.tts)
 
 
 def make_llm(config: JarvisConfig) -> LLMClient:
