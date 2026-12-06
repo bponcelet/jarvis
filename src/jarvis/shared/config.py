@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import zoneinfo
 from datetime import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -81,6 +82,14 @@ def _no_repeats(values: list[str]) -> list[str]:
     return values
 
 
+def _timezone(value: str) -> str:
+    try:
+        zoneinfo.ZoneInfo(value)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"unknown time zone {value!r}, e.g. Europe/Brussels") from None
+    return value
+
+
 ClockTime = Annotated[time, BeforeValidator(_clock_time)]
 DeviceSpec = Annotated[int | str | None, BeforeValidator(_device)]
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
@@ -101,6 +110,9 @@ class LLMSettings(_Section):
     # Longest wait for the server, per read: the first request after a while may have to
     # load the model into memory (about 15 GB from disk).
     request_timeout_s: float = Field(default=120.0, gt=0)
+    # Mistral recommends 0.15 for Small 3.2; at 0.4 it often announced an action in words
+    # instead of calling the tool (P-05: 5 calls out of 12, against 10 at 0.15).
+    temperature: float = Field(default=0.15, ge=0.0, le=2.0)
 
 
 class STTSettings(_Section):
@@ -175,6 +187,41 @@ class AudioSettings(_Section):
         return self
 
 
+class HouseholdSettings(_Section):
+    """The household (ticket P-05). Its coordinates are personal data: keep them out of the
+    repository, in `.env` (`JARVIS__HOUSEHOLD__LATITUDE=50.85`). Two decimals (about 1 km)
+    are enough for the weather, and only those leave the house."""
+
+    timezone: Annotated[str, AfterValidator(_timezone)] = "Europe/Brussels"
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _both_coordinates(self) -> HouseholdSettings:
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("set both latitude and longitude, or neither")
+        return self
+
+
+class TimerSettings(_Section):
+    """A finished timer rings every `ring_interval_s` until "stop", at most `ring_timeout_s`."""
+
+    ring_interval_s: float = Field(default=10.0, ge=2.0)
+    ring_timeout_s: float = Field(default=300.0, gt=0)
+
+    @model_validator(mode="after")
+    def _rings_at_least_once(self) -> TimerSettings:
+        if self.ring_timeout_s < self.ring_interval_s:
+            raise ValueError("ring_timeout_s must be at least ring_interval_s")
+        return self
+
+
+class ToolSettings(_Section):
+    """Tools of the prototype (ticket P-05)."""
+
+    searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
+
+
 class JarvisConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="JARVIS__",
@@ -197,6 +244,9 @@ class JarvisConfig(BaseSettings):
     tts: TTSSettings = Field(default_factory=TTSSettings)
     speaker_id: SpeakerIdSettings = Field(default_factory=SpeakerIdSettings)
     audio: AudioSettings = Field(default_factory=AudioSettings)
+    household: HouseholdSettings = Field(default_factory=HouseholdSettings)
+    timers: TimerSettings = Field(default_factory=TimerSettings)
+    tools: ToolSettings = Field(default_factory=ToolSettings)
     quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @classmethod

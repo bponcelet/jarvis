@@ -176,7 +176,13 @@ def _talk(config: JarvisConfig) -> int:
     from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
     from jarvis.satellite.keys import PynputKeyListener
     from jarvis.satellite.talk import run_talk
+    from jarvis.services.scheduler.timers import Timers
+    from jarvis.services.tool_hub.plugin import PluginServices
+    from jarvis.services.tool_hub.registry import ToolRegistry
     from jarvis.shared.engines import EngineUnavailableError
+
+    def tools(timers: Timers) -> ToolRegistry:
+        return ToolRegistry.load(PluginServices(config=config, timers=timers))
 
     # Jarvis at INFO (model loads, per-stage timings); libraries at WARNING.
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -203,6 +209,9 @@ def _talk(config: JarvisConfig) -> int:
                     synthesizer=synthesizer,
                     languages=config.languages,
                     assistant_name=config.assistant_name,
+                    tools=tools,
+                    timer_settings=config.timers,
+                    temperature=config.llm.temperature,
                 )
             )
     except (EngineUnavailableError, ValueError) as exc:

@@ -1,0 +1,60 @@
+"""`policy` decides on every tool call (AGENTS rule 3; technical spec, section 7)."""
+
+from __future__ import annotations
+
+import pytest
+
+from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.manifest import ToolManifest
+from jarvis.shared.events import Decision, ToolCall
+
+PARAMETERS = {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]}
+
+
+def tool(category: str = "timers", side_effect: str = "reversible") -> ToolManifest:
+    return ToolManifest.model_validate(
+        {"name": "kitchen.timer", "description": "x", "category": category,
+         "side_effect": side_effect, "parameters": PARAMETERS}
+    )  # fmt: skip
+
+
+def call(profile_id: str | None = None) -> ToolCall:
+    return ToolCall(
+        conversation_id="conv_1", profile_id=profile_id, tool="kitchen.timer", lang="fr"
+    )
+
+
+def test_the_prototype_household_member_is_a_parent() -> None:
+    request = call()
+    decision = Policy().decide(request, tool())
+    assert decision.decision is Decision.ALLOWED and decision.call_id == request.id
+
+
+@pytest.mark.parametrize(
+    ("role", "category", "expected"),
+    [
+        ("guest", "timers", Decision.ALLOWED),  # guests may set timers
+        ("guest", "info", Decision.ALLOWED),
+        ("child", "timers", Decision.ALLOWED),
+        ("guest", "messages", Decision.DENIED),
+    ],
+)
+def test_the_permission_table(role: str, category: str, expected: Decision) -> None:
+    policy = Policy(roles={"visitor": role})  # type: ignore[dict-item]
+    assert policy.decide(call("visitor"), tool(category)).decision is expected
+
+
+def test_an_unknown_category_is_denied() -> None:
+    decision = Policy().decide(call(), tool("teleportation"))
+    assert decision.decision is Decision.DENIED and "teleportation" in decision.reason
+
+
+def test_an_irreversible_action_always_needs_a_confirmation() -> None:
+    decision = Policy().decide(call(), tool(side_effect="irreversible"))
+    assert decision.decision is Decision.NEEDS_APPROVAL
+
+
+def test_allows_tells_which_tools_the_model_may_see() -> None:
+    policy = Policy(roles={"visitor": "guest"})
+    assert policy.allows(tool("timers"), "visitor")
+    assert not policy.allows(tool("messages"), "visitor")

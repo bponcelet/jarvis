@@ -34,7 +34,8 @@ class FakeLLM:
     If `tool_calls` is given, a turn whose last message is not a tool result gets
     those calls (finish reason "tool_calls"); otherwise the model streams `reply`
     word by word, one word per token, and stops ("stop", or "length" when
-    `max_tokens` is reached). Every conversation received is kept in `requests`.
+    `max_tokens` is reached). Every conversation received is kept in `requests`, and the
+    names of the tools offered with it in `offered`.
     """
 
     def __init__(
@@ -48,6 +49,7 @@ class FakeLLM:
         self.tool_calls = tuple(tool_calls)
         self.available = available
         self.requests: list[list[ChatMessage]] = []
+        self.offered: list[list[str]] = []
 
     async def stream_chat(
         self,
@@ -62,6 +64,7 @@ class FakeLLM:
         if not messages:
             raise ValueError("the conversation is empty")
         self.requests.append(list(messages))
+        self.offered.append([tool.name for tool in tools])
 
         if self.tool_calls and messages[-1].role != "tool":
             for call in self.tool_calls:

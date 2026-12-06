@@ -84,6 +84,16 @@ First listening session (Ben, 6 answers with the microphone): first audio median
 - [ ] "Quel temps fera-t-il demain ?" answers from Open-Meteo for the household's coordinates.
 - [ ] Tool results use the normalised envelope; Jarvis only claims success on `done`.
 
+**Progress (2026-12-06)**: delivered in two pull requests. The first one covers criteria 1 and 3, the second one covers weather and web search.
+
+The first pull request brings:
+- the tool registry with manifests, and `policy` on every call, checked again at execution;
+- the tool loop of a turn;
+- the `time_and_timers` plugin;
+- "stop" without the model, and the timer chime.
+
+With the real model, Mistral Small 3.2 at temperature 0.4 often announced an action in words without calling the tool: 5 calls out of 12 requests. With temperature 0.15 (Mistral's recommendation) and a prompt that says to call the tool without announcing it, it made 10 calls out of 12. The 2 misses were Ollama dropping calls of a tool without a required parameter, now refused by the manifest loader. `tests/services/orchestrator/test_tools_model.py` passes 6 of 6. Actions are confirmed from the locales, only when the tool returns `done`.
+
 ## P-06 — Simple memory
 
 **Scope**: "souviens-toi que…" stores a fact in SQLite; facts are retrieved by keyword overlap (vector search comes in M5); "qu'est-ce que tu sais sur moi ?" lists them; "oublie que…" deletes.

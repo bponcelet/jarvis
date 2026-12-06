@@ -18,21 +18,27 @@ import contextlib
 import statistics
 import sys
 import time
-from collections.abc import AsyncIterator, Sequence
+import uuid
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TextIO
 
 from jarvis.satellite import streams
 from jarvis.satellite.capture import Microphone, PushToTalk, Recording, utterances
+from jarvis.satellite.chime import chime
 from jarvis.satellite.devices import DeviceTable, select_device
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
-from jarvis.shared.config import AudioSettings
+from jarvis.services.fast_intents.stop import is_stop
+from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.orchestrator.turn import Turn
+from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.shared.config import AudioSettings, TimerSettings
 from jarvis.shared.engines import (
     AudioChunk,
-    ChatMessage,
     EngineUnavailableError,
     LLMClient,
     Synthesizer,
@@ -43,7 +49,6 @@ from jarvis.shared.i18n import t
 from jarvis.shared.sentences import sentences
 
 TARGET_FIRST_AUDIO_MS = 1800
-HISTORY_TURNS = 4  # previous exchanges sent back to the model
 
 
 @dataclass
@@ -68,35 +73,12 @@ class TurnTimings:
         )
 
 
-@dataclass
-class Conversation:
-    """The system prompt and the last exchanges, kept in memory for this run only."""
-
-    system: str
-    turns: list[tuple[str, str]] = field(default_factory=list)
-
-    def messages(self, question: str) -> list[ChatMessage]:
-        history = [
-            message
-            for asked, answered in self.turns[-HISTORY_TURNS:]
-            for message in (
-                ChatMessage(role="user", content=asked),
-                ChatMessage(role="assistant", content=answered),
-            )
-        ]
-        return [
-            ChatMessage(role="system", content=self.system),
-            *history,
-            ChatMessage(role="user", content=question),
-        ]
-
-    def add(self, question: str, answer: str) -> None:
-        if answer:
-            self.turns.append((question, answer))
-
-
 class Talk:
-    """One conversation: answers each recording, stops speaking when the key is pressed."""
+    """One conversation: answers each recording, stops speaking when the key is pressed.
+
+    Answers and timer rings share the speaker, one at a time: a ring waits for the
+    answer being spoken, and never plays while the key is held.
+    """
 
     def __init__(
         self,
@@ -106,13 +88,26 @@ class Talk:
         speaker: Speaker,
         conversation: Conversation,
         out: TextIO,
+        assistant_name: str = "Jarvis",
+        timer_settings: TimerSettings | None = None,
+        temperature: float = 0.15,
     ) -> None:
         self._llm = llm
         self._synthesizer = synthesizer
         self._speaker = speaker
         self._conversation = conversation
         self._out = out
+        self._name = assistant_name
+        self._temperature = temperature
         self._reply: asyncio.Task[TurnTimings | None] | None = None
+        self._speaking = asyncio.Lock()
+        self._listening = False
+        self._conversation_id = f"conv_{uuid.uuid4().hex}"
+        rings = timer_settings or TimerSettings()
+        self.timers = Timers(
+            self._ring, ring_interval_s=rings.ring_interval_s, ring_timeout_s=rings.ring_timeout_s
+        )
+        self.registry: ToolRegistry | None = None
         self.timings: list[TurnTimings] = []
 
     def interrupt(self) -> None:
@@ -121,7 +116,14 @@ class Talk:
             self._speaker.stop()
             self._reply.cancel()
 
+    def listening(self) -> None:
+        """The key is pressed: silence everything, answer or ring, while the person speaks."""
+        self._listening = True
+        self.interrupt()
+        self._speaker.stop()
+
     def answer(self, recording: Recording, session: TranscriptionSession) -> None:
+        self._listening = False
         self.interrupt()
         self._reply = asyncio.ensure_future(self._answer(recording, session))
         self._reply.add_done_callback(self._record)
@@ -153,17 +155,24 @@ class Talk:
             return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
-        answer: list[str] = []
+        if is_stop(question, lang, self._name):
+            await self._stop(lang)
+            return None
+        turn = Turn(
+            self._llm,
+            self._conversation,
+            registry=self.registry,
+            conversation_id=self._conversation_id,
+            temperature=self._temperature,
+        )
 
         async def text() -> AsyncIterator[str]:
-            stream = self._llm.stream_chat(self._conversation.messages(question))
+            stream = turn.reply(question, lang)
             async with _closing(stream):
-                async for delta in stream:
-                    if delta.text:
-                        if timings.first_token is None:
-                            timings.first_token = since_release()
-                        answer.append(delta.text)
-                        yield delta.text
+                async for piece in stream:
+                    if timings.first_token is None:
+                        timings.first_token = since_release()
+                    yield piece
 
         async def speech() -> AsyncIterator[AudioChunk]:
             async with _closing(sentences(text())) as spoken:
@@ -181,7 +190,8 @@ class Talk:
                             yield chunk
 
         try:
-            timings.interrupted = not await self._speaker.play(speech())
+            async with self._speaking:
+                timings.interrupted = not await self._speaker.play(speech())
         except asyncio.CancelledError:
             timings.interrupted = True
             self._print(timings.line())
@@ -190,15 +200,43 @@ class Talk:
             self._print(f"jarvis: {exc}")
             await self._apologize(lang)
         finally:
-            self._conversation.add(question, "".join(answer).strip())
+            self._conversation.add(question, turn.answer)
         self._print(timings.line())
         return timings
 
+    async def _stop(self, lang: str) -> None:
+        """ "Stop" without the model: the speech is already cut; stop ringing timers."""
+        stopped = self.timers.stop_ringing()
+        self._print("(stop)")
+        for timer in stopped:
+            await self._say(t("timer.stopped", timer.lang, name=timer.label), timer.lang)
+
+    async def _ring(self, timer: Timer) -> None:
+        if self._listening:
+            return
+        async with self._speaking:
+            if self._listening:
+                return
+            self._print(f"(timer {timer.label} ringing)")
+
+            async def ring() -> AsyncIterator[AudioChunk]:
+                yield chime()
+                speech = self._synthesizer.synthesize(
+                    t("timer.done", timer.lang, name=timer.label), timer.lang
+                )
+                async with _closing(speech):
+                    async for chunk in speech:
+                        yield chunk
+
+            await self._speaker.play(ring())
+
     async def _apologize(self, lang: str) -> None:
+        await self._say(t("error.engine_unavailable", lang), lang)
+
+    async def _say(self, text: str, lang: str) -> None:
         with contextlib.suppress(EngineUnavailableError):
-            await self._speaker.play(
-                self._synthesizer.synthesize(t("error.engine_unavailable", lang), lang)
-            )
+            async with self._speaking:
+                await self._speaker.play(self._synthesizer.synthesize(text, lang))
 
     def _print(self, line: str) -> None:
         print(line, file=self._out, flush=True)
@@ -218,8 +256,13 @@ async def run_talk(
     open_output: streams.OutputOpener = streams.open_output,
     out: TextIO = sys.stdout,
     warm_up: bool = True,
+    tools: Callable[[Timers], ToolRegistry] | None = None,
+    timer_settings: TimerSettings | None = None,
+    temperature: float = 0.15,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
+
+    `tools`: builds the tool registry around the timers of this conversation (P-05).
 
     `warm_up`: ask the model for one token first, so that the first question does not
     wait for the model to load (15 s with Ollama) and finds the system prompt cached.
@@ -249,9 +292,18 @@ async def run_talk(
         await _warm_up(llm, conversation, out)
     with Speaker(output_device, open_output=open_output) as speaker:
         talk = Talk(
-            llm=llm, synthesizer=synthesizer, speaker=speaker, conversation=conversation, out=out
+            llm=llm,
+            synthesizer=synthesizer,
+            speaker=speaker,
+            conversation=conversation,
+            out=out,
+            assistant_name=assistant_name,
+            timer_settings=timer_settings,
+            temperature=temperature,
         )
-        live = LiveTranscription(transcriber, languages, show_partial, on_started=talk.interrupt)
+        if tools is not None:
+            talk.registry = tools(talk.timers)
+        live = LiveTranscription(transcriber, languages, show_partial, on_started=talk.listening)
         push_to_talk = PushToTalk(
             min_utterance_s=settings.min_utterance_s,
             max_utterance_s=settings.max_utterance_s,
@@ -273,6 +325,7 @@ async def run_talk(
         finally:
             talk.interrupt()
             await talk.wait()
+            await talk.timers.close()
             await live.close()
             print(summarize(talk.timings), file=out, flush=True)
     return talk.timings

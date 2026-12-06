@@ -1,0 +1,27 @@
+""" "Stop" without the model (ticket P-05; technical spec, section 4: fast path).
+
+A whole utterance made of a stop word ("Stop.", "Jarvis, arrête !") stops a ringing
+timer at once, without waiting for the model. The words come from the locales
+(`intent.stop`), in the language of the utterance; anything longer goes to the model
+("arrête le minuteur des pâtes" is a tool call).
+"""
+
+from __future__ import annotations
+
+import re
+
+from jarvis.shared.i18n import t
+
+APOSTROPHE = chr(0x2019)  # Whisper may write a typographic apostrophe
+_NOT_A_WORD = re.compile(rf"[^\w'{APOSTROPHE}-]+")
+
+
+def _normalised(text: str) -> str:
+    return " ".join(_NOT_A_WORD.sub(" ", text.casefold().replace(APOSTROPHE, "'")).split())
+
+
+def is_stop(text: str, lang: str, assistant_name: str) -> bool:
+    words = {_normalised(word) for word in t("intent.stop", lang).split("|")}
+    name = _normalised(assistant_name)
+    spoken = [word for word in _normalised(text).split() if word != name]
+    return bool(spoken) and " ".join(spoken) in words

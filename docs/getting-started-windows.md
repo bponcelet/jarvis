@@ -132,6 +132,13 @@ Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espe
 
 Hold right Ctrl, ask a question, release: Jarvis answers aloud, sentence by sentence, while the model is still writing. Press the key while it speaks to interrupt it and ask something else. Each turn prints the time from the release to the transcript, to the first token, to the first sentence and to the first audio; Ctrl+C prints the median time to the first audio (target: under 1.8 s). Measure in the laptop's "Performance" profile. Ollama must be running with the model of `llm.model` (section 4).
 
+Jarvis has its first tools (ticket P-05):
+
+- the time and the date, in `household.timezone` (default `Europe/Brussels`);
+- named timers: "Mets un minuteur de 10 minutes pour les pâtes". A finished timer chimes and says so every 10 s until you hold the key and say "stop" (or "arrête", "c'est bon"), and stops by itself after 5 minutes. "Il reste combien de temps sur les pâtes ?" and "Annule le minuteur des pâtes" work too. Timers live in memory: quitting Jarvis drops them.
+
+Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Timers are kept in memory only.
+
 ## 9. Start Claude Code
 
 Open the `jarvis` folder in VS Code, open the Claude Code panel, and start with:

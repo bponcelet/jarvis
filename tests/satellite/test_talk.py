@@ -14,12 +14,16 @@ import numpy as np
 
 from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
-from jarvis.shared.config import AudioSettings
+from jarvis.services.scheduler.timers import Timers
+from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.shared.config import AudioSettings, JarvisConfig, LLMSettings, TimerSettings
 from jarvis.shared.engines import (
     AudioChunk,
     ChatMessage,
     EngineUnavailableError,
     LLMDelta,
+    ToolCallRequest,
     ToolSpec,
 )
 from jarvis.shared.i18n import t
@@ -67,6 +71,22 @@ class EndlessLLM:
             self.closed = True
 
 
+# Rings every 50 ms, for at most 10 s: the settings' minimum (2 s) is for people, not tests.
+FAST_RINGS = TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=10.0)
+
+
+def load_tools(timers: Timers) -> ToolRegistry:
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    return ToolRegistry.load(PluginServices(config=config, timers=timers))
+
+
+def timer_call(minutes: float = 0.001) -> FakeLLM:
+    start = ToolCallRequest(
+        id="c1", name="timer_start", arguments={"label": "pâtes", "minutes": minutes}
+    )
+    return FakeLLM(tool_calls=[start])
+
+
 class Harness:
     def __init__(
         self,
@@ -75,17 +95,19 @@ class Harness:
         synthesizer: Any = None,
         heard: str = "Quelle heure est-il ?",
         warm_up: bool = False,
+        tools: bool = False,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
         self.llm = llm if llm is not None else FakeLLM("Il est dix heures. Bonne journée.")
         self.synthesizer = synthesizer if synthesizer is not None else RecordingSynthesizer()
+        self.transcriber = FakeTranscriber(text=heard)
         self.task = asyncio.ensure_future(
             run_talk(
                 SETTINGS,
                 device_table(),
                 keys=self.keys,
-                transcriber=FakeTranscriber(text=heard),
+                transcriber=self.transcriber,
                 llm=self.llm,
                 synthesizer=self.synthesizer,
                 languages=["fr"],
@@ -94,6 +116,8 @@ class Harness:
                 open_output=self.output,
                 out=self.out,
                 warm_up=warm_up,
+                tools=load_tools if tools else None,
+                timer_settings=FAST_RINGS,
             )
         )
         self.played: list[np.ndarray] = []
@@ -230,6 +254,49 @@ async def test_an_unavailable_model_at_warm_up_does_not_stop_the_loop() -> None:
     await harness.play(300)
     await harness.quit()
     assert synthesizer.spoken == [(t("error.engine_unavailable", "fr"), "fr")]
+
+
+async def test_a_timer_is_started_confirmed_rings_and_stops_on_stop() -> None:
+    llm = timer_call()
+    harness = Harness(llm=llm, heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(100)
+    assert harness.synthesizer.spoken == [("C'est parti pour une seconde, minuteur pâtes.", "fr")]
+    (messages,) = llm.requests
+    assert messages[-1].content == "Mets un minuteur pour les pâtes."
+
+    await harness.play(350, sleep=0.005)  # ends after 1 s; each ring lasts ~0.85 s of audio
+    rings = harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr"))
+    assert rings >= 2
+    assert "(timer pâtes ringing)" in harness.printed
+
+    harness.transcriber.text = "Stop."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    assert ("Minuteur pâtes arrêté.", "fr") in harness.synthesizer.spoken
+    assert len(llm.requests) == 1  # "stop" never reached the model
+    rings = harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr"))
+    await harness.play(20, sleep=0.01)
+    assert harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr")) == rings
+    await harness.quit()
+
+
+async def test_stop_with_nothing_ringing_does_not_reach_the_model() -> None:
+    harness = Harness(heard="Stop.", tools=True)
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    assert harness.llm.requests == [] and harness.synthesizer.spoken == []
+    assert "(stop)" in harness.printed
+
+
+async def test_the_model_is_offered_the_tools() -> None:
+    harness = Harness(tools=True)
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    assert harness.synthesizer.spoken[0] == ("Il est dix heures.", "fr")
+    assert {"time_now", "timer_start", "timer_cancel", "timer_list"} <= set(harness.llm.offered[0])
 
 
 def test_summary_reports_the_median_first_audio() -> None:
