@@ -18,7 +18,7 @@ from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.shared.config import load_config
+from jarvis.shared.config import HouseholdSettings, load_config
 from jarvis.shared.i18n import t
 
 pytestmark = pytest.mark.model
@@ -37,16 +37,29 @@ async def timers() -> AsyncIterator[Timers]:
     await clock.close()
 
 
-async def ask(timers: Timers, question: str) -> tuple[str, float, Turn]:
-    """What Jarvis says, and the milliseconds to the first piece of it."""
+async def ask(
+    timers: Timers,
+    question: str,
+    conversation: Conversation | None = None,
+    *,
+    located: bool = True,
+) -> tuple[str, float, Turn]:
+    """What Jarvis says, and the milliseconds to the first piece of it.
+
+    With `conversation`, the turn joins it, as in `jarvis talk`.
+    """
     config = load_config(CONFIG)
+    if not located:
+        config = config.model_copy(update={"household": HouseholdSettings()})
     registry = ToolRegistry.load(PluginServices(config=config, timers=timers))
-    system = t("prompt.system", "fr", name="Jarvis")
-    turn = Turn(make_llm(config), Conversation(system), registry=registry, conversation_id="c_1")
+    if conversation is None:
+        conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    turn = Turn(make_llm(config), conversation, registry=registry, conversation_id="c_1")
     started, first_ms, pieces = time.perf_counter(), 0.0, []
     async for piece in turn.reply(question, "fr"):
         first_ms = first_ms or (time.perf_counter() - started) * 1000
         pieces.append(piece)
+    conversation.add(question, turn.answer, turn.trace)
     return "".join(pieces), first_ms, turn
 
 
@@ -66,6 +79,41 @@ async def test_a_timer_request_starts_a_named_timer(
     ((timer, _),) = timers.active()
     assert label in timer.label.casefold() and timer.duration_s == seconds
     assert said.startswith("C'est parti pour")
+
+
+TEN_SECONDS = "Est-ce que tu peux mettre un minuteur de 10 secondes ?"
+
+
+@pytest.mark.parametrize("attempt", range(3))
+async def test_a_timer_asked_as_a_question_without_a_name(timers: Timers, attempt: int) -> None:
+    # Ben's first session (P-05): "Je ne sais pas encore le faire." 4 times out of 6.
+    said, _, _ = await ask(timers, TEN_SECONDS)
+    print(f"\n-> {said!r}")
+    ((timer, _),) = timers.active()
+    assert timer.duration_s == 10 and "C'est parti pour 10 secondes" in said
+
+
+async def test_a_timer_after_failed_weather_turns(timers: Timers) -> None:
+    # The history held answers given without tools: the model imitated them and said
+    # "Je lance le minuteur." without starting it, 4 times out of 5 (P-05).
+    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour Jarvis !", conversation, located=False)
+    for question in ["Quel temps fera-t-il demain ?", "Et quelle météo demain à Bruxelles ?"]:
+        said, _, _ = await ask(timers, question, conversation, located=False)
+        assert "adresse" in said
+    said, _, _ = await ask(timers, TEN_SECONDS, conversation, located=False)
+    print(f"\n-> {said!r}")
+    ((timer, _),) = timers.active()
+    assert timer.duration_s == 10 and "C'est parti pour 10 secondes" in said
+
+
+@pytest.mark.parametrize(
+    "question", ["Change ta voix, s'il te plaît.", "Allume la lumière du salon."]
+)
+async def test_what_jarvis_cannot_do_is_said_not_claimed(timers: Timers, question: str) -> None:
+    said, _, _ = await ask(timers, question)
+    print(f"\n{question!r} -> {said!r}")
+    assert timers.active() == [] and " pas " in f" {said} "
 
 
 async def test_the_time_comes_from_the_tool(timers: Timers) -> None:

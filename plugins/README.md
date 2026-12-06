@@ -10,3 +10,7 @@ Two rules come from Ollama 0.21 with Mistral Small 3.2, which otherwise drops th
 
 - no parameter called `name` (use `label`);
 - at least one required parameter per tool (without one, the model writes no arguments).
+
+The loader also refuses a schema entry without a value. In YAML, a comma inside `{...}` cuts the text: `{type: string, description: The query, in the user's language.}` gives a key `in the user's language.` with no value, sent to the model as is. Write parameter schemas on several lines.
+
+Tool descriptions steer the model as much as the prompt does. A tool that only reads (`timer.list`) says when not to call it, otherwise the model calls it to check an action it just took.

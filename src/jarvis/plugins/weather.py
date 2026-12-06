@@ -52,6 +52,12 @@ class _Forecast(BaseModel):
 
 def create(services: PluginServices) -> Mapping[str, Handler]:
     household = services.config.household
+    if household.latitude is None or household.longitude is None:
+        log.warning(
+            "weather: no household location, Jarvis will say so; set "
+            "JARVIS__HOUSEHOLD__LATITUDE and JARVIS__HOUSEHOLD__LONGITUDE (2 decimals) in "
+            "the .env file of the folder you start Jarvis from"
+        )
 
     async def forecast(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         args = _Forecast.model_validate(arguments)

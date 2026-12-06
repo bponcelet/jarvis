@@ -34,7 +34,7 @@ from jarvis.satellite.playback import Speaker
 from jarvis.services.fast_intents.stop import is_stop
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
-from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import AudioSettings, TimerSettings
 from jarvis.shared.engines import (
@@ -200,7 +200,7 @@ class Talk:
             self._print(f"jarvis: {exc}")
             await self._apologize(lang)
         finally:
-            self._conversation.add(question, turn.answer)
+            self._conversation.add(question, turn.answer, turn.trace)
         self._print(timings.line())
         return timings
 
@@ -209,7 +209,7 @@ class Talk:
         stopped = self.timers.stop_ringing()
         self._print("(stop)")
         for timer in stopped:
-            await self._say(t("timer.stopped", timer.lang, name=timer.label), timer.lang)
+            await self._say(timer_speech("stopped", timer.label, timer.lang), timer.lang)
 
     async def _ring(self, timer: Timer) -> None:
         if self._listening:
@@ -222,7 +222,7 @@ class Talk:
             async def ring() -> AsyncIterator[AudioChunk]:
                 yield chime()
                 speech = self._synthesizer.synthesize(
-                    t("timer.done", timer.lang, name=timer.label), timer.lang
+                    timer_speech("done", timer.label, timer.lang), timer.lang
                 )
                 async with _closing(speech):
                     async for chunk in speech:

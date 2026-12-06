@@ -3,9 +3,12 @@ the registry decide and run, the locales confirm actions, data goes back to the 
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
+
+import pytest
 
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn, data_block
@@ -170,6 +173,53 @@ async def test_the_temperature_is_the_configured_one() -> None:
     )
     await said(current)
     assert llm.temperatures == [0.15, 0.15]
+
+
+async def test_the_turn_keeps_a_compact_trace_of_its_tools() -> None:
+    # For the history: the next turns see that tools were called, not their data again.
+    llm = ScriptedLLM(calls("time_now"), text("Il est 18 h 02."))
+    current = turn(llm)
+    await said(current)
+
+    call, result = current.trace
+    assert call.role == "assistant" and call.content == ""
+    assert [c.name for c in call.tool_calls] == ["time_now"]
+    assert result.role == "tool" and result.tool_call_id == "c0" and result.name == "time_now"
+    assert result.content.startswith('<data source="home" status="done" untrusted="true">')
+    assert "Sunday 18:02" in result.content and "local_time" not in result.content
+
+
+async def test_an_action_leaves_a_trace_too() -> None:
+    current = turn(ScriptedLLM(calls("timer_start")))
+    await said(current)
+    assert [m.role for m in current.trace] == ["assistant", "tool"]
+    assert 'status="done"' in current.trace[1].content
+
+
+async def test_text_said_before_a_tool_call_is_kept_once() -> None:
+    current = turn(ScriptedLLM([LLMDelta(text="D'accord."), *calls("timer_start")]))
+    await said(current)
+    assert current.trace[0].content == ""  # already in the answer
+    assert current.answer == "D'accord. Minuteur lancé."
+
+
+async def test_a_round_cut_in_the_middle_leaves_no_half_trace() -> None:
+    async def cut(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        raise asyncio.CancelledError  # barge-in while a tool runs
+
+    tools = ToolRegistry(Policy(), [(PLUGIN, {**handlers(), "web.search": cut})])
+    current = turn(ScriptedLLM(calls("time_now", "web_search")), registry=tools)
+    with pytest.raises(asyncio.CancelledError):
+        await said(current)
+    assert current.trace == ()  # a call without its result would break the next prompt
+
+
+async def test_an_interruption_during_the_confirmation_keeps_the_trace() -> None:
+    current = turn(ScriptedLLM(calls("timer_start")))
+    stream = current.reply("?", "fr")
+    assert await anext(stream) == "Minuteur lancé.\n"
+    await stream.aclose()  # barge-in: the timer runs, the history must say so
+    assert [m.role for m in current.trace] == ["assistant", "tool"]
 
 
 async def test_without_tools_the_model_just_answers() -> None:

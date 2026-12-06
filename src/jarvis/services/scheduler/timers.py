@@ -14,6 +14,8 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from jarvis.shared.i18n import t
+
 log = logging.getLogger(__name__)
 
 MAX_DURATION_S = 24 * 3600
@@ -32,6 +34,27 @@ class Timer:
 
 
 RingCallback = Callable[[Timer], Awaitable[None]]
+
+
+def _generic_labels(lang: str) -> list[str]:
+    return [word.strip().casefold() for word in t("timer.generic_labels", lang).split("|")]
+
+
+def timer_label(label: str, lang: str) -> str:
+    """The label to keep. A generic word ("minuteur", "timer": the person gave no name)
+    becomes the first word of the locale's list, so that a timer started as "timer" is
+    found again as "minuteur"."""
+    label = " ".join(label.split())
+    generic = _generic_labels(lang)
+    return generic[0] if label.casefold() in generic else label
+
+
+def timer_speech(key: str, label: str, lang: str, **values: str) -> str:
+    """`timer.<key>` naming the timer, or `timer.<key>_unnamed` for a timer without a
+    name: "C'est parti pour 10 secondes.", not "…, minuteur minuteur." """
+    if " ".join(label.split()).casefold() in _generic_labels(lang):
+        return t(f"timer.{key}_unnamed", lang, **values)
+    return t(f"timer.{key}", lang, name=label, **values)
 
 
 class Timers:

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
+from jarvis.services.scheduler.timers import timer_label, timer_speech
 from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
@@ -47,22 +48,19 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
     async def timer_start(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         args = _Start.model_validate(arguments)
         seconds = max(1, round(args.minutes * 60))
-        timer = timers.start(args.label, seconds, context.lang)
-        speech = t(
-            "timer.started",
-            context.lang,
-            duration=spoken_duration(seconds, context.lang),
-            name=timer.label,
-        )
+        timer = timers.start(timer_label(args.label, context.lang), seconds, context.lang)
+        duration = spoken_duration(seconds, context.lang)
+        speech = timer_speech("started", timer.label, context.lang, duration=duration)
         return ToolOutcome(ToolStatus.DONE, f"timer started for {seconds} s", speech=speech)
 
     async def timer_cancel(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         args = _Cancel.model_validate(arguments)
-        timer = timers.cancel(args.label)
+        label = timer_label(args.label, context.lang)
+        timer = timers.cancel(label)
         if timer is None:
-            speech = t("timer.not_found", context.lang, name=args.label)
+            speech = timer_speech("not_found", label, context.lang)
             return ToolOutcome(ToolStatus.FAILED, "no such timer", speech=speech)
-        speech = t("timer.stopped", context.lang, name=timer.label)
+        speech = timer_speech("stopped", timer.label, context.lang)
         return ToolOutcome(ToolStatus.DONE, "timer cancelled", speech=speech)
 
     async def timer_list(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:

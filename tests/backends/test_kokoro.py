@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -189,6 +190,57 @@ def test_load_downloads_model_vocab_and_voice(tmp_path: Any) -> None:
     assert isinstance(synth, KokoroSynthesizer)
     assert fetched == ["onnx/model_quantized.onnx", "tokenizer.json", "voices/ff_siwis.bin"]
     assert len(session.runs) == 1  # warmed up
+
+
+def test_load_warms_up_espeak_too(tmp_path: Any) -> None:
+    # espeak-ng's first start must not fall on the first answer of the session.
+    tokenizer = tmp_path / "tokenizer.json"
+    tokenizer.write_text('{"model": {"vocab": {"$": 0, "b": 1, "o": 2}}}', encoding="utf-8")
+    voice = tmp_path / "ff_siwis.bin"
+    style_table("ff_siwis").tofile(voice)
+    files = {"tokenizer.json": str(tokenizer), "voices/ff_siwis.bin": str(voice)}
+    phonemized: list[tuple[str, str]] = []
+
+    def phonemizer(text: str, lang: str) -> str:
+        phonemized.append((text, lang))
+        return text.lower()
+
+    KokoroSynthesizer.load(
+        TTSSettings(),
+        phonemizer=phonemizer,
+        download=lambda name: files.get(name, "model"),
+        open_session=lambda path: FakeSession(),
+    )
+    assert phonemized == [("Bonjour.", "fr")]
+
+
+class FakeHub:
+    """Stands in for `huggingface_hub`: a cache that holds `cached`, a network that works."""
+
+    def __init__(self, cached: set[str]) -> None:
+        self.cached = cached
+        self.calls: list[tuple[str, bool]] = []
+
+    def hf_hub_download(
+        self, repo_id: str, filename: str, *, cache_dir: Any = None, local_files_only: bool = False
+    ) -> str:
+        self.calls.append((filename, local_files_only))
+        if local_files_only and filename not in self.cached:
+            raise FileNotFoundError(filename)  # the library raises LocalEntryNotFoundError
+        return f"/cache/{filename}"
+
+
+def test_model_files_come_from_the_cache_without_the_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = FakeHub(cached={"tokenizer.json"})
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    fetch = kokoro._hugging_face(TTSSettings())
+
+    assert fetch("tokenizer.json") == "/cache/tokenizer.json"
+    assert hub.calls == [("tokenizer.json", True)]  # no request to the Hub
+    assert fetch("voices/ff_siwis.bin") == "/cache/voices/ff_siwis.bin"
+    assert hub.calls[1:] == [("voices/ff_siwis.bin", True), ("voices/ff_siwis.bin", False)]
 
 
 def test_load_without_espeak_explains_how_to_install_it(monkeypatch: pytest.MonkeyPatch) -> None:

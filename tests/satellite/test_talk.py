@@ -80,9 +80,9 @@ def load_tools(timers: Timers) -> ToolRegistry:
     return ToolRegistry.load(PluginServices(config=config, timers=timers))
 
 
-def timer_call(minutes: float = 0.001) -> FakeLLM:
+def timer_call(minutes: float = 0.001, label: str = "pâtes") -> FakeLLM:
     start = ToolCallRequest(
-        id="c1", name="timer_start", arguments={"label": "pâtes", "minutes": minutes}
+        id="c1", name="timer_start", arguments={"label": label, "minutes": minutes}
     )
     return FakeLLM(tool_calls=[start])
 
@@ -279,6 +279,30 @@ async def test_a_timer_is_started_confirmed_rings_and_stops_on_stop() -> None:
     await harness.play(20, sleep=0.01)
     assert harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr")) == rings
     await harness.quit()
+
+
+async def test_a_timer_without_a_name_rings_without_one() -> None:
+    harness = Harness(llm=timer_call(label="minuteur"), heard="Mets un minuteur.", tools=True)
+    await harness.ask()
+    await harness.play(350, sleep=0.005)
+    await harness.quit()
+    assert harness.synthesizer.spoken[0] == ("C'est parti pour une seconde.", "fr")
+    assert ("Le minuteur est terminé.", "fr") in harness.synthesizer.spoken
+
+
+async def test_the_next_question_sees_the_tools_of_the_previous_turn() -> None:
+    llm = timer_call(minutes=10)
+    harness = Harness(llm=llm, heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(100)
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+
+    _, second = llm.requests
+    assert [m.role for m in second] == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert second[2].tool_calls[0].name == "timer_start"
+    assert second[4].content == "C'est parti pour 10 minutes, minuteur pâtes."
 
 
 async def test_stop_with_nothing_ringing_does_not_reach_the_model() -> None:

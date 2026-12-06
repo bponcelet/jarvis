@@ -46,6 +46,7 @@ WINDOWS_ESPEAK = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "eS
 # Voice name prefix -> language (Kokoro's convention: "ff_siwis" is French, female).
 VOICE_LANGUAGES = {"a": "en", "b": "en", "f": "fr", "e": "es", "i": "it", "p": "pt", "h": "hi"}
 DEFAULT_VOICES = {"fr": "ff_siwis", "en": "af_heart"}
+WARM_UP_TEXT = {"fr": "Bonjour.", "en": "Hello."}  # synthesized at load, never played
 ESPEAK_VOICES = {"fr": "fr-fr", "en": "en-us", "es": "es", "it": "it", "pt": "pt-br", "hi": "hi"}
 
 # Multi-character espeak phonemes that Kokoro writes as one symbol (as misaki does).
@@ -308,9 +309,13 @@ class KokoroSynthesizer:
         return np.asarray(waveform, dtype=np.float32).reshape(-1)
 
     def _warm_up(self) -> None:
-        # The first run allocates onnxruntime's buffers; it also checks the voice file.
+        # The first run allocates onnxruntime's buffers and checks the voice file; the
+        # phonemization starts espeak-ng once, so that its first start (slow when the
+        # antivirus scans it) does not fall on the first answer.
         name = self._settings.voice or DEFAULT_VOICES["fr"]
-        tokens = [self._vocab[s] for s in "bɔ̃ʒˈuʁ" if s in self._vocab]
+        lang = VOICE_LANGUAGES.get(name[:1], "fr")
+        phonemes = self._phonemize(WARM_UP_TEXT.get(lang, "Hello."), lang)
+        tokens = [self._vocab[s] for s in phonemes if s in self._vocab]
         self._infer(tokens, self._voice(name))
 
 
@@ -338,7 +343,14 @@ def _hugging_face(settings: TTSSettings) -> Callable[[str], str]:
             raise BackendMissingError(
                 f"huggingface_hub is not installed: run `{INSTALL_HINT}`"
             ) from exc
-        return str(hf_hub_download(settings.model, filename, cache_dir=settings.model_dir))
+        # The cache first: no request to the Hub at each start once the files are there.
+        try:
+            path = hf_hub_download(
+                settings.model, filename, cache_dir=settings.model_dir, local_files_only=True
+            )
+        except Exception:  # LocalEntryNotFoundError: not downloaded yet
+            path = hf_hub_download(settings.model, filename, cache_dir=settings.model_dir)
+        return str(path)
 
     return fetch
 
