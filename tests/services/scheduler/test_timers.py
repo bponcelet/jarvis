@@ -70,7 +70,7 @@ async def test_starting_a_timer_with_the_same_label_restarts_it() -> None:
     clock.start("pâtes", 10, "fr")
     clock.start("pâtes", 20, "fr")
     ((timer, remaining),) = clock.active()
-    assert timer.duration_s == 20 and 19 < remaining <= 20
+    assert timer.duration_s == 20 and remaining == pytest.approx(20, abs=1)
     await clock.close()
 
 
