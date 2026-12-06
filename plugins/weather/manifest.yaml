@@ -1,20 +1,26 @@
 id: weather
 version: 0.1.0
 scope: household            # personal | household
-transport: stdio            # MCP server started by tool-hub
-command: ["python", "-m", "plugins.weather.server"]
+transport: in-process       # prototype; an MCP server over stdio from milestone M2
+entry: jarvis.plugins.weather:create
 secrets: []
 tools:
   - name: weather.forecast
-    description: Weather forecast for the household's location, today and the next 6 days.
+    description: >-
+      Weather forecast for the household's location: today (with the current weather),
+      tomorrow, the day after tomorrow, or the 7 coming days.
     category: info
     side_effect: none       # none | reversible | irreversible
     egress: [api.open-meteo.com]
     parameters:
       type: object
       properties:
-        day: {type: string, description: '"today", "tomorrow" or a weekday.'}
+        day:
+          type: string
+          enum: [today, tomorrow, day_after_tomorrow, week]
+          description: Which day; "week" for a weekday or the coming days.
       required: [day]
 notes: >
-  Sends only approximate coordinates of the house. Check Open-Meteo terms before any
-  commercial use.
+  Sends only the household's coordinates rounded to 2 decimals (about 1 km) and its time
+  zone. Open-Meteo's free API is for non-commercial use, data CC BY 4.0: see
+  docs/license-allowlist.md before any commercial use.

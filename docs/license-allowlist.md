@@ -48,3 +48,12 @@ Each exception needs a reason and Ben's approval (name and date); rows with an e
 | --- | --- | --- | --- |
 | nvidia-cublas-cu12 | LicenseRef-NVIDIA-Proprietary | GPU runtime for faster-whisper (P-02), in the optional `cuda` extra only; CTranslate2 bundles cuDNN but not cuBLAS. NVIDIA CUDA Toolkit EULA: commercial use allowed, cuBLAS is in the redistributable runtime list (Attachment A). Not open source: never vendored or modified, installed from PyPI as published by NVIDIA. Alternative without the exception: a system-wide CUDA Toolkit 12 | Ben, 2026-12-04 |
 | nvidia-cuda-nvrtc-cu12 | LicenseRef-NVIDIA-Proprietary | Pulled in by nvidia-cublas-cu12 (no license metadata on PyPI). Same NVIDIA CUDA Toolkit EULA, NVRTC is also in the redistributable runtime list. Same terms and extra as nvidia-cublas-cu12 | Ben, 2026-12-04 |
+
+## External services and data
+
+Services Jarvis calls over the network, and the data they return. Same rule as packages: no non-commercial or unknown terms in the product without an approved exception.
+
+| Service | Terms | Use and reason | Approved |
+| --- | --- | --- | --- |
+| Open-Meteo forecast API (`api.open-meteo.com`) | Free API: non-commercial use only; data CC BY 4.0 (attribution: "Weather data by Open-Meteo.com") | Weather plugin (P-05). Family use of the prototype is non-commercial. Before any commercial use: Open-Meteo's commercial API plan, or another provider. The console will show the attribution (M1). | Ben, 2026-12-06 |
+| SearXNG (local, `compose.yaml`) | AGPL-3.0, separate unmodified service | Web search plugin (P-05); Jarvis only calls its HTTP API. | Ben, 2026-12-03 |

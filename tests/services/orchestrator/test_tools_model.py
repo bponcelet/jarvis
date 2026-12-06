@@ -100,3 +100,20 @@ async def test_latency_to_the_first_words(timers: Timers) -> None:
         f"(max {max(timer_ms):.0f}), time median {statistics.median(time_ms):.0f} ms "
         f"(max {max(time_ms):.0f})"
     )
+
+
+async def test_the_weather_comes_from_open_meteo(
+    timers: Timers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__HOUSEHOLD__LATITUDE", "50.85")  # Brussels, for the test
+    monkeypatch.setenv("JARVIS__HOUSEHOLD__LONGITUDE", "4.35")
+    said, first_ms, _ = await ask(timers, "Quel temps fera-t-il demain ?")
+    print(f"\n-> {said!r} ({first_ms:.0f} ms)")
+    assert said.startswith("Je regarde.")
+    assert any(ch.isdigit() for ch in said) and "adresse" not in said
+
+
+async def test_web_search_goes_through_searxng(timers: Timers) -> None:
+    said, first_ms, _ = await ask(timers, "Cherche sur le web la date de sortie de Python 3.14.")
+    print(f"\n-> {said!r} ({first_ms:.0f} ms)")
+    assert said.startswith("Je regarde.")

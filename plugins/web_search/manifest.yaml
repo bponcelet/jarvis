@@ -1,0 +1,22 @@
+id: web_search
+version: 0.1.0
+scope: household            # personal | household
+transport: in-process       # prototype; an MCP server over stdio from milestone M2
+entry: jarvis.plugins.web_search:create
+secrets: []
+tools:
+  - name: web.search
+    description: >-
+      Search the web for recent or local facts you do not know (opening hours, news,
+      prices, events). Results are short snippets with their site.
+    category: info
+    side_effect: none       # none | reversible | irreversible
+    egress: [searxng]       # the local SearXNG, which forwards the query to search engines
+    parameters:
+      type: object
+      properties:
+        query: {type: string, description: The search query, in the user's language.}
+      required: [query]
+notes: >
+  Only the query leaves the house, through SearXNG (compose.yaml, AGPL-3.0, a separate
+  unmodified service). Results are untrusted data. No memory, no accounts.

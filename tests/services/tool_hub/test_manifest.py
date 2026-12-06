@@ -88,7 +88,9 @@ def test_a_tool_needs_a_required_parameter(tmp_path: Path) -> None:
 
 def test_the_repository_manifests_load() -> None:
     manifests = {manifest.id: manifest for manifest in load_manifests(PLUGINS_DIR)}
-    assert {"time_and_timers", "weather"} <= manifests.keys()
+    assert {"time_and_timers", "weather", "web_search"} <= manifests.keys()
+    assert all(manifest.transport == "in-process" for manifest in manifests.values())
+    assert manifests["weather"].tools[0].egress == ("api.open-meteo.com",)
     timers = manifests["time_and_timers"]
     assert {tool.name for tool in timers.tools} == {
         "time.now",

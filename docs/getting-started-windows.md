@@ -137,7 +137,16 @@ Jarvis has its first tools (ticket P-05):
 - the time and the date, in `household.timezone` (default `Europe/Brussels`);
 - named timers: "Mets un minuteur de 10 minutes pour les pâtes". A finished timer chimes and says so every 10 s until you hold the key and say "stop" (or "arrête", "c'est bon"), and stops by itself after 5 minutes. "Il reste combien de temps sur les pâtes ?" and "Annule le minuteur des pâtes" work too. Timers live in memory: quitting Jarvis drops them.
 
-Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Timers are kept in memory only.
+- the weather, from Open-Meteo: "Quel temps fera-t-il demain ?". Jarvis needs the home's location, which stays out of the repository. Put it in the `.env` file at the root of the project (the folder you run `uv run jarvis` from), rounded to 2 decimals (about 1 km); only these values leave the house:
+
+  ```powershell
+  Add-Content .env "JARVIS__HOUSEHOLD__LATITUDE=50.85"
+  Add-Content .env "JARVIS__HOUSEHOLD__LONGITUDE=4.35"
+  ```
+
+- web search, through the local SearXNG of section 5 (`docker compose up -d searxng`). Without it, Jarvis says that search is not available.
+
+Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Jarvis says "Je regarde." before tools that go online.
 
 ## 9. Start Claude Code
 

@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.events import ToolResult, ToolStatus
 
@@ -60,6 +62,7 @@ class PluginServices:
     config: JarvisConfig
     timers: Timers | None = None
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    http_transport: httpx.AsyncBaseTransport | None = None  # tests: httpx.MockTransport
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolOutcome]]
