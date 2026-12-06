@@ -94,6 +94,20 @@ The first pull request brings:
 
 With the real model, Mistral Small 3.2 at temperature 0.4 often announced an action in words without calling the tool: 5 calls out of 12 requests. With temperature 0.15 (Mistral's recommendation) and a prompt that says to call the tool without announcing it, it made 10 calls out of 12. The 2 misses were Ollama dropping calls of a tool without a required parameter, now refused by the manifest loader. `tests/services/orchestrator/test_tools_model.py` passes 6 of 6. Actions are confirmed from the locales, only when the tool returns `done`.
 
+The second pull request brings weather and web search.
+
+- **Weather** comes from Open-Meteo. Only the coordinates leave the house, rounded to 2 decimals and read from `.env`. The free API is for non-commercial use, an exception approved in `docs/license-allowlist.md`.
+- **Web search** goes through the local SearXNG. Without it, Jarvis says that search is not available.
+- **Model tests**: 8 of 8 pass with the real model.
+
+Latency, measured in the Performance profile (GPU about 100 W), from the end of transcription to the first words:
+
+| Request | Median | Max |
+| --- | --- | --- |
+| Timer confirmation (one model round) | 1.13 s | 1.14 s |
+| The time (two rounds) | 0.86 s | 0.93 s |
+| "Je regarde." before weather or web search | about 1.2–1.3 s | |
+
 ## P-06 — Simple memory
 
 **Scope**: "souviens-toi que…" stores a fact in SQLite; facts are retrieved by keyword overlap (vector search comes in M5); "qu'est-ce que tu sais sur moi ?" lists them; "oublie que…" deletes.
