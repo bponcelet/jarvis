@@ -266,3 +266,46 @@ def test_dev_laptop_transcribes_on_the_gpu() -> None:
 )
 def test_invalid_stt_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
     assert expected in _error(isolated, MINIMAL + yaml_text)
+
+
+# --- Household and timers (ticket P-05) ---------------------------------------------------
+
+
+def test_household_and_timer_defaults(isolated: Path) -> None:
+    config = load_config(_write(isolated, MINIMAL))
+
+    assert config.household.timezone == "Europe/Brussels"
+    # No coordinates in the repository: the operator sets them in .env (personal data).
+    assert (config.household.latitude, config.household.longitude) == (None, None)
+    assert (config.timers.ring_interval_s, config.timers.ring_timeout_s) == (10.0, 300.0)
+    assert config.tools.searxng_url == "http://localhost:8888"
+
+
+def test_household_location_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JARVIS__HOUSEHOLD__LATITUDE", "50.85")
+    monkeypatch.setenv("JARVIS__HOUSEHOLD__LONGITUDE", "4.35")
+    household = load_config(DEV_LAPTOP).household
+    assert (household.latitude, household.longitude) == (50.85, 4.35)
+
+
+def test_dev_laptop_has_no_coordinates() -> None:
+    text = DEV_LAPTOP.read_text(encoding="utf-8")
+    assert "latitude" not in text and "longitude" not in text
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected"),
+    [
+        ("household: {timezone: Mars/Olympus}\n", "household.timezone"),
+        ("household: {latitude: 91}\n", "household.latitude"),
+        ("household: {longitude: -181}\n", "household.longitude"),
+        ("household: {latitude: 50.8}\n", "both"),  # one coordinate without the other
+        ("timers: {ring_interval_s: 0}\n", "timers.ring_interval_s"),
+        ("timers: {ring_interval_s: 20, ring_timeout_s: 10}\n", "ring_timeout_s"),
+        ("tools: {searxng_url: localhost:8888}\n", "tools.searxng_url"),
+    ],
+)
+def test_invalid_household_and_timer_settings_are_rejected(
+    isolated: Path, yaml_text: str, expected: str
+) -> None:
+    assert expected in _error(isolated, MINIMAL + yaml_text)

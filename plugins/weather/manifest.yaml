@@ -10,6 +10,11 @@ tools:
     category: info
     side_effect: none       # none | reversible | irreversible
     egress: [api.open-meteo.com]
+    parameters:
+      type: object
+      properties:
+        day: {type: string, description: '"today", "tomorrow" or a weekday.'}
+      required: [day]
 notes: >
   Sends only approximate coordinates of the house. Check Open-Meteo terms before any
   commercial use.

@@ -1,0 +1,59 @@
+id: time_and_timers
+version: 0.1.0
+scope: household            # personal | household
+transport: in-process       # prototype; an MCP server over stdio from milestone M2
+entry: jarvis.plugins.time_and_timers:create
+secrets: []
+tools:
+  - name: time.now
+    description: >-
+      Current local date and time of the household. Use it for any question about the
+      time, the date or the day of the week.
+    category: info
+    side_effect: none       # none | reversible | irreversible
+    egress: []              # nothing leaves the house
+    parameters:             # one required parameter: see FORBIDDEN_PARAMETERS in manifest.py
+      type: object
+      properties:
+        detail: {type: string, enum: [time, date, both], description: What is asked.}
+      required: [detail]
+  - name: timer.start
+    description: >-
+      Start a countdown timer that rings when it ends.
+    category: timers
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+          description: >-
+            What the timer is for, in one or two words of the user's language, e.g.
+            "pâtes" or "œufs"; never the whole sentence.
+        minutes:
+          type: number
+          description: Duration in minutes; may be fractional (0.5 for 30 seconds).
+      required: [label, minutes]
+  - name: timer.cancel
+    description: Cancel a running or ringing timer.
+    category: timers
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        label: {type: string, description: The label of the timer to cancel.}
+      required: [label]
+  - name: timer.list
+    description: List the running timers with the time left on each.
+    category: timers
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        label: {type: string, description: The timer asked about, or "all".}
+      required: [label]
+notes: >
+  Timers live in memory: a restart loses them. Labels are never logged.

@@ -1,0 +1,196 @@
+"""`tool-hub` registry: offers allowed tools, runs only what `policy` allowed (ticket P-05)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import pytest
+
+from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.manifest import ManifestError
+from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.registry import MAX_TOOLS, ToolRegistry
+from jarvis.shared.config import JarvisConfig, LLMSettings
+from jarvis.shared.engines import ToolCallRequest
+from jarvis.shared.events import ActionDecision, Decision, ToolStatus
+
+from . import plugins
+
+MANIFEST = """
+id: kitchen
+version: 0.1.0
+scope: household
+transport: in-process
+entry: tests.services.tool_hub.plugins:create
+tools:
+  - name: kitchen.timer
+    description: Start a timer.
+    category: timers
+    side_effect: reversible
+    parameters: {type: object, properties: {label: {type: string}}, required: [label]}
+  - name: kitchen.broken
+    description: Always fails.
+    category: info
+    side_effect: none
+    parameters: {type: object, properties: {secret: {type: string}}, required: [secret]}
+  - name: kitchen.secret
+    description: Not for guests.
+    category: messages
+    side_effect: reversible
+    parameters: {type: object, properties: {to: {type: string}}, required: [to]}
+"""
+REMOTE = """
+id: remote
+version: 0.1.0
+scope: household
+transport: stdio
+command: [python, -m, nowhere]
+tools:
+  - name: remote.thing
+    description: x
+    category: info
+    side_effect: none
+    parameters: {type: object, properties: {q: {type: string}}, required: [q]}
+"""
+
+
+@pytest.fixture
+def plugin_dir(tmp_path: Path) -> Path:
+    for name, text in {"kitchen": MANIFEST, "remote": REMOTE}.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "manifest.yaml").write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def services() -> PluginServices:
+    return PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=None)
+
+
+def registry(plugin_dir: Path, **policy: object) -> ToolRegistry:
+    plugins.CALLS.clear()
+    return ToolRegistry.load(services(), directory=plugin_dir, policy=Policy(**policy))  # type: ignore[arg-type]
+
+
+def request(name: str = "kitchen_timer", **arguments: object) -> ToolCallRequest:
+    return ToolCallRequest(id="c1", name=name, arguments=dict(arguments))
+
+
+def test_in_process_plugins_are_loaded_and_stdio_ones_wait_for_m2(
+    plugin_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    tools = registry(plugin_dir)
+    assert [spec.name for spec in tools.specs(None)] == [
+        "kitchen_timer",
+        "kitchen_broken",
+        "kitchen_secret",
+    ]
+    assert tools.specs(None)[0].parameters["required"] == ["label"]
+    assert any("remote" in record.getMessage() for record in caplog.records)
+
+
+def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> None:
+    tools = registry(plugin_dir, roles={"visitor": "guest"})
+    assert "kitchen_secret" not in [spec.name for spec in tools.specs("visitor")]
+
+
+def test_at_most_eight_tools_are_offered() -> None:
+    assert MAX_TOOLS == 8
+
+
+async def test_an_allowed_call_runs_and_returns_the_envelope(plugin_dir: Path) -> None:
+    tools = registry(plugin_dir)
+    tool, outcome = await tools.run(
+        request(label="pâtes"), conversation_id="conv_1", profile_id=None, lang="fr"
+    )
+    assert tool is not None and tool.name == "kitchen.timer"
+    assert outcome.status is ToolStatus.DONE and outcome.summary == "timer pâtes started"
+    ((name, arguments, context),) = plugins.CALLS
+    assert (name, arguments, context.lang, context.conversation_id) == (
+        "kitchen.timer",
+        {"label": "pâtes"},
+        "fr",
+        "conv_1",
+    )
+    result = outcome.result(call_id=context.call_id, source="kitchen", lang="fr")
+    assert result.untrusted and result.status is ToolStatus.DONE  # the normalised envelope
+
+
+async def test_execution_needs_the_allowed_decision_of_that_very_call(plugin_dir: Path) -> None:
+    tools = registry(plugin_dir)
+    call, decision = tools.submit(
+        request(label="x"), conversation_id="conv_1", profile_id=None, lang="fr"
+    )
+    assert decision.decision is Decision.ALLOWED
+
+    other = ActionDecision(call_id="call_other", decision=Decision.ALLOWED, reason="", lang="fr")
+    denied = ActionDecision(call_id=call.id, decision=Decision.DENIED, reason="", lang="fr")
+    for wrong in (other, denied):
+        outcome = await tools.execute(call, wrong, lang="fr")
+        assert outcome.status is ToolStatus.FAILED
+    assert plugins.CALLS == []  # never executed
+
+    assert (await tools.execute(call, decision, lang="fr")).status is ToolStatus.DONE
+
+
+async def test_the_decision_is_checked_again_at_execution(plugin_dir: Path) -> None:
+    roles: dict[str, str] = {}
+    tools = registry(plugin_dir, roles=roles)
+    call, decision = tools.submit(
+        request("kitchen_secret"), conversation_id="conv_1", profile_id="ben", lang="fr"
+    )
+    assert decision.decision is Decision.ALLOWED
+    roles["ben"] = "guest"  # permissions changed between the decision and the execution
+    assert (await tools.execute(call, decision, lang="fr")).status is ToolStatus.FAILED
+
+
+async def test_a_denied_call_is_not_run_and_says_so(plugin_dir: Path) -> None:
+    tools = registry(plugin_dir, roles={"visitor": "guest"})
+    _, outcome = await tools.run(
+        request("kitchen_secret"), conversation_id="conv_1", profile_id="visitor", lang="fr"
+    )
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Je n'ai pas le droit de faire ça."
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ToolCallRequest(id="c1", name="kitchen_timer", invalid_arguments="{label: oops"),
+        ToolCallRequest(id="c1", name="kitchen_timer", arguments={"colour": "blue"}),
+        ToolCallRequest(id="c1", name="kitchen_teleport"),
+    ],
+)
+async def test_bad_calls_fail_without_running(plugin_dir: Path, bad: ToolCallRequest) -> None:
+    tools = registry(plugin_dir)
+    _, outcome = await tools.run(bad, conversation_id="conv_1", profile_id=None, lang="fr")
+    assert outcome.status is ToolStatus.FAILED
+    assert plugins.CALLS == []
+
+
+async def test_a_crashing_tool_fails_and_its_arguments_are_not_logged(
+    plugin_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    tools = registry(plugin_dir)
+    _, outcome = await tools.run(
+        request("kitchen_broken", secret="my diary"),
+        conversation_id="conv_1",
+        profile_id=None,
+        lang="fr",
+    )
+    assert outcome.status is ToolStatus.FAILED
+    logged = " ".join(record.getMessage() + str(record.__dict__) for record in caplog.records)
+    assert "kitchen.broken" in logged and "my diary" not in logged
+
+
+def test_a_manifest_tool_without_a_handler_is_an_error(plugin_dir: Path) -> None:
+    text = MANIFEST + (
+        "  - name: kitchen.ghost\n    description: x\n    category: info\n"
+        "    side_effect: none\n"
+        "    parameters: {type: object, properties: {q: {type: string}}, required: [q]}\n"
+    )
+    (plugin_dir / "kitchen" / "manifest.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(ManifestError, match=r"kitchen\.ghost"):
+        registry(plugin_dir)

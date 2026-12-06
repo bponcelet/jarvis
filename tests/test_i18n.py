@@ -25,7 +25,7 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "jarvis"
 
 
 def test_french_message_with_params() -> None:
-    assert t("timer.started", "fr", minutes=10, name="pâtes") == (
+    assert t("timer.started", "fr", duration="10 minutes", name="pâtes") == (
         "C'est parti pour 10 minutes, minuteur pâtes."
     )
 
@@ -57,7 +57,7 @@ def test_missing_key_raises_in_tests() -> None:
 
 def test_missing_parameter_raises_in_tests() -> None:
     with pytest.raises(MissingParameterError):
-        t("timer.started", "fr", minutes=10)
+        t("timer.started", "fr", duration="10 minutes")
 
 
 def test_missing_key_warns_in_production(caplog: pytest.LogCaptureFixture) -> None:
@@ -71,8 +71,8 @@ def test_missing_key_warns_in_production(caplog: pytest.LogCaptureFixture) -> No
 def test_missing_parameter_warns_in_production(caplog: pytest.LogCaptureFixture) -> None:
     configure(strict=False)
     with caplog.at_level(logging.WARNING, logger=i18n.__name__):
-        text = t("timer.started", "fr", minutes=10)
-    assert text == "C'est parti pour {minutes} minutes, minuteur {name}."
+        text = t("timer.started", "fr", duration="10 minutes")
+    assert text == "C'est parti pour {duration}, minuteur {name}."
     [record] = caplog.records
     assert record.key == "timer.started"  # type: ignore[attr-defined]
     assert "name" in record.parameter  # type: ignore[attr-defined]
