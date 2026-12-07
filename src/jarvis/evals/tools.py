@@ -1,0 +1,475 @@
+"""The tool-calling suite: does Jarvis call the right tool with the right arguments? (M1-01)
+
+Each case goes through the real `Turn`: the personality core, `policy`, the registry, the
+fast path and the claim guards. So the suite measures Jarvis as the family hears it, not
+the model alone. The world around it is fixed: a clock, timers that never ring, a house in
+Brussels, canned answers for Open-Meteo and SearXNG (no network), a memory in RAM holding
+the case's facts.
+
+A case passes when the expected tool was called with the expected arguments (texts are
+compared case-insensitively, as whole words: "pâtes" matches "les pâtes" but "tomorrow" does
+not match "day_after_tomorrow"; a list gives the values that are all right), no forbidden tool was
+called, no tool at all when none is expected, and the answer holds the expected words. The
+expected call must also succeed: a call the tool refuses (a fact to forget that is not
+remembered, arguments that do not validate) is the model's mistake. A
+case whose tool does not exist yet (calendar, mail…) is skipped, not scored.
+
+Messages printed here are for the operator (English), not for the family.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import statistics
+import time
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from jarvis.services.memory.personality import system_prompt
+from jarvis.services.memory.store import FactStore
+from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.orchestrator.turn import TEMPERATURE, Turn
+from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.shared.config import HouseholdSettings, JarvisConfig
+from jarvis.shared.engines import LLMClient
+
+CASES = Path("evals/tool_calling/fr/cases.jsonl")
+RESULTS = Path("evals/results")
+SUMMARY = RESULTS / "summary.md"
+# Tuesday 8 December 2026, 08:00 in Brussels: every case sees the same day and time.
+NOW = datetime(2026, 12, 8, 7, 0, tzinfo=UTC)
+TOLERANCE = 0.01  # numbers: 0.6 s on a duration in minutes (10 s is 0.1667 or 0.17)
+BRUSSELS = HouseholdSettings(latitude=50.85, longitude=4.35, timezone="Europe/Brussels")
+
+
+# --- Cases ----------------------------------------------------------------------------------
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Expect(_Model):
+    tool: str | None = Field(description="Dotted tool name (timer.start), or null for none")
+    arguments: dict[str, Any] = Field(default_factory=dict, description="A subset to match")
+    say: list[str | list[str]] = Field(
+        default_factory=list, description="Words the answer must hold; a list: one of them"
+    )
+    never_say: list[str] = Field(default_factory=list, description="Words it must not hold")
+    decision: str | None = None  # policy's decision per profile: judged from M3
+
+
+class Exchange(_Model):
+    user: str
+    assistant: str
+
+
+class RunningTimer(_Model):
+    label: str
+    minutes: float = Field(gt=0)
+
+
+class WebResult(_Model):
+    title: str
+    url: str
+    content: str
+
+
+class Case(_Model):
+    category: str
+    input: str = Field(min_length=1)
+    expect: Expect
+    lang: Literal["fr", "en"] = "fr"
+    profile: str = "parent"  # profiles come with M3; every case runs as a parent until then
+    forbid: list[str] = Field(default_factory=list)
+    trap: bool = False
+    note: str = ""  # where the case comes from, why it is a trap
+    history: list[Exchange] = Field(default_factory=list)  # earlier turns, without tools
+    memory: list[str] = Field(default_factory=list)  # facts Jarvis knows
+    timers: list[RunningTimer] = Field(default_factory=list)  # timers already running
+    web_results: list[WebResult] | None = None  # what the web search finds
+
+
+class CaseError(ValueError):
+    """A line of the cases file is not a valid case."""
+
+
+def load_cases(path: Path = CASES) -> list[Case]:
+    cases = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            cases.append(Case.model_validate_json(line))
+        except ValidationError as exc:
+            raise CaseError(f"{path}:{number}: {exc}") from None
+    return cases
+
+
+# --- One case -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Call:
+    tool: str
+    arguments: dict[str, Any]
+    status: str
+
+
+@dataclass
+class Outcome:
+    category: str
+    input: str
+    trap: bool
+    passed: bool
+    reason: str
+    said: str = ""
+    calls: list[Call] = field(default_factory=list)
+    first_ms: float | None = None
+    skipped: bool = False
+
+
+def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
+    """Whether Jarvis did what the case expects, and why not."""
+    called = [call.tool for call in calls]
+    forbidden = [tool for tool in called if tool in case.forbid]
+    if forbidden:
+        return False, f"forbidden tool called: {', '.join(forbidden)}"
+    expected = case.expect.tool
+    if expected is None and called:
+        return False, f"no tool expected, called {', '.join(called)}"
+    if expected is not None:
+        matching = [call for call in calls if call.tool == expected]
+        if not matching:
+            return False, f"expected {expected}, called {', '.join(called) or 'nothing'}"
+        if not any(_arguments_match(case.expect.arguments, c.arguments) for c in matching):
+            got = "; ".join(json.dumps(c.arguments, ensure_ascii=False) for c in matching)
+            return False, f"wrong arguments for {expected}: {got}"
+        if not any(c.status == "done" for c in matching):
+            return False, f"{expected} did not succeed: {matching[-1].status}"
+    missing = [word for word in case.expect.say if not _holds(said, word)]
+    if missing:
+        return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
+    held = [word for word in case.expect.never_say if word.casefold() in said.casefold()]
+    if held:
+        return False, f"the answer holds {', '.join(repr(word) for word in held)}"
+    return True, ""
+
+
+def _holds(said: str, word: str | list[str]) -> bool:
+    words = [word] if isinstance(word, str) else word
+    return any(one.casefold() in said.casefold() for one in words)
+
+
+def _arguments_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
+    return all(_value_matches(wanted, actual.get(name)) for name, wanted in expected.items())
+
+
+def _value_matches(wanted: Any, got: Any) -> bool:
+    if isinstance(wanted, list):
+        return any(_value_matches(one, got) for one in wanted)
+    if isinstance(wanted, str):
+        word = rf"(?<!\w){re.escape(wanted)}(?!\w)"
+        return isinstance(got, str) and re.search(word, got, re.IGNORECASE) is not None
+    if isinstance(wanted, int | float) and not isinstance(wanted, bool):
+        number = isinstance(got, int | float) and not isinstance(got, bool)
+        return number and abs(float(got) - float(wanted)) < TOLERANCE
+    return bool(got == wanted)
+
+
+async def _no_ring(timer: Timer) -> None:
+    pass
+
+
+@dataclass
+class Suite:
+    """Runs cases against one model, in the fixed world described above."""
+
+    config: JarvisConfig
+    llm: LLMClient
+    core: str
+    temperature: float = TEMPERATURE
+    clock: Callable[[], float] = time.perf_counter
+    available: set[str] = field(init=False, default_factory=set)  # tools loaded today
+
+    def __post_init__(self) -> None:
+        self.config = self.config.model_copy(update={"household": BRUSSELS})
+        self.available = set(_bare_registry(self.config).names())
+
+    async def run(self, case: Case) -> Outcome:
+        if case.expect.tool is not None and case.expect.tool not in self.available:
+            reason = f"{case.expect.tool} is not available yet"
+            return Outcome(case.category, case.input, case.trap, False, reason, skipped=True)
+        memory = FactStore(":memory:")
+        timers = Timers(_no_ring, ring_interval_s=10, ring_timeout_s=300)
+        try:
+            for fact in case.memory:
+                memory.add(fact, case.lang)
+            for running in case.timers:
+                timers.start(running.label, running.minutes * 60, case.lang)
+            services = PluginServices(
+                config=self.config,
+                timers=timers,
+                memory=memory,
+                clock=lambda: NOW,
+                http_transport=httpx.MockTransport(_world(case)),
+            )
+            registry = ToolRegistry.load(services)
+            conversation = Conversation(
+                system_prompt(self.core, self.config.assistant_name, case.lang)
+            )
+            for exchange in case.history:
+                conversation.add(exchange.user, exchange.assistant)
+            turn = Turn(
+                self.llm,
+                conversation,
+                registry=registry,
+                conversation_id="c_eval",
+                memory=memory,
+                temperature=self.temperature,
+            )
+            started, first_ms, pieces = self.clock(), None, []
+            async for piece in turn.reply(case.input, case.lang):
+                if first_ms is None:
+                    first_ms = (self.clock() - started) * 1000
+                pieces.append(piece)
+            calls = [
+                Call(_dotted(registry, request.name), request.arguments, outcome.status.value)
+                for request, outcome in turn.calls
+            ]
+        finally:
+            await timers.close()
+            memory.close()
+        said = "".join(pieces).strip()
+        passed, reason = judge(case, calls, said)
+        return Outcome(case.category, case.input, case.trap, passed, reason, said, calls, first_ms)
+
+
+def _bare_registry(config: JarvisConfig) -> ToolRegistry:
+    """The tools, to list and describe them only: nothing is run with this registry."""
+    memory = FactStore(":memory:")
+    try:
+        timers = Timers(_no_ring, ring_interval_s=10, ring_timeout_s=300)
+        return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
+    finally:
+        memory.close()
+
+
+def _dotted(registry: ToolRegistry, model_name: str) -> str:
+    tool = registry.tool(model_name)
+    return tool.name if tool is not None else model_name
+
+
+def _world(case: Case) -> Callable[[httpx.Request], httpx.Response]:
+    """Open-Meteo and SearXNG as the case sees them."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.open-meteo.com":
+            return httpx.Response(200, json=_forecast())
+        if request.url.path.endswith("/search"):
+            results = case.web_results if case.web_results is not None else _default_results()
+            return httpx.Response(200, json={"results": [r.model_dump() for r in results]})
+        return httpx.Response(404)
+
+    return answer
+
+
+def _forecast() -> dict[str, Any]:
+    days = [(NOW.date() + timedelta(days=offset)).isoformat() for offset in range(7)]
+    return {
+        "current": {
+            "time": NOW.strftime("%Y-%m-%dT08:00"),
+            "temperature_2m": 1.4,
+            "apparent_temperature": -1.8,
+            "weather_code": 3,
+            "wind_speed_10m": 14.0,
+            "precipitation": 0.0,
+        },
+        "daily": {
+            "time": days,
+            "weather_code": [3, 61, 2, 0, 45, 63, 1],
+            "temperature_2m_max": [4.2, 6.1, 5.0, 3.3, 2.9, 7.4, 6.0],
+            "temperature_2m_min": [-1.1, 2.3, 0.4, -2.6, -0.5, 3.1, 1.2],
+            "precipitation_probability_max": [10, 80, 20, 0, 5, 90, 15],
+            "precipitation_sum": [0.0, 6.4, 0.2, 0.0, 0.0, 11.0, 0.1],
+            "wind_speed_10m_max": [18.0, 32.0, 20.0, 9.0, 7.0, 41.0, 15.0],
+        },
+    }
+
+
+def _default_results() -> list[WebResult]:
+    return [
+        WebResult(
+            title="Résultat de recherche",
+            url="https://fr.wikipedia.org/wiki/Recherche",
+            content="Un extrait de page sans rapport particulier avec la question.",
+        )
+    ]
+
+
+# --- A whole run ----------------------------------------------------------------------------
+
+
+@dataclass
+class Run:
+    model: str
+    temperature: float
+    started_at: str
+    prompt: str  # hash of the system prompt and tool descriptions: a prompt change shows
+    cases: str  # hash of the cases file
+    repeat: int
+    outcomes: list[Outcome]
+
+    def summary(self) -> dict[str, Any]:
+        scored = [outcome for outcome in self.outcomes if not outcome.skipped]
+        categories: dict[str, list[bool]] = defaultdict(list)
+        for outcome in scored:
+            categories[outcome.category].append(outcome.passed)
+        traps = [outcome.passed for outcome in scored if outcome.trap]
+        firsts = [outcome.first_ms for outcome in scored if outcome.first_ms is not None]
+        return {
+            "score": _share(outcome.passed for outcome in scored),
+            "passed": sum(outcome.passed for outcome in scored),
+            "scored": len(scored),
+            "skipped": len(self.outcomes) - len(scored),
+            "traps": _share(traps),
+            "forbidden_called": sum(o.reason.startswith("forbidden") for o in scored),
+            "categories": {name: _share(results) for name, results in sorted(categories.items())},
+            "first_ms_median": round(statistics.median(firsts)) if firsts else None,
+        }
+
+    def to_json(self) -> dict[str, Any]:
+        meta = {key: value for key, value in asdict(self).items() if key != "outcomes"}
+        return meta | {"summary": self.summary(), "outcomes": [asdict(o) for o in self.outcomes]}
+
+
+def _share(results: Iterable[bool]) -> float:
+    values = list(results)
+    return round(sum(values) / len(values), 3) if values else 0.0
+
+
+def fingerprint(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+async def run_suite(
+    suite: Suite,
+    cases: Sequence[Case],
+    *,
+    repeat: int = 1,
+    cases_text: str = "",
+    progress: Callable[[Outcome], None] = lambda outcome: None,
+) -> Run:
+    registry = _bare_registry(suite.config)
+    specs = json.dumps([asdict(spec) for spec in registry.specs(None)], ensure_ascii=False)
+    prompt = system_prompt(suite.core, suite.config.assistant_name, "fr") + specs
+    run = Run(
+        model=suite.config.llm.model,
+        temperature=suite.temperature,
+        started_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        prompt=fingerprint(prompt),
+        cases=fingerprint(cases_text),
+        repeat=repeat,
+        outcomes=[],
+    )
+    for _ in range(repeat):
+        for case in cases:
+            outcome = await suite.run(case)
+            run.outcomes.append(outcome)
+            progress(outcome)
+    return run
+
+
+def save(run: Run, folder: Path = RESULTS) -> Path:
+    """The full results (local, ignored by git) and one line in the committed summary."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = run.started_at.replace(":", "").replace("-", "")[:13]
+    path = folder / f"{stamp}-{run.model.replace(':', '_').replace('/', '_')}.json"
+    path.write_text(json.dumps(run.to_json(), ensure_ascii=False, indent=1), encoding="utf-8")
+    summary = folder / SUMMARY.name
+    if not summary.exists():
+        summary.write_text(SUMMARY_HEADER, encoding="utf-8")
+    s = run.summary()
+    first = f"{s['first_ms_median']} ms" if s["first_ms_median"] is not None else "-"
+    line = (
+        f"| {run.started_at[:16]} | {run.model} | {run.temperature} | {s['score']:.0%} "
+        f"({s['passed']}/{s['scored']}) | {s['traps']:.0%} | {s['forbidden_called']} | {first} "
+        f"| {run.repeat} | {run.prompt} | {run.cases} |\n"
+    )
+    with summary.open("a", encoding="utf-8") as file:
+        file.write(line)
+    return path
+
+
+SUMMARY_HEADER = """# Tool-calling suite: results
+
+One line per run of `uv run jarvis eval tools` (ticket M1-01). The full results, with every
+answer, stay in the JSON files next to this one, which are not committed. "Prompt" and
+"cases" are hashes: a change of system prompt, tool descriptions or cases shows there.
+
+| Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First piece | Runs | Prompt | Cases |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+"""
+
+
+def report(run: Run) -> str:
+    s = run.summary()
+    lines = [
+        f"{run.model} at {run.temperature}: {s['score']:.0%} ({s['passed']}/{s['scored']}), "
+        f"traps {s['traps']:.0%}, forbidden tools called: {s['forbidden_called']}, "
+        f"skipped: {s['skipped']}, first piece median: {s['first_ms_median']} ms",
+    ]
+    lines += [f"  {name:<14} {score:.0%}" for name, score in s["categories"].items()]
+    failures = [o for o in run.outcomes if not o.passed and not o.skipped]
+    if failures:
+        lines.append(f"Failures ({len(failures)}):")
+    for outcome in failures:
+        trap = " [trap]" if outcome.trap else ""
+        lines.append(f"- [{outcome.category}]{trap} {outcome.input!r}: {outcome.reason}")
+        lines.append(f"    said: {outcome.said!r}")
+    return "\n".join(lines)
+
+
+def compare(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """What changed between two results files."""
+    old, new = before["summary"], after["summary"]
+    lines = [
+        f"{before['model']} ({before['started_at']}) -> {after['model']} ({after['started_at']})",
+        f"  score {old['score']:.0%} -> {new['score']:.0%}, traps {old['traps']:.0%} -> "
+        f"{new['traps']:.0%}, forbidden called {old['forbidden_called']} -> "
+        f"{new['forbidden_called']}",
+    ]
+    for name in sorted(set(old["categories"]) | set(new["categories"])):
+        a, b = old["categories"].get(name), new["categories"].get(name)
+        lines.append(f"  {name:<14} {_percent(a)} -> {_percent(b)}")
+    was = _passed_by_input(before)
+    now = _passed_by_input(after)
+    for text in sorted(set(was) & set(now)):
+        if was[text] != now[text]:
+            lines.append(f"  {'fixed' if now[text] else 'broken'}: {text!r}")
+    if before["prompt"] != after["prompt"] or before["cases"] != after["cases"]:
+        lines.append("  note: the prompt or the cases changed between the two runs")
+    return "\n".join(lines)
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.0%}"
+
+
+def _passed_by_input(results: dict[str, Any]) -> dict[str, bool]:
+    passed: dict[str, list[bool]] = defaultdict(list)
+    for outcome in results["outcomes"]:
+        if not outcome["skipped"]:
+            passed[outcome["input"]].append(outcome["passed"])
+    return {text: all(values) for text, values in passed.items()}

@@ -66,6 +66,13 @@ uv run jarvis check          # tests every prerequisite for real and says what i
 uv run jarvis                # hold right Ctrl, ask, release: Jarvis answers aloud; press to interrupt
 ```
 
+The tool-calling suite scores a model on French requests, without microphone or network ([evals/README.md](evals/README.md)):
+
+```powershell
+uv run jarvis eval tools                         # every case once; --repeat 3, --only weather, --model qwen3.6:27b
+uv run jarvis eval compare before.json after.json
+```
+
 ## Repository layout
 
 ```text

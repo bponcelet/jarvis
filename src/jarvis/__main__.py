@@ -1,7 +1,7 @@
-"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk]`.
+"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk|eval]`.
 
 `uv run jarvis` talks with Jarvis by voice; `uv run jarvis check` tests every prerequisite
-(ticket P-09).
+(ticket P-09); `uv run jarvis eval tools` runs the tool-calling suite (ticket M1-01).
 
 Messages printed here are for the operator (English), not for the family.
 """
@@ -27,14 +27,28 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "check", "devices", "echo", "listen", "ask", "talk"],
+        choices=["run", "check", "devices", "echo", "listen", "ask", "talk", "eval"],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
         "list audio devices, "
         "test the microphone, push-to-talk key and speaker (echo), "
         "transcribe what you say and time it (listen), "
-        "send a question to the LLM and time the answer (ask); talk is the same as run",
+        "send a question to the LLM and time the answer (ask), "
+        "run the tool-calling suite (eval tools) or compare two runs (eval compare a b); "
+        "talk is the same as run",
     )
-    parser.add_argument("question", nargs="*", help="ask: the question to send to the LLM")
+    parser.add_argument(
+        "question",
+        nargs="*",
+        help="ask: the question to send to the LLM; eval: tools, or compare and two files",
+    )
+    parser.add_argument("--model", help="eval tools: the model to evaluate (default: llm.model)")
+    parser.add_argument(
+        "--repeat", type=int, default=1, help="eval tools: how many times to run each case"
+    )
+    parser.add_argument("--only", help="eval tools: run one category of cases only")
+    parser.add_argument(
+        "--cases", help="eval tools: the cases file (default: the French tool-calling suite)"
+    )
     parser.add_argument(
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
     )
@@ -56,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
         return _ask(config, " ".join(args.question).strip())
     if args.command == "check":
         return _check(config)
+    if args.command == "eval":
+        return _eval(config, args)
     return _talk(config)  # run, talk
 
 
@@ -67,6 +83,67 @@ def _check(config: JarvisConfig) -> int:
     with contextlib.suppress(KeyboardInterrupt):
         return asyncio.run(run_checks(config))
     return 1
+
+
+def _eval(config: JarvisConfig, args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from jarvis.evals import tools
+
+    words = args.question
+    if words[:1] == ["compare"] and len(words) == 3:
+        before, after = (json.loads(Path(name).read_text(encoding="utf-8")) for name in words[1:])
+        print(tools.compare(before, after))
+        return 0
+    if words != ["tools"]:
+        print("jarvis: use `eval tools` or `eval compare a.json b.json`", file=sys.stderr)
+        return 2
+    return asyncio.run(_eval_tools(config, args))
+
+
+async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from jarvis.backends.factory import make_llm
+    from jarvis.evals import tools
+    from jarvis.services.memory.personality import load_core
+    from jarvis.shared.engines import EngineUnavailableError
+
+    if args.model:
+        config = config.model_copy(
+            update={"llm": config.llm.model_copy(update={"model": args.model})}
+        )
+    path = Path(args.cases) if args.cases else tools.CASES
+    try:
+        cases = tools.load_cases(path)
+        core = load_core(config.personality.core_path)
+    except (OSError, tools.CaseError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    if args.only:
+        cases = [case for case in cases if case.category == args.only]
+    suite = tools.Suite(config, make_llm(config), core)
+    print(f"{len(cases)} cases x {args.repeat} on {config.llm.model}", flush=True)
+
+    def progress(outcome: tools.Outcome) -> None:
+        print("s" if outcome.skipped else "." if outcome.passed else "F", end="", flush=True)
+
+    try:
+        run = await tools.run_suite(
+            suite,
+            cases,
+            repeat=args.repeat,
+            cases_text=path.read_text(encoding="utf-8"),
+            progress=progress,
+        )
+    except EngineUnavailableError as exc:
+        print(f"\njarvis: {exc}", file=sys.stderr)
+        return 1
+    print()
+    print(tools.report(run))
+    print(f"Results: {tools.save(run)}")
+    return 0
 
 
 def _devices(config: JarvisConfig, *, show_all: bool) -> int:

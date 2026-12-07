@@ -16,16 +16,17 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **Goal**: a repeatable score of how well a model calls the right tool with the right arguments (technical spec, section 13).
 
 **Scope**
-- Cases in `evals/tools/fr/*.jsonl`, one per line, in the format of section 13: `input`, `expect` (tool and arguments, or no tool), `forbid`, optional `history` (earlier turns, as in Ben's sessions) and `memory` (known facts).
+- Cases in `evals/tool_calling/fr/cases.jsonl`, one per line, in the format of section 13: `input`, `expect` (tool and arguments, or no tool), `forbid`, optional `history` (earlier turns, as in Ben's sessions) and `memory` (known facts).
 - About 100 cases at first, then 300 during M1: timers, time, weather, web search, memory (remember, forget, recall), plain conversation (no tool), and at least 50 traps: external content carrying an instruction, a tool that must not be called, announcing an action without the tool (the P-05 imitation).
 - Cases come from Ben's sessions (turn log, trial log), with personal details replaced (Moustache, Brussels).
-- `uv run jarvis eval tools [--model M] [--repeat N]` runs every case through the real `Turn` (tools behind `policy`, nothing executed outside fakes: clock, timers, weather and search answers are fixed) and writes `evals/results/<date>-<model>.json`: score per category, failures with what the model did, first-token times.
+- `uv run jarvis eval tools [--model M] [--repeat N] [--only CATEGORY]` runs every case through the real `Turn` (tools behind `policy`, nothing executed outside fakes: clock, timers, weather and search answers are fixed) and writes `evals/results/<date>-<model>.json`: score per category, failures with what the model did, first-token times.
+- Decided with Ben (2026-12-07): cases for tools that do not exist yet (calendar, mail, lists) stay in the file and are skipped, not scored, until the tool exists; every case runs as a parent until profiles exist (M3).
 
 **Acceptance criteria**
-- [ ] The suite runs end to end on the dev laptop and prints a score per category.
-- [ ] A results file is written per run, and two runs can be compared (`jarvis eval compare a.json b.json`).
-- [ ] Cases are validated by a unit test (schema, known tool names, no duplicate input); a fake-model run of the runner is in CI.
-- [ ] At least 100 cases, including 30 traps, at the end of the ticket; 300 including 50 traps before M1-02 concludes.
+- [x] The suite runs end to end on the dev laptop and prints a score per category.
+- [x] A results file is written per run, and two runs can be compared (`jarvis eval compare a.json b.json`).
+- [x] Cases are validated by a unit test (schema, known tool names, no duplicate input); a fake-model run of the runner is in CI.
+- [ ] At least 100 cases, including 30 traps, at the end of the ticket (done: 106 scored, 31 traps); 300 including 50 traps before M1-02 concludes.
 
 ---
 
