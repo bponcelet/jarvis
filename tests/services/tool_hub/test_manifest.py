@@ -86,6 +86,14 @@ def test_a_tool_needs_a_required_parameter(tmp_path: Path) -> None:
         load_manifest(path)
 
 
+def test_a_comma_that_cuts_a_description_is_refused(tmp_path: Path) -> None:
+    # "{description: The query, in the user's language.}" made a key without a value (P-05).
+    broken = "{label: {type: string, description: The label, in the user's language.}}"
+    path = write(tmp_path, VALID.replace("{label: {type: string}}", broken))
+    with pytest.raises(ManifestError, match="no value"):
+        load_manifest(path)
+
+
 def test_the_repository_manifests_load() -> None:
     manifests = {manifest.id: manifest for manifest in load_manifests(PLUGINS_DIR)}
     assert {"time_and_timers", "weather", "web_search"} <= manifests.keys()

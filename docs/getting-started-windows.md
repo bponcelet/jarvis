@@ -144,6 +144,8 @@ Jarvis has its first tools (ticket P-05):
   Add-Content .env "JARVIS__HOUSEHOLD__LONGITUDE=4.35"
   ```
 
+  If Jarvis logs `weather: no household location` at startup, the lines were not read. `Add-Content` glues the first line to the last one when `.env` does not end with a new line; check with `Select-String -Path .env -Pattern HOUSEHOLD` that each line starts with `JARVIS__HOUSEHOLD__`.
+
 - web search, through the local SearXNG of section 5 (`docker compose up -d searxng`). Without it, Jarvis says that search is not available.
 
 Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Jarvis says "Je regarde." before tools that go online.

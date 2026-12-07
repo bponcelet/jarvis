@@ -30,7 +30,8 @@ tools:
           type: string
           description: >-
             What the timer is for, in one or two words of the user's language, e.g.
-            "pâtes" or "œufs"; never the whole sentence.
+            "pâtes" or "œufs"; never the whole sentence. Without one, the word for
+            "timer" in the user's language.
         minutes:
           type: number
           description: Duration in minutes; may be fractional (0.5 for 30 seconds).
@@ -46,14 +47,18 @@ tools:
         label: {type: string, description: The label of the timer to cancel.}
       required: [label]
   - name: timer.list
-    description: List the running timers with the time left on each.
+    description: >-
+      List the running timers with the time left on each, when the user asks about them.
+      Never call it to check a timer you just started: its start is confirmed already.
     category: timers
     side_effect: none
     egress: []
     parameters:
       type: object
       properties:
-        label: {type: string, description: The timer asked about, or "all".}
+        label:
+          type: string
+          description: The timer asked about, or "all".
       required: [label]
 notes: >
   Timers live in memory: a restart loses them. Labels are never logged.

@@ -15,7 +15,9 @@ tools:
     parameters:
       type: object
       properties:
-        query: {type: string, description: The search query, in the user's language.}
+        query:
+          type: string
+          description: The search query, in the user's language.
       required: [query]
 notes: >
   Only the query leaves the house, through SearXNG (compose.yaml, AGPL-3.0, a separate

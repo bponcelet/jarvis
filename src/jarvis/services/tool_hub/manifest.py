@@ -51,9 +51,16 @@ class ToolManifest(_Strict):
     def _parameters(self) -> ToolManifest:
         if self.parameters.get("type") != "object":
             raise ValueError("parameters must be a JSON Schema of type object")
-        for parameter in self.parameters.get("properties", {}):
+        for parameter, schema in self.parameters.get("properties", {}).items():
             if parameter in FORBIDDEN_PARAMETERS:
                 raise ValueError(f"parameter {parameter!r}: {FORBIDDEN_PARAMETERS[parameter]}")
+            # In a YAML flow mapping, a comma cuts the text: "{description: a, b}" gives
+            # a key "b" without a value, sent to the model as is.
+            if not isinstance(schema, dict) or None in schema.values():
+                raise ValueError(
+                    f"parameter {parameter!r}: an entry has no value (a comma inside "
+                    "{...} in YAML?); write the schema on several lines"
+                )
         if not self.parameters.get("required"):
             raise ValueError(f"parameters: {NO_REQUIRED_PARAMETER}")
         return self

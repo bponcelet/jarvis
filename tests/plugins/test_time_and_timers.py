@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from jarvis.plugins.time_and_timers import create, spoken_duration
-from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
 from jarvis.services.tool_hub.plugin import PluginServices, ToolContext
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.events import ToolStatus
@@ -71,6 +71,32 @@ async def test_cancelling_a_timer(timers: Timers) -> None:
     missing = await tools["timer.cancel"]({"label": "riz"}, CONTEXT)
     assert missing.status is ToolStatus.FAILED
     assert missing.speech == "Je ne trouve pas de minuteur riz."
+
+
+@pytest.mark.parametrize("label", ["minuteur", "Minuteur", "timer"])
+async def test_a_timer_without_a_name_is_not_called_minuteur_minuteur(
+    timers: Timers, label: str
+) -> None:
+    # "Mets un minuteur de 10 secondes": the model writes the generic word as the label.
+    tools = handlers(timers)
+    started = await tools["timer.start"]({"label": label, "minutes": 1 / 6}, CONTEXT)
+    assert started.speech == "C'est parti pour 10 secondes."
+    cancelled = await tools["timer.cancel"]({"label": "minuteur"}, CONTEXT)
+    assert cancelled.status is ToolStatus.DONE and cancelled.speech == "Minuteur arrêté."
+    missing = await tools["timer.cancel"]({"label": "minuteur"}, CONTEXT)
+    assert missing.speech == "Je ne trouve pas de minuteur."
+
+
+@pytest.mark.parametrize(
+    ("label", "lang", "expected"),
+    [("pâtes", "fr", "Le minuteur pâtes est terminé."),
+     ("minuteur", "fr", "Le minuteur est terminé."),
+     (" Minuterie ", "fr", "Le minuteur est terminé."),
+     ("timer", "en", "The timer is done."),
+     ("eggs", "en", "The eggs timer is done.")],
+)  # fmt: skip
+def test_timer_speech_names_only_real_names(label: str, lang: str, expected: str) -> None:
+    assert timer_speech("done", label, lang) == expected
 
 
 async def test_listing_timers_goes_back_to_the_model(timers: Timers) -> None:

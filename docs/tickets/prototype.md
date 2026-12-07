@@ -108,6 +108,15 @@ Latency, measured in the Performance profile (GPU about 100 W), from the end of 
 | The time (two rounds) | 0.86 s | 0.93 s |
 | "Je regarde." before weather or web search | about 1.2–1.3 s | |
 
+A third pull request fixes what Ben's first session with tools showed:
+
+- **"Est-ce que tu peux mettre un minuteur de 10 secondes ?"** got "Je ne sais pas encore le faire." 4 times out of 6. The prompt rule about what Jarvis cannot do was too broad. Reworded, the model called the tool 18 times out of 18 on three questions, and still says plainly what it cannot do (its voice, the lights, reminders).
+- **After two failed weather questions, the model said "Je lance le minuteur." without starting it**, 4 times out of 5. The history held answers given without tools, and the model imitated them. A past turn now keeps its tool calls and a short form of their results (status and summary, without the data): 5 out of 5.
+- **A timer without a name** is no longer called "minuteur minuteur".
+- **Kokoro** reads its files from the cache before asking the Hugging Face Hub, and starts espeak-ng once at load. Loading takes 1.0 s instead of 1.9 s.
+- **Two parameter schemas were broken** by a comma inside `{...}` in YAML; the manifest loader now refuses them.
+- **Model tests**: 15 of 15 pass with the real model.
+
 ## P-06 — Simple memory
 
 **Scope**: "souviens-toi que…" stores a fact in SQLite; facts are retrieved by keyword overlap (vector search comes in M5); "qu'est-ce que tu sais sur moi ?" lists them; "oublie que…" deletes.

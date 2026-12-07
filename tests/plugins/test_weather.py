@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
@@ -112,6 +113,20 @@ async def test_without_coordinates_jarvis_says_so() -> None:
     assert outcome.status is ToolStatus.FAILED
     assert outcome.speech == "Je ne connais pas encore l'adresse de la maison pour la météo."
     assert api.requests == []  # nothing sent
+
+
+def test_a_missing_location_is_reported_at_startup(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="jarvis.plugins.weather"):
+        handler(OpenMeteo(), located=False)
+    (record,) = caplog.records
+    assert "JARVIS__HOUSEHOLD__LATITUDE" in record.getMessage()
+    assert ".env" in record.getMessage()
+
+
+def test_a_known_location_is_never_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger="jarvis.plugins.weather"):
+        handler(OpenMeteo())
+    assert "50.8" not in caplog.text and "4.35" not in caplog.text
 
 
 @pytest.mark.parametrize("api", [OpenMeteo(status=500), OpenMeteo(fail=True)])
