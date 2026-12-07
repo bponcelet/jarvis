@@ -6,6 +6,14 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 ---
 
+**Criteria checked on 2026-12-07** from Ben's sessions of that day, the turn log and the tests:
+- latency: 25 answers in `data/turns.jsonl`, first audio median 1.42 s after release (22 under 1.8 s, max 2.8 s for a tool call);
+- barge-in, a named timer ringing until "stop", the weather for the household, a fact recalled after a restart and deleted at once: heard in Ben's sessions;
+- negative and decimal temperatures: confirmed by Ben after P-04b;
+- the envelope, `assistant_name`, the written form kept, the model as configuration, the end-to-end test: unit tests and CI.
+
+Still open: the trial log by voice (not tried yet), the first-token and transcription targets of P-02b and P-03 (M1), and a fresh laptop for P-09.
+
 ## P-01 — Audio I/O on Windows
 
 **Scope**: microphone capture (16 kHz mono) and playback with `sounddevice`; push-to-talk on a configurable key (default: right Ctrl); device selection in config.
@@ -54,7 +62,7 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 
 **Acceptance criteria**
 - [ ] Streams the first token in under 400 ms for a short prompt on the laptop (logged).
-- [ ] The model name is configuration only; switching models needs no code change.
+- [x] The model name is configuration only; switching models needs no code change.
 
 ## P-04 — Speech synthesis with sentence streaming
 
@@ -63,8 +71,8 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 **License**: resolved by [ADR 0011](../adr/0011-espeak-as-a-separate-program.md). espeak-ng runs as a separate program; Jarvis runs the Kokoro ONNX model itself; `kokoro-onnx` and the GPL phonemizer chain are gone, and so are their exceptions. `jarvis talk` is the voice loop: push-to-talk, transcription, LLM, synthesis sentence by sentence, barge-in, per-stage timings.
 
 **Acceptance criteria**
-- [ ] First audio plays in under 1.8 s after release of the push-to-talk key for a simple question (median over 20 runs).
-- [ ] Pressing the key during playback stops it (barge-in).
+- [x] First audio plays in under 1.8 s after release of the push-to-talk key for a simple question (median over 20 runs).
+- [x] Pressing the key during playback stops it (barge-in).
 
 **Measured (2026-12-05, dev laptop, without the microphone)**: from the question sent to the first audio, median 1.1 s, max 1.5 s over 10 questions (Mistral Small 3.2 on Ollama, GPU held at about 88 W). The final transcription pass adds about 150 ms (P-02b). Three changes got there from 1.9 s:
 - the model is warmed up when `jarvis talk` starts (the first answer otherwise waits 15 s for Ollama to load it);
@@ -80,8 +88,8 @@ First listening session (Ben, 6 answers with the microphone): first audio median
 **Scope**: numbers with a sign, a decimal part or a unit are read as words. In Ben's session, "entre -0,3 et 2,5 °C" was read "moins, zéro, trois, degré C".
 
 **Acceptance criteria**
-- [ ] A weather answer with negative and decimal temperatures sounds natural to Ben.
-- [ ] What is shown and logged keeps the written form.
+- [x] A weather answer with negative and decimal temperatures sounds natural to Ben.
+- [x] What is shown and logged keeps the written form.
 
 **Delivered (2026-12-07)**:
 - **Why it was read badly.** The Kokoro backend splits the text at punctuation to put it back between espeak runs (`_PUNCTUATION` in `backends/kokoro.py`), including the comma between "0" and "3": a pause. espeak dropped the minus sign before a number and read "°C" as "degré C" and "km/h" as "kilomètre ache".
@@ -95,9 +103,9 @@ First listening session (Ben, 6 answers with the microphone): first audio median
 **Scope**: three MCP-style tools behind a minimal in-process tool registry using the manifest format: `time_and_timers` (local), `weather` (Open-Meteo), `web_search` (SearXNG if running, otherwise disabled with a spoken notice).
 
 **Acceptance criteria**
-- [ ] "Mets un minuteur de 10 minutes pour les pâtes" starts a named timer that rings and repeats until "stop".
-- [ ] "Quel temps fera-t-il demain ?" answers from Open-Meteo for the household's coordinates.
-- [ ] Tool results use the normalised envelope; Jarvis only claims success on `done`.
+- [x] "Mets un minuteur de 10 minutes pour les pâtes" starts a named timer that rings and repeats until "stop".
+- [x] "Quel temps fera-t-il demain ?" answers from Open-Meteo for the household's coordinates.
+- [x] Tool results use the normalised envelope; Jarvis only claims success on `done`.
 
 **Progress (2026-12-06)**: delivered in two pull requests. The first one covers criteria 1 and 3, the second one covers weather and web search.
 
@@ -137,8 +145,8 @@ A third pull request fixes what Ben's first session with tools showed:
 **Scope**: "souviens-toi que…" stores a fact in SQLite; facts are retrieved by keyword overlap (vector search comes in M5); "qu'est-ce que tu sais sur moi ?" lists them; "oublie que…" deletes.
 
 **Acceptance criteria**
-- [ ] A stored fact is used in a later answer after restart.
-- [ ] Deletion is effective immediately.
+- [x] A stored fact is used in a later answer after restart.
+- [x] Deletion is effective immediately.
 
 **Delivered (2026-12-07)**, to be ticked after Ben's session:
 - **Tools.** A `memory` plugin has two tools: `memory.remember` and `memory.forget`. The facts live in `data/memory.sqlite3`.
@@ -191,7 +199,7 @@ A third pull request fixes what Ben's first session with tools showed:
 **Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.
 
 **Acceptance criteria**
-- [ ] Changing `assistant_name` in config changes how Jarvis refers to itself.
+- [x] Changing `assistant_name` in config changes how Jarvis refers to itself.
 
 **Delivered (2026-12-07)**, to be ticked after Ben's session:
 - **The core.** `personality/core.md` describes the character Ben asked for: modelled on the AI butler of the Iron Man films, it is composed, formal and quietly witty. It addresses everyone as "vous", children included, and says neither "Monsieur" nor "Madame" until it knows who is speaking. The slider bounds wait for M5.
@@ -210,7 +218,7 @@ A third pull request fixes what Ben's first session with tools showed:
 **Scope**: every turn appended to `data/turns.jsonl` with text in/out, language, tool calls and per-stage latencies; "Jarvis, note que ça n'a pas marché" copies the previous turn into `trial-log.md` with a timestamp.
 
 **Acceptance criteria**
-- [ ] Each turn shows end-of-speech, STT, LLM first sentence, TTS first audio timings.
+- [x] Each turn shows end-of-speech, STT, LLM first sentence, TTS first audio timings.
 - [ ] The trial-log command works by voice.
 
 **Delivered (2026-12-07)**, to be ticked after Ben's session:
@@ -231,7 +239,7 @@ A third pull request fixes what Ben's first session with tools showed:
 
 **Acceptance criteria**
 - [ ] On a fresh laptop following `docs/getting-started-windows.md`, `uv run jarvis check` reports every prerequisite as OK.
-- [ ] An end-to-end test with fake engines runs in CI.
+- [x] An end-to-end test with fake engines runs in CI.
 
 **Delivered (2026-12-07)**:
 - **`uv run jarvis`** starts the voice loop (`run` is the default command; `talk` stays as another name). `satellite/app.py` assembles Jarvis from the configuration: `prepared` opens the personality core, the memory and the logs before the slow engines load; `run_jarvis` wires the engines, the audio and the tools. The command line passes the real engines and sound card, the end-to-end test the fakes.
