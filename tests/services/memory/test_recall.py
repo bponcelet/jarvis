@@ -36,10 +36,10 @@ def texts(found: list[Fact]) -> list[str]:
 @pytest.mark.parametrize(
     ("text", "lang", "expected"),
     [
-        ("Ton frère s'appelle Antoine.", "fr", {"frere", "appelle", "antoine"}),
+        ("Ton frère s'appelle Antoine.", "fr", {"frere", "antoine"}),
         ("Les chats aiment les croquettes", "fr", {"chat", "aiment", "croquette"}),
-        ("Comment s'appelle mon frère ?", "fr", {"appelle", "frere"}),
-        ("My brother's name is Tom", "en", {"brother", "name", "tom"}),
+        ("Comment s'appelle mon frère ?", "fr", {"frere"}),
+        ("My brother's name is Tom", "en", {"brother", "tom"}),
         ("Il a 12 ans", "fr", {"12", "an"}),
     ],
 )
@@ -79,6 +79,19 @@ def test_match_finds_the_fact_to_forget() -> None:
         "ton frère s'appelle Antoine"
     ]
     assert texts(match(known, "Antoine est ton frère", "fr")) == ["ton frère s'appelle Antoine"]
+
+
+def test_a_name_is_found_however_it_was_stored() -> None:
+    # The tool-calling suite (M1-01b): "le nom de mon chat" did not find "s'appelle".
+    known = facts("ton frère s'appelle Antoine", "votre chat s'appelle Moustache")
+    assert texts(match(known, "Oublie le nom de mon chat", "fr")) == [
+        "votre chat s'appelle Moustache"
+    ]
+    assert texts(match(known, "Oublie comment s'appelle mon frère", "fr")) == [
+        "ton frère s'appelle Antoine"
+    ]
+    english = facts("your brother is called Tom", lang="en")
+    assert texts(match(english, "Forget my brother's name", "en")) == ["your brother is called Tom"]
 
 
 def test_match_ignores_a_weak_overlap() -> None:

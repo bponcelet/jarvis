@@ -20,6 +20,7 @@ OFFER = "D'accord. Je peux noter ça si tu veux."
         ("Oui.", "Il fait beau demain.", False),  # a yes to something else
         ("Non merci.", OFFER, False),
         ("Mon frère arrive demain soir.", "", False),
+        ("Ne retiens plus que je suis allergique aux noix.", "", False),  # to forget
         ("Oui, et il reste combien de temps sur les pâtes ?", OFFER, False),
     ],
 )

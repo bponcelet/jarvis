@@ -7,3 +7,4 @@ answer, stay in the JSON files next to this one, which are not committed. "Promp
 | Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First piece | Runs | Prompt | Cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-07T11:31 | mistral-small3.2:24b | 0.15 | 88% (281/318) | 88% | 6 | 713 ms | 3 | f988f5fd2b9f | 41ec0ffe6045 |
+| 2026-12-07T11:50 | mistral-small3.2:24b | 0.15 | 93% (295/318) | 90% | 0 | 698 ms | 3 | f988f5fd2b9f | 41ec0ffe6045 |
