@@ -60,6 +60,7 @@ from jarvis.shared.engines import (
 )
 from jarvis.shared.i18n import t
 from jarvis.shared.sentences import sentences
+from jarvis.shared.spoken import spoken_form
 
 TARGET_FIRST_AUDIO_MS = 1800
 
@@ -223,7 +224,7 @@ class Talk:
                     self._print(
                         f"{'jarvis:' if timings.first_audio is None else '       '} {sentence}"
                     )
-                    audio = self._synthesizer.synthesize(sentence, lang)
+                    audio = self._synthesize(sentence, lang)
                     async with _closing(audio):
                         async for chunk in audio:
                             if timings.first_audio is None:
@@ -315,9 +316,7 @@ class Talk:
 
             async def ring() -> AsyncIterator[AudioChunk]:
                 yield chime()
-                speech = self._synthesizer.synthesize(
-                    timer_speech("done", timer.label, timer.lang), timer.lang
-                )
+                speech = self._synthesize(timer_speech("done", timer.label, timer.lang), timer.lang)
                 async with _closing(speech):
                     async for chunk in speech:
                         yield chunk
@@ -330,7 +329,11 @@ class Talk:
     async def _say(self, text: str, lang: str) -> None:
         with contextlib.suppress(EngineUnavailableError):
             async with self._speaking:
-                await self._speaker.play(self._synthesizer.synthesize(text, lang))
+                await self._speaker.play(self._synthesize(text, lang))
+
+    def _synthesize(self, text: str, lang: str) -> AsyncIterator[AudioChunk]:
+        """Speech for `text`, read in its spoken form ("moins 0 virgule 3 degré", P-04b)."""
+        return self._synthesizer.synthesize(spoken_form(text, lang), lang)
 
     def _print(self, line: str) -> None:
         print(line, file=self._out, flush=True)

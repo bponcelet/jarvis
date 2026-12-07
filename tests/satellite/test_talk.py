@@ -228,6 +228,19 @@ async def test_an_unavailable_model_gets_a_spoken_apology() -> None:
     assert "unavailable" in harness.printed
 
 
+async def test_numbers_are_spoken_as_words_and_shown_as_written() -> None:
+    # P-04b: "-0,3 °C" was read "moins, zéro, trois, degré C".
+    harness = Harness(llm=FakeLLM("Demain, il fera entre -0,3 et 2,5 °C."))
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+
+    spoken = " ".join(text for text, _ in harness.synthesizer.spoken)
+    assert "entre moins 0 virgule 3 et 2 virgule 5 degrés" in spoken
+    assert "°" not in spoken
+    assert "-0,3 et 2,5 °C" in harness.printed
+
+
 async def test_a_broken_synthesizer_does_not_stop_the_loop() -> None:
     harness = Harness(synthesizer=FakeSynthesizer(available=False))
     await harness.ask()
