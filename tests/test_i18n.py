@@ -14,6 +14,7 @@ from jarvis.shared.i18n import (
     available_languages,
     configure,
     load_catalog,
+    mentions,
     placeholders,
     t,
 )
@@ -31,15 +32,15 @@ def test_french_message_with_params() -> None:
 
 
 def test_missing_language_falls_back_to_first_household_language() -> None:
-    assert t("memory.saved", "nl") == "C'est noté."
+    assert t("memory.not_found", "nl") == "Je ne trouve rien de tel dans ce que je sais."
 
     configure(languages=["en", "fr"])
-    assert t("memory.saved", "nl") == "Got it."
+    assert t("memory.not_found", "nl") == "I can't find that in what I know."
 
 
 def test_requested_language_wins_over_fallback() -> None:
     configure(languages=["fr", "en"])
-    assert t("memory.saved", "en") == "Got it."
+    assert t("memory.not_found", "en") == "I can't find that in what I know."
 
 
 def test_params_may_use_any_name() -> None:
@@ -105,9 +106,9 @@ def test_prototype_messages_exist() -> None:
         "timer.stopped",
         "memory.saved",
         "memory.forgotten",
-        "memory.list_intro",
-        "memory.empty",
         "memory.not_found",
+        "memory.ambiguous",
+        "memory.sensitive",
         "trial.noted",
         "trial.nothing_to_note",
     }
@@ -162,3 +163,31 @@ def test_every_key_used_in_the_code_exists() -> None:
         if key not in known
     ]
     assert missing == [], "add these keys to every locales/<lang>/messages.yaml"
+
+
+# --- Phrases said in a request (ticket P-06) -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Souviens-toi que mon frère s'appelle Antoine.", True),
+        ("souviens toi que le vélo est bleu", True),  # Whisper may drop the hyphen
+        ("Jarvis, retiens que la voisine s\u2019appelle Claire.", True),
+        ("NOTE QUE les clés sont dans le tiroir", True),
+        ("Mon frère arrive demain soir.", False),
+        ("La note de l'école est bonne.", False),  # "note" alone is not a request
+        ("Je ne me souviens plus.", False),
+        ("Oui, note-le.", True),
+        ("Je peux noter ça si tu veux.", True),  # Jarvis's own offer, before "oui"
+        ("Tu veux que je m'en souvienne ?", True),
+        ("C'est noté : ton frère s'appelle Antoine.", False),  # a confirmation
+    ],
+)
+def test_mentions_finds_a_phrase_of_the_locales(text: str, expected: bool) -> None:
+    assert mentions(text, "memory.remember_words", "fr") is expected
+
+
+def test_mentions_uses_the_language_of_the_request() -> None:
+    assert mentions("Please remember that the car is blue.", "memory.remember_words", "en")
+    assert not mentions("The car is blue.", "memory.remember_words", "en")

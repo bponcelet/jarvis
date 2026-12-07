@@ -46,6 +46,9 @@ class ToolManifest(_Strict):
     side_effect: SideEffect
     egress: tuple[str, ...] = ()  # hosts that receive data; empty: nothing leaves the house
     parameters: dict[str, Any]
+    # A message key of the locales listing phrases separated by |: the tool is offered
+    # to the model only when the request holds one of them (memory.remember: P-06).
+    offered_when: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
 
     @model_validator(mode="after")
     def _parameters(self) -> ToolManifest:

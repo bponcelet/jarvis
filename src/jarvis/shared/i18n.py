@@ -12,6 +12,7 @@ never interrupts a conversation.
 from __future__ import annotations
 
 import logging
+import re
 import string
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -80,6 +81,24 @@ def available_languages(root: Path = LOCALES_DIR) -> list[str]:
 def placeholders(template: str) -> set[str]:
     """Names of the `{parameters}` a message uses."""
     return {name for _, name, _, _ in string.Formatter().parse(template) if name}
+
+
+_APOSTROPHES = str.maketrans({chr(0x2019): "'", "-": " "})
+_NOT_A_WORD = re.compile(r"[^\w']+")
+
+
+def _words(text: str) -> str:
+    """Lower case, one apostrophe, hyphens as spaces: "Souviens-toi" -> "souviens toi"."""
+    return " ".join(_NOT_A_WORD.sub(" ", text.casefold().translate(_APOSTROPHES)).split())
+
+
+def mentions(text: str, key: str, lang: str) -> bool:
+    """Whether `text` holds, as whole words, one of the phrases of message `key`.
+
+    The message lists phrases separated by |, e.g. "souviens-toi|retiens|note que".
+    """
+    said = f" {_words(text)} "
+    return any(f" {phrase} " in said for phrase in map(_words, t(key, lang).split("|")) if phrase)
 
 
 def t(key: str, lang: str, /, **params: Any) -> str:

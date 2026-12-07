@@ -12,6 +12,8 @@ from jarvis.services.tool_hub.manifest import (
     load_manifest,
     load_manifests,
 )
+from jarvis.services.tool_hub.registry import MAX_TOOLS
+from jarvis.shared.i18n import available_languages, load_catalog
 
 VALID = """
 id: kitchen
@@ -96,7 +98,7 @@ def test_a_comma_that_cuts_a_description_is_refused(tmp_path: Path) -> None:
 
 def test_the_repository_manifests_load() -> None:
     manifests = {manifest.id: manifest for manifest in load_manifests(PLUGINS_DIR)}
-    assert {"time_and_timers", "weather", "web_search"} <= manifests.keys()
+    assert {"time_and_timers", "weather", "web_search", "memory"} <= manifests.keys()
     assert all(manifest.transport == "in-process" for manifest in manifests.values())
     assert manifests["weather"].tools[0].egress == ("api.open-meteo.com",)
     timers = manifests["time_and_timers"]
@@ -107,3 +109,36 @@ def test_the_repository_manifests_load() -> None:
         "timer.list",
     }
     assert all(not tool.egress for tool in timers.tools)  # nothing leaves the house
+
+
+def test_the_repository_tools_fit_the_tool_budget() -> None:
+    # Spec, section 10: at most 8 tools per turn. Beyond, the registry would drop some
+    # until selection by similarity exists (M2).
+    tools = [tool.name for manifest in load_manifests(PLUGINS_DIR) for tool in manifest.tools]
+    assert len(tools) <= MAX_TOOLS, tools
+
+
+def test_forgetting_is_irreversible_and_remembering_is_not() -> None:
+    (memory,) = [m for m in load_manifests(PLUGINS_DIR) if m.id == "memory"]
+    effects = {tool.name: (tool.category, tool.side_effect) for tool in memory.tools}
+    assert effects == {
+        "memory.remember": ("memory", "reversible"),
+        "memory.forget": ("memory", "irreversible"),
+    }
+    assert all(tool.egress == () for tool in memory.tools)
+
+
+def test_offered_when_names_messages_of_every_language() -> None:
+    # P-06: memory.remember is offered only when the request asks to remember.
+    keys = {
+        tool.name: tool.offered_when
+        for manifest in load_manifests(PLUGINS_DIR)
+        for tool in manifest.tools
+        if tool.offered_when
+    }
+    assert keys == {
+        "memory.remember": "memory.remember_words",
+        "memory.forget": "memory.forget_words",
+    }
+    for lang in available_languages():
+        assert set(keys.values()) <= load_catalog(lang).keys(), lang

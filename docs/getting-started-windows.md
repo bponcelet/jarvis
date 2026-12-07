@@ -148,6 +148,8 @@ Jarvis has its first tools (ticket P-05):
 
 - web search, through the local SearXNG of section 5 (`docker compose up -d searxng`). Without it, Jarvis says that search is not available.
 
+- a simple memory (ticket P-06): "Souviens-toi que mon frère s'appelle Antoine" (or "retiens que…", "note que…"). Jarvis says back what it keeps, and uses it in later answers, even after a restart. "Qu'est-ce que tu sais sur moi ?" tells what it knows, and "Oublie que mon frère s'appelle Antoine" deletes the fact at once. Facts stay on the laptop, in `data/memory.sqlite3` (`memory.db_path`), and their text is never logged. Jarvis refuses to keep numbers of six digits or more (codes, account or phone numbers). Until Jarvis recognises voices (milestone M3), every fact belongs to the whole household. To start again from nothing, quit Jarvis and delete the file.
+
 Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Jarvis says "Je regarde." before tools that go online.
 
 ## 9. Start Claude Code

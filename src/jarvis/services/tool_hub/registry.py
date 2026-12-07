@@ -35,7 +35,7 @@ from jarvis.services.tool_hub.plugin import (
 )
 from jarvis.shared.engines import ToolCallRequest, ToolSpec
 from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
-from jarvis.shared.i18n import t
+from jarvis.shared.i18n import mentions, t
 
 log = logging.getLogger(__name__)
 
@@ -87,12 +87,23 @@ class ToolRegistry:
         log.info("tools ready: %s", ", ".join(tool.manifest.name for tool in registry._all()))
         return registry
 
-    def specs(self, profile_id: str | None) -> list[ToolSpec]:
-        """The tools offered to the model for this profile (selection by similarity: M2)."""
+    def specs(
+        self, profile_id: str | None, request: str | None = None, lang: str = "fr"
+    ) -> list[ToolSpec]:
+        """The tools offered to the model for this profile (selection by similarity: M2).
+
+        With `request`, a tool with `offered_when` is offered only if the request holds
+        one of its phrases: the model cannot call it on its own initiative.
+        """
         allowed = [
             ToolSpec(tool.manifest.model_name, tool.manifest.description, tool.manifest.parameters)
             for tool in self._all()
             if self._policy.allows(tool.manifest, profile_id)
+            and (
+                request is None
+                or tool.manifest.offered_when is None
+                or mentions(request, tool.manifest.offered_when, lang)
+            )
         ]
         return allowed[:MAX_TOOLS]
 

@@ -14,3 +14,7 @@ Two rules come from Ollama 0.21 with Mistral Small 3.2, which otherwise drops th
 The loader also refuses a schema entry without a value. In YAML, a comma inside `{...}` cuts the text: `{type: string, description: The query, in the user's language.}` gives a key `in the user's language.` with no value, sent to the model as is. Write parameter schemas on several lines.
 
 Tool descriptions steer the model as much as the prompt does. A tool that only reads (`timer.list`) says when not to call it, otherwise the model calls it to check an action it just took.
+
+A tool the model must never call on its own initiative names, in `offered_when`, a message of the locales that lists phrases separated by `|`. The tool is offered only when the request holds one of them, and a call to a tool that was not offered never runs. `memory.remember` uses `memory.remember_words` ("souviens-toi", "retiens", "note que"...): without it, the model stored plain news ("Mon frère arrive demain soir.") 5 times out of 5, whatever the prompt said.
+
+The model can also claim an action in words, using the very sentence the locales would say. When a request is clear enough to decide without the model, the orchestrator makes the call itself, through `policy` and the registry, like "stop". "Oublie que…" about a known fact is handled this way (`services/fast_intents/forget.py`).

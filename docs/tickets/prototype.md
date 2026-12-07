@@ -125,6 +125,28 @@ A third pull request fixes what Ben's first session with tools showed:
 - [ ] A stored fact is used in a later answer after restart.
 - [ ] Deletion is effective immediately.
 
+**Delivered (2026-12-07)**, to be ticked after Ben's session:
+- **Tools.** A `memory` plugin has two tools: `memory.remember` and `memory.forget`. The facts live in `data/memory.sqlite3`.
+- **Recall.** The 10 facts that share the most words with the question go with it, in a `<data source="memory">` block. With 10 facts or fewer, all of them go. The block is not kept in the history, so the start of the prompt stays cached.
+- **No listing tool.** "Qu'est-ce que tu sais sur moi ?" is answered from that block. The prototype's 8 tools are exactly the tool budget (technical spec, section 10), so a third memory tool would have pushed another one out.
+- **Confirmations.** Both tools confirm from the locales, saying the fact back: "C'est noté : ton frère s'appelle Antoine.", "J'ai oublié que…".
+- **Forgetting.** It needs no confirmation: this exception is now written in section 7 of the technical spec. When several facts match equally, Jarvis reads them and asks which one to forget.
+- **Sensitive data.** Facts with six digits or more are refused. Health needs the model to detect, so it waits for M5.
+
+**What the real model needed** (Mistral Small 3.2):
+
+- **Remembering.**
+  - "Souviens-toi que…" first got "Je m'en souviens." without a tool call, 3 times out of 3. Once the prompt said that the memory is a tool and named it, the probes called it every time.
+  - The model also stored plain news ("Mon frère arrive demain soir.") 5 times out of 5, whatever the prompt said.
+  - So `memory.remember` is offered only when the request asks to remember: "souviens-toi", "retiens", "note que" and the other phrases of `memory.remember_words`. A call to a tool that was not offered never runs.
+  - Jarvis now answers plain news with "D'accord. Je peux noter ça si tu veux." The phrases are also looked for in Jarvis's previous answer, so "Oui." stores the fact. Before that, "Oui." found no tool, and the model wrote "memory_remember Mon frère arrive demain soir." as text, which Jarvis would have read aloud.
+  - When the model answers nothing at all (Ollama drops a call to a tool it was not given), the round is asked again without tools.
+- **Forgetting.**
+  - The prompt alone was not enough: in the full test run, the model wrote "J'ai oublié que ton frère s'appelle Antoine." itself, without the call, and the fact stayed.
+  - So "oublie que…" about a known fact is now a fast path (`fast_intents/forget.py`), like "stop". The call goes through `policy` and the registry, and never through the model.
+  - Other requests to forget still reach the model, which then gets `memory.forget`.
+- **Known limit.** Sometimes plain news gets "D'accord, je note." although nothing is stored (2 times out of 12 in the last probes). Every wording tried against it made forgetting worse (`test_plain_news_gets_no_claim_of_being_noted`, expected to fail).
+
 ## P-07 — Personality core v0
 
 **Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.

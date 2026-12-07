@@ -27,4 +27,6 @@ audio:                       # list devices with: uv run jarvis devices
   input_device: null         # index or part of the name; null = default of host_api
   output_device: null
   push_to_talk_key: ctrl_r   # right Ctrl
+memory:
+  db_path: data/memory.sqlite3  # facts the family asked Jarvis to remember; never committed
 quiet_hours: ["21:30", "07:00"]

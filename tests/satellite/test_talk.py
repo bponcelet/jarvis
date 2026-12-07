@@ -14,6 +14,7 @@ import numpy as np
 
 from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
+from jarvis.services.memory.store import FactStore
 from jarvis.services.scheduler.timers import Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -75,9 +76,10 @@ class EndlessLLM:
 FAST_RINGS = TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=10.0)
 
 
-def load_tools(timers: Timers) -> ToolRegistry:
+def load_tools(timers: Timers, memory: FactStore | None = None) -> ToolRegistry:
     config = JarvisConfig(llm=LLMSettings(model="m"))
-    return ToolRegistry.load(PluginServices(config=config, timers=timers))
+    memory = memory or FactStore(":memory:")
+    return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
 
 
 def timer_call(minutes: float = 0.001, label: str = "pâtes") -> FakeLLM:
@@ -96,6 +98,7 @@ class Harness:
         heard: str = "Quelle heure est-il ?",
         warm_up: bool = False,
         tools: bool = False,
+        memory: FactStore | None = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -116,8 +119,9 @@ class Harness:
                 open_output=self.output,
                 out=self.out,
                 warm_up=warm_up,
-                tools=load_tools if tools else None,
+                tools=(lambda timers: load_tools(timers, memory)) if tools else None,
                 timer_settings=FAST_RINGS,
+                memory=memory,
             )
         )
         self.played: list[np.ndarray] = []
@@ -341,3 +345,28 @@ def test_summary_without_answers() -> None:
 
 def test_engine_error_type_is_reexported() -> None:
     assert issubclass(EngineUnavailableError, RuntimeError)
+
+
+async def test_a_remembered_fact_is_used_in_the_next_question() -> None:
+    # P-06: "souviens-toi que..." stores the fact; the next turn sends it with the question.
+    memory = FactStore(":memory:")
+    remember = ToolCallRequest(
+        id="c1", name="memory_remember", arguments={"fact": "ton frère s'appelle Antoine"}
+    )
+    llm = FakeLLM("Il s'appelle Antoine.", tool_calls=[remember])
+    harness = Harness(
+        llm=llm, heard="Souviens-toi que mon frère s'appelle Antoine.", tools=True, memory=memory
+    )
+    await harness.ask()
+    await harness.play(100)
+    assert harness.synthesizer.spoken == [("C'est noté : ton frère s'appelle Antoine.", "fr")]
+
+    llm.tool_calls = ()
+    harness.transcriber.text = "Comment s'appelle mon frère ?"
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    question = llm.requests[-1][-1]
+    assert question.role == "user"
+    assert question.content.startswith('<data source="memory"')
+    assert question.content.endswith("Comment s'appelle mon frère ?")

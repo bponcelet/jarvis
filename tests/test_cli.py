@@ -51,7 +51,7 @@ def test_startup_sets_message_fallback_to_first_language(
     monkeypatch.setenv("JARVIS_CONFIG", str(config))
 
     main(["check"])
-    assert t("memory.saved", "nl") == "Got it."
+    assert t("memory.not_found", "nl") == "I can't find that in what I know."
 
 
 def test_missing_config_stops_startup(capsys) -> None:  # type: ignore[no-untyped-def]

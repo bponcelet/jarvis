@@ -222,6 +222,13 @@ class ToolSettings(_Section):
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
 
 
+class MemorySettings(_Section):
+    """Simple memory (ticket P-06): facts the family asked Jarvis to remember."""
+
+    # SQLite file, relative to the folder Jarvis runs from; data/ is never committed.
+    db_path: str = Field(default="data/memory.sqlite3", min_length=1)
+
+
 class JarvisConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="JARVIS__",
@@ -247,6 +254,7 @@ class JarvisConfig(BaseSettings):
     household: HouseholdSettings = Field(default_factory=HouseholdSettings)
     timers: TimerSettings = Field(default_factory=TimerSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
+    memory: MemorySettings = Field(default_factory=MemorySettings)
     quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @classmethod
