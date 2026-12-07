@@ -75,11 +75,17 @@ class Turn:
         self._temperature = temperature
         self._said: list[str] = []
         self._trace: list[ChatMessage] = []
+        self._calls: list[tuple[ToolCallRequest, ToolOutcome]] = []
 
     @property
     def answer(self) -> str:
         """Everything said in this turn, for the conversation history."""
         return " ".join("".join(self._said).split())
+
+    @property
+    def calls(self) -> tuple[tuple[ToolCallRequest, ToolOutcome], ...]:
+        """Each tool call of this turn with its outcome, for the turn log (P-08)."""
+        return tuple(self._calls)
 
     @property
     def trace(self) -> tuple[ChatMessage, ...]:
@@ -147,6 +153,7 @@ class Turn:
                         lang=lang,
                     )
                 ran.append((tool, outcome))
+                self._calls.append((request, outcome))
                 source = registry.source(request.name)
                 for target, with_data in ((messages, True), (trace, False)):
                     target.append(
@@ -198,6 +205,7 @@ class Turn:
             profile_id=self._profile_id,
             lang=lang,
         )
+        self._calls.append((request, outcome))
         self._trace += [
             ChatMessage(role="assistant", content="", tool_calls=(request,)),
             ChatMessage(

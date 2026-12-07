@@ -178,6 +178,8 @@ def _talk(config: JarvisConfig) -> int:
     from jarvis.satellite.talk import run_talk
     from jarvis.services.memory.personality import load_core
     from jarvis.services.memory.store import FactStore
+    from jarvis.services.orchestrator.trial_log import TrialLog
+    from jarvis.services.orchestrator.turn_log import TurnLog
     from jarvis.services.scheduler.timers import Timers
     from jarvis.services.tool_hub.plugin import PluginServices
     from jarvis.services.tool_hub.registry import ToolRegistry
@@ -191,6 +193,18 @@ def _talk(config: JarvisConfig) -> int:
     print(f"Personality: {config.personality.core_path}", flush=True)
     memory = FactStore(config.memory.db_path)
     print(f"Memory: {len(memory.all())} facts in {config.memory.db_path}", flush=True)
+    turn_log = TurnLog(
+        config.turn_log.path,
+        model=config.llm.model,
+        voice=config.tts.voice,
+        retention_days=config.turn_log.retention_days,
+    )
+    removed = turn_log.prune()
+    print(
+        f"Turn log: {len(turn_log)} turns in {config.turn_log.path} ({removed} removed, "
+        f"older than {config.turn_log.retention_days} days); trial log: {config.trial_log.path}",
+        flush=True,
+    )
 
     def tools(timers: Timers) -> ToolRegistry:
         return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
@@ -225,6 +239,8 @@ def _talk(config: JarvisConfig) -> int:
                     temperature=config.llm.temperature,
                     memory=memory,
                     personality=personality,
+                    turn_log=turn_log,
+                    trial_log=TrialLog(config.trial_log.path),
                 )
             )
     except (EngineUnavailableError, ValueError) as exc:

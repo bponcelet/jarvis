@@ -31,4 +31,9 @@ memory:
   db_path: data/memory.sqlite3  # facts the family asked Jarvis to remember; never committed
 personality:
   core_path: personality/core.md  # who Jarvis is; sent before the rules of the language
+turn_log:
+  path: data/turns.jsonl  # every turn with its timings; conversation data, never committed
+  retention_days: 30
+trial_log:
+  path: data/trial-log.md  # "Jarvis, note que ça n'a pas marché"; never committed
 quiet_hours: ["21:30", "07:00"]

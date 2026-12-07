@@ -42,6 +42,11 @@ duration.and: "{first} et {second}"
 # Un « oui » à lui seul (réponse à une offre de Jarvis), séparés par |.
 intent.yes: "oui|ouais|oui merci|oui s'il te plaît|oui s'il vous plaît|oui vas-y|vas-y|d'accord|oui d'accord|ok|okay|bien sûr|oui bien sûr|volontiers|oui volontiers|oui oui|carrément"
 intent.stop: "stop|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
+# Commande du journal d'essais (P-08) : la phrase entière, avec ou sans le nom, séparées par |.
+trial.words: "note que ça n'a pas marché|note que ça a pas marché|ça n'a pas marché|ça a pas marché|note que ça n'a pas fonctionné|ça n'a pas fonctionné|ça a pas fonctionné|ce n'est pas ce que j'attendais|c'est pas ce que j'attendais|note que ça ne marche pas|ça ne marche pas"
+trial.noted: "C'est consigné dans le journal d'essais."
+trial.nothing_to_note: "Je n'ai encore aucun échange à consigner."
+trial.already: "Cet échange est déjà consigné."
 
 # Mémoire simple (P-06) : {fact} est le fait tel qu'il est retenu (« votre frère s'appelle Antoine »).
 memory.saved: "C'est noté : {fact}."
@@ -68,6 +73,3 @@ memory.stop_words: >-
   combien où quand pourquoi oui non tout tous toute toutes très bien aussi alors donc
   mais si fait faire peux peut veux veut sais sait dis dit souviens souvenir retiens
   rappelle note oublie jarvis
-
-trial.noted: "C'est noté, je garde cet échange pour qu'on l'améliore."
-trial.nothing_to_note: "Il n'y a pas encore d'échange à noter."

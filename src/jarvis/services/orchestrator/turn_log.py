@@ -1,0 +1,114 @@
+"""Every turn of `jarvis talk`, one JSON line each, in `data/turns.jsonl` (ticket P-08).
+
+This is conversation data, not a technical log: it holds what was said, so it stays in
+`data/` (never committed, never sent out) and turns older than `retention_days` (30,
+technical spec, section 12) are removed at startup. Durations are in milliseconds from
+the end of speech (the key release with push-to-talk), stored as a UTC time.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+
+log = logging.getLogger(__name__)
+
+
+def _turn_id() -> str:
+    return f"turn_{uuid.uuid4().hex[:12]}"
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+class ToolCallRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    status: str
+
+
+class TurnRecord(BaseModel):
+    """One turn: what was heard and said, the tool calls, and the time each stage took."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(default_factory=_turn_id)
+    conversation_id: str
+    ended_at: AwareDatetime  # end of speech
+    lang: str
+    kind: Literal["answer", "stop", "trial"] = "answer"
+    question: str
+    answer: str = ""
+    tools: tuple[ToolCallRecord, ...] = ()
+    stt_ms: float | None = None
+    first_token_ms: float | None = None
+    first_sentence_ms: float | None = None
+    first_audio_ms: float | None = None
+    interrupted: bool = False
+    # What produced the answer, to compare configurations (improvement loop).
+    model: str | None = None
+    voice: str | None = None
+
+
+class TurnLog:
+    def __init__(
+        self,
+        path: Path | str,
+        *,
+        model: str | None = None,
+        voice: str | None = None,
+        retention_days: int = 30,
+        clock: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self.path = Path(path)
+        self._model = model
+        self._voice = voice
+        self._retention = timedelta(days=retention_days)
+        self._clock = clock
+
+    def append(self, record: TurnRecord) -> TurnRecord:
+        """Write the turn, stamped with the model and voice; returns what was written."""
+        record = record.model_copy(update={"model": self._model, "voice": self._voice})
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write(record.model_dump_json() + "\n")
+        return record
+
+    def prune(self) -> int:
+        """Remove turns older than the retention, and unreadable lines; returns how many."""
+        if not self.path.exists():
+            return 0
+        oldest = self._clock() - self._retention
+        kept, removed = [], 0
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            try:
+                ended_at = TurnRecord.model_validate_json(line).ended_at
+            except ValidationError:
+                removed += 1
+                continue
+            if ended_at < oldest:
+                removed += 1
+            else:
+                kept.append(line)
+        if removed:
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8")
+            os.replace(temporary, self.path)
+            log.info("turn log: %d turns removed", removed)
+        return removed
+
+    def __len__(self) -> int:
+        if not self.path.exists():
+            return 0
+        with self.path.open(encoding="utf-8") as file:
+            return sum(1 for line in file if line.strip())

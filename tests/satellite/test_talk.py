@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -15,6 +18,8 @@ import numpy as np
 from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
 from jarvis.services.memory.store import FactStore
+from jarvis.services.orchestrator.trial_log import TrialLog
+from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.scheduler.timers import Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -101,6 +106,8 @@ class Harness:
         memory: FactStore | None = None,
         assistant_name: str = "Jarvis",
         personality: str = "",
+        turn_log: TurnLog | None = None,
+        trial_log: TrialLog | None = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -125,6 +132,8 @@ class Harness:
                 timer_settings=FAST_RINGS,
                 memory=memory,
                 personality=personality,
+                turn_log=turn_log,
+                trial_log=trial_log,
             )
         )
         self.played: list[np.ndarray] = []
@@ -381,3 +390,83 @@ async def test_the_personality_core_and_the_name_make_the_system_prompt() -> Non
     system = harness.llm.requests[0][0].content
     assert system.startswith("## Identity\n\n- You are Alfred, the household's butler.")
     assert system.endswith(t("prompt.rules", "fr", name="Alfred"))
+
+
+# --- Turn log and trial log (ticket P-08) ---------------------------------------------------
+
+NOW = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
+
+
+def logged(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+async def test_each_turn_is_written_with_its_timings_and_tools(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl", model="m", voice="v", clock=lambda: NOW)
+    harness = Harness(
+        llm=timer_call(minutes=10), heard="Mets un minuteur pour les pâtes.", tools=True,
+        turn_log=turns,
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(100)
+    harness.transcriber.text = "Stop."
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+
+    answer, stop = logged(turns.path)
+    assert answer["kind"] == "answer" and answer["question"] == "Mets un minuteur pour les pâtes."
+    assert answer["answer"] == "C'est parti pour 10 minutes, minuteur pâtes."
+    assert answer["tools"] == [
+        {"name": "timer_start", "arguments": {"label": "pâtes", "minutes": 10}, "status": "done"}
+    ]
+    # End of speech, then every stage after it (acceptance criterion of P-08).
+    assert datetime.fromisoformat(answer["ended_at"]) <= NOW
+    stages = [answer[key] for key in ("stt_ms", "first_sentence_ms", "first_audio_ms")]
+    assert all(isinstance(ms, float) for ms in stages) and stages == sorted(stages)
+    assert (answer["model"], answer["voice"], answer["interrupted"]) == ("m", "v", False)
+    assert stop["kind"] == "stop" and stop["first_audio_ms"] is None
+
+
+async def test_an_interrupted_turn_is_written_as_interrupted(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(llm=EndlessLLM(), turn_log=turns)
+    await harness.ask()
+    await harness.play(20, sleep=0.01)
+    await harness.ask()  # pressing the key cuts the answer
+    await harness.play(5)
+    await harness.quit()
+    assert logged(turns.path)[0]["interrupted"] is True
+
+
+async def test_that_did_not_work_copies_the_previous_exchange(tmp_path: Path) -> None:
+    turns, trials = TurnLog(tmp_path / "turns.jsonl"), TrialLog(tmp_path / "trial-log.md")
+    harness = Harness(turn_log=turns, trial_log=trials, tools=True)
+    await harness.ask()
+    await harness.play(100)
+    harness.transcriber.text = "Jarvis, note que ça n'a pas marché."
+    await harness.ask()
+    await harness.play(30)
+    await harness.ask()  # the same exchange is noted only once
+    await harness.play(30)
+    await harness.quit()
+
+    answer, trial, again = logged(turns.path)
+    (row,) = [line for line in trials.path.read_text(encoding="utf-8").splitlines()[-1:]]
+    assert "Quelle heure est-il ?" in row and "Il est dix heures. Bonne journée." in row
+    assert answer["id"] in row and trial["kind"] == again["kind"] == "trial"
+    assert harness.synthesizer.spoken[-2:] == [
+        (t("trial.noted", "fr"), "fr"),
+        (t("trial.already", "fr"), "fr"),
+    ]
+    assert len(harness.llm.requests) == 1  # never sent to the model, never remembered
+
+
+async def test_that_did_not_work_before_any_exchange(tmp_path: Path) -> None:
+    trials = TrialLog(tmp_path / "trial-log.md")
+    harness = Harness(heard="Ça n'a pas marché.", trial_log=trials)
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    assert harness.synthesizer.spoken == [(t("trial.nothing_to_note", "fr"), "fr")]
+    assert not trials.path.exists() and harness.llm.requests == []

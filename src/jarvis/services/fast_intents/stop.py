@@ -21,7 +21,12 @@ def _normalised(text: str) -> str:
 
 
 def is_stop(text: str, lang: str, assistant_name: str) -> bool:
-    words = {_normalised(word) for word in t("intent.stop", lang).split("|")}
+    return is_command(text, "intent.stop", lang, assistant_name)
+
+
+def is_command(text: str, key: str, lang: str, assistant_name: str) -> bool:
+    """Whether the whole utterance, without the assistant's name, is a phrase of `key`."""
+    phrases = {_normalised(phrase) for phrase in t(key, lang).split("|")}
     name = _normalised(assistant_name)
     spoken = [word for word in _normalised(text).split() if word != name]
-    return bool(spoken) and " ".join(spoken) in words
+    return bool(spoken) and " ".join(spoken) in phrases

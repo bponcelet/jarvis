@@ -281,6 +281,8 @@ def test_household_and_timer_defaults(isolated: Path) -> None:
     assert config.tools.searxng_url == "http://localhost:8888"
     assert config.memory.db_path == "data/memory.sqlite3"  # data/ is never committed
     assert config.personality.core_path == "personality/core.md"
+    assert (config.turn_log.path, config.turn_log.retention_days) == ("data/turns.jsonl", 30)
+    assert config.trial_log.path == "data/trial-log.md"  # data/ is never committed
 
 
 def test_household_location_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -307,6 +309,8 @@ def test_dev_laptop_has_no_coordinates() -> None:
         ("tools: {searxng_url: localhost:8888}\n", "tools.searxng_url"),
         ("memory: {db_path: ''}\n", "memory.db_path"),
         ("personality: {core_path: ''}\n", "personality.core_path"),
+        ("turn_log: {retention_days: 0}\n", "turn_log.retention_days"),
+        ("trial_log: {path: ''}\n", "trial_log.path"),
     ],
 )
 def test_invalid_household_and_timer_settings_are_rejected(
