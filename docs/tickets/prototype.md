@@ -223,3 +223,16 @@ A third pull request fixes what Ben's first session with tools showed:
 **Acceptance criteria**
 - [ ] On a fresh laptop following `docs/getting-started-windows.md`, `uv run jarvis check` reports every prerequisite as OK.
 - [ ] An end-to-end test with fake engines runs in CI.
+
+**Delivered (2026-12-07)**:
+- **`uv run jarvis`** starts the voice loop (`run` is the default command; `talk` stays as another name). `satellite/app.py` assembles Jarvis from the configuration: `prepared` opens the personality core, the memory and the logs before the slow engines load; `run_jarvis` wires the engines, the audio and the tools. The command line passes the real engines and sound card, the end-to-end test the fakes.
+- **`uv run jarvis check`** (`check.py`) tests every prerequisite for real, as Ben asked, and prints one line each with what to do:
+  - the personality core, the memory file and the household location (a warning when missing);
+  - Ollama and the model: it is listed, then answers one word (first-token time); the share of the model in GPU memory comes from Ollama's `/api/ps` (`backends/ollama.py`);
+  - speech-to-text is loaded and warmed up: it fails when an NVIDIA machine falls back to the CPU;
+  - eSpeak NG, then speech synthesis of a sample sentence, transcribed back in memory: at least 60% of its words must be heard;
+  - the configured microphone and speaker;
+  - SearXNG answers a search (a warning when missing: web search is optional in the prototype).
+  - The exit code is 1 when a check failed.
+- **On Ben's laptop**: every check OK in about 15 seconds; first token 2.2 s (model loading), speech-to-text on CUDA ready in 3.8 s, the sample sentence heard back word for word.
+- **End to end** (`tests/test_end_to_end.py`, run by CI with the unit tests): the real configuration, personality core, memory file, logs, tools behind `policy` and voice loop, with fake engines, sound card and key. A question calls the clock; "Retenez que…" stores a fact; after a restart the fact reaches the model and is said; the three turns are in the turn log with their tools.

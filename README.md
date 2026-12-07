@@ -62,7 +62,8 @@ Jarvis speaks with Kokoro; it needs the separate eSpeak NG program for phonemes 
 
 ```powershell
 winget install eSpeak-NG.eSpeak-NG
-uv run jarvis talk           # hold right Ctrl, ask, release: Jarvis answers aloud; press to interrupt
+uv run jarvis check          # tests every prerequisite for real and says what is missing
+uv run jarvis                # hold right Ctrl, ask, release: Jarvis answers aloud; press to interrupt
 ```
 
 ## Repository layout
