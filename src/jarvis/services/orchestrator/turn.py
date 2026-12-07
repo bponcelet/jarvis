@@ -20,6 +20,14 @@ With `memory`, the facts most related to the question go with it, in a `<data>` 
 too (empty when Jarvis knows nothing). Requests to remember or to forget are carried out
 by the orchestrator itself, through the registry; the model only words the fact to
 remember (ticket P-06).
+
+With memory, the model's text is checked sentence by sentence before it is spoken. A
+sentence that claims to remember ("Je m'en souviendrai.", `memory.claim_words`) when
+nothing was stored is not said: Jarvis says instead that it kept nothing, and how to ask.
+It never stores the fact itself: the model words plain news as a fact too, and only what
+the family asked to remember is kept. In Ben's session, "Peux-tu te rappeler que mon chat
+s'appelle…" got "Je m'en souviendrai." and nothing was stored; the model then imitated
+that answer and announced the weather without calling the tool.
 """
 
 from __future__ import annotations
@@ -28,7 +36,11 @@ import json
 from collections.abc import AsyncIterator
 
 from jarvis.services.fast_intents.forget import forget_request
-from jarvis.services.fast_intents.remember import asks_to_remember, remember_request
+from jarvis.services.fast_intents.remember import (
+    REMEMBER_TOOL,
+    asks_to_remember,
+    remember_request,
+)
 from jarvis.services.memory.extract import fact_to_remember
 from jarvis.services.memory.recall import facts_block, recall
 from jarvis.services.memory.store import FactStore
@@ -37,7 +49,8 @@ from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest
 from jarvis.shared.events import ToolStatus
-from jarvis.shared.i18n import t
+from jarvis.shared.i18n import mentions, t
+from jarvis.shared.sentences import SentenceSplitter
 
 MAX_ROUNDS = 3  # the last one offers no tools: the model must answer
 TEMPERATURE = 0.15  # Mistral's recommendation for Small 3.2; 0.4 skipped tool calls (P-05)
@@ -106,18 +119,40 @@ class Turn:
             offered = specs if round_index < self._max_rounds - 1 else []
             round_text: list[str] = []
             requests: list[ToolCallRequest] = []
+            # With memory, whole sentences only, each checked for a false claim.
+            splitter = SentenceSplitter() if self._memory is not None else None
+            claimed = False
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
                     if delta.text:
-                        round_text.append(delta.text)
-                        yield self._say(delta.text)
+                        if splitter is None:
+                            round_text.append(delta.text)
+                            yield self._say(delta.text)
+                            continue
+                        for sentence in splitter.feed(delta.text):
+                            if self._claims(sentence, lang):
+                                claimed = True
+                                break
+                            round_text.append(f"{sentence}\n")
+                            yield self._say(f"{sentence}\n")
+                        if claimed:
+                            break
                     elif delta.tool_call is not None and offered:
                         requests.append(delta.tool_call)
             finally:
                 aclose = getattr(stream, "aclose", None)
                 if aclose is not None:
                     await aclose()
+            for sentence in splitter.flush() if splitter is not None and not claimed else []:
+                if self._claims(sentence, lang):
+                    claimed = True
+                    break
+                round_text.append(f"{sentence}\n")
+                yield self._say(f"{sentence}\n")
+            if claimed:
+                yield self._say(self._apart(t("memory.not_saved", lang)))
+                return
             if not requests and not round_text and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words.
@@ -195,6 +230,14 @@ class Turn:
         previous = self._conversation.last_exchange()
         fact = await fact_to_remember(self._llm, question, lang, previous=previous)
         return remember_request(fact) if fact is not None else None
+
+    def _claims(self, sentence: str, lang: str) -> bool:
+        """A sentence of the model saying it keeps something, while nothing was stored."""
+        stored = any(
+            request.name == REMEMBER_TOOL and outcome.status is ToolStatus.DONE
+            for request, outcome in self._calls
+        )
+        return not stored and mentions(sentence, "memory.claim_words", lang)
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
         """Run a call of the fast path through the registry (`policy` included)."""
