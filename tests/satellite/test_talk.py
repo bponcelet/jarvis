@@ -416,6 +416,7 @@ def logged(path: Path) -> list[dict[str, Any]]:
 
 async def test_each_turn_is_written_with_its_timings_and_tools(tmp_path: Path) -> None:
     turns = TurnLog(tmp_path / "turns.jsonl", model="m", voice="v", clock=lambda: NOW)
+    started = datetime.now(UTC)  # the talk loop dates the end of speech with the real clock
     harness = Harness(
         llm=timer_call(minutes=10), heard="Mets un minuteur pour les pâtes.", tools=True,
         turn_log=turns,
@@ -434,7 +435,7 @@ async def test_each_turn_is_written_with_its_timings_and_tools(tmp_path: Path) -
         {"name": "timer_start", "arguments": {"label": "pâtes", "minutes": 10}, "status": "done"}
     ]
     # End of speech, then every stage after it (acceptance criterion of P-08).
-    assert datetime.fromisoformat(answer["ended_at"]) <= NOW
+    assert started <= datetime.fromisoformat(answer["ended_at"]) <= datetime.now(UTC)
     stages = [answer[key] for key in ("stt_ms", "first_sentence_ms", "first_audio_ms")]
     assert all(isinstance(ms, float) for ms in stages) and stages == sorted(stages)
     assert (answer["model"], answer["voice"], answer["interrupted"]) == ("m", "v", False)
