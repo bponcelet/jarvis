@@ -99,6 +99,8 @@ class Harness:
         warm_up: bool = False,
         tools: bool = False,
         memory: FactStore | None = None,
+        assistant_name: str = "Jarvis",
+        personality: str = "",
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -114,7 +116,7 @@ class Harness:
                 llm=self.llm,
                 synthesizer=self.synthesizer,
                 languages=["fr"],
-                assistant_name="Jarvis",
+                assistant_name=assistant_name,
                 open_input=self.input,
                 open_output=self.output,
                 out=self.out,
@@ -122,6 +124,7 @@ class Harness:
                 tools=(lambda timers: load_tools(timers, memory)) if tools else None,
                 timer_settings=FAST_RINGS,
                 memory=memory,
+                personality=personality,
             )
         )
         self.played: list[np.ndarray] = []
@@ -366,3 +369,15 @@ async def test_a_remembered_fact_is_used_in_the_next_question() -> None:
     assert question.role == "user"
     assert question.content.startswith('<data source="memory"')
     assert question.content.endswith("Comment s'appelle mon frère ?")
+
+
+async def test_the_personality_core_and_the_name_make_the_system_prompt() -> None:
+    # P-07: changing assistant_name changes how Jarvis refers to itself.
+    core = "## Identity\n\n- You are {assistant_name}, the household's butler.\n"
+    harness = Harness(assistant_name="Alfred", personality=core)
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    system = harness.llm.requests[0][0].content
+    assert system.startswith("## Identity\n\n- You are Alfred, the household's butler.")
+    assert system.endswith(t("prompt.rules", "fr", name="Alfred"))

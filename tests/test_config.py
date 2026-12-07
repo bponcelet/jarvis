@@ -280,6 +280,7 @@ def test_household_and_timer_defaults(isolated: Path) -> None:
     assert (config.timers.ring_interval_s, config.timers.ring_timeout_s) == (10.0, 300.0)
     assert config.tools.searxng_url == "http://localhost:8888"
     assert config.memory.db_path == "data/memory.sqlite3"  # data/ is never committed
+    assert config.personality.core_path == "personality/core.md"
 
 
 def test_household_location_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -305,6 +306,7 @@ def test_dev_laptop_has_no_coordinates() -> None:
         ("timers: {ring_interval_s: 20, ring_timeout_s: 10}\n", "ring_timeout_s"),
         ("tools: {searxng_url: localhost:8888}\n", "tools.searxng_url"),
         ("memory: {db_path: ''}\n", "memory.db_path"),
+        ("personality: {core_path: ''}\n", "personality.core_path"),
     ],
 )
 def test_invalid_household_and_timer_settings_are_rejected(

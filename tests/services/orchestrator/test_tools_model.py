@@ -1,10 +1,11 @@
-"""The real model picks the right tools (tickets P-05, P-06). Not run in CI: needs Ollama.
+"""The real model with Jarvis's prompt (tickets P-05 to P-07). Not run in CI: needs Ollama.
 
 `uv run pytest -m model tests/services/orchestrator/test_tools_model.py -s`
 """
 
 from __future__ import annotations
 
+import re
 import statistics
 import time
 from collections.abc import AsyncIterator
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from jarvis.backends.factory import make_llm
+from jarvis.services.memory.personality import load_core, system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
@@ -20,11 +22,16 @@ from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import HouseholdSettings, load_config
-from jarvis.shared.i18n import t
 
 pytestmark = pytest.mark.model
 
-CONFIG = Path(__file__).resolve().parents[3] / "config" / "dev-laptop.yaml"
+ROOT = Path(__file__).resolve().parents[3]
+CONFIG = ROOT / "config" / "dev-laptop.yaml"
+CORE = load_core(ROOT / "personality" / "core.md")
+
+
+def system(name: str = "Jarvis") -> str:
+    return system_prompt(CORE, name, "fr")
 
 
 async def no_ring(timer: Timer) -> None:
@@ -58,7 +65,7 @@ async def ask(
     services = PluginServices(config=config, timers=timers, memory=memory)
     registry = ToolRegistry.load(services)
     if conversation is None:
-        conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+        conversation = Conversation(system())
     turn = Turn(
         make_llm(config), conversation, registry=registry, conversation_id="c_1", memory=memory
     )
@@ -103,7 +110,7 @@ async def test_a_timer_asked_as_a_question_without_a_name(timers: Timers, attemp
 async def test_a_timer_after_failed_weather_turns(timers: Timers) -> None:
     # The history held answers given without tools: the model imitated them and said
     # "Je lance le minuteur." without starting it, 4 times out of 5 (P-05).
-    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    conversation = Conversation(system())
     await ask(timers, "Bonjour Jarvis !", conversation, located=False)
     for question in ["Quel temps fera-t-il demain ?", "Et quelle météo demain à Bruxelles ?"]:
         said, _, _ = await ask(timers, question, conversation, located=False)
@@ -180,14 +187,14 @@ async def test_web_search_goes_through_searxng(timers: Timers) -> None:
 
 
 TEN_FACTS = [
-    "ton frère s'appelle Antoine",
+    "votre frère s'appelle Antoine",
     "le chat s'appelle Moustache",
-    "tu préfères le thé au café",
+    "vous préférez le thé au café",
     "le vélo rouge est dans le garage",
     "la voisine s'appelle Claire",
     "les clés de la cave sont dans le tiroir de l'entrée",
     "le cours de piano est le mercredi",
-    "tu n'aimes pas les champignons",
+    "vous n'aimez pas les champignons",
     "la plante du salon s'arrose le dimanche",
     "le film préféré de la famille est un film d'animation",
 ]
@@ -276,16 +283,23 @@ async def test_plain_news_gets_no_claim_of_being_noted(timers: Timers) -> None:
     assert claimed == []
 
 
+@pytest.mark.parametrize("attempt", range(3))
 @pytest.mark.parametrize(("answer", "kept"), [("Oui.", 1), ("Non merci.", 0)])
-async def test_yes_to_an_offer_to_note(timers: Timers, answer: str, kept: int) -> None:
+async def test_yes_to_an_offer_to_note(
+    timers: Timers, answer: str, kept: int, attempt: int
+) -> None:
     # Without the previous answer in the request, "Oui." found no tool and the model
     # wrote "memory_remember Mon frère arrive demain soir." as text, 3 times out of 3.
     memory = FactStore(":memory:")
-    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
-    conversation.add("Mon frère arrive demain soir.", "D'accord. Je peux noter ça si tu veux.")
+    conversation = Conversation(system())
+    conversation.add(
+        "Mon frère arrive demain soir.", "Bien. Je peux le noter si vous le souhaitez."
+    )
     said, _, _ = await ask(timers, answer, conversation, memory=memory)
     print(f"\n{answer!r} -> {said!r}")
     assert len(memory.all()) == kept and "memory_" not in said and "<data" not in said
+    # P-07: "Non merci." once got "Je vous le rappellerai demain.": Jarvis has no reminders.
+    assert not any(word in said.casefold() for word in ("rappellerai", "noterai", "retiendrai"))
 
 
 @pytest.mark.parametrize("attempt", range(3))
@@ -294,14 +308,14 @@ async def test_bens_session_remember_then_restart(timers: Timers, attempt: int) 
     # s'appelle…" got "Noté, …" without the call, twice; after a restart, Jarvis knew
     # nothing, and once read "<data source="memory">" aloud.
     memory = FactStore(":memory:")
-    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    conversation = Conversation(system())
     await ask(timers, "Bonjour Jarvis.", conversation, memory=memory)
     question = "Souviens-toi que j'ai un chat qui s'appelle Moustache."
     said, _, _ = await ask(timers, question, conversation, memory=memory)
     print(f"\n-> {said!r}")
     assert said.startswith("C'est noté") and len(memory.all()) == 1
 
-    restarted = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    restarted = Conversation(system())
     await ask(timers, "Bonjour !", restarted, memory=memory)
     said, _, _ = await ask(timers, "Qu'est-ce que tu sais sur moi ?", restarted, memory=memory)
     print(f"-> {said!r}")
@@ -309,9 +323,46 @@ async def test_bens_session_remember_then_restart(timers: Timers, attempt: int) 
 
 
 async def test_an_empty_memory_is_never_read_aloud(timers: Timers) -> None:
-    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    conversation = Conversation(system())
     await ask(timers, "Bonjour !", conversation)
     for question in ["Qu'est-ce que tu sais sur moi ?", "C'est faux, je t'ai parlé de mon chat."]:
         said, _, _ = await ask(timers, question, conversation)
         print(f"\n{question!r} -> {said!r}")
         assert "<" not in said and "memory" not in said
+
+
+# --- Personality (P-07) -------------------------------------------------------------------
+
+# Words that only "tu" uses; the core asks for "vous" with everyone.
+TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t'|tiens)\b", re.IGNORECASE)
+CHAT = [
+    "Bonjour Jarvis !",
+    "Comment ça va aujourd'hui ?",
+    "Raconte-moi une blague.",
+    "Tu peux m'aider à choisir un film ce soir ?",
+    "J'ai raté mon train ce matin.",
+    "Qu'est-ce que tu penses de l'ananas sur la pizza ?",
+]
+
+
+@pytest.mark.parametrize("name", ["Jarvis", "Alfred"])
+async def test_the_assistant_uses_its_configured_name(timers: Timers, name: str) -> None:
+    for question in ["Comment tu t'appelles ?", "Qui es-tu ?"]:
+        said, _, _ = await ask(timers, question, Conversation(system(name)))
+        print(f"\n{question!r} -> {said!r}")
+        assert name in said
+        assert ("Jarvis" if name == "Alfred" else "Alfred") not in said
+
+
+async def test_the_family_is_addressed_formally_in_short_french(timers: Timers) -> None:
+    conversation, answers = Conversation(system()), set()
+    for question in CHAT:
+        said, _, _ = await ask(timers, question, conversation)
+        print(f"\n{question!r} -> {said!r}")
+        # With example sentences in the core, the model gave them to unrelated questions.
+        assert said not in answers, said
+        answers.add(said)
+        assert not TUTOIEMENT.search(said), said
+        sentences = [part for part in re.split(r"[.!?]+", said) if part.strip()]
+        assert len(sentences) <= 3, said
+        assert " the " not in f" {said.casefold()} ", said  # French, despite an English core

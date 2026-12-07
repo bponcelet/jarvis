@@ -54,6 +54,16 @@ def test_startup_sets_message_fallback_to_first_language(
     assert t("memory.not_found", "nl") == "I can't find that in what I know."
 
 
+def test_talk_without_the_personality_core_stops_with_its_path(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    # P-07: the core is read from the folder Jarvis runs from; here, an empty folder.
+    monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))
+    assert main(["talk"]) == 2
+    assert "personality core not found: personality/core.md" in capsys.readouterr().err
+    assert not (isolated / "data").exists()  # stopped before opening the memory
+
+
 def test_missing_config_stops_startup(capsys) -> None:  # type: ignore[no-untyped-def]
     assert main(["check"]) == 2
     assert "JARVIS_CONFIG" in capsys.readouterr().err

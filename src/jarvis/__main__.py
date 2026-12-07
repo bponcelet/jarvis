@@ -176,12 +176,19 @@ def _talk(config: JarvisConfig) -> int:
     from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
     from jarvis.satellite.keys import PynputKeyListener
     from jarvis.satellite.talk import run_talk
+    from jarvis.services.memory.personality import load_core
     from jarvis.services.memory.store import FactStore
     from jarvis.services.scheduler.timers import Timers
     from jarvis.services.tool_hub.plugin import PluginServices
     from jarvis.services.tool_hub.registry import ToolRegistry
     from jarvis.shared.engines import EngineUnavailableError
 
+    try:
+        personality = load_core(config.personality.core_path)
+    except ValueError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    print(f"Personality: {config.personality.core_path}", flush=True)
     memory = FactStore(config.memory.db_path)
     print(f"Memory: {len(memory.all())} facts in {config.memory.db_path}", flush=True)
 
@@ -217,6 +224,7 @@ def _talk(config: JarvisConfig) -> int:
                     timer_settings=config.timers,
                     temperature=config.llm.temperature,
                     memory=memory,
+                    personality=personality,
                 )
             )
     except (EngineUnavailableError, ValueError) as exc:

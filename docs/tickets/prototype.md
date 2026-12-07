@@ -153,6 +153,18 @@ A third pull request fixes what Ben's first session with tools showed:
 **Acceptance criteria**
 - [ ] Changing `assistant_name` in config changes how Jarvis refers to itself.
 
+**Delivered (2026-12-07)**, to be ticked after Ben's session:
+- **The core.** `personality/core.md` describes the character Ben asked for: modelled on the AI butler of the Iron Man films, it is composed, formal and quietly witty. It addresses everyone as "vous", children included, and says neither "Monsieur" nor "Madame" until it knows who is speaking. The slider bounds wait for M5.
+- **The prompt.** The system prompt is built once at startup (`services/memory/personality.py`). It holds the Identity, Values and limits, and Tone sections, then the style note of the conversation's language, then the working rules of the language (`prompt.rules` in the locales, formerly `prompt.system`). `personality.core_path` sets the file. If the file is missing, `jarvis talk` stops with its path.
+- **"Vous" everywhere.** The locale messages and the wording of remembered facts now use "vous" ("votre frère s'appelle Antoine"). Facts stored before this change keep their "tu".
+
+**What the real model needed** (Mistral Small 3.2):
+- **No example sentences in the core.** With examples, the model gave them word for word to unrelated questions ("Un choix audacieux pour qui compte dormir" about pineapple on pizza). English examples even came back in English. The core now only describes the register.
+- **"Vous" even when spoken to as "tu".** "Tu peux m'aider…" once got "As-tu un genre de film en tête ?" until the style note said so.
+- **"How are you".** Asked how it was, the model gave a speech about not having feelings, until the core said to answer in character.
+- **A false promise.** Once, "Non merci." after an offer to note got "Je vous le rappellerai demain.", though Jarvis has no reminders. It did not happen again in 12 runs, and the test now checks for it.
+- **Results.** The 35 real-model tests pass, including the tools and memory tests of P-05 and P-06. Answers stay in French despite an English core. Time to the first words is unchanged (timer 1.24 s, time 0.93 s): the system prompt is cached.
+
 ## P-08 — Turn log and trial log
 
 **Scope**: every turn appended to `data/turns.jsonl` with text in/out, language, tool calls and per-stage latencies; "Jarvis, note que ça n'a pas marché" copies the previous turn into `trial-log.md` with a timestamp.
