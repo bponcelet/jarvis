@@ -37,6 +37,8 @@ def test_the_prototype_household_member_is_a_parent() -> None:
         ("guest", "info", Decision.ALLOWED),
         ("child", "timers", Decision.ALLOWED),
         ("guest", "messages", Decision.DENIED),
+        ("child", "memory", Decision.ALLOWED),
+        ("guest", "memory", Decision.DENIED),  # the family's memory is not for visitors
     ],
 )
 def test_the_permission_table(role: str, category: str, expected: Decision) -> None:
@@ -52,6 +54,12 @@ def test_an_unknown_category_is_denied() -> None:
 def test_an_irreversible_action_always_needs_a_confirmation() -> None:
     decision = Policy().decide(call(), tool(side_effect="irreversible"))
     assert decision.decision is Decision.NEEDS_APPROVAL
+
+
+def test_forgetting_a_memory_needs_no_confirmation() -> None:
+    # Spec, section 7: forgetting goes the privacy-protecting way (P-06).
+    decision = Policy().decide(call(), tool("memory", side_effect="irreversible"))
+    assert decision.decision is Decision.ALLOWED
 
 
 def test_allows_tells_which_tools_the_model_may_see() -> None:

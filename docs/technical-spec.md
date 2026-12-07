@@ -248,7 +248,7 @@ Every tool call goes through the `policy` service, which answers allowed, needs 
 
 - **Uncertain identity**: below a voice confidence of 0.75, guest permissions apply.
 - **Parental approval**: sent on Telegram with two buttons, "Allow" and "Deny". With no answer within 10 minutes, the action is denied. Voice approval is never accepted for these actions, because a voice can be imitated or recorded.
-- **Irreversible actions** (delete, send, pay): Jarvis restates the action and asks "shall I confirm?", even when the action is allowed. This prompt comes from the interface, never from the model alone.
+- **Irreversible actions** (delete, send, pay): Jarvis restates the action and asks "shall I confirm?", even when the action is allowed. This prompt comes from the interface, never from the model alone. One exception: forgetting a memory ("forget that…") happens at once and Jarvis says which fact it forgot, because forgetting protects privacy and a mistake is repaired by telling the fact again.
 - **"Jarvis, stop"** cuts the current speech. **"Jarvis, stop everything"** cancels running actions and suspends proactive actions until a parent re-enables them.
 - **Restart**: an interrupted action is never replayed automatically; it shows up in the log as "interrupted".
 - **Log**: every decision and every tool call is written to `action_log`, viewable by parents.

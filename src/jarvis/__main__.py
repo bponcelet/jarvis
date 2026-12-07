@@ -176,13 +176,17 @@ def _talk(config: JarvisConfig) -> int:
     from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
     from jarvis.satellite.keys import PynputKeyListener
     from jarvis.satellite.talk import run_talk
+    from jarvis.services.memory.store import FactStore
     from jarvis.services.scheduler.timers import Timers
     from jarvis.services.tool_hub.plugin import PluginServices
     from jarvis.services.tool_hub.registry import ToolRegistry
     from jarvis.shared.engines import EngineUnavailableError
 
+    memory = FactStore(config.memory.db_path)
+    print(f"Memory: {len(memory.all())} facts in {config.memory.db_path}", flush=True)
+
     def tools(timers: Timers) -> ToolRegistry:
-        return ToolRegistry.load(PluginServices(config=config, timers=timers))
+        return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
 
     # Jarvis at INFO (model loads, per-stage timings); libraries at WARNING.
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -212,12 +216,15 @@ def _talk(config: JarvisConfig) -> int:
                     tools=tools,
                     timer_settings=config.timers,
                     temperature=config.llm.temperature,
+                    memory=memory,
                 )
             )
     except (EngineUnavailableError, ValueError) as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         missing = (devices.AudioSupportMissingError, BackendMissingError)
         return 1 if isinstance(exc, missing) else 2
+    finally:
+        memory.close()
     return 0
 
 

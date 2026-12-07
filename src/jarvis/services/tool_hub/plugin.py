@@ -19,6 +19,7 @@ from jarvis.shared.config import JarvisConfig
 from jarvis.shared.events import ToolResult, ToolStatus
 
 if TYPE_CHECKING:
+    from jarvis.services.memory.store import FactStore
     from jarvis.services.scheduler.timers import Timers
 
 
@@ -61,6 +62,7 @@ class PluginServices:
 
     config: JarvisConfig
     timers: Timers | None = None
+    memory: FactStore | None = None  # the household's facts (P-06)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     http_transport: httpx.AsyncBaseTransport | None = None  # tests: httpx.MockTransport
 

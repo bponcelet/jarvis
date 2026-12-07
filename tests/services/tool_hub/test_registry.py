@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import Policy
+from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.manifest import ManifestError
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import MAX_TOOLS, ToolRegistry
@@ -194,3 +196,27 @@ def test_a_manifest_tool_without_a_handler_is_an_error(plugin_dir: Path) -> None
     (plugin_dir / "kitchen" / "manifest.yaml").write_text(text, encoding="utf-8")
     with pytest.raises(ManifestError, match=r"kitchen\.ghost"):
         registry(plugin_dir)
+
+
+async def no_ring(timer: Timer) -> None:
+    pass
+
+
+async def test_some_tools_are_offered_only_when_the_request_asks_for_them() -> None:
+    # P-06: the model stored "Mon frère arrive demain soir." 5 times out of 5 although
+    # the prompt said never to remember on its own initiative.
+    timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    memory = FactStore(":memory:")
+    tools = ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
+
+    def offered(request: str) -> list[str]:
+        return [spec.name for spec in tools.specs(None, request, "fr")]
+
+    assert "memory_remember" in offered("Souviens-toi que mon frère s'appelle Antoine.")
+    assert "memory_remember" not in offered("Mon frère arrive demain soir.")
+    assert "memory_forget" not in offered("Mon frère arrive demain soir.")
+    assert "memory_forget" in offered("Oublie que la voisine s'appelle Claire.")
+    assert "time_now" in offered("Mon frère arrive demain soir.")  # the others always are
+    assert "memory_remember" in [spec.name for spec in tools.specs(None)]  # no request: all
+    await timers.close()

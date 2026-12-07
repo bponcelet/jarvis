@@ -1,0 +1,38 @@
+"""Requests to remember, recognised without the model (ticket P-06)."""
+
+from __future__ import annotations
+
+import pytest
+
+from jarvis.services.fast_intents.remember import asks_to_remember, remember_request
+
+OFFER = "D'accord. Je peux noter ça si tu veux."
+
+
+@pytest.mark.parametrize(
+    ("question", "last_answer", "expected"),
+    [
+        ("Souviens-toi que j'ai un chat qui s'appelle Moustache.", "", True),
+        ("Retiens que la voisine s'appelle Claire.", "", True),
+        ("Oui, note-le.", OFFER, True),
+        ("Oui.", OFFER, True),  # a yes to Jarvis's offer
+        ("Oui !", "Tu veux que je m'en souvienne ?", True),
+        ("Oui.", "Il fait beau demain.", False),  # a yes to something else
+        ("Non merci.", OFFER, False),
+        ("Mon frère arrive demain soir.", "", False),
+        ("Oui, et il reste combien de temps sur les pâtes ?", OFFER, False),
+    ],
+)
+def test_asks_to_remember(question: str, last_answer: str, expected: bool) -> None:
+    assert asks_to_remember(question, "fr", last_answer) is expected
+
+
+def test_english() -> None:
+    assert asks_to_remember("Remember that my brother is called Tom.", "en")
+    assert asks_to_remember("Yes please.", "en", "I can note that if you like.")
+
+
+def test_the_call() -> None:
+    call = remember_request("tu as un chat")
+    assert call.name == "memory_remember" and call.arguments == {"fact": "tu as un chat"}
+    assert call.id.startswith("call_") and call.id != remember_request("x").id

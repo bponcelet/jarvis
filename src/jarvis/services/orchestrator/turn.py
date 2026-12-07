@@ -15,6 +15,11 @@ speaks them at once.
 
 `trace` keeps the tool calls of the turn and a short form of their results (status and
 summary, without the data) for the conversation history.
+
+With `memory`, the facts most related to the question go with it, in a `<data>` block
+too (empty when Jarvis knows nothing). Requests to remember or to forget are carried out
+by the orchestrator itself, through the registry; the model only words the fact to
+remember (ticket P-06).
 """
 
 from __future__ import annotations
@@ -22,6 +27,11 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
+from jarvis.services.fast_intents.forget import forget_request
+from jarvis.services.fast_intents.remember import asks_to_remember, remember_request
+from jarvis.services.memory.extract import fact_to_remember
+from jarvis.services.memory.recall import facts_block, recall
+from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -51,6 +61,7 @@ class Turn:
         registry: ToolRegistry | None,
         conversation_id: str,
         profile_id: str | None = None,
+        memory: FactStore | None = None,
         max_rounds: int = MAX_ROUNDS,
         temperature: float = TEMPERATURE,
     ) -> None:
@@ -59,6 +70,7 @@ class Turn:
         self._registry = registry
         self._conversation_id = conversation_id
         self._profile_id = profile_id
+        self._memory = memory
         self._max_rounds = max_rounds
         self._temperature = temperature
         self._said: list[str] = []
@@ -76,8 +88,13 @@ class Turn:
 
     async def reply(self, question: str, lang: str) -> AsyncIterator[str]:
         """The text to speak, as it comes."""
-        messages = self._conversation.messages(question)
-        specs = self._registry.specs(self._profile_id) if self._registry else []
+        direct = await self._fast_intent(question, lang)
+        if direct is not None:
+            async for piece in self._run_direct(direct, lang):
+                yield piece
+            return
+        messages = self._conversation.messages(question, self._context(question, lang))
+        specs = self._registry.specs(self._profile_id, question, lang) if self._registry else []
         checked = False
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
@@ -95,6 +112,11 @@ class Turn:
                 aclose = getattr(stream, "aclose", None)
                 if aclose is not None:
                     await aclose()
+            if not requests and not round_text and offered:
+                # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
+                # Ask once more, without tools, so that the model answers in words.
+                specs = []
+                continue
             if not requests or self._registry is None:
                 return
 
@@ -112,13 +134,18 @@ class Turn:
             )
             trace = [ChatMessage(role="assistant", content="", tool_calls=tuple(requests))]
             ran = []
+            offered_names = {spec.name for spec in offered}
             for request in requests:
-                tool, outcome = await registry.run(
-                    request,
-                    conversation_id=self._conversation_id,
-                    profile_id=self._profile_id,
-                    lang=lang,
-                )
+                if request.name not in offered_names:
+                    # Copied from the history, or held back by `offered_when`: never run.
+                    tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                else:
+                    tool, outcome = await registry.run(
+                        request,
+                        conversation_id=self._conversation_id,
+                        profile_id=self._profile_id,
+                        lang=lang,
+                    )
                 ran.append((tool, outcome))
                 source = registry.source(request.name)
                 for target, with_data in ((messages, True), (trace, False)):
@@ -144,6 +171,57 @@ class Turn:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
             if not needs_model:
                 return
+
+    async def _fast_intent(self, question: str, lang: str) -> ToolCallRequest | None:
+        """A memory call the orchestrator makes itself: forget a known fact, or remember.
+
+        In Ben's session the model said "Noté, ton chat s'appelle…" without the call, and
+        wrote "J'ai oublié que…" itself while the fact stayed: it never decides these.
+        """
+        if self._registry is None or self._memory is None:
+            return None
+        forget = forget_request(question, lang, self._memory.all())
+        if forget is not None:
+            return forget
+        if not asks_to_remember(question, lang, self._conversation.last_answer()):
+            return None
+        previous = self._conversation.last_exchange()
+        fact = await fact_to_remember(self._llm, question, lang, previous=previous)
+        return remember_request(fact) if fact is not None else None
+
+    async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
+        """Run a call of the fast path through the registry (`policy` included)."""
+        assert self._registry is not None
+        _, outcome = await self._registry.run(
+            request,
+            conversation_id=self._conversation_id,
+            profile_id=self._profile_id,
+            lang=lang,
+        )
+        self._trace += [
+            ChatMessage(role="assistant", content="", tool_calls=(request,)),
+            ChatMessage(
+                role="tool",
+                content=data_block(self._registry.source(request.name), outcome, with_data=False),
+                tool_call_id=request.id,
+                name=request.name,
+            ),
+        ]
+        speech = outcome.speech
+        if speech is None and outcome.status is not ToolStatus.DONE:
+            speech = t(f"tool.{outcome.status}", lang)
+        if speech:
+            yield self._say(self._apart(speech))
+
+    def _context(self, question: str, lang: str) -> str:
+        """The remembered facts most related to the question, as data; "" without memory.
+
+        Even empty, the block is sent: without it, the model looked for a tool to read
+        its memory, then wrote a block of its own, which Jarvis read aloud (P-06).
+        """
+        if self._memory is None:
+            return ""
+        return facts_block(recall(self._memory.all(), question, lang))
 
     def _apart(self, message: str) -> str:
         """A fixed message as a sentence of its own, even after unfinished model text."""

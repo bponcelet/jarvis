@@ -29,7 +29,13 @@ DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
     "info": _ALL_ALLOWED,  # questions, web search, weather, time (child filtering: M3)
     "timers": _ALL_ALLOWED,  # timers, alarms, shared lists; guests: timers only
     "messages": _GUEST_DENIED,
+    "memory": _GUEST_DENIED,  # the family's memory (P-06): remember, forget
 }
+
+# Irreversible actions of these categories need no confirmation. Forgetting a memory
+# goes the privacy-protecting way, and a mistake is repaired by telling the fact again
+# (technical spec, section 7; ticket P-06).
+NO_CONFIRMATION = frozenset({"memory"})
 
 
 class Policy:
@@ -65,6 +71,10 @@ class Policy:
         if row is None:
             return Decision.DENIED, f"unknown category {tool.category!r}"
         decision = row.get(role, Decision.DENIED)
-        if decision is Decision.ALLOWED and tool.side_effect == "irreversible":
+        if (
+            decision is Decision.ALLOWED
+            and tool.side_effect == "irreversible"
+            and tool.category not in NO_CONFIRMATION
+        ):
             return Decision.NEEDS_APPROVAL, "irreversible: the interface asks for confirmation"
         return decision, f"{tool.category} for {role}"

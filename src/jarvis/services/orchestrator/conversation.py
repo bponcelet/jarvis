@@ -1,4 +1,4 @@
-"""The conversation kept for the model: system prompt and last exchanges (P-04, P-05)."""
+"""The conversation kept for the model: system prompt and last exchanges (P-04 to P-06)."""
 
 from __future__ import annotations
 
@@ -17,18 +17,32 @@ class Conversation:
     A past turn keeps its tool calls and their results (in short, without the data)
     between its question and its answer. Without them the model sees answers given
     without tools, imitates them, and announces a timer it never started (P-05).
+
+    `context` (the remembered facts, P-06) goes with the question being asked and is not
+    kept: the start of the prompt stays the same from turn to turn, so Ollama reuses it.
     """
 
     system: str
     turns: list[tuple[ChatMessage, ...]] = field(default_factory=list)
 
-    def messages(self, question: str) -> list[ChatMessage]:
+    def messages(self, question: str, context: str = "") -> list[ChatMessage]:
         history = [message for turn in self.turns[-HISTORY_TURNS:] for message in turn]
+        asked = f"{context}\n\n{question}" if context else question
         return [
             ChatMessage(role="system", content=self.system),
             *history,
-            ChatMessage(role="user", content=question),
+            ChatMessage(role="user", content=asked),
         ]
+
+    def last_answer(self) -> str:
+        """What Jarvis said last, "" at the start."""
+        return self.last_exchange()[1]
+
+    def last_exchange(self) -> tuple[str, str]:
+        """The last question and its answer, ("", "") at the start."""
+        if not self.turns:
+            return "", ""
+        return self.turns[-1][0].content, self.turns[-1][-1].content
 
     def add(self, question: str, answer: str, trace: Sequence[ChatMessage] = ()) -> None:
         """Keep a turn: `trace` holds its tool calls, each followed by its results."""

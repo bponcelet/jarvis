@@ -1,0 +1,50 @@
+id: memory
+version: 0.1.0
+scope: household            # personal facts come with voice recognition (M3)
+transport: in-process
+entry: jarvis.plugins.memory:create
+secrets: []
+tools:
+  - name: memory.remember
+    description: >-
+      Remember a fact for later conversations: the only way to remember anything after
+      this one. Call it when the user asks you to remember something ("souviens-toi
+      que…", "rappelle-toi que…", "retiens que…", "note que…"), never on your own
+      initiative.
+    category: memory
+    side_effect: reversible   # memory.forget undoes it
+    egress: []
+    # Offered only when the request asks to remember: the model stored plain news on its
+    # own ("Mon frère arrive demain soir.") 5 times out of 5 despite the prompt (P-06).
+    offered_when: memory.remember_words
+    parameters:
+      type: object
+      properties:
+        fact:
+          type: string
+          description: >-
+            The fact in one short sentence of the user's language, in the second person
+            as you would say it back: "mon frère s'appelle Antoine" becomes "ton frère
+            s'appelle Antoine".
+      required: [fact]
+  - name: memory.forget
+    description: >-
+      Delete a remembered fact. Call it whenever the user asks you to forget something
+      ("oublie que…", "efface…"): it is the only way to forget, saying so is not enough.
+    category: memory
+    side_effect: irreversible # no confirmation for memory: technical spec, section 7
+    egress: []
+    # "Oublie que…" about a known fact never reaches the model (fast_intents/forget.py);
+    # the model only gets this tool for the other requests to forget.
+    offered_when: memory.forget_words
+    parameters:
+      type: object
+      properties:
+        fact:
+          type: string
+          description: >-
+            The fact to forget, copied from the memory data block when it is there.
+      required: [fact]
+notes: >
+  Facts stay in the house, in SQLite (memory.db_path). They reach the model with each
+  question, inside a data block, so no tool lists them. Their text is never logged.

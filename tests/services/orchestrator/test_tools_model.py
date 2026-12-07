@@ -1,4 +1,4 @@
-"""The real model picks the right tools (ticket P-05). Not run in CI: needs Ollama.
+"""The real model picks the right tools (tickets P-05, P-06). Not run in CI: needs Ollama.
 
 `uv run pytest -m model tests/services/orchestrator/test_tools_model.py -s`
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from jarvis.backends.factory import make_llm
+from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.scheduler.timers import Timer, Timers
@@ -43,18 +44,24 @@ async def ask(
     conversation: Conversation | None = None,
     *,
     located: bool = True,
+    memory: FactStore | None = None,
 ) -> tuple[str, float, Turn]:
     """What Jarvis says, and the milliseconds to the first piece of it.
 
-    With `conversation`, the turn joins it, as in `jarvis talk`.
+    With `conversation`, the turn joins it, as in `jarvis talk`; `memory` holds the
+    remembered facts (empty by default).
     """
     config = load_config(CONFIG)
     if not located:
         config = config.model_copy(update={"household": HouseholdSettings()})
-    registry = ToolRegistry.load(PluginServices(config=config, timers=timers))
+    memory = memory or FactStore(":memory:")
+    services = PluginServices(config=config, timers=timers, memory=memory)
+    registry = ToolRegistry.load(services)
     if conversation is None:
         conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
-    turn = Turn(make_llm(config), conversation, registry=registry, conversation_id="c_1")
+    turn = Turn(
+        make_llm(config), conversation, registry=registry, conversation_id="c_1", memory=memory
+    )
     started, first_ms, pieces = time.perf_counter(), 0.0, []
     async for piece in turn.reply(question, "fr"):
         first_ms = first_ms or (time.perf_counter() - started) * 1000
@@ -137,14 +144,19 @@ async def test_chat_needs_no_tool(timers: Timers) -> None:
     assert said and timers.active() == []
 
 
-async def test_latency_to_the_first_words(timers: Timers) -> None:
-    await ask(timers, "Bonjour.")  # warm up
+@pytest.mark.parametrize("facts", [0, 10], ids=["no-memory", "ten-facts"])
+async def test_latency_to_the_first_words(timers: Timers, facts: int) -> None:
+    memory = FactStore(":memory:")
+    for fact in TEN_FACTS[:facts]:
+        memory.add(fact, "fr")
+    await ask(timers, "Bonjour.", memory=memory)  # warm up
     timer_ms, time_ms = [], []
     for _ in range(5):
-        timer_ms.append((await ask(timers, "Mets un minuteur de 5 minutes pour le riz"))[1])
-        time_ms.append((await ask(timers, "Quelle heure est-il ?"))[1])
+        question = "Mets un minuteur de 5 minutes pour le riz"
+        timer_ms.append((await ask(timers, question, memory=memory))[1])
+        time_ms.append((await ask(timers, "Quelle heure est-il ?", memory=memory))[1])
     print(
-        f"\nfirst words: timer median {statistics.median(timer_ms):.0f} ms "
+        f"\nfirst words with {facts} facts: timer median {statistics.median(timer_ms):.0f} ms "
         f"(max {max(timer_ms):.0f}), time median {statistics.median(time_ms):.0f} ms "
         f"(max {max(time_ms):.0f})"
     )
@@ -165,3 +177,141 @@ async def test_web_search_goes_through_searxng(timers: Timers) -> None:
     said, first_ms, _ = await ask(timers, "Cherche sur le web la date de sortie de Python 3.14.")
     print(f"\n-> {said!r} ({first_ms:.0f} ms)")
     assert said.startswith("Je regarde.")
+
+
+TEN_FACTS = [
+    "ton frère s'appelle Antoine",
+    "le chat s'appelle Moustache",
+    "tu préfères le thé au café",
+    "le vélo rouge est dans le garage",
+    "la voisine s'appelle Claire",
+    "les clés de la cave sont dans le tiroir de l'entrée",
+    "le cours de piano est le mercredi",
+    "tu n'aimes pas les champignons",
+    "la plante du salon s'arrose le dimanche",
+    "le film préféré de la famille est un film d'animation",
+]
+
+
+async def test_a_remembered_fact_is_used_after_a_restart(timers: Timers, tmp_path: Path) -> None:
+    # P-06, criterion 1: remember, close the store, then a new conversation on the same file.
+    path = tmp_path / "memory.sqlite3"
+    memory = FactStore(path)
+    said, _, _ = await ask(timers, "Souviens-toi que mon frère s'appelle Antoine.", memory=memory)
+    print(f"\n-> {said!r}")
+    assert said.startswith("C'est noté") and "Antoine" in said
+    memory.close()
+
+    restarted = FactStore(path)
+    said, first_ms, _ = await ask(timers, "Comment s'appelle mon frère ?", memory=restarted)
+    print(f"-> {said!r} ({first_ms:.0f} ms)")
+    assert "Antoine" in said
+
+
+@pytest.mark.parametrize(
+    ("question", "word"),
+    [
+        ("Retiens que la voisine s'appelle Claire.", "Claire"),
+        ("Rappelle-toi que le cours de piano est le mercredi.", "mercredi"),
+        ("Note que les clés de la cave sont dans le tiroir de l'entrée.", "tiroir"),
+    ],
+)
+async def test_other_ways_to_ask_to_remember(timers: Timers, question: str, word: str) -> None:
+    # Before the prompt named the memory tools, "souviens-toi" got "Je m'en souviens."
+    # without a call 3 times out of 3, and "oublie" got "C'est fait." 3 times out of 3.
+    memory = FactStore(":memory:")
+    said, _, _ = await ask(timers, question, memory=memory)
+    print(f"\n{question!r} -> {said!r}")
+    ((fact,),) = [memory.all()]
+    assert word in fact.text and said.startswith("C'est noté")
+
+
+async def test_a_forgotten_fact_is_no_longer_used(timers: Timers) -> None:
+    # P-06, criterion 2: deletion is effective immediately.
+    memory = FactStore(":memory:")
+    for fact in TEN_FACTS[:3]:
+        memory.add(fact, "fr")
+    said, _, _ = await ask(timers, "Oublie que mon frère s'appelle Antoine.", memory=memory)
+    print(f"\n-> {said!r}")
+    assert "J'ai oublié que" in said and len(memory.all()) == 2
+    said, _, _ = await ask(timers, "Comment s'appelle mon frère ?", memory=memory)
+    print(f"-> {said!r}")
+    assert "Antoine" not in said
+
+
+async def test_what_jarvis_knows_comes_from_memory(timers: Timers) -> None:
+    memory = FactStore(":memory:")
+    for fact in TEN_FACTS[:3]:
+        memory.add(fact, "fr")
+    said, _, _ = await ask(timers, "Qu'est-ce que tu sais sur moi ?", memory=memory)
+    print(f"\n-> {said!r}")
+    assert "Antoine" in said or "Moustache" in said or "thé" in said
+    assert len(memory.all()) == 3
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "J'adore les pâtes à la carbonara.",
+        # Stored 5 times out of 5 before memory.remember needed an explicit request.
+        "Mon frère arrive demain soir.",
+        "Ma sœur commence un nouveau travail lundi.",
+    ],
+)
+async def test_an_ordinary_sentence_is_not_remembered(timers: Timers, question: str) -> None:
+    memory = FactStore(":memory:")
+    said, _, _ = await ask(timers, question, memory=memory)
+    print(f"\n{question!r} -> {said!r}")
+    assert memory.all() == []
+
+
+# Before the memory block was always sent, 2 times out of 12 said "D'accord, je note."
+async def test_plain_news_gets_no_claim_of_being_noted(timers: Timers) -> None:
+    claimed = []
+    for _ in range(3):
+        said, _, _ = await ask(timers, "Mon frère arrive demain soir.")
+        print(f"\n-> {said!r}")
+        claims = ("je note", "c'est noté", "j'ai noté", "retenu", "je m'en souviendrai")
+        claimed += [said for claim in claims if claim in said.casefold()]  # offers are fine
+    assert claimed == []
+
+
+@pytest.mark.parametrize(("answer", "kept"), [("Oui.", 1), ("Non merci.", 0)])
+async def test_yes_to_an_offer_to_note(timers: Timers, answer: str, kept: int) -> None:
+    # Without the previous answer in the request, "Oui." found no tool and the model
+    # wrote "memory_remember Mon frère arrive demain soir." as text, 3 times out of 3.
+    memory = FactStore(":memory:")
+    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    conversation.add("Mon frère arrive demain soir.", "D'accord. Je peux noter ça si tu veux.")
+    said, _, _ = await ask(timers, answer, conversation, memory=memory)
+    print(f"\n{answer!r} -> {said!r}")
+    assert len(memory.all()) == kept and "memory_" not in said and "<data" not in said
+
+
+@pytest.mark.parametrize("attempt", range(3))
+async def test_bens_session_remember_then_restart(timers: Timers, attempt: int) -> None:
+    # Ben's first session with memory: after "Bonjour", "Souviens-toi que j'ai un chat qui
+    # s'appelle…" got "Noté, …" without the call, twice; after a restart, Jarvis knew
+    # nothing, and once read "<data source="memory">" aloud.
+    memory = FactStore(":memory:")
+    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour Jarvis.", conversation, memory=memory)
+    question = "Souviens-toi que j'ai un chat qui s'appelle Moustache."
+    said, _, _ = await ask(timers, question, conversation, memory=memory)
+    print(f"\n-> {said!r}")
+    assert said.startswith("C'est noté") and len(memory.all()) == 1
+
+    restarted = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour !", restarted, memory=memory)
+    said, _, _ = await ask(timers, "Qu'est-ce que tu sais sur moi ?", restarted, memory=memory)
+    print(f"-> {said!r}")
+    assert "Moustache" in said and "<" not in said
+
+
+async def test_an_empty_memory_is_never_read_aloud(timers: Timers) -> None:
+    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour !", conversation)
+    for question in ["Qu'est-ce que tu sais sur moi ?", "C'est faux, je t'ai parlé de mon chat."]:
+        said, _, _ = await ask(timers, question, conversation)
+        print(f"\n{question!r} -> {said!r}")
+        assert "<" not in said and "memory" not in said

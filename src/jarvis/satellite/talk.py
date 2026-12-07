@@ -32,6 +32,7 @@ from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
 from jarvis.services.fast_intents.stop import is_stop
+from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
@@ -91,6 +92,7 @@ class Talk:
         assistant_name: str = "Jarvis",
         timer_settings: TimerSettings | None = None,
         temperature: float = 0.15,
+        memory: FactStore | None = None,
     ) -> None:
         self._llm = llm
         self._synthesizer = synthesizer
@@ -99,6 +101,7 @@ class Talk:
         self._out = out
         self._name = assistant_name
         self._temperature = temperature
+        self._memory = memory
         self._reply: asyncio.Task[TurnTimings | None] | None = None
         self._speaking = asyncio.Lock()
         self._listening = False
@@ -163,6 +166,7 @@ class Talk:
             self._conversation,
             registry=self.registry,
             conversation_id=self._conversation_id,
+            memory=self._memory,
             temperature=self._temperature,
         )
 
@@ -259,10 +263,12 @@ async def run_talk(
     tools: Callable[[Timers], ToolRegistry] | None = None,
     timer_settings: TimerSettings | None = None,
     temperature: float = 0.15,
+    memory: FactStore | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `tools`: builds the tool registry around the timers of this conversation (P-05).
+    `memory`: the remembered facts, sent with each question (P-06).
 
     `warm_up`: ask the model for one token first, so that the first question does not
     wait for the model to load (15 s with Ollama) and finds the system prompt cached.
@@ -300,6 +306,7 @@ async def run_talk(
             assistant_name=assistant_name,
             timer_settings=timer_settings,
             temperature=temperature,
+            memory=memory,
         )
         if tools is not None:
             talk.registry = tools(talk.timers)

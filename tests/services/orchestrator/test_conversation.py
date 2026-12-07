@@ -45,6 +45,20 @@ def test_only_the_last_turns_are_kept_whole() -> None:
     assert len(calls) == len(results) == HISTORY_TURNS // 2
 
 
+def test_the_context_comes_before_the_question_for_this_turn_only() -> None:
+    # Remembered facts (P-06) go with the question being asked, never into the history:
+    # the start of the prompt stays the same, and Ollama keeps it cached.
+    conversation = Conversation(system="s")
+    block = '<data source="memory">{"facts": ["le vélo est bleu"]}</data>'
+    messages = conversation.messages("De quelle couleur est le vélo ?", block)
+    assert messages[-1] == ChatMessage(
+        role="user", content=f"{block}\n\nDe quelle couleur est le vélo ?"
+    )
+    conversation.add("De quelle couleur est le vélo ?", "Il est bleu.")
+    later = conversation.messages("Merci.")
+    assert later[1] == ChatMessage(role="user", content="De quelle couleur est le vélo ?")
+
+
 def test_a_turn_with_nothing_said_is_not_kept() -> None:
     conversation = Conversation(system="s")
     conversation.add("Stop.", "", TRACE)
@@ -52,3 +66,10 @@ def test_a_turn_with_nothing_said_is_not_kept() -> None:
         ChatMessage(role="system", content="s"),
         ChatMessage(role="user", content="?"),
     ]
+
+
+def test_the_last_answer() -> None:
+    conversation = Conversation(system="s")
+    assert conversation.last_answer() == ""
+    conversation.add("Mon frère arrive demain soir.", "Je peux noter ça si tu veux.", TRACE)
+    assert conversation.last_answer() == "Je peux noter ça si tu veux."
