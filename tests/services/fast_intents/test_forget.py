@@ -21,6 +21,13 @@ FACTS = [
         "Oublie que mon frère s'appelle Antoine.",
         "Jarvis, oublie que le chat s'appelle Moustache !",
         "oublie ce que tu sais sur le chat",
+        # Ben's session after P-09: the question went to the model, which said
+        # "Oui, j'ai oublié le nom de votre chat." and deleted nothing.
+        "Est-ce que tu peux oublier mon chat ?",
+        "Pouvez-vous effacer ce que vous savez sur mon frère ?",
+        "Supprime ce que tu sais sur le chat.",
+        "Tu peux laisser tomber ce que je t'ai dit sur mon chat ?",
+        "Ne garde plus rien sur mon chat, d'accord ?",
     ],
 )
 def test_a_request_to_forget_a_known_fact_becomes_a_tool_call(question: str) -> None:
@@ -37,6 +44,7 @@ def test_a_request_to_forget_a_known_fact_becomes_a_tool_call(question: str) -> 
         "J'ai oublié mes clés, tu sais où elles sont ?",  # "oublié" is not "oublie"
         "Oublie que la voisine s'appelle Claire.",  # no such fact: the model answers
         "Comment s'appelle mon frère ?",
+        "Supprime le minuteur des pâtes.",  # no fact about it
     ],
 )
 def test_anything_else_goes_to_the_model(question: str) -> None:

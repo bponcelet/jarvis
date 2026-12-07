@@ -23,7 +23,8 @@ remember (ticket P-06).
 
 With memory, the model's text is checked sentence by sentence before it is spoken. A
 sentence that claims to remember ("Je m'en souviendrai.", `memory.claim_words`) when
-nothing was stored is not said: Jarvis says instead that it kept nothing, and how to ask.
+nothing was stored, or to have forgotten ("J'ai oublié…") when nothing was deleted, is not
+said: Jarvis says instead that it kept nothing, and how to ask.
 It never stores the fact itself: the model words plain news as a fact too, and only what
 the family asked to remember is kept. In Ben's session, "Peux-tu te rappeler que mon chat
 s'appelle…" got "Je m'en souviendrai." and nothing was stored; the model then imitated
@@ -35,7 +36,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from jarvis.services.fast_intents.forget import forget_request
+from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.remember import (
     REMEMBER_TOOL,
     asks_to_remember,
@@ -63,6 +64,15 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
         content["data"] = outcome.data
     body = json.dumps(content, ensure_ascii=False).replace("</data", "<\\/data")
     return f'<data source="{source}" status="{outcome.status}" untrusted="true">\n{body}\n</data>'
+
+
+# A change of memory the model may claim: the tool that makes it true, the phrases that
+# claim it, the phrases that name it (after which "C'est fait." claims it too), and what
+# Jarvis says instead when the tool did not run in the turn (P-06).
+_CLAIMS = (
+    (REMEMBER_TOOL, "memory.claim_words", "memory.remember_words", "memory.not_saved"),
+    (FORGET_TOOL, "memory.forget_claim_words", "memory.forget_words", "memory.not_forgotten"),
+)
 
 
 class Turn:
@@ -121,7 +131,7 @@ class Turn:
             requests: list[ToolCallRequest] = []
             # With memory, whole sentences only, each checked for a false claim.
             splitter = SentenceSplitter() if self._memory is not None else None
-            claimed = False
+            claimed: str | None = None  # what to say instead of a false claim
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
@@ -131,8 +141,7 @@ class Turn:
                             yield self._say(delta.text)
                             continue
                         for sentence in splitter.feed(delta.text):
-                            if self._claims(sentence, lang):
-                                claimed = True
+                            if claimed := self._claim(sentence, "".join(round_text), lang):
                                 break
                             round_text.append(f"{sentence}\n")
                             yield self._say(f"{sentence}\n")
@@ -145,13 +154,12 @@ class Turn:
                 if aclose is not None:
                     await aclose()
             for sentence in splitter.flush() if splitter is not None and not claimed else []:
-                if self._claims(sentence, lang):
-                    claimed = True
+                if claimed := self._claim(sentence, "".join(round_text), lang):
                     break
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
             if claimed:
-                yield self._say(self._apart(t("memory.not_saved", lang)))
+                yield self._say(self._apart(t(claimed, lang)))
                 return
             if not requests and not round_text and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
@@ -231,13 +239,22 @@ class Turn:
         fact = await fact_to_remember(self._llm, question, lang, previous=previous)
         return remember_request(fact) if fact is not None else None
 
-    def _claims(self, sentence: str, lang: str) -> bool:
-        """A sentence of the model saying it keeps something, while nothing was stored."""
-        stored = any(
-            request.name == REMEMBER_TOOL and outcome.status is ToolStatus.DONE
-            for request, outcome in self._calls
-        )
-        return not stored and mentions(sentence, "memory.claim_words", lang)
+    def _claim(self, sentence: str, before: str, lang: str) -> str | None:
+        """The message to say instead of a model sentence that claims a change of memory
+        not made in this turn: "Je m'en souviendrai." with nothing stored, "J'ai oublié."
+        with nothing deleted, or "C'est fait." after "Je peux oublier…" (P-06). `before`:
+        what the model said earlier in this round. None when nothing is claimed."""
+        for tool, claims, names, instead in _CLAIMS:
+            done = any(
+                request.name == tool and outcome.status is ToolStatus.DONE
+                for request, outcome in self._calls
+            )
+            done_after_naming = mentions(sentence, "memory.done_words", lang) and mentions(
+                before + sentence, names, lang
+            )
+            if not done and (mentions(sentence, claims, lang) or done_after_naming):
+                return instead
+        return None
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
         """Run a call of the fast path through the registry (`policy` included)."""

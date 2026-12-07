@@ -177,6 +177,15 @@ A third pull request fixes what Ben's first session with tools showed:
 - **Known limit.** After two answers without tools, the model once announced the weather without calling the tool (1 time out of 3). This is the imitation already seen in P-05; it is an expected failure (`xfail`) in the real-model tests.
 - **Latency.** Time to the first complete sentence, median of 5 (GPU in P4, about 95 W): "Quelle heure est-il ?" 1359 → 1448 ms, "Comment ça va ?" 597 → 660 ms, a joke 705 → 709 ms. In the real-model suite, time to the first words is 1207 ms for a timer (unchanged) and 1285 ms for the time, against 942 ms in P-08; the same probe on `main` gives 1359 ms for the time today, so that gap is not from this change.
 
+**Ben's session after P-09** (branch `ticket/P-06d-forget-claims`):
+
+- **What failed.** "Est-ce que tu peux oublier mon chat ?" did not reach the fact: its other words ("est-ce", "peux", "oublier") lowered the word similarity below the threshold. The question went to the model, which answered "Oui, j'ai oublié le nom de votre chat." and deleted nothing.
+- **More ways to forget.** The words of the request itself ("oublier", "pouvez", "savez", "d'accord"…) are now ignored when looking for the fact (`memory.stop_words`). `memory.forget_words` adds "effacer", "supprimer", "laisser tomber", "ne garde plus", "ne retiens plus"…
+- **No false claims to have forgotten.** The P-06c guard now covers forgetting too: a model sentence of `memory.forget_claim_words` ("j'ai oublié", "c'est effacé", "je vais oublier"…) while nothing was deleted in the turn is replaced by `memory.not_forgotten`, which asks to say the fact more precisely. "C'est fait." (`memory.done_words`) is a claim too when the model has just spoken of remembering or forgetting: the real model answered "Je peux oublier le nom de votre chat. C'est fait."
+- **"Ok, stop !"** stops at once (`intent.stop`), without the model.
+- **Replay.** The session's request deletes the fact 3 times out of 3; "laisser tomber" and "ne garde plus rien" delete it without the model; an unrecognised phrasing ("Passe l'éponge…") gets the honest message instead of a claim.
+- **Limit.** "Le nom du chat" does not match "le chat s'appelle…": "nom" and "appelle" are different words. Semantic search comes in M5.
+
 ## P-07 — Personality core v0
 
 **Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.

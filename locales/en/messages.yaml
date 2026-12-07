@@ -52,7 +52,7 @@ duration.and: "{first} and {second}"
 # Fast path without the model: words that stop a ringing timer, separated by |.
 # A plain yes (an answer to an offer from Jarvis), separated by |.
 intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes thanks"
-intent.stop: "stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
+intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
 # Trial-log command (P-08): the whole utterance, with or without the name, separated by |.
 trial.words: "note that that didn't work|note that didn't work|that didn't work|that did not work|it didn't work|that's not what i expected|that is not what i expected"
 trial.noted: "Noted in the trial log."
@@ -68,7 +68,7 @@ memory.sensitive: "I'd rather not remember numbers or codes."
 # Words of a request to remember, separated by |: without them, Jarvis cannot remember.
 memory.remember_words: "remember|keep in mind|note that|make a note|memorize|memorise|don't forget|do not forget|note it|note this|write it down|keep that in mind|save that|save this"
 # Words of a request to forget, separated by | ("don't forget" asks to remember).
-memory.forget_words: "forget"
+memory.forget_words: "forget|erase|delete|drop it|don't keep|stop remembering"
 # An offer from Jarvis to remember ("I can note that if you like."): a "yes" answers it.
 memory.offer_words: "note|remember|keep in mind|memorize|write it down"
 # For the model to word the fact to remember; NONE when there is none.
@@ -79,10 +79,17 @@ memory.extract_none: "NONE"
 memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered"
 # When the model claimed to remember while no fact was stored.
 memory.not_saved: "I haven't saved that: for me to remember it, ask me to remember it."
+# Model sentences that claim to have forgotten (P-06): without a fact deleted in the turn, they are not said.
+memory.forget_claim_words: "i'll forget|i will forget|i'll erase|i will erase|i'll delete|i will delete|i've forgotten|i have forgotten|i forgot|it's forgotten|i've erased|i have erased|i've deleted|i have deleted|it's deleted"
+# After a sentence about remembering or forgetting, these phrases claim it is done.
+memory.done_words: "done|it's done|all done|that's done"
+# When the model claimed to forget while no fact was deleted.
+memory.not_forgotten: "I haven't erased anything: I didn't recognise the fact to forget. Could you say it more precisely?"
 # Words ignored to find a fact, separated by spaces (case ignored).
 memory.stop_words: >-
   the a an of and or to in on at for by with without from this that these those it its
   is are am was were be been do does did have has had i me my mine you your yours he him
   his she her hers we us our they them their what which who whom how when where why yes
   no not all very also so but if can could will would know tell remember forget note
+  please erase delete drop keep stop remembering anything
   jarvis

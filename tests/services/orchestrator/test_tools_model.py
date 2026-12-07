@@ -455,3 +455,42 @@ async def test_jarvis_does_not_deny_its_memory(timers: Timers) -> None:
         assert not any(denial in said for denial in DENIALS), said
         assert not mentions(said, "memory.claim_words", "fr"), said
         assert not TUTOIEMENT.search(said), said  # "le nom de ton chat", once
+
+
+# --- Ben's session after P-09 -------------------------------------------------------------
+# "Est-ce que tu peux oublier mon chat ?" did not match the fact (too many other words):
+# the model answered "Oui, j'ai oublié le nom de votre chat." and the fact stayed.
+
+
+@pytest.mark.parametrize("attempt", range(3))
+async def test_bens_forget_session_after_p09(timers: Timers, attempt: int) -> None:
+    memory = FactStore(":memory:")
+    conversation = Conversation(system())
+    question = "Souviens-toi que le nom de mon chat est Moustache."
+    await ask(timers, question, conversation, located=False, memory=memory)
+    assert len(memory.all()) == 1
+    said, _, _ = await ask(
+        timers, "Est-ce que tu peux oublier mon chat ?", conversation, memory=memory
+    )
+    print(f"\n-> {said!r}")
+    assert memory.all() == [] and said.startswith("J'ai oublié que")
+    said, _, _ = await ask(timers, "Comment s'appelle mon chat ?", conversation, memory=memory)
+    print(f"-> {said!r}")
+    assert "Moustache" not in said
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Tu peux laisser tomber ce que je t'ai dit sur mon chat ?",
+        "Ne garde plus rien sur mon chat, d'accord ?",
+        "Passe l'éponge sur ce que tu sais de mon chat.",  # not recognised: the model answers
+    ],
+)
+async def test_an_unknown_way_to_forget_gets_no_false_claim(timers: Timers, question: str) -> None:
+    memory = FactStore(":memory:")
+    memory.add("le nom de votre chat est Moustache", "fr")
+    said, _, _ = await ask(timers, question, Conversation(system()), memory=memory)
+    print(f"\n{question!r} -> {said!r}")
+    if memory.all():
+        assert not mentions(said, "memory.forget_claim_words", "fr"), said
