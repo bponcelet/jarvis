@@ -152,6 +152,8 @@ Jarvis has its first tools (ticket P-05):
 
 Who Jarvis is comes from `personality/core.md` (ticket P-07): a composed, formal butler with a dry wit, who says "vous" to everyone. Edit the file and restart Jarvis to change its character. `assistant_name` in the configuration changes its name. Only the Identity, Values and limits, and Tone sections and the style note of the language are sent to the model. Describe the character rather than giving example sentences, which the model repeats word for word.
 
+Every turn is written to `data/turns.jsonl` (ticket P-08), with the time of each stage after you release the key. When an answer goes wrong, say "Jarvis, note que ça n'a pas marché" right after it: the exchange is added to `data/trial-log.md`, where you fill in what you expected (see `trial-log.md`). Both files stay on the laptop, are never committed, and turns older than 30 days are removed at startup (`turn_log.retention_days`).
+
 Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Jarvis says "Je regarde." before tools that go online.
 
 ## 9. Start Claude Code

@@ -222,6 +222,20 @@ class ToolSettings(_Section):
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
 
 
+class TurnLogSettings(_Section):
+    """Every turn of `jarvis talk`, with its timings (ticket P-08). Conversation data:
+    kept `retention_days` (technical spec, section 12), then removed at startup."""
+
+    path: str = Field(default="data/turns.jsonl", min_length=1)  # data/ is never committed
+    retention_days: int = Field(default=30, ge=1, le=365)
+
+
+class TrialLogSettings(_Section):
+    """Failures noted by voice, "Jarvis, note que ça n'a pas marché" (ticket P-08)."""
+
+    path: str = Field(default="data/trial-log.md", min_length=1)  # data/ is never committed
+
+
 class PersonalitySettings(_Section):
     """Personality core (ticket P-07): who Jarvis is, before the rules of the language."""
 
@@ -263,6 +277,8 @@ class JarvisConfig(BaseSettings):
     tools: ToolSettings = Field(default_factory=ToolSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
     personality: PersonalitySettings = Field(default_factory=PersonalitySettings)
+    turn_log: TurnLogSettings = Field(default_factory=TurnLogSettings)
+    trial_log: TrialLogSettings = Field(default_factory=TrialLogSettings)
     quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @classmethod

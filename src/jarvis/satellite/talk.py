@@ -7,8 +7,10 @@ next ones. Pressing the key while Jarvis speaks stops the answer at once (barge-
 playback, synthesis and generation.
 
 Each turn prints its timings from the key release: transcript, first token, first
-sentence and first audio (target: first audio under 1.8 s). The text of both sides is
-shown to the operator only, never logged. Audio stays in memory (AGENTS rule 4).
+sentence and first audio (target: first audio under 1.8 s). With a turn log, each turn
+is also written to `data/turns.jsonl` (conversation data, kept 30 days), and "Jarvis,
+note que ça n'a pas marché" copies the previous exchange to the trial log (ticket P-08).
+Audio stays in memory (AGENTS rule 4).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TextIO
 
 from jarvis.satellite import streams
@@ -32,10 +35,18 @@ from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
 from jarvis.services.fast_intents.stop import is_stop
+from jarvis.services.fast_intents.trial import is_trial
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn import Turn
+from jarvis.services.orchestrator.turn_log import (
+    ToolCallRecord,
+    TurnLog,
+    TurnRecord,
+    utc_now,
+)
 from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import AudioSettings, TimerSettings
@@ -94,6 +105,9 @@ class Talk:
         timer_settings: TimerSettings | None = None,
         temperature: float = 0.15,
         memory: FactStore | None = None,
+        turn_log: TurnLog | None = None,
+        trial_log: TrialLog | None = None,
+        clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._llm = llm
         self._synthesizer = synthesizer
@@ -103,6 +117,11 @@ class Talk:
         self._name = assistant_name
         self._temperature = temperature
         self._memory = memory
+        self._turn_log = turn_log
+        self._trial_log = trial_log
+        self._clock = clock
+        self._last_answer: TurnRecord | None = None  # what "ça n'a pas marché" refers to
+        self._noted: set[str] = set()
         self._reply: asyncio.Task[TurnTimings | None] | None = None
         self._speaking = asyncio.Lock()
         self._listening = False
@@ -159,8 +178,25 @@ class Talk:
             return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
+        ended_at = self._clock() - timedelta(milliseconds=since_release())
+        heard = TurnRecord(
+            conversation_id=self._conversation_id,
+            ended_at=ended_at,
+            lang=lang,
+            question=question,
+            stt_ms=timings.transcript,
+        )
+        # Commands without the model; written before speaking, which a key press may cut.
         if is_stop(question, lang, self._name):
-            await self._stop(lang)
+            said = self._stop()
+            self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
+            for speech_text, speech_lang in said.items():
+                await self._say(speech_text, speech_lang)
+            return None
+        if self._trial_log is not None and is_trial(question, lang, self._name):
+            reply = self._note_trial(lang)
+            self._log(heard.model_copy(update={"kind": "trial", "answer": reply}))
+            await self._say(reply, lang)
             return None
         turn = Turn(
             self._llm,
@@ -206,15 +242,68 @@ class Talk:
             await self._apologize(lang)
         finally:
             self._conversation.add(question, turn.answer, turn.trace)
+            tools = tuple(
+                ToolCallRecord(
+                    name=request.name,
+                    arguments=dict(request.arguments),
+                    status=str(outcome.status),
+                )
+                for request, outcome in turn.calls
+            )
+            self._last_answer = self._log(
+                heard.model_copy(
+                    update={
+                        "answer": turn.answer,
+                        "tools": tools,
+                        "first_token_ms": timings.first_token,
+                        "first_sentence_ms": timings.first_sentence,
+                        "first_audio_ms": timings.first_audio,
+                        "interrupted": timings.interrupted,
+                    }
+                )
+            )
         self._print(timings.line())
         return timings
 
-    async def _stop(self, lang: str) -> None:
-        """ "Stop" without the model: the speech is already cut; stop ringing timers."""
+    def _log(self, record: TurnRecord) -> TurnRecord:
+        """Write the turn to the turn log; a full disk never stops the conversation."""
+        if self._turn_log is None:
+            return record
+        try:
+            return self._turn_log.append(record)
+        except OSError as exc:
+            self._print(f"jarvis: turn log not written: {exc}")
+            return record
+
+    def _note_trial(self, lang: str) -> str:
+        """ "Ça n'a pas marché": the previous exchange goes to the trial log, once.
+
+        Returns what to say."""
+        assert self._trial_log is not None
+        last = self._last_answer
+        if last is None:
+            text = t("trial.nothing_to_note", lang)
+        elif last.id in self._noted:
+            text = t("trial.already", lang)
+        else:
+            try:
+                self._trial_log.add(last)
+            except OSError as exc:
+                self._print(f"jarvis: trial log not written: {exc}")
+                text = t("tool.failed", lang)
+            else:
+                self._noted.add(last.id)
+                self._print(f"(trial log: {last.id})")
+                text = t("trial.noted", lang)
+        return text
+
+    def _stop(self) -> dict[str, str]:
+        """ "Stop" without the model: the speech is already cut; stop ringing timers.
+
+        Returns what to say, with its language."""
         stopped = self.timers.stop_ringing()
         self._print("(stop)")
-        for timer in stopped:
-            await self._say(timer_speech("stopped", timer.label, timer.lang), timer.lang)
+        return {timer_speech("stopped", timer.label, timer.lang): timer.lang for timer in stopped}
 
     async def _ring(self, timer: Timer) -> None:
         if self._listening:
@@ -266,10 +355,13 @@ async def run_talk(
     temperature: float = 0.15,
     memory: FactStore | None = None,
     personality: str = "",
+    turn_log: TurnLog | None = None,
+    trial_log: TrialLog | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
+    `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
 
     `tools`: builds the tool registry around the timers of this conversation (P-05).
     `memory`: the remembered facts, sent with each question (P-06).
@@ -311,6 +403,8 @@ async def run_talk(
             timer_settings=timer_settings,
             temperature=temperature,
             memory=memory,
+            turn_log=turn_log,
+            trial_log=trial_log,
         )
         if tools is not None:
             talk.registry = tools(talk.timers)

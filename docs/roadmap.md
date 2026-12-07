@@ -41,7 +41,7 @@ Tickets for M1–M12 are written at the start of each milestone, from the techni
 
 ## Improvement loop
 
-1. Use Jarvis daily; say "Jarvis, note that didn't work" or add a line to `trial-log.md`.
+1. Use Jarvis daily; say "Jarvis, note que ça n'a pas marché" or add a row to `data/trial-log.md` (never committed; see `trial-log.md`).
 2. Each failure becomes a ticket, labelled `understanding`, `tool`, `latency`, `voice` or `personality`.
 3. An agent fixes it, or tries an alternative through configuration only (model, voice, threshold).
 4. Evaluation suites are replayed; the alternative is kept only if it scores better.

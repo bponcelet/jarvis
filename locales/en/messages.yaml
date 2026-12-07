@@ -42,6 +42,11 @@ duration.and: "{first} and {second}"
 # A plain yes (an answer to an offer from Jarvis), separated by |.
 intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes thanks"
 intent.stop: "stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
+# Trial-log command (P-08): the whole utterance, with or without the name, separated by |.
+trial.words: "note that that didn't work|note that didn't work|that didn't work|that did not work|it didn't work|that's not what i expected|that is not what i expected"
+trial.noted: "Noted in the trial log."
+trial.nothing_to_note: "There is no exchange to note yet."
+trial.already: "That exchange is already noted."
 
 # Simple memory (P-06): {fact} is the fact as remembered ("your brother is called Tom").
 memory.saved: "Got it: {fact}."
@@ -66,6 +71,3 @@ memory.stop_words: >-
   his she her hers we us our they them their what which who whom how when where why yes
   no not all very also so but if can could will would know tell remember forget note
   jarvis
-
-trial.noted: "Noted, I'm keeping this exchange so we can improve it."
-trial.nothing_to_note: "There's no exchange to note yet."

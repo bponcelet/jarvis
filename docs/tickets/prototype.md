@@ -173,6 +173,18 @@ A third pull request fixes what Ben's first session with tools showed:
 - [ ] Each turn shows end-of-speech, STT, LLM first sentence, TTS first audio timings.
 - [ ] The trial-log command works by voice.
 
+**Delivered (2026-12-07)**, to be ticked after Ben's session:
+- **Turn log.** `jarvis talk` appends every turn to `data/turns.jsonl`, one JSON line each (`services/orchestrator/turn_log.py`). A line holds:
+  - the end of speech, as a UTC time;
+  - the milliseconds from it to the transcript, the first token, the first sentence and the first audio;
+  - the question and the answer, and the language;
+  - each tool call with its arguments and status;
+  - whether the answer was interrupted;
+  - the model and the voice;
+  - the kind of turn: `answer`, `stop` or `trial`.
+- **Retention.** The file holds conversation data, not a technical log. It stays in `data/` and is never committed. Turns older than `turn_log.retention_days` (30, technical spec, section 12) are removed at startup. Appending a turn takes 0.3 ms, after the answer has been spoken. Pruning 3,000 turns takes 24 ms.
+- **Trial log.** "Jarvis, note que ça n'a pas marché" ("ça n'a pas fonctionné", "ce n'est pas ce que j'attendais"…) is recognised without the model, like "stop" (`services/fast_intents/trial.py`). The whole utterance must be one of the phrases of `trial.words`, so "Note que la recette n'a pas marché avec du beurre" is still a fact to remember. The previous answered exchange gets a row in `data/trial-log.md` with its turn id, once only, and Jarvis confirms from the locales. The `trial-log.md` file of the repository explains the columns and holds no entries.
+
 ## P-09 — Entry point and smoke test
 
 **Scope**: `uv run jarvis` starts the loop; `uv run jarvis check` verifies Ollama, the model, CUDA, audio devices and SearXNG, and prints what is missing.

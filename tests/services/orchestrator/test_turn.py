@@ -369,3 +369,11 @@ async def test_nothing_to_remember_goes_to_the_model() -> None:
     current = memory_turn(llm, memory)
     assert await said(current, "Tu retiens bien les dates ?") == ["Je retiens surtout les dates."]
     assert memory.all() == [] and len(llm.requests) == 2
+
+
+async def test_the_calls_of_the_turn_are_kept_with_their_outcome() -> None:
+    # P-08: the turn log records each call and its status.
+    current = turn(ScriptedLLM(calls("timer_start")))
+    await said(current)
+    ((request, outcome),) = current.calls
+    assert request.name == "timer_start" and outcome.status is ToolStatus.DONE
