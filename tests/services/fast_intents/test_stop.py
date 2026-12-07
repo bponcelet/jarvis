@@ -10,7 +10,7 @@ from jarvis.services.fast_intents.stop import is_stop
 @pytest.mark.parametrize(
     "text",
     ["Stop.", "stop !", "Jarvis, stop.", "Arrête.", "C'est bon !", "Ça suffit.", "Stop, Jarvis",
-     "OK, merci.", "  STOP  "],
+     "OK, merci.", "  STOP  ", "Ok, stop !", "OK, arrête."],
 )  # fmt: skip
 def test_stop_words(text: str) -> None:
     assert is_stop(text, "fr", "Jarvis")

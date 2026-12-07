@@ -408,6 +408,49 @@ async def test_no_second_wording_when_the_first_found_no_fact() -> None:
     assert len(llm.requests) == 2
 
 
+async def test_a_false_claim_to_have_forgotten_is_replaced_by_the_truth() -> None:
+    # Ben's session after P-09: "Est-ce que tu peux oublier mon chat ?" got "Oui, j'ai
+    # oublié le nom de votre chat." and the fact stayed.
+    memory = FactStore(":memory:")
+    memory.add("votre frère s'appelle Antoine", "fr")
+    llm = ScriptedLLM(text("Oui, j'ai oublié tout cela."))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Tu peux laisser tomber cette histoire ?") == [
+        t("memory.not_forgotten", "fr") + "\n"
+    ]
+    assert len(memory.all()) == 1
+
+
+async def test_done_after_naming_a_change_of_memory_is_a_claim() -> None:
+    # The real model, asked to "laisser tomber": "Je peux oublier le nom de votre chat.
+    # C'est fait." with nothing deleted.
+    memory = FactStore(":memory:")
+    memory.add("votre frère s'appelle Antoine", "fr")
+    llm = ScriptedLLM(text("Je peux oublier cela. C'est fait."))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Tu veux bien passer à autre chose ?") == [
+        "Je peux oublier cela.\n",
+        t("memory.not_forgotten", "fr") + "\n",
+    ]
+    assert len(memory.all()) == 1
+
+
+async def test_done_without_naming_a_change_of_memory_is_fine() -> None:
+    llm = ScriptedLLM(text("Je regarde. C'est fait."))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Tu peux vérifier ?") == ["Je regarde.\n", "C'est fait.\n"]
+
+
+async def test_a_vague_request_to_forget_finds_the_fact() -> None:
+    memory = FactStore(":memory:")
+    memory.add("le nom de votre chat est Moustache", "fr")
+    current = memory_turn(ScriptedLLM(), memory)
+    assert await said(current, "Est-ce que tu peux oublier mon chat ?") == [
+        "J'ai oublié que le nom de votre chat est Moustache.\n"
+    ]
+    assert memory.all() == []
+
+
 async def test_recalling_a_fact_is_not_a_claim() -> None:
     memory = FactStore(":memory:")
     memory.add("votre chat s'appelle Moustache", "fr")

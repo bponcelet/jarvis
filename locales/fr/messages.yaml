@@ -52,7 +52,7 @@ duration.and: "{first} et {second}"
 # Chemin rapide sans le modèle : mots qui arrêtent une sonnerie, séparés par |.
 # Un « oui » à lui seul (réponse à une offre de Jarvis), séparés par |.
 intent.yes: "oui|ouais|oui merci|oui s'il te plaît|oui s'il vous plaît|oui vas-y|vas-y|d'accord|oui d'accord|ok|okay|bien sûr|oui bien sûr|volontiers|oui volontiers|oui oui|carrément"
-intent.stop: "stop|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
+intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
 # Commande du journal d'essais (P-08) : la phrase entière, avec ou sans le nom, séparées par |.
 trial.words: "note que ça n'a pas marché|note que ça a pas marché|ça n'a pas marché|ça a pas marché|note que ça n'a pas fonctionné|ça n'a pas fonctionné|ça a pas fonctionné|ce n'est pas ce que j'attendais|c'est pas ce que j'attendais|note que ça ne marche pas|ça ne marche pas"
 trial.noted: "C'est consigné dans le journal d'essais."
@@ -68,7 +68,7 @@ memory.sensitive: "Je préfère ne pas retenir de numéros ni de codes."
 # Mots d'une demande de retenir, séparés par | : sans eux, Jarvis ne peut rien retenir.
 memory.remember_words: "souviens-toi|souvenez-vous|rappelle-toi|rappelez-vous|retiens|retenez|retenir|note que|notez que|noter que|note bien|mémorise|mémorisez|mémoriser|n'oublie pas|n'oubliez pas|garde en mémoire|garde en tête|enregistre que|note-le|note-la|note ça|retiens-le|retiens ça|te rappeler|vous rappeler|te souvenir|vous souvenir|garder en mémoire|garder en tête|gardez en mémoire|enregistrer|enregistrez|noter ça|notez ça|notez-le"
 # Mots d'une demande d'oublier, séparés par | (« n'oublie pas » est une demande de retenir).
-memory.forget_words: "oublie|oubliez|oublier"
+memory.forget_words: "oublie|oubliez|oublier|efface|effacez|effacer|supprime|supprimez|supprimer|laisse tomber|laissez tomber|laisser tomber|ne garde plus|ne gardez plus|ne retiens plus|ne retenez plus"
 # Une offre de Jarvis de retenir (« Je peux le noter si vous le souhaitez. ») : un « oui » y répond.
 memory.offer_words: "noter|note|retenir|retiens|souvienne|souvenir|mémoriser|garde en mémoire"
 # Pour que le modèle formule le fait à retenir ; AUCUN quand il n'y en a pas.
@@ -79,6 +79,12 @@ memory.extract_none: "AUCUN"
 memory.claim_words: "je m'en souviendrai|je m'en rappellerai|je vais m'en souvenir|je le retiendrai|je la retiendrai|je retiendrai|je retiens|je l'ai retenu|je l'ai retenue|c'est noté|bien noté|noté|je note|je le note|j'ai noté|je l'ai noté|je prends note|c'est enregistré|je l'ai enregistré|je garde ça en mémoire|je le garde en mémoire|je vais le noter|je vais le retenir"
 # Quand le modèle a prétendu retenir sans qu'aucun fait n'ait été enregistré.
 memory.not_saved: "Je ne l'ai pas enregistré : pour que je m'en souvienne, demandez-moi de le retenir."
+# Phrases du modèle qui prétendent avoir oublié (P-06) : sans fait effacé dans le tour, elles ne sont pas dites.
+memory.forget_claim_words: "je vais oublier|je vais l'oublier|je l'oublie|je vais effacer|je vais l'effacer|je vais supprimer|j'ai oublié|je l'ai oublié|je l'ai oubliée|c'est oublié|c'est effacé|je l'ai effacé|je l'ai effacée|j'ai effacé|c'est supprimé|je l'ai supprimé|je l'ai supprimée|j'ai supprimé"
+# Après une phrase qui parle de retenir ou d'oublier, ces phrases prétendent l'avoir fait.
+memory.done_words: "c'est fait|c'est chose faite|voilà qui est fait|voilà c'est fait"
+# Quand le modèle a prétendu oublier sans qu'aucun fait n'ait été effacé.
+memory.not_forgotten: "Je n'ai rien effacé : je n'ai pas reconnu le fait à oublier. Pouvez-vous le redire plus précisément ?"
 # Mots ignorés pour retrouver un fait, séparés par des espaces (accents et majuscules ignorés).
 memory.stop_words: >-
   le la les un une des du de et ou au aux en dans sur sous pour par avec sans chez ce cet
@@ -87,4 +93,6 @@ memory.stop_words: >-
   leur leurs mon ma mes ton ta tes son sa ses notre nos votre vos ne pas plus comment
   combien où quand pourquoi oui non tout tous toute toutes très bien aussi alors donc
   mais si fait faire peux peut veux veut sais sait dis dit souviens souvenir retiens
-  rappelle note oublie jarvis
+  rappelle note oublie oubliez oublier efface effacez effacer supprime supprimez supprimer
+  pouvez pourriez pourrais savez laisse laissez laisser tomber garde gardez garder rien
+  retenez accord jarvis
