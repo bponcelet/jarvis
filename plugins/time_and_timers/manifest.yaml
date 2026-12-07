@@ -34,7 +34,9 @@ tools:
             "timer" in the user's language.
         minutes:
           type: number
-          description: Duration in minutes; may be fractional (0.5 for 30 seconds).
+          description: >-
+            Duration in minutes, converted from what the user said: seconds are divided
+            by 60 (10 secondes is 0.17, 30 secondes is 0.5), hours multiplied by 60.
       required: [label, minutes]
   - name: timer.cancel
     description: Cancel a running or ringing timer.

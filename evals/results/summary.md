@@ -4,7 +4,13 @@ One line per run of `uv run jarvis eval tools` (ticket M1-01). The full results,
 answer, stay in the JSON files next to this one, which are not committed. "Prompt" and
 "cases" are hashes: a change of system prompt, tool descriptions or cases shows there.
 
+"GPU" is Ollama's own figure (`/api/ps`), the model with its context. Ollama 0.2x
+underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`, ADR 0014).
+
 | Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First | GPU | Runs | Prompt | Cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-07T11:31 | mistral-small3.2:24b | 0.15 | 88% (281/318) | 88% | 6 | 713 ms | - | 3 | f988f5fd2b9f | 41ec0ffe6045 |
 | 2026-12-07T11:50 | mistral-small3.2:24b | 0.15 | 93% (295/318) | 90% | 0 | 698 ms | - | 3 | f988f5fd2b9f | 41ec0ffe6045 |
+| 2026-12-07T13:42 | mistral-small3.2:24b | 0.15 | 90% (810/903) | 87% | 6 | 563 ms | 19.7 GB | 3 | f988f5fd2b9f | 40215e9c84c1 |
+| 2026-12-07T13:56 | qwen3.6:27b | 0.7 | 95% (858/903) | 96% | 4 | 940 ms | 16.9 GB | 3 | f988f5fd2b9f | 40215e9c84c1 |
+| 2026-12-07T14:17 | gemma4:26b | 1.0 | 98% (885/903) | 95% | 9 | 297 ms | 1.1 GB | 3 | f988f5fd2b9f | 40215e9c84c1 |

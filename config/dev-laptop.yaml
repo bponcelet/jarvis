@@ -4,8 +4,11 @@ languages: [fr]
 assistant_name: Jarvis
 llm:
   base_url: http://localhost:11434/v1
-  model: mistral-small3.2:24b  # Apache-2.0; prototype choice, final choice at milestone 1
+  model: gemma4:26b          # Gemma 4 26B A4B, Apache-2.0; chosen at milestone 1 (ADR 0014)
   context_tokens: 16384
+  temperature: 1.0           # Google's recommendation for Gemma 4 (with top_p 0.95, top_k 64)
+  top_p: 0.95
+  reasoning: "off"           # no hidden reasoning before the answer
 stt:
   backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan
   model: large-v3-turbo      # MIT; downloaded once (~1.6 GB) to the Hugging Face cache

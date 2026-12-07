@@ -46,18 +46,18 @@ uv run pytest
 
 ## 4. Pull candidate models
 
-The main model is chosen at milestone 1 among three candidates (technical spec, section 3). Check the exact tags on the Ollama library, then pull them, for example:
+The main model is Gemma 4 26B A4B, chosen at milestone 1 on the French tool-calling suite ([ADR 0014](adr/0014-gemma-4-as-the-main-model.md)). It needs a recent Ollama (`winget upgrade --id Ollama.Ollama` if the pull asks for a newer version):
 
 ```powershell
-ollama pull mistral-small3.2:24b
-ollama pull qwen3.6:27b
-# and the Gemma 4 27B tag listed on the Ollama library
+ollama pull gemma4:26b
 ollama list
 ```
 
+To compare another model, pull it and override the model and its sampling for one run, for example `$env:JARVIS__LLM__MODEL="qwen3.6:27b"; $env:JARVIS__LLM__TEMPERATURE="0.7"; $env:JARVIS__LLM__TOP_P="0.8"; uv run jarvis eval tools --repeat 3`, then `Remove-Item Env:JARVIS__LLM__*`.
+
 Check the GPU is used: run `ollama run <model> "Bonjour"` and look for the GPU in `ollama ps`.
 
-The prototype uses `mistral-small3.2:24b` (Apache-2.0, `llm.model` in `config/dev-laptop.yaml`). Check Jarvis reaches it; the answer streams and the log gives the time to the first token:
+Jarvis uses `gemma4:26b` (Apache-2.0, `llm.model` in `config/dev-laptop.yaml`). Check Jarvis reaches it; the answer streams and the log gives the time to the first token:
 
 ```powershell
 uv run jarvis ask "Quelle est la capitale de la Belgique ?"

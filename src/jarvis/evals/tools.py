@@ -418,6 +418,9 @@ One line per run of `uv run jarvis eval tools` (ticket M1-01). The full results,
 answer, stay in the JSON files next to this one, which are not committed. "Prompt" and
 "cases" are hashes: a change of system prompt, tool descriptions or cases shows there.
 
+"GPU" is Ollama's own figure (`/api/ps`), the model with its context. Ollama 0.2x
+underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`, ADR 0014).
+
 | Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First | GPU | Runs | Prompt | Cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 """

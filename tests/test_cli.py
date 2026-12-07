@@ -44,7 +44,7 @@ def test_check_runs_the_checks_and_returns_their_code(
 ) -> None:
     monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))
     assert main(["check"]) == 1
-    assert [config.llm.model for config in checked] == ["mistral-small3.2:24b"]
+    assert [config.llm.model for config in checked] == ["gemma4:26b"]
 
 
 def test_invalid_config_stops_startup_with_a_clear_message(  # type: ignore[no-untyped-def]
