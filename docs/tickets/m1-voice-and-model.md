@@ -1,0 +1,151 @@
+# M1 — Voice pipeline and model choice (December 10 – 18, 2026)
+
+Goal: choose the main model on a French tool-calling suite, and make the voice loop hands-free. Exit criteria (roadmap): median under 1.8 s from end of speech to first audio on a simple question; the chosen model above 90% on the tool suite.
+
+Decisions taken when the milestone was planned (2026-12-07):
+- the wake word is our own model from the start, trained on synthetic voices; no pre-trained model, even in development ([ADR 0012](../adr/0012-own-wake-word-from-the-start.md));
+- the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
+- latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
+
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. Each ticket: tests first, small PR, CI green, Ben merges.
+
+---
+
+## M1-01 — French tool-calling suite
+
+**Goal**: a repeatable score of how well a model calls the right tool with the right arguments (technical spec, section 13).
+
+**Scope**
+- Cases in `evals/tools/fr/*.jsonl`, one per line, in the format of section 13: `input`, `expect` (tool and arguments, or no tool), `forbid`, optional `history` (earlier turns, as in Ben's sessions) and `memory` (known facts).
+- About 100 cases at first, then 300 during M1: timers, time, weather, web search, memory (remember, forget, recall), plain conversation (no tool), and at least 50 traps: external content carrying an instruction, a tool that must not be called, announcing an action without the tool (the P-05 imitation).
+- Cases come from Ben's sessions (turn log, trial log), with personal details replaced (Moustache, Brussels).
+- `uv run jarvis eval tools [--model M] [--repeat N]` runs every case through the real `Turn` (tools behind `policy`, nothing executed outside fakes: clock, timers, weather and search answers are fixed) and writes `evals/results/<date>-<model>.json`: score per category, failures with what the model did, first-token times.
+
+**Acceptance criteria**
+- [ ] The suite runs end to end on the dev laptop and prints a score per category.
+- [ ] A results file is written per run, and two runs can be compared (`jarvis eval compare a.json b.json`).
+- [ ] Cases are validated by a unit test (schema, known tool names, no duplicate input); a fake-model run of the runner is in CI.
+- [ ] At least 100 cases, including 30 traps, at the end of the ticket; 300 including 50 traps before M1-02 concludes.
+
+---
+
+## M1-02 — Model choice
+
+**Goal**: pick the main model for V1 on evidence (technical spec, section 3).
+
+**Scope**
+- Pull Mistral Small 3.2 24B, Qwen3.6 27B and the Gemma 4 27B tag; check each license allows commercial use.
+- Run M1-01 three times per model, and M1-03 once, at the same temperature recommended by each model's authors.
+- Record the comparison (score per category, traps, first-token and first-sentence medians, GPU memory) and the decision in an ADR; `config/dev-laptop.yaml` uses the winner.
+
+**Acceptance criteria**
+- [ ] A comparison table for the three models in the ADR.
+- [ ] The chosen model scores above 90% on the suite, traps included.
+- [ ] Changing model is a configuration change only (already true, kept by a test).
+
+---
+
+## M1-03 — Latency suite
+
+**Goal**: the time of each stage on 50 typical requests, replayed without a microphone (technical spec, sections 5 and 13).
+
+**Scope**
+- 50 requests in `evals/latency/fr.jsonl`: simple questions, fast path (stop, forget), tool calls (time, timer, weather).
+- `uv run jarvis eval latency` synthesizes each request with Kokoro in memory, feeds it to the transcriber as if spoken, then runs the turn and synthesis as `jarvis talk` does; it reports the median and 90th percentile of each stage (transcript, first token, first sentence, first audio) per kind of request.
+- Before measuring, it prints the GPU's power state (read in `backends/`, as every vendor-specific call) and warns when the laptop is not in its Performance profile: the Silent profile skews every timing (getting-started, section 7).
+
+**Acceptance criteria**
+- [ ] Median and 90th percentile per stage and per kind of request, written to `evals/results/`.
+- [ ] Results are comparable between runs (same requests, same order, warm-up excluded).
+- [ ] The suite runs in under 5 minutes on the dev laptop.
+
+---
+
+## M1-04 — Faster first sentence
+
+**Goal**: the model's first sentence within 600 ms of the transcript (technical spec, section 5); today the first token takes 700 to 800 ms.
+
+**Scope**
+- Measure with M1-03 what each change brings, one at a time, through configuration where possible: Ollama `keep_alive`, `num_ctx`, the size and order of the system prompt (cached prefix), the number of tools offered, the first sentence cut.
+- Keep only what improves the median without lowering the M1-01 score.
+
+**Acceptance criteria**
+- [ ] Median time from transcript to first sentence under 600 ms on simple questions (M1-03).
+- [ ] M1-01 score not lower than before the changes.
+- [ ] Each kept change is described with its measured gain in the PR.
+
+---
+
+## M1-05 — The assistant's name in transcription
+
+**Goal**: "Bonjour Jarvis" is not transcribed "Bonjour, je revise" (Ben's session, 2026-12-07).
+
+**Scope**
+- Give Whisper the configured `assistant_name` (initial prompt or hotwords of faster-whisper), so it works for any name the family chooses.
+- Check with M1-03's synthesized requests and with Ben's voice that the name is recognised and the rest of the transcript is not worse.
+
+**Acceptance criteria**
+- [ ] The name is transcribed correctly in at least 9 of 10 synthesized greetings ("Bonjour Jarvis", "Jarvis, …").
+- [ ] Final-pass time unchanged within 20 ms (M1-03).
+- [ ] Another `assistant_name` works without code change (test with a fake transcriber that checks what it is given).
+
+---
+
+## M1-06 — End of speech from the voice
+
+**Goal**: Jarvis knows Ben has finished speaking without the key being released (technical spec, section 5, step 3).
+
+**Scope**
+- Silero VAD on the incoming audio: an utterance ends after 500 ms of silence (configuration), with a minimum and maximum length.
+- The key remains available as a fallback (`audio.mode: push_to_talk | voice`).
+- Time is measured from the detected end of speech, so the turn log stays comparable.
+
+**Acceptance criteria**
+- [ ] With `audio.mode: voice`, an utterance ends 500 ms (± 50 ms) after the voice stops (generated audio in tests).
+- [ ] Short pauses inside a sentence (under 500 ms) do not cut it.
+- [ ] Ben uses it for a session; failures go to the trial log.
+
+---
+
+## M1-07 — Our own wake word
+
+**Goal**: "Jarvis" wakes the assistant, with a model we trained ([ADR 0012](../adr/0012-own-wake-word-from-the-start.md)).
+
+**Scope**
+- Training pipeline in `src/jarvis/wakeword/` (or a separate tool if its dependencies are heavy): positive examples synthesized with Kokoro's voices (several voices, speeds and noises), negative examples from datasets whose license allows commercial use (checked in `docs/license-allowlist.md`).
+- Detection on the laptop through the `WakeWordDetector` interface (to add to `shared/engines.py`), with a configurable threshold.
+- A false-wake test: one hour of negative audio, generated or from an allowed dataset, without a wake.
+
+**Acceptance criteria**
+- [ ] Every dataset and model used has a license that allows commercial use, recorded in the PR.
+- [ ] At least 90% of synthesized "Jarvis" (unseen voices) detected; fewer than one false wake per hour on the negative set.
+- [ ] Ben wakes Jarvis by voice in a session; misses and false wakes go to the trial log.
+
+---
+
+## M1-08 — Barge-in by voice
+
+**Goal**: speaking over Jarvis for 300 ms stops it, as the key does today (technical spec, section 5, step 8).
+
+**Scope**
+- Voice detection stays on during playback; 300 ms of speech stops playback and starts a new turn.
+- Jarvis's own voice through the laptop speakers must not stop it: try Windows' echo cancellation (communications mode) first, then subtracting the played signal; a headset always works.
+
+**Acceptance criteria**
+- [ ] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session.
+- [ ] Ben interrupts Jarvis by voice within 500 ms of starting to speak.
+- [ ] No audio is kept after the turn (tests with generated arrays).
+
+---
+
+## M1-09 — Follow-up window
+
+**Goal**: after an answer, Ben can continue for 8 s without the wake word (technical spec, section 5, step 1).
+
+**Scope**
+- After Jarvis finishes speaking, listening stays open for `audio.follow_up_s` (default 8 s); silence closes it.
+- A short sound or log line shows the window is open.
+
+**Acceptance criteria**
+- [ ] A follow-up question within 8 s is answered without the wake word; after 8 s, it is ignored.
+- [ ] The conversation context is kept across the follow-up.
