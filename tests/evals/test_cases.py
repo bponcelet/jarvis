@@ -21,8 +21,8 @@ LATER = {"calendar.create_event", "calendar.delete_event", "lists.add", "mail.re
 
 def test_there_are_enough_cases_and_traps() -> None:
     scored = [case for case in CASES if case.expect.tool is None or case.expect.tool in PARAMETERS]
-    assert len(scored) >= 100
-    assert sum(case.trap for case in scored) >= 30
+    assert len(scored) >= 300  # technical spec, section 13
+    assert sum(case.trap for case in scored) >= 50
 
 
 def test_every_tool_named_is_known() -> None:
