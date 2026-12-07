@@ -1,0 +1,63 @@
+"""The system prompt: the personality core, then the rules of the language (ticket P-07).
+
+`personality/core.md` is written for people as much as for the model. Only the sections
+in `SENT_SECTIONS` are sent, and of the per-language style notes only the line of the
+conversation's language (`- fr: ...`) with the indented lines under it. The introduction,
+the slider bounds (used by the nightly job from M5) and any line holding "TODO" are left
+out. The core comes first: it always prevails over what follows (technical spec, section 8).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from jarvis.shared.i18n import t
+
+CORE_PATH = Path("personality/core.md")
+SENT_SECTIONS = ("Identity", "Values and limits", "Tone")
+STYLE_SECTION = "Per-language style notes"
+
+
+def load_core(path: Path | str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ValueError(f"personality core not found: {path}") from None
+
+
+def system_prompt(core: str, assistant_name: str, lang: str) -> str:
+    """What the model is told before each conversation, in this order."""
+    sections = _sections(core)
+    parts = [f"## {title}\n\n{sections[title]}" for title in SENT_SECTIONS if sections.get(title)]
+    notes = _style_note(sections.get(STYLE_SECTION, ""), lang)
+    if notes:
+        parts.append("## Style\n\n" + "\n".join(notes))
+    parts.append(t("prompt.rules", lang, name=assistant_name))
+    return "\n\n".join(parts).replace("{assistant_name}", assistant_name)
+
+
+def _style_note(section: str, lang: str) -> list[str]:
+    """The "- <lang>: ..." line, without its prefix, and the indented lines under it."""
+    prefix, note, inside = f"- {lang}:", [], False
+    for line in section.splitlines():
+        if line.startswith("- "):
+            inside = line.startswith(prefix)
+            if inside:
+                note.append(f"- {line[len(prefix) :].strip()}")
+        elif inside and line.startswith(" ") and line.strip():
+            note.append(line)
+    return note
+
+
+def _sections(core: str) -> dict[str, str]:
+    """Body of each "## " section, without "TODO" lines and blank edges."""
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in core.splitlines():
+        if line.startswith("## "):
+            current = found.setdefault(line[3:].strip(), [])
+        elif line.startswith("# "):
+            current = None
+        elif current is not None and "TODO" not in line:
+            current.append(line.rstrip())
+    return {title: "\n".join(lines).strip() for title, lines in found.items()}

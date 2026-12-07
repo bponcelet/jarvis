@@ -32,6 +32,7 @@ from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
 from jarvis.services.fast_intents.stop import is_stop
+from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
@@ -264,8 +265,11 @@ async def run_talk(
     timer_settings: TimerSettings | None = None,
     temperature: float = 0.15,
     memory: FactStore | None = None,
+    personality: str = "",
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
+
+    `personality`: the text of the personality core, sent first in the system prompt (P-07).
 
     `tools`: builds the tool registry around the timers of this conversation (P-05).
     `memory`: the remembered facts, sent with each question (P-06).
@@ -292,7 +296,7 @@ async def run_talk(
         out.write("\r" + shown.ljust(width))
         out.flush()
 
-    conversation = Conversation(system=t("prompt.system", languages[0], name=assistant_name))
+    conversation = Conversation(system_prompt(personality, assistant_name, languages[0]))
     if warm_up:
         print("Warming up the language model...", file=out, flush=True)
         await _warm_up(llm, conversation, out)

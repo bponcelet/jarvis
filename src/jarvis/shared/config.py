@@ -222,6 +222,13 @@ class ToolSettings(_Section):
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
 
 
+class PersonalitySettings(_Section):
+    """Personality core (ticket P-07): who Jarvis is, before the rules of the language."""
+
+    # Markdown file, relative to the folder Jarvis runs from.
+    core_path: str = Field(default="personality/core.md", min_length=1)
+
+
 class MemorySettings(_Section):
     """Simple memory (ticket P-06): facts the family asked Jarvis to remember."""
 
@@ -255,6 +262,7 @@ class JarvisConfig(BaseSettings):
     timers: TimerSettings = Field(default_factory=TimerSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
+    personality: PersonalitySettings = Field(default_factory=PersonalitySettings)
     quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @classmethod
