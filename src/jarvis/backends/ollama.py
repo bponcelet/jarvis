@@ -1,4 +1,4 @@
-"""What only an Ollama server tells: where the model sits in memory (ticket P-09).
+"""What only an Ollama server tells: where the model sits in memory (tickets P-09, M1-02).
 
 Ollama serves the OpenAI-compatible API under `/v1`, and its own API next to it.
 """
@@ -16,6 +16,21 @@ async def gpu_share(base_url: str, model: str, get_json: GetJson) -> float | Non
 
     None when it is unknown: not an Ollama server, or the model is not loaded.
     """
+    entry = await _loaded(base_url, model, get_json)
+    if entry is None:
+        return None
+    size, in_gpu = entry.get("size") or 0, entry.get("size_vram") or 0
+    return min(in_gpu / size, 1.0) if size else None
+
+
+async def gpu_memory(base_url: str, model: str, get_json: GetJson) -> int | None:
+    """Bytes of GPU memory `model` holds, context included; None when unknown."""
+    entry = await _loaded(base_url, model, get_json)
+    in_gpu = entry.get("size_vram") if entry is not None else None
+    return in_gpu if isinstance(in_gpu, int) else None
+
+
+async def _loaded(base_url: str, model: str, get_json: GetJson) -> dict[str, Any] | None:
     root = base_url.rstrip("/").removesuffix("/v1")
     try:
         loaded = await get_json(f"{root}/api/ps")
@@ -23,7 +38,6 @@ async def gpu_share(base_url: str, model: str, get_json: GetJson) -> float | Non
     except Exception:  # any server, any answer: unknown
         return None
     for entry in entries:
-        if model in (entry.get("name"), entry.get("model")):
-            size, in_gpu = entry.get("size") or 0, entry.get("size_vram") or 0
-            return min(in_gpu / size, 1.0) if size else None
+        if isinstance(entry, dict) and model in (entry.get("name"), entry.get("model")):
+            return entry
     return None

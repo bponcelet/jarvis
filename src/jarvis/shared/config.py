@@ -113,6 +113,11 @@ class LLMSettings(_Section):
     # Mistral recommends 0.15 for Small 3.2; at 0.4 it often announced an action in words
     # instead of calling the tool (P-05: 5 calls out of 12, against 10 at 0.15).
     temperature: float = Field(default=0.15, ge=0.0, le=2.0)
+    # Nucleus sampling; None leaves the model's own default (Qwen and Gemma: 0.95).
+    top_p: float | None = Field(default=None, gt=0.0, le=1.0)
+    # "off": no hidden reasoning before the answer (Qwen3.6 thinks by default, seconds a
+    # turn); "default": the model's own behaviour. Ignored by models that never think.
+    reasoning: Literal["off", "default"] = "off"
 
 
 class STTSettings(_Section):

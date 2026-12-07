@@ -141,6 +141,12 @@ async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
         print(f"\njarvis: {exc}", file=sys.stderr)
         return 1
     print()
+    if config.llm.backend != "fake":
+        from jarvis.backends import ollama
+        from jarvis.check import http_get_json
+
+        used = await ollama.gpu_memory(str(config.llm.base_url), config.llm.model, http_get_json)
+        run.gpu_memory_gb = used / 1e9 if used is not None else None
     print(tools.report(run))
     print(f"Results: {tools.save(run)}")
     return 0

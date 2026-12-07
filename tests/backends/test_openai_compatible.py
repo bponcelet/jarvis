@@ -160,6 +160,22 @@ async def test_request_uses_configured_model_and_generation_limits() -> None:
     assert "tools" not in body  # no tools offered: none sent
 
 
+async def test_thinking_is_off_and_top_p_left_to_the_server_by_default() -> None:
+    # Qwen3.6 thinks before answering unless told not to: seconds lost on a voice turn (M1-02).
+    server = Server.streaming(text_chunks("Oui."))
+    await collect(server.client())
+    assert server.body["reasoning_effort"] == "none"
+    assert "top_p" not in server.body
+
+
+async def test_sampling_and_thinking_come_from_the_configuration() -> None:
+    settings = LLMSettings(base_url=BASE_URL, model="gemma4:26b", top_p=0.95, reasoning="default")
+    server = Server.streaming(text_chunks("Oui."))
+    await collect(server.client(settings))
+    assert server.body["top_p"] == 0.95
+    assert "reasoning_effort" not in server.body  # the model's own default
+
+
 async def test_switching_model_is_configuration_only() -> None:
     server = Server.streaming(text_chunks("Oui."))
     await collect(server.client(LLMSettings(base_url=BASE_URL, model="qwen3.6:27b")))
