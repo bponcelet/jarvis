@@ -92,13 +92,38 @@ def _words(text: str) -> str:
     return " ".join(_NOT_A_WORD.sub(" ", text.casefold().translate(_APOSTROPHES)).split())
 
 
-def mentions(text: str, key: str, lang: str) -> bool:
+def mentions(text: str, key: str, lang: str, *, outranked_by: str | None = None) -> bool:
     """Whether `text` holds, as whole words, one of the phrases of message `key`.
 
     The message lists phrases separated by |, e.g. "souviens-toi|retiens|note que".
+    With `outranked_by`, a phrase found only inside a longer phrase of that other message
+    does not count: "retiens" in "ne retiens plus" asks to forget, "oublie" in "n'oublie
+    pas" asks to remember (M1-01b).
     """
     said = f" {_words(text)} "
-    return any(f" {phrase} " in said for phrase in map(_words, t(key, lang).split("|")) if phrase)
+    found = _spans(said, key, lang)
+    if outranked_by is None or not found:
+        return bool(found)
+    longer = _spans(said, outranked_by, lang)
+    return any(
+        not any(
+            o_start <= start and end <= o_end and o_end - o_start > end - start
+            for o_start, o_end in longer
+        )
+        for start, end in found
+    )
+
+
+def _spans(said: str, key: str, lang: str) -> list[tuple[int, int]]:
+    """Where the phrases of message `key` are in `said` (padded words), as whole words."""
+    spans = []
+    for phrase in {_words(phrase) for phrase in t(key, lang).split("|")} - {""}:
+        needle = f" {phrase} "
+        start = said.find(needle)
+        while start != -1:
+            spans.append((start, start + len(needle)))
+            start = said.find(needle, start + 1)
+    return spans
 
 
 def is_phrase(text: str, key: str, lang: str) -> bool:

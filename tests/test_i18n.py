@@ -187,6 +187,25 @@ def test_mentions_finds_a_phrase_of_the_locales(text: str, expected: bool) -> No
     assert mentions(text, "memory.remember_words", "fr") is expected
 
 
+@pytest.mark.parametrize(
+    ("text", "key", "other", "expected"),
+    [
+        # A phrase inside a longer phrase of the other list does not count (M1-01b).
+        ("Ne retiens plus que je suis allergique.", "memory.remember_words", "forget", False),
+        ("Ne retiens plus que je suis allergique.", "memory.forget_words", "remember", True),
+        ("N'oublie pas que ma sœur arrive samedi.", "memory.forget_words", "remember", False),
+        ("N'oublie pas que ma sœur arrive samedi.", "memory.remember_words", "forget", True),
+        ("Retiens que le chat est gris.", "memory.remember_words", "forget", True),
+        ("Oublie que le chat est gris.", "memory.forget_words", "remember", True),
+    ],
+)
+def test_a_longer_phrase_of_another_list_outranks_a_shorter_one(
+    text: str, key: str, other: str, expected: bool
+) -> None:
+    outranked_by = f"memory.{other}_words"
+    assert mentions(text, key, "fr", outranked_by=outranked_by) is expected
+
+
 def test_mentions_uses_the_language_of_the_request() -> None:
     assert mentions("Please remember that the car is blue.", "memory.remember_words", "en")
     assert not mentions("The car is blue.", "memory.remember_words", "en")

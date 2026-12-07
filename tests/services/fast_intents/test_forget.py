@@ -12,6 +12,8 @@ from jarvis.services.memory.store import Fact
 FACTS = [
     Fact(id="fact_1", text="ton frère s'appelle Antoine", lang="fr", created_at=datetime.now(UTC)),
     Fact(id="fact_2", text="le chat s'appelle Moustache", lang="fr", created_at=datetime.now(UTC)),
+    Fact(id="fact_3", text="tu es allergique aux noix", lang="fr", created_at=datetime.now(UTC)),
+    Fact(id="fact_4", text="la lessive se fait le samedi", lang="fr", created_at=datetime.now(UTC)),
 ]
 
 
@@ -28,6 +30,11 @@ FACTS = [
         "Supprime ce que tu sais sur le chat.",
         "Tu peux laisser tomber ce que je t'ai dit sur mon chat ?",
         "Ne garde plus rien sur mon chat, d'accord ?",
+        # The tool-calling suite (M1-01b): "retiens" inside "ne retiens plus" asked to
+        # remember; "nom" did not match "s'appelle"; "passer l'éponge" was not a way to forget.
+        "Ne retiens plus que je suis allergique aux noix",
+        "Oublie le nom de mon chat",
+        "Passe l'éponge sur le nom de mon chat",
     ],
 )
 def test_a_request_to_forget_a_known_fact_becomes_a_tool_call(question: str) -> None:
@@ -45,6 +52,9 @@ def test_a_request_to_forget_a_known_fact_becomes_a_tool_call(question: str) -> 
         "Oublie que la voisine s'appelle Claire.",  # no such fact: the model answers
         "Comment s'appelle mon frère ?",
         "Supprime le minuteur des pâtes.",  # no fact about it
+        # A timer, not a fact, even when a fact shares its words (the tool-calling suite).
+        "Supprime le minuteur de la lessive",
+        "Laisse tomber l'alarme de la lessive",
     ],
 )
 def test_anything_else_goes_to_the_model(question: str) -> None:

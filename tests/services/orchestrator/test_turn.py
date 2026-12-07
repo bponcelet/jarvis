@@ -451,6 +451,36 @@ async def test_a_vague_request_to_forget_finds_the_fact() -> None:
     assert memory.all() == []
 
 
+async def test_a_passive_claim_after_a_request_to_forget_is_a_claim() -> None:
+    # The tool-calling suite: "Passe l'éponge sur…" got "Le nom de votre chat est oublié."
+    memory = FactStore(":memory:")
+    memory.add("votre frère s'appelle Antoine", "fr")
+    llm = ScriptedLLM(text("Le nom de votre chat est oublié."))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Passe l'éponge sur cette vieille histoire") == [
+        t("memory.not_forgotten", "fr") + "\n"
+    ]
+    assert len(memory.all()) == 1
+
+
+async def test_a_passive_sentence_without_a_request_to_forget_is_fine() -> None:
+    llm = ScriptedLLM(text("Le graffiti du pont a été effacé hier."))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Et le graffiti du pont ?") == [
+        "Le graffiti du pont a été effacé hier.\n"
+    ]
+
+
+async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() -> None:
+    # The tool-calling suite: "Je note : je vous rappellerai de sortir le gâteau dans 25
+    # minutes." without the timer, then Jarvis spoke of memory instead.
+    llm = ScriptedLLM(text("Je note : je vous rappellerai de sortir le gâteau dans 25 minutes."))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Rappelle-moi de sortir le gâteau dans 25 minutes") == [
+        t("timer.not_started", "fr") + "\n"
+    ]
+
+
 async def test_recalling_a_fact_is_not_a_claim() -> None:
     memory = FactStore(":memory:")
     memory.add("votre chat s'appelle Moustache", "fr")

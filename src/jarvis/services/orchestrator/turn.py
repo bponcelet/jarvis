@@ -23,8 +23,9 @@ remember (ticket P-06).
 
 With memory, the model's text is checked sentence by sentence before it is spoken. A
 sentence that claims to remember ("Je m'en souviendrai.", `memory.claim_words`) when
-nothing was stored, or to have forgotten ("J'ai oublié…") when nothing was deleted, is not
-said: Jarvis says instead that it kept nothing, and how to ask.
+nothing was stored, to have forgotten ("J'ai oublié…") when nothing was deleted, or to have
+started a timer ("Je vous rappellerai…", M1-01b) when none was started, is not said: Jarvis
+says instead what it did not do, and how to ask.
 It never stores the fact itself: the model words plain news as a fact too, and only what
 the family asked to remember is kept. In Ben's session, "Peux-tu te rappeler que mon chat
 s'appelle…" got "Je m'en souviendrai." and nothing was stored; the model then imitated
@@ -35,6 +36,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.remember import (
@@ -66,12 +68,42 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
     return f'<data source="{source}" status="{outcome.status}" untrusted="true">\n{body}\n</data>'
 
 
-# A change of memory the model may claim: the tool that makes it true, the phrases that
-# claim it, the phrases that name it (after which "C'est fait." claims it too), and what
-# Jarvis says instead when the tool did not run in the turn (P-06).
+TIMER_TOOL = "timer_start"
+
+
+@dataclass(frozen=True)
+class _Claim:
+    """An action the model may claim without having done it (P-06, M1-01b).
+
+    `tool` makes it true; `words` claim it; `after_naming` claim it too once the action is
+    named in the question or the answer (`names`): "C'est fait.", "Le nom de votre chat est
+    oublié."; `instead` is what Jarvis says when the tool did not succeed in the turn.
+    """
+
+    tool: str
+    words: str
+    instead: str
+    names: str | None = None
+    after_naming: tuple[str, ...] = ()
+
+
+# The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
 _CLAIMS = (
-    (REMEMBER_TOOL, "memory.claim_words", "memory.remember_words", "memory.not_saved"),
-    (FORGET_TOOL, "memory.forget_claim_words", "memory.forget_words", "memory.not_forgotten"),
+    _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started"),
+    _Claim(
+        REMEMBER_TOOL,
+        "memory.claim_words",
+        "memory.not_saved",
+        names="memory.remember_words",
+        after_naming=("memory.done_words",),
+    ),
+    _Claim(
+        FORGET_TOOL,
+        "memory.forget_claim_words",
+        "memory.not_forgotten",
+        names="memory.forget_words",
+        after_naming=("memory.done_words", "memory.forget_done_words"),
+    ),
 )
 
 
@@ -141,7 +173,7 @@ class Turn:
                             yield self._say(delta.text)
                             continue
                         for sentence in splitter.feed(delta.text):
-                            if claimed := self._claim(sentence, "".join(round_text), lang):
+                            if claimed := self._claim(sentence, question, round_text, lang):
                                 break
                             round_text.append(f"{sentence}\n")
                             yield self._say(f"{sentence}\n")
@@ -154,7 +186,7 @@ class Turn:
                 if aclose is not None:
                     await aclose()
             for sentence in splitter.flush() if splitter is not None and not claimed else []:
-                if claimed := self._claim(sentence, "".join(round_text), lang):
+                if claimed := self._claim(sentence, question, round_text, lang):
                     break
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
@@ -239,21 +271,25 @@ class Turn:
         fact = await fact_to_remember(self._llm, question, lang, previous=previous)
         return remember_request(fact) if fact is not None else None
 
-    def _claim(self, sentence: str, before: str, lang: str) -> str | None:
-        """The message to say instead of a model sentence that claims a change of memory
-        not made in this turn: "Je m'en souviendrai." with nothing stored, "J'ai oublié."
-        with nothing deleted, or "C'est fait." after "Je peux oublier…" (P-06). `before`:
-        what the model said earlier in this round. None when nothing is claimed."""
-        for tool, claims, names, instead in _CLAIMS:
+    def _claim(self, sentence: str, question: str, before: list[str], lang: str) -> str | None:
+        """The message to say instead of a model sentence that claims an action not done
+        in this turn: "Je m'en souviendrai." with nothing stored, "J'ai oublié." with
+        nothing deleted, "Je vous rappellerai…" with no timer, or "C'est fait." after "Je
+        peux oublier…" (P-06, M1-01b). `before`: what the model said earlier in this
+        round. None when nothing is claimed."""
+        context = " ".join((question, *before, sentence))
+        for claim in _CLAIMS:
             done = any(
-                request.name == tool and outcome.status is ToolStatus.DONE
+                request.name == claim.tool and outcome.status is ToolStatus.DONE
                 for request, outcome in self._calls
             )
-            done_after_naming = mentions(sentence, "memory.done_words", lang) and mentions(
-                before + sentence, names, lang
-            )
-            if not done and (mentions(sentence, claims, lang) or done_after_naming):
-                return instead
+            if done:
+                continue
+            if mentions(sentence, claim.words, lang):
+                return claim.instead
+            named = claim.names is not None and mentions(context, claim.names, lang)
+            if named and any(mentions(sentence, key, lang) for key in claim.after_naming):
+                return claim.instead
         return None
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
