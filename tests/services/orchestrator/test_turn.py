@@ -26,6 +26,7 @@ from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import ChatMessage, LLMDelta, ToolCallRequest, ToolSpec
 from jarvis.shared.events import ToolStatus
+from jarvis.shared.i18n import mentions, t
 
 ARGS = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
 PLUGIN = PluginManifest.model_validate(
@@ -365,10 +366,72 @@ async def test_yes_to_an_offer_to_note_stores_the_previous_news() -> None:
 
 async def test_nothing_to_remember_goes_to_the_model() -> None:
     memory = FactStore(":memory:")
-    llm = ScriptedLLM(text("AUCUN"), text("Je retiens surtout les dates."))
+    llm = ScriptedLLM(text("AUCUN"), text("Les dates, oui, en général."))
     current = memory_turn(llm, memory)
-    assert await said(current, "Tu retiens bien les dates ?") == ["Je retiens surtout les dates."]
+    assert await said(current, "Tu retiens bien les dates ?") == ["Les dates, oui, en général.\n"]
     assert memory.all() == [] and len(llm.requests) == 2
+
+
+# --- False claims to remember (P-06, Ben's session after P-08) -------------------------------
+# "Peux-tu te rappeler que mon chat s'appelle…" got "Je m'en souviendrai." and nothing was
+# stored; the model then imitated that answer and announced the weather without the tool.
+
+NEWS = "Mon chat s'appelle Moustache, d'accord ?"  # no phrase of memory.remember_words
+
+
+async def test_a_false_claim_is_replaced_by_the_truth() -> None:
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("Très bien. Je m'en souviendrai. Autre chose ?"))
+    current = memory_turn(llm, memory)
+    assert await said(current, NEWS) == ["Très bien.\n", t("memory.not_saved", "fr") + "\n"]
+    assert memory.all() == [] and len(llm.requests) == 1  # nothing stored on a guess
+    assert "souviendrai" not in current.answer  # nor kept in the history to imitate
+
+
+async def test_a_claim_after_a_stored_fact_is_left_alone() -> None:
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("votre chat s'appelle Moustache"))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Peux-tu te rappeler que mon chat s'appelle Moustache ?") == [
+        "C'est noté : votre chat s'appelle Moustache.\n"
+    ]
+    assert len(memory.all()) == 1
+
+
+async def test_no_second_wording_when_the_first_found_no_fact() -> None:
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("AUCUN"), text("C'est noté."))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Tu retiens bien les dates ?") == [
+        t("memory.not_saved", "fr") + "\n"
+    ]
+    assert len(llm.requests) == 2
+
+
+async def test_recalling_a_fact_is_not_a_claim() -> None:
+    memory = FactStore(":memory:")
+    memory.add("votre chat s'appelle Moustache", "fr")
+    llm = ScriptedLLM(text("Je me souviens que votre chat s'appelle Moustache."))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Comment s'appelle mon chat ?") == [
+        "Je me souviens que votre chat s'appelle Moustache.\n"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sentence", "claims"),
+    [
+        ("Je m'en souviendrai.", True),
+        ("Noté, votre chat s'appelle Moustache.", True),
+        ("D'accord, je note.", True),
+        ("C'est noté.", True),
+        ("Je me souviens que votre chat s'appelle Moustache.", False),
+        ("Je ne retiens rien de tel.", False),
+        ("Je regarde.", False),
+    ],
+)
+def test_claim_words(sentence: str, claims: bool) -> None:
+    assert mentions(sentence, "memory.claim_words", "fr") is claims
 
 
 async def test_the_calls_of_the_turn_are_kept_with_their_outcome() -> None:

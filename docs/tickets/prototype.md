@@ -146,6 +146,22 @@ A third pull request fixes what Ben's first session with tools showed:
 - **Empty rounds.** When the model answers nothing at all (Ollama drops a call to a tool it was not given), the round is asked again without tools.
 - **Replay.** Ben's session now replays correctly 3 times out of 3. "Souviens-toi" stores the fact, the fact is known after a restart, plain news gets neither a claim nor an offer, and no markup is read aloud.
 
+**Ben's session after P-08** (branch `ticket/P-06c-memory-claims`):
+
+- **What failed.**
+  - "Peux-tu te rappeler que mon chat s'appelle…" holds no phrase of `memory.remember_words`. The model answered "Je m'en souviendrai." and nothing was stored.
+  - The model then imitated that answer: "Je vais vérifier la météo pour demain." twice, without calling the tool.
+  - After a restart it said "Je ne peux pas retenir d'informations entre les sessions." Replayed with the cat renamed, this happened 3 times out of 3.
+- **More ways to ask.** `memory.remember_words` now holds "te rappeler", "vous souvenir", "garder en mémoire", "enregistrer"… The model's wording of the fact still returns AUCUN when there is none.
+- **No false claims.** With memory, the model's text is spoken sentence by sentence. A sentence that claims to remember (`memory.claim_words`: "je m'en souviendrai", "c'est noté", "je note"…) while nothing was stored in the turn is not said. Jarvis says `memory.not_saved` instead ("Je ne l'ai pas enregistré : pour que je m'en souvienne, demandez-moi de le retenir.") and the claim is not kept in the history, so it cannot be imitated.
+  - Jarvis never stores the fact on such a claim: the model words plain news as a fact too ("J'ai passé une bonne journée." becomes "vous avez passé une bonne journée").
+  - Only the model's text is checked, never the confirmations of the tools.
+  - The honest message names no command to say: a quoted "« retenez que… »" was echoed by the model in later answers.
+- **The prompt.** It now says the memory is kept from one conversation to the next, even after a restart, and that Jarvis always uses "vous", even when someone says "tu".
+- **Replay.** Ben's session replays correctly 3 times out of 3: the fact is stored, the weather tool is called, and after a restart the cat's name is known with no denial. An unknown way to ask gets no false promise.
+- **Known limit.** After two answers without tools, the model once announced the weather without calling the tool (1 time out of 3). This is the imitation already seen in P-05; it is an expected failure (`xfail`) in the real-model tests.
+- **Latency.** Time to the first complete sentence, median of 5 (GPU in P4, about 95 W): "Quelle heure est-il ?" 1359 → 1448 ms, "Comment ça va ?" 597 → 660 ms, a joke 705 → 709 ms. In the real-model suite, time to the first words is 1207 ms for a timer (unchanged) and 1285 ms for the time, against 942 ms in P-08; the same probe on `main` gives 1359 ms for the time today, so that gap is not from this change.
+
 ## P-07 — Personality core v0
 
 **Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.

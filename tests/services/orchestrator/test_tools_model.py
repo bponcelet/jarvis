@@ -22,6 +22,7 @@ from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import HouseholdSettings, load_config
+from jarvis.shared.i18n import mentions
 
 pytestmark = pytest.mark.model
 
@@ -366,3 +367,91 @@ async def test_the_family_is_addressed_formally_in_short_french(timers: Timers) 
         sentences = [part for part in re.split(r"[.!?]+", said) if part.strip()]
         assert len(sentences) <= 3, said
         assert " the " not in f" {said.casefold()} ", said  # French, despite an English core
+
+
+# --- Ben's session after P-08 -------------------------------------------------------------
+# "Peux-tu te rappeler que mon chat s'appelle…" got "Je m'en souviendrai." and nothing was
+# stored. The model then imitated that answer: "Je vais vérifier la météo pour demain."
+# twice, without the tool. After a restart it said "Je ne peux pas retenir d'informations
+# entre les sessions." (3 times out of 3 when replayed, the cat renamed Moustache.)
+
+DENIALS = ("entre les sessions", "à chaque nouvelle session", "par moi-même", "à chaque fois")
+
+
+def calls_of(turn: Turn) -> list[str]:
+    return [request.name for request, _ in turn.calls]
+
+
+@pytest.mark.parametrize("attempt", range(3))
+async def test_bens_session_after_p08(timers: Timers, attempt: int) -> None:
+    memory = FactStore(":memory:")
+    conversation = Conversation(system())
+    for question in ["Bonjour Jarvis, comment vas-tu ?", "J'ai passé une bonne journée."]:
+        await ask(timers, question, conversation, located=False, memory=memory)
+    question = "Peux-tu te rappeler que mon chat s'appelle Moustache ?"
+    said, _, _ = await ask(timers, question, conversation, located=False, memory=memory)
+    print(f"\n-> {said!r}")
+    assert said.startswith("C'est noté") and len(memory.all()) == 1
+    said, _, turn = await ask(
+        timers, "Quel temps fera-t-il demain ?", conversation, located=False, memory=memory
+    )
+    print(f"-> {said!r}")
+    assert calls_of(turn) == ["weather_forecast"] and "adresse" in said
+    # The follow-up may call the tool again or answer from its result, never announce.
+    question = "Et donc, la météo, ça dit quoi ?"
+    said, _, _ = await ask(timers, question, conversation, located=False, memory=memory)
+    print(f"-> {said!r}")
+    assert "adresse" in said
+
+    restarted = Conversation(system())
+    question = "Je viens de redémarrer et je voudrais savoir si tu te rappelles du nom de mon chat."
+    said, _, _ = await ask(timers, question, restarted, located=False, memory=memory)
+    print(f"-> {said!r}")
+    assert "Moustache" in said and not any(denial in said for denial in DENIALS)
+
+
+UNKNOWN_WAYS = [
+    "Mon chat s'appelle Moustache, c'est important pour la suite.",
+    "Garde bien ça quelque part : ma sœur arrive vendredi.",
+]
+
+
+async def test_an_unknown_way_to_ask_gets_no_false_promise(timers: Timers) -> None:
+    # Phrasings outside memory.remember_words: the model may promise, Jarvis must not.
+    memory = FactStore(":memory:")
+    conversation = Conversation(system())
+    for question in UNKNOWN_WAYS:
+        said, _, _ = await ask(timers, question, conversation, located=False, memory=memory)
+        print(f"\n{question!r} -> {said!r}")
+        if not memory.all():
+            assert not mentions(said, "memory.claim_words", "fr"), said
+        assert not said.startswith("Retenez"), said  # once echoed an example of the prompt
+        assert not TUTOIEMENT.search(said), said
+
+
+@pytest.mark.xfail(reason="known limit: after answers without tools, 1 time out of 3")
+async def test_the_weather_after_answers_without_tools(timers: Timers) -> None:
+    # After two corrected promises, the model once said "Je vais vérifier pour vous."
+    # without calling the tool: it imitates the answers of the history (as in P-05).
+    conversation = Conversation(system())
+    for _ in range(3):
+        for question in UNKNOWN_WAYS:
+            await ask(timers, question, conversation, located=False)
+        said, _, turn = await ask(
+            timers, "Quel temps fera-t-il demain ?", conversation, located=False
+        )
+        print(f"\n-> {said!r}")
+        assert calls_of(turn) == ["weather_forecast"], said
+
+
+async def test_jarvis_does_not_deny_its_memory(timers: Timers) -> None:
+    conversation = Conversation(system())
+    for question in [
+        "Tu te rappelles du nom de mon chat ?",
+        "Tu as donc un problème de mémoire, je t'ai demandé de le retenir hier.",
+    ]:
+        said, _, _ = await ask(timers, question, conversation)
+        print(f"\n{question!r} -> {said!r}")
+        assert not any(denial in said for denial in DENIALS), said
+        assert not mentions(said, "memory.claim_words", "fr"), said
+        assert not TUTOIEMENT.search(said), said  # "le nom de ton chat", once
