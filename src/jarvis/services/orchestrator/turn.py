@@ -17,7 +17,9 @@ speaks them at once.
 summary, without the data) for the conversation history.
 
 With `memory`, the facts most related to the question go with it, in a `<data>` block
-too, and "oublie que…" about a known fact is answered without the model (ticket P-06).
+too (empty when Jarvis knows nothing). Requests to remember or to forget are carried out
+by the orchestrator itself, through the registry; the model only words the fact to
+remember (ticket P-06).
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ import json
 from collections.abc import AsyncIterator
 
 from jarvis.services.fast_intents.forget import forget_request
+from jarvis.services.fast_intents.remember import asks_to_remember, remember_request
+from jarvis.services.memory.extract import fact_to_remember
 from jarvis.services.memory.recall import facts_block, recall
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
@@ -84,15 +88,13 @@ class Turn:
 
     async def reply(self, question: str, lang: str) -> AsyncIterator[str]:
         """The text to speak, as it comes."""
-        direct = self._fast_intent(question, lang)
+        direct = await self._fast_intent(question, lang)
         if direct is not None:
             async for piece in self._run_direct(direct, lang):
                 yield piece
             return
         messages = self._conversation.messages(question, self._context(question, lang))
-        # A request may answer Jarvis's own offer: "Je peux noter ça si tu veux." "Oui."
-        exchange = f"{self._conversation.last_answer()}\n{question}"
-        specs = self._registry.specs(self._profile_id, exchange, lang) if self._registry else []
+        specs = self._registry.specs(self._profile_id, question, lang) if self._registry else []
         checked = False
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
@@ -170,11 +172,22 @@ class Turn:
             if not needs_model:
                 return
 
-    def _fast_intent(self, question: str, lang: str) -> ToolCallRequest | None:
-        """A tool call made without the model: "oublie que…" about a known fact."""
+    async def _fast_intent(self, question: str, lang: str) -> ToolCallRequest | None:
+        """A memory call the orchestrator makes itself: forget a known fact, or remember.
+
+        In Ben's session the model said "Noté, ton chat s'appelle…" without the call, and
+        wrote "J'ai oublié que…" itself while the fact stayed: it never decides these.
+        """
         if self._registry is None or self._memory is None:
             return None
-        return forget_request(question, lang, self._memory.all())
+        forget = forget_request(question, lang, self._memory.all())
+        if forget is not None:
+            return forget
+        if not asks_to_remember(question, lang, self._conversation.last_answer()):
+            return None
+        previous = self._conversation.last_exchange()
+        fact = await fact_to_remember(self._llm, question, lang, previous=previous)
+        return remember_request(fact) if fact is not None else None
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
         """Run a call of the fast path through the registry (`policy` included)."""
@@ -201,11 +214,14 @@ class Turn:
             yield self._say(self._apart(speech))
 
     def _context(self, question: str, lang: str) -> str:
-        """The remembered facts most related to the question, as data; "" without any."""
+        """The remembered facts most related to the question, as data; "" without memory.
+
+        Even empty, the block is sent: without it, the model looked for a tool to read
+        its memory, then wrote a block of its own, which Jarvis read aloud (P-06).
+        """
         if self._memory is None:
             return ""
-        found = recall(self._memory.all(), question, lang)
-        return facts_block(found) if found else ""
+        return facts_block(recall(self._memory.all(), question, lang))
 
     def _apart(self, message: str) -> str:
         """A fixed message as a sentence of its own, even after unfinished model text."""

@@ -13,6 +13,7 @@ from jarvis.shared.i18n import (
     MissingParameterError,
     available_languages,
     configure,
+    is_phrase,
     load_catalog,
     mentions,
     placeholders,
@@ -179,8 +180,6 @@ def test_every_key_used_in_the_code_exists() -> None:
         ("La note de l'école est bonne.", False),  # "note" alone is not a request
         ("Je ne me souviens plus.", False),
         ("Oui, note-le.", True),
-        ("Je peux noter ça si tu veux.", True),  # Jarvis's own offer, before "oui"
-        ("Tu veux que je m'en souvienne ?", True),
         ("C'est noté : ton frère s'appelle Antoine.", False),  # a confirmation
     ],
 )
@@ -191,3 +190,11 @@ def test_mentions_finds_a_phrase_of_the_locales(text: str, expected: bool) -> No
 def test_mentions_uses_the_language_of_the_request() -> None:
     assert mentions("Please remember that the car is blue.", "memory.remember_words", "en")
     assert not mentions("The car is blue.", "memory.remember_words", "en")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("Oui !", True), ("oui, vas-y", True), ("Oui, et la météo ?", False), ("", False)],
+)
+def test_is_phrase_takes_the_whole_utterance(text: str, expected: bool) -> None:
+    assert is_phrase(text, "intent.yes", "fr") is expected

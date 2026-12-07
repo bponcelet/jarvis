@@ -101,6 +101,12 @@ def mentions(text: str, key: str, lang: str) -> bool:
     return any(f" {phrase} " in said for phrase in map(_words, t(key, lang).split("|")) if phrase)
 
 
+def is_phrase(text: str, key: str, lang: str) -> bool:
+    """Whether the whole of `text` is one of the phrases of message `key` ("Oui !")."""
+    said = _words(text)
+    return bool(said) and said in {_words(phrase) for phrase in t(key, lang).split("|")}
+
+
 def t(key: str, lang: str, /, **params: Any) -> str:
     """Return message `key` in `lang` (else in the fallback language), formatted with `params`."""
     for candidate in dict.fromkeys((lang, _settings.fallback)):

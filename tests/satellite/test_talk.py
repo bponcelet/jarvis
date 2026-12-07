@@ -350,10 +350,7 @@ def test_engine_error_type_is_reexported() -> None:
 async def test_a_remembered_fact_is_used_in_the_next_question() -> None:
     # P-06: "souviens-toi que..." stores the fact; the next turn sends it with the question.
     memory = FactStore(":memory:")
-    remember = ToolCallRequest(
-        id="c1", name="memory_remember", arguments={"fact": "ton frère s'appelle Antoine"}
-    )
-    llm = FakeLLM("Il s'appelle Antoine.", tool_calls=[remember])
+    llm = FakeLLM("ton frère s'appelle Antoine")  # words the fact, then answers
     harness = Harness(
         llm=llm, heard="Souviens-toi que mon frère s'appelle Antoine.", tools=True, memory=memory
     )
@@ -361,7 +358,6 @@ async def test_a_remembered_fact_is_used_in_the_next_question() -> None:
     await harness.play(100)
     assert harness.synthesizer.spoken == [("C'est noté : ton frère s'appelle Antoine.", "fr")]
 
-    llm.tool_calls = ()
     harness.transcriber.text = "Comment s'appelle mon frère ?"
     await harness.ask()
     await harness.play(300)

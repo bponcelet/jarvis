@@ -36,7 +36,13 @@ class Conversation:
 
     def last_answer(self) -> str:
         """What Jarvis said last, "" at the start."""
-        return self.turns[-1][-1].content if self.turns else ""
+        return self.last_exchange()[1]
+
+    def last_exchange(self) -> tuple[str, str]:
+        """The last question and its answer, ("", "") at the start."""
+        if not self.turns:
+            return "", ""
+        return self.turns[-1][0].content, self.turns[-1][-1].content
 
     def add(self, question: str, answer: str, trace: Sequence[ChatMessage] = ()) -> None:
         """Keep a turn: `trace` holds its tool calls, each followed by its results."""

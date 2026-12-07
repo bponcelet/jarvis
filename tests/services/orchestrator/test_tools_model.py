@@ -265,12 +265,7 @@ async def test_an_ordinary_sentence_is_not_remembered(timers: Timers, question: 
     assert memory.all() == []
 
 
-@pytest.mark.xfail(
-    reason="known limit: sometimes (2 times out of 12 in the last probes) the model answers "
-    "'D'accord, je note.' to plain news without storing anything; no prompt wording tried "
-    "removed it without breaking 'oublie que…'",
-    strict=False,
-)
+# Before the memory block was always sent, 2 times out of 12 said "D'accord, je note."
 async def test_plain_news_gets_no_claim_of_being_noted(timers: Timers) -> None:
     claimed = []
     for _ in range(3):
@@ -291,3 +286,32 @@ async def test_yes_to_an_offer_to_note(timers: Timers, answer: str, kept: int) -
     said, _, _ = await ask(timers, answer, conversation, memory=memory)
     print(f"\n{answer!r} -> {said!r}")
     assert len(memory.all()) == kept and "memory_" not in said and "<data" not in said
+
+
+@pytest.mark.parametrize("attempt", range(3))
+async def test_bens_session_remember_then_restart(timers: Timers, attempt: int) -> None:
+    # Ben's first session with memory: after "Bonjour", "Souviens-toi que j'ai un chat qui
+    # s'appelle…" got "Noté, …" without the call, twice; after a restart, Jarvis knew
+    # nothing, and once read "<data source="memory">" aloud.
+    memory = FactStore(":memory:")
+    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour Jarvis.", conversation, memory=memory)
+    question = "Souviens-toi que j'ai un chat qui s'appelle Moustache."
+    said, _, _ = await ask(timers, question, conversation, memory=memory)
+    print(f"\n-> {said!r}")
+    assert said.startswith("C'est noté") and len(memory.all()) == 1
+
+    restarted = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour !", restarted, memory=memory)
+    said, _, _ = await ask(timers, "Qu'est-ce que tu sais sur moi ?", restarted, memory=memory)
+    print(f"-> {said!r}")
+    assert "Moustache" in said and "<" not in said
+
+
+async def test_an_empty_memory_is_never_read_aloud(timers: Timers) -> None:
+    conversation = Conversation(t("prompt.system", "fr", name="Jarvis"))
+    await ask(timers, "Bonjour !", conversation)
+    for question in ["Qu'est-ce que tu sais sur moi ?", "C'est faux, je t'ai parlé de mon chat."]:
+        said, _, _ = await ask(timers, question, conversation)
+        print(f"\n{question!r} -> {said!r}")
+        assert "<" not in said and "memory" not in said

@@ -257,7 +257,9 @@ async def test_remembered_facts_go_with_the_question() -> None:
     assert question.content.endswith("\n\nComment s'appelle mon frère ?")
 
 
-async def test_an_empty_memory_adds_nothing() -> None:
+async def test_an_empty_memory_is_said_empty() -> None:
+    # Without a block, the model looked for a tool to read its memory, then wrote a
+    # block of its own that Jarvis read aloud (Ben's session, P-06).
     llm = ScriptedLLM(text("Bonjour."))
     current = Turn(
         llm,
@@ -267,7 +269,9 @@ async def test_an_empty_memory_adds_nothing() -> None:
         memory=FactStore(":memory:"),
     )
     await said(current, "Salut")
-    assert llm.requests[0][0][-1] == ChatMessage(role="user", content="Salut")
+    question = llm.requests[0][0][-1].content
+    assert question.startswith('<data source="memory"') and '{"facts": []}' in question
+    assert question.endswith("\n\nSalut")
 
 
 async def test_a_tool_is_offered_when_the_request_asks_for_it() -> None:
@@ -335,11 +339,33 @@ async def test_an_empty_round_without_tools_is_not_asked_again() -> None:
     assert len(llm.requests) == 1
 
 
-async def test_yes_to_an_offer_to_note_makes_the_tool_available() -> None:
-    # P-06: after "Je peux noter ça si tu veux.", "Oui." asks to remember. Without the
-    # tool, the model wrote the call as text, and Jarvis would have read it aloud.
-    llm = ScriptedLLM(calls("note_add"))
-    current = turn(llm)
+async def test_a_request_to_remember_is_stored_by_the_orchestrator() -> None:
+    # Ben's session: "Souviens-toi que j'ai un chat qui s'appelle…" got "Noté, …" from the
+    # model without the call, twice. The model now only words the fact.
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("tu as un chat qui s'appelle Moustache"))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Souviens-toi que j'ai un chat qui s'appelle Moustache.") == [
+        "C'est noté : tu as un chat qui s'appelle Moustache.\n"
+    ]
+    assert [fact.text for fact in memory.all()] == ["tu as un chat qui s'appelle Moustache"]
+    ((messages, offered),) = llm.requests  # one call: the wording, without tools
+    assert offered == [] and messages[0].role == "system"
+    assert current.trace[0].tool_calls[0].name == "memory_remember"
+
+
+async def test_yes_to_an_offer_to_note_stores_the_previous_news() -> None:
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("ton frère arrive demain soir"))
+    current = memory_turn(llm, memory)
     current._conversation.add("Mon frère arrive demain soir.", "Je peux noter ça si tu veux.")
-    assert await said(current, "Oui.") == ["C'est noté.\n"]
-    assert "note_add" in llm.requests[0][1]
+    assert await said(current, "Oui.") == ["C'est noté : ton frère arrive demain soir.\n"]
+    assert "Mon frère arrive demain soir." in llm.requests[0][0][1].content
+
+
+async def test_nothing_to_remember_goes_to_the_model() -> None:
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("AUCUN"), text("Je retiens surtout les dates."))
+    current = memory_turn(llm, memory)
+    assert await said(current, "Tu retiens bien les dates ?") == ["Je retiens surtout les dates."]
+    assert memory.all() == [] and len(llm.requests) == 2
