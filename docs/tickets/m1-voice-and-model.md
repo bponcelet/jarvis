@@ -26,7 +26,7 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - [x] The suite runs end to end on the dev laptop and prints a score per category.
 - [x] A results file is written per run, and two runs can be compared (`jarvis eval compare a.json b.json`).
 - [x] Cases are validated by a unit test (schema, known tool names, no duplicate input); a fake-model run of the runner is in CI.
-- [ ] At least 100 cases, including 30 traps, at the end of the ticket (done: 106 scored, 31 traps); 300 including 50 traps before M1-02 concludes.
+- [x] At least 100 cases, including 30 traps, at the end of the ticket (done: 106 scored, 31 traps); 300 including 50 traps before M1-02 concludes (done in M1-01c: 301 scored, 65 traps).
 
 ---
 
