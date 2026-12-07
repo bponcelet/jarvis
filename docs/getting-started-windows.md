@@ -125,10 +125,13 @@ Jarvis speaks with Kokoro (Apache-2.0). Kokoro reads phonemes, which come from t
 
 ```powershell
 winget install eSpeak-NG.eSpeak-NG   # or the MSI from github.com/espeak-ng/espeak-ng/releases
-uv run jarvis talk
+uv run jarvis check
+uv run jarvis
 ```
 
-Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espeak_path` points elsewhere. The first `jarvis talk` downloads the Kokoro model and the French voice `ff_siwis` (about 100 MB) to the Hugging Face cache.
+Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espeak_path` points elsewhere. `jarvis check` tests every prerequisite for real, one line each (`OK`, `WARN` or `FAIL`, with what to do): the personality core, the memory, the household location, Ollama and the model (it answers one word), the share of the model in GPU memory, speech-to-text on CUDA, eSpeak NG, speech synthesis, a sentence synthesized then transcribed back (in memory only), the microphone and speaker, and SearXNG. A missing location or SearXNG is only a warning. It takes about 15 seconds; the first run downloads the models.
+
+`uv run jarvis` (or `uv run jarvis talk`) starts Jarvis. The first run downloads the Kokoro model and the French voice `ff_siwis` (about 100 MB) to the Hugging Face cache.
 
 Hold right Ctrl, ask a question, release: Jarvis answers aloud, sentence by sentence, while the model is still writing. Press the key while it speaks to interrupt it and ask something else. Each turn prints the time from the release to the transcript, to the first token, to the first sentence and to the first audio; Ctrl+C prints the median time to the first audio (target: under 1.8 s). Measure in the laptop's "Performance" profile. Ollama must be running with the model of `llm.model` (section 4).
 

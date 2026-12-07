@@ -1,5 +1,8 @@
 """Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk]`.
 
+`uv run jarvis` talks with Jarvis by voice; `uv run jarvis check` tests every prerequisite
+(ticket P-09).
+
 Messages printed here are for the operator (English), not for the family.
 """
 
@@ -25,11 +28,11 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         default="run",
         choices=["run", "check", "devices", "echo", "listen", "ask", "talk"],
-        help="run the prototype loop (default), check prerequisites, list audio devices, "
+        help="talk with Jarvis by voice (run, the default), check every prerequisite, "
+        "list audio devices, "
         "test the microphone, push-to-talk key and speaker (echo), "
         "transcribe what you say and time it (listen), "
-        "send a question to the LLM and time the answer (ask), "
-        "or talk with Jarvis by voice and time each answer (talk)",
+        "send a question to the LLM and time the answer (ask); talk is the same as run",
     )
     parser.add_argument("question", nargs="*", help="ask: the question to send to the LLM")
     parser.add_argument(
@@ -51,10 +54,18 @@ def main(argv: list[str] | None = None) -> int:
         return _listen(config)
     if args.command == "ask":
         return _ask(config, " ".join(args.question).strip())
-    if args.command == "talk":
-        return _talk(config)
-    # Implemented by tickets P-09 (check) and the prototype loop (P-01 to P-08).
-    print(f"'jarvis {args.command}' is not implemented yet: see docs/tickets/prototype.md")
+    if args.command == "check":
+        return _check(config)
+    return _talk(config)  # run, talk
+
+
+def _check(config: JarvisConfig) -> int:
+    from jarvis.check import run_checks
+
+    # The engines' own lines (model loads, CUDA fallback) explain a failure.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    with contextlib.suppress(KeyboardInterrupt):
+        return asyncio.run(run_checks(config))
     return 1
 
 
@@ -174,81 +185,33 @@ def _ask(config: JarvisConfig, question: str) -> int:
 def _talk(config: JarvisConfig) -> int:
     from jarvis.backends import BackendMissingError
     from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
+    from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
     from jarvis.satellite.keys import PynputKeyListener
-    from jarvis.satellite.talk import run_talk
-    from jarvis.services.memory.personality import load_core
-    from jarvis.services.memory.store import FactStore
-    from jarvis.services.orchestrator.trial_log import TrialLog
-    from jarvis.services.orchestrator.turn_log import TurnLog
-    from jarvis.services.scheduler.timers import Timers
-    from jarvis.services.tool_hub.plugin import PluginServices
-    from jarvis.services.tool_hub.registry import ToolRegistry
     from jarvis.shared.engines import EngineUnavailableError
 
     try:
-        personality = load_core(config.personality.core_path)
-    except ValueError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 2
-    print(f"Personality: {config.personality.core_path}", flush=True)
-    memory = FactStore(config.memory.db_path)
-    print(f"Memory: {len(memory.all())} facts in {config.memory.db_path}", flush=True)
-    turn_log = TurnLog(
-        config.turn_log.path,
-        model=config.llm.model,
-        voice=config.tts.voice,
-        retention_days=config.turn_log.retention_days,
-    )
-    removed = turn_log.prune()
-    print(
-        f"Turn log: {len(turn_log)} turns in {config.turn_log.path} ({removed} removed, "
-        f"older than {config.turn_log.retention_days} days); trial log: {config.trial_log.path}",
-        flush=True,
-    )
-
-    def tools(timers: Timers) -> ToolRegistry:
-        return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
-
-    # Jarvis at INFO (model loads, per-stage timings); libraries at WARNING.
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    logging.getLogger("jarvis").setLevel(logging.INFO)
-    try:
-        table = devices.query()
-        print(
-            f"Loading speech-to-text ({config.stt.model}) and speech synthesis "
-            f"({config.tts.backend}); the first run downloads the models.",
-            flush=True,
-        )
-        transcriber = make_transcriber(config)
-        synthesizer = make_synthesizer(config)
-        llm = make_llm(config)
-        keys = PynputKeyListener(config.audio.push_to_talk_key)
-        with contextlib.suppress(KeyboardInterrupt):
-            asyncio.run(
-                run_talk(
-                    config.audio,
-                    table,
-                    keys=keys,
-                    transcriber=transcriber,
-                    llm=llm,
-                    synthesizer=synthesizer,
-                    languages=config.languages,
-                    assistant_name=config.assistant_name,
-                    tools=tools,
-                    timer_settings=config.timers,
-                    temperature=config.llm.temperature,
-                    memory=memory,
-                    personality=personality,
-                    turn_log=turn_log,
-                    trial_log=TrialLog(config.trial_log.path),
-                )
+        with prepared(config) as ready:
+            # Jarvis at INFO (model loads, per-stage timings); libraries at WARNING.
+            logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+            logging.getLogger("jarvis").setLevel(logging.INFO)
+            table = devices.query()
+            print(
+                f"Loading speech-to-text ({config.stt.model}) and speech synthesis "
+                f"({config.tts.backend}); the first run downloads the models.",
+                flush=True,
             )
+            engines = Engines(
+                transcriber=make_transcriber(config),
+                synthesizer=make_synthesizer(config),
+                llm=make_llm(config),
+            )
+            audio = AudioIO(table, PynputKeyListener(config.audio.push_to_talk_key))
+            with contextlib.suppress(KeyboardInterrupt):
+                asyncio.run(run_jarvis(config, ready, engines, audio))
     except (EngineUnavailableError, ValueError) as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         missing = (devices.AudioSupportMissingError, BackendMissingError)
         return 1 if isinstance(exc, missing) else 2
-    finally:
-        memory.close()
     return 0
 
 

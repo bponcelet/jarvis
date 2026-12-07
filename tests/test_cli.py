@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from jarvis import check
 from jarvis.__main__ import main
 from jarvis.satellite import devices
+from jarvis.shared.config import JarvisConfig
 from jarvis.shared.i18n import t
 
 from .satellite.fakes import device_table
@@ -24,10 +26,25 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_cli_points_to_tickets(monkeypatch: pytest.MonkeyPatch, capsys) -> None:  # type: ignore[no-untyped-def]
+@pytest.fixture
+def checked(monkeypatch: pytest.MonkeyPatch) -> list[JarvisConfig]:
+    """`jarvis check` without its checks: they contact the model, the GPU and the network."""
+    seen: list[JarvisConfig] = []
+
+    async def run_checks(config: JarvisConfig) -> int:
+        seen.append(config)
+        return 1
+
+    monkeypatch.setattr(check, "run_checks", run_checks)
+    return seen
+
+
+def test_check_runs_the_checks_and_returns_their_code(
+    monkeypatch: pytest.MonkeyPatch, checked: list[JarvisConfig]
+) -> None:
     monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))
     assert main(["check"]) == 1
-    assert "docs/tickets/prototype.md" in capsys.readouterr().out
+    assert [config.llm.model for config in checked] == ["mistral-small3.2:24b"]
 
 
 def test_invalid_config_stops_startup_with_a_clear_message(  # type: ignore[no-untyped-def]
@@ -44,7 +61,7 @@ def test_invalid_config_stops_startup_with_a_clear_message(  # type: ignore[no-u
 
 
 def test_startup_sets_message_fallback_to_first_language(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, checked: list[JarvisConfig]
 ) -> None:
     config = isolated / "en-first.yaml"
     config.write_text("languages: [en, fr]\nllm: {model: x}\n", encoding="utf-8")
@@ -54,12 +71,13 @@ def test_startup_sets_message_fallback_to_first_language(
     assert t("memory.not_found", "nl") == "I can't find that in what I know."
 
 
+@pytest.mark.parametrize("command", [[], ["run"], ["talk"]])  # P-09: `jarvis` talks
 def test_talk_without_the_personality_core_stops_with_its_path(  # type: ignore[no-untyped-def]
-    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys, command: list[str]
 ) -> None:
     # P-07: the core is read from the folder Jarvis runs from; here, an empty folder.
     monkeypatch.setenv("JARVIS_CONFIG", str(DEV_LAPTOP))
-    assert main(["talk"]) == 2
+    assert main(command) == 2
     assert "personality core not found: personality/core.md" in capsys.readouterr().err
     assert not (isolated / "data").exists()  # stopped before opening the memory
 

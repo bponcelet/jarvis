@@ -1,0 +1,177 @@
+"""Jarvis from end to end with fake engines (ticket P-09): what `uv run jarvis` assembles.
+
+The configuration, the personality core, the memory file, the logs, the tools behind
+`policy` and the voice loop are the real ones; only the engines, the sound card and the
+push-to-talk key are fakes. No model, GPU, microphone or network.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from collections.abc import AsyncIterator, Callable, Sequence
+from pathlib import Path
+
+import numpy as np
+
+from jarvis.backends.fake import FakeSynthesizer, FakeTranscriber
+from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
+from jarvis.shared.buffered_session import BufferedSession
+from jarvis.shared.config import (
+    AudioSettings,
+    JarvisConfig,
+    LLMSettings,
+    MemorySettings,
+    PersonalitySettings,
+    TrialLogSettings,
+    TurnLogSettings,
+)
+from jarvis.shared.engines import (
+    AudioChunk,
+    ChatMessage,
+    LLMDelta,
+    ToolCallRequest,
+    ToolSpec,
+)
+from jarvis.shared.i18n import t
+
+from .satellite.fakes import FakeInput, FakeKeys, FakeOutput, device_table
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Transcriber(FakeTranscriber):
+    """Hears the next sentence of `said` at each utterance."""
+
+    def __init__(self, said: Sequence[str]) -> None:
+        super().__init__()
+        self.said = list(said)
+
+    def open_session(self, languages: Sequence[str]) -> BufferedSession:
+        self.text = self.said.pop(0)
+        return super().open_session(languages)
+
+
+class Synthesizer(FakeSynthesizer):
+    """Records what it says; its speech is never silence."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.spoken: list[str] = []
+
+    async def synthesize(
+        self, text: str, lang: str, voice: str | None = None
+    ) -> AsyncIterator[AudioChunk]:
+        self.spoken.append(text)
+        async for chunk in super().synthesize(text, lang, voice):
+            yield AudioChunk(chunk.samples + 0.3, chunk.sample_rate)
+
+
+class Model:
+    """A model that calls the clock, words a fact, and answers from the memory block."""
+
+    def __init__(self) -> None:
+        self.requests: list[list[ChatMessage]] = []
+
+    async def stream_chat(
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec] = (),
+        *,
+        temperature: float = 0.4,
+        max_tokens: int = 512,
+    ) -> AsyncIterator[LLMDelta]:
+        self.requests.append(list(messages))
+        last = messages[-1]
+        if messages[0].content == t("memory.extract_prompt", "fr"):
+            yield LLMDelta(text="votre chat s'appelle Moustache")
+        elif last.role == "tool":
+            yield LLMDelta(text="Il est l'heure du test.")
+        elif "heure" in last.content and any(tool.name == "time_now" for tool in tools):
+            yield LLMDelta(tool_call=ToolCallRequest(id="c1", name="time_now", arguments={}))
+        elif "chat" in last.content:
+            known = any("Moustache" in message.content for message in messages)
+            yield LLMDelta(text="Votre chat s'appelle Moustache." if known else "Je l'ignore.")
+        else:
+            yield LLMDelta(text="Bien.")
+        yield LLMDelta(finish_reason="stop")
+
+
+def configuration(folder: Path) -> JarvisConfig:
+    return JarvisConfig(
+        llm=LLMSettings(model="m"),
+        audio=AudioSettings(host_api="wasapi", min_utterance_s=0.0, pre_roll_s=0.0),
+        personality=PersonalitySettings(core_path=str(ROOT / "personality" / "core.md")),
+        memory=MemorySettings(db_path=str(folder / "memory.sqlite3")),
+        turn_log=TurnLogSettings(path=str(folder / "turns.jsonl")),
+        trial_log=TrialLogSettings(path=str(folder / "trial-log.md")),
+    )
+
+
+async def session(config: JarvisConfig, said: Sequence[str], model: Model) -> tuple[list[str], str]:
+    """Start Jarvis, say each sentence and wait for its answer, then quit (Ctrl+C)."""
+    keys, microphone, speaker = FakeKeys(), FakeInput(), FakeOutput()
+    synthesizer, out = Synthesizer(), io.StringIO()
+    engines = Engines(transcriber=Transcriber(said), synthesizer=synthesizer, llm=model)
+    audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
+    with prepared(config, out=out) as ready:
+        task = asyncio.ensure_future(
+            run_jarvis(config, ready, engines, audio, out=out, warm_up=False)
+        )
+        for _ in said:
+            heard = len(synthesizer.spoken)
+            await asyncio.sleep(0)
+            keys.press()
+            await asyncio.sleep(0)
+            for _ in range(25):  # 0.5 s of speech at 48 kHz, 4 channels
+                microphone.feed(np.full((960, 4), 0.2, np.float32))
+            await asyncio.sleep(0)
+            keys.release()
+            await until(lambda heard=heard: len(synthesizer.spoken) > heard, speaker)
+            await until(lambda: "first audio" in out.getvalue().split("you:")[-1], speaker)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    return synthesizer.spoken, out.getvalue()
+
+
+async def until(condition: Callable[[], bool], speaker: FakeOutput) -> None:
+    for _ in range(2000):
+        if condition():
+            return
+        speaker.pull(480)  # the sound card plays 10 ms
+        await asyncio.sleep(0.001)
+    raise AssertionError("Jarvis did not answer")
+
+
+async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_path: Path) -> None:
+    config, model = configuration(tmp_path), Model()
+
+    spoken, printed = await session(
+        config,
+        ["Quelle heure est-il ?", "Retenez que mon chat s'appelle Moustache."],
+        model,
+    )
+    assert "Il est l'heure du test." in " ".join(spoken)  # after the clock, through policy
+    assert "C'est noté : votre chat s'appelle Moustache." in spoken
+    assert "Memory: 0 facts" in printed
+
+    spoken, printed = await session(config, ["Comment s'appelle mon chat ?"], model)
+    assert "Memory: 1 facts" in printed
+    assert spoken == ["Votre chat s'appelle Moustache."]
+    assert model.requests[-1][0].role == "system"  # with the personality core
+    assert "butler" in model.requests[-1][0].content.casefold()
+
+    turns = [
+        json.loads(line) for line in Path(config.turn_log.path).read_text("utf-8").splitlines()
+    ]
+    assert [turn["question"] for turn in turns] == [
+        "Quelle heure est-il ?",
+        "Retenez que mon chat s'appelle Moustache.",
+        "Comment s'appelle mon chat ?",
+    ]
+    assert [[tool["name"] for tool in turn["tools"]] for turn in turns] == [
+        ["time_now"],
+        ["memory_remember"],
+        [],
+    ]

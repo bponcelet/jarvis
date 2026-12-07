@@ -1,0 +1,35 @@
+"""Where Ollama holds the model (ticket P-09)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from jarvis.backends.ollama import gpu_share
+
+
+def answering(answer: Any, asked: list[str]) -> Any:
+    async def get_json(url: str) -> Any:
+        asked.append(url)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return get_json
+
+
+async def test_share_of_the_model_in_gpu_memory() -> None:
+    asked: list[str] = []
+    loaded = {
+        "models": [
+            {"name": "other", "size": 10, "size_vram": 0},
+            {"name": "m:24b", "model": "m:24b", "size": 20, "size_vram": 15},
+        ]
+    }
+    assert await gpu_share("http://localhost:11434/v1/", "m:24b", answering(loaded, asked)) == 0.75
+    assert asked == ["http://localhost:11434/api/ps"]
+
+
+async def test_unknown_when_not_loaded_or_not_ollama() -> None:
+    assert await gpu_share("http://h/v1", "m", answering({"models": []}, [])) is None
+    assert await gpu_share("http://h/v1", "m", answering(ConnectionError("no"), [])) is None
+    assert await gpu_share("http://h/v1", "m", answering(["not", "a", "dict"], [])) is None
