@@ -399,7 +399,7 @@ def save(run: Run, folder: Path = RESULTS) -> Path:
     path.write_text(json.dumps(run.to_json(), ensure_ascii=False, indent=1), encoding="utf-8")
     summary = folder / SUMMARY.name
     if not summary.exists():
-        summary.write_text(SUMMARY_HEADER, encoding="utf-8")
+        summary.write_text(SUMMARY_HEADER, encoding="utf-8", newline="\n")
     s = run.summary()
     first = f"{s['first_ms_median']} ms" if s["first_ms_median"] is not None else "-"
     line = (
@@ -407,7 +407,7 @@ def save(run: Run, folder: Path = RESULTS) -> Path:
         f"({s['passed']}/{s['scored']}) | {s['traps']:.0%} | {s['forbidden_called']} | {first} "
         f"| {run.repeat} | {run.prompt} | {run.cases} |\n"
     )
-    with summary.open("a", encoding="utf-8") as file:
+    with summary.open("a", encoding="utf-8", newline="\n") as file:
         file.write(line)
     return path
 
