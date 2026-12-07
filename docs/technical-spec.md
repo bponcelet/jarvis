@@ -442,8 +442,8 @@ A voice assistant breaks silently: a new model understands timers less well, an 
 | Unit tests | Fast-path grammar, `policy` rules, departure-reminder computation, gradual forgetting | pytest | Every commit |
 | Integration tests | Real services in Docker, LLM replaced by a deterministic fake model | pytest + Docker Compose | Every commit |
 | Tool-calling suite | 300 requests in French with the expected tool and arguments, including 50 traps (tool denied to the profile, external content carrying an instruction); one suite per enabled language | Custom script, JSON output | Model or prompt change |
-| Voice suite | Utterances recorded by each family member, with and without background noise | Replayed through `voice-hub` | Audio model change |
-| Latency suite | 50 typical requests, each stage measured | OpenTelemetry traces | Every milestone |
+| Voice suite | Utterances synthesized in memory with several voices, with and without background noise; never recordings of the family ([ADR 0013](adr/0013-synthetic-voice-suite.md)) | Replayed through `voice-hub` | Audio model change |
+| Latency suite | 50 typical requests, each stage measured | Turn log timings until the service split, then OpenTelemetry traces | Every milestone |
 | Family trials | One week of real use, feedback logged in a trial log | Console + log | End of each milestone |
 
 **Format of a tool-suite case**:
@@ -577,7 +577,7 @@ The 3D face remains an add-on module for the server: the gateway API already exp
 
 1. **M0 — Foundations (15 h)**: repository, Docker Compose, CI, database schema, logs and traces, satellite client on the laptop.
    - Exit: `docker compose up` starts every service; an end-to-end test with a fake model passes.
-2. **M1 — Voice pipeline and model choice (30 h)**: wake word (pre-trained model for development only, training of our own started), voice activity detection, Whisper, Kokoro, streamed LLM without tools, barge-in, follow-up window. French tool-calling suite run on the three candidate models.
+2. **M1 — Voice pipeline and model choice (30 h)**: our own wake word trained on synthetic voices, no pre-trained model even in development ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)), voice activity detection, Whisper, Kokoro, streamed LLM without tools, barge-in, follow-up window. French tool-calling suite run on the three candidate models.
    - Exit: median under 1.8 s on a simple question; chosen model above 90% on the tool suite.
 3. **M2 — Tools and fast path (10 h)**: `tool-hub`, manifests, plugins for web search, Wikipedia, weather, timers, alarms, lists, reminders; fast-path grammar.
    - Exit: over 90% correct calls on the suite; fast path under 1 s.

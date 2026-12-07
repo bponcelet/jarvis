@@ -15,6 +15,8 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0009](0009-incremental-transcription.md) | Incremental transcription while the person speaks | Accepted |
 | [0010](0010-commit-on-agreement.md) | Commit transcribed text on agreement, not only at pauses (extends 0009) | Rejected |
 | [0011](0011-espeak-as-a-separate-program.md) | Kokoro's phonemes from espeak-ng run as a separate program (resolves 0005's open question) | Accepted |
+| [0012](0012-own-wake-word-from-the-start.md) | Our own wake word from the start, trained on synthetic voices (narrows 0005) | Accepted |
+| [0013](0013-synthetic-voice-suite.md) | A voice suite of synthetic voices, generated in memory | Accepted |
 
 Template for a new ADR:
 
