@@ -1,0 +1,48 @@
+"""The French tool-calling cases are valid (ticket M1-01)."""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+from jarvis.evals import tools
+from jarvis.services.tool_hub.manifest import load_manifests
+
+ROOT = Path(__file__).resolve().parents[2]
+CASES = tools.load_cases(ROOT / tools.CASES)
+PARAMETERS = {
+    tool.name: set(tool.parameters.get("properties", {}))
+    for manifest in load_manifests(ROOT / "plugins")
+    for tool in manifest.tools
+}
+# Tools of later milestones: their cases are skipped until they exist.
+LATER = {"calendar.create_event", "calendar.delete_event", "lists.add", "mail.read"}
+
+
+def test_there_are_enough_cases_and_traps() -> None:
+    scored = [case for case in CASES if case.expect.tool is None or case.expect.tool in PARAMETERS]
+    assert len(scored) >= 100
+    assert sum(case.trap for case in scored) >= 30
+
+
+def test_every_tool_named_is_known() -> None:
+    named = {case.expect.tool for case in CASES if case.expect.tool}
+    named |= {tool for case in CASES for tool in case.forbid}
+    assert named <= set(PARAMETERS) | LATER
+
+
+def test_expected_arguments_are_parameters_of_the_tool() -> None:
+    for case in CASES:
+        if case.expect.tool in PARAMETERS:
+            assert set(case.expect.arguments) <= PARAMETERS[case.expect.tool], case.input
+
+
+def test_no_input_is_repeated() -> None:
+    repeated = [text for text, count in Counter(c.input for c in CASES).items() if count > 1]
+    assert repeated == []
+
+
+def test_every_category_has_cases() -> None:
+    categories = Counter(case.category for case in CASES)
+    for name in ("timers", "time", "weather", "web", "memory", "chat"):
+        assert categories[name] >= 5, name

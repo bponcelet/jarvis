@@ -107,6 +107,10 @@ class ToolRegistry:
         ]
         return allowed[:MAX_TOOLS]
 
+    def names(self) -> list[str]:
+        """Every loaded tool, by its dotted name (the evaluation suite skips the others)."""
+        return [tool.manifest.name for tool in self._all()]
+
     def source(self, model_name: str) -> str:
         """The plugin a tool belongs to: the `source` of its results."""
         found = self._tools.get(model_name)

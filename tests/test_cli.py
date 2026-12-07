@@ -204,3 +204,69 @@ def test_ask_reports_an_unavailable_server(  # type: ignore[no-untyped-def]
     assert main(["ask", "Bonjour"]) == 2
     err = capsys.readouterr().err
     assert "unavailable" in err and "Traceback" not in err
+
+
+# --- eval (ticket M1-01) ---------------------------------------------------------------
+
+
+CORE = Path(__file__).resolve().parents[1] / "personality" / "core.md"
+TIMER_CASE = (
+    '{"category": "timers", "input": "Mets un minuteur de dix minutes", '
+    '"expect": {"tool": "timer.start", "arguments": {"minutes": 10}}}\n'
+    '{"category": "chat", "input": "Bonjour", "expect": {"tool": null}}\n'
+)
+
+
+def _eval_config(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    config = isolated / "eval.yaml"
+    config.write_text(
+        "llm: {model: test-model, backend: fake}\n"
+        f"personality: {{core_path: '{CORE.as_posix()}'}}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("JARVIS_CONFIG", str(config))
+    cases = isolated / "cases.jsonl"
+    cases.write_text(TIMER_CASE, encoding="utf-8")
+    return cases
+
+
+def test_eval_tools_scores_the_cases_and_saves_the_results(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    cases = _eval_config(isolated, monkeypatch)
+
+    assert main(["eval", "tools", "--cases", str(cases), "--model", "other-model"]) == 0
+    out = capsys.readouterr().out
+    # The fake model answers "D'accord." without tools: the chat case passes, the timer fails.
+    assert "other-model at 0.15: 50% (1/2)" in out
+    assert "- [timers] 'Mets un minuteur de dix minutes': expected timer.start" in out
+    (saved,) = (isolated / "evals" / "results").glob("*-other-model.json")
+    assert (isolated / "evals" / "results" / "summary.md").exists()
+
+    assert main(["eval", "compare", str(saved), str(saved)]) == 0
+    assert "score 50% -> 50%" in capsys.readouterr().out
+
+
+def test_eval_only_runs_one_category(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    cases = _eval_config(isolated, monkeypatch)
+    assert main(["eval", "tools", "--cases", str(cases), "--only", "chat"]) == 0
+    assert "100% (1/1)" in capsys.readouterr().out
+
+
+def test_eval_needs_a_known_suite(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _eval_config(isolated, monkeypatch)
+    assert main(["eval", "voice"]) == 2
+    assert "eval tools" in capsys.readouterr().err
+
+
+def test_eval_names_a_bad_case(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    cases = _eval_config(isolated, monkeypatch)
+    cases.write_text('{"input": "x"}\n', encoding="utf-8")
+    assert main(["eval", "tools", "--cases", str(cases)]) == 2
+    assert "cases.jsonl:1" in capsys.readouterr().err
