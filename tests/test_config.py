@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.shared.config import ConfigError, load_config
+from jarvis.shared.config import ENV_FILE, ConfigError, JarvisConfig, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV_LAPTOP = ROOT / "config" / "dev-laptop.yaml"
@@ -20,6 +20,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         if name.upper().startswith("JARVIS"):
             monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)
+    # These tests read the `.env` of the empty folder (the conftest turns `.env` off).
+    monkeypatch.setitem(JarvisConfig.model_config, "env_file", ENV_FILE)
     return tmp_path
 
 

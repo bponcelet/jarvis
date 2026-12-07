@@ -9,6 +9,14 @@ error.engine_unavailable: "Je n'arrive pas à réfléchir pour l'instant, mon mo
 error.not_understood: "Je n'ai pas compris, pouvez-vous répéter ?"
 
 tool.web_search_disabled: "La recherche web n'est pas disponible pour le moment."
+# Forme parlée des nombres, juste avant la synthèse (P-04b). Unités : "singulier|pluriel".
+speech.decimal_separator: ","
+speech.minus: "moins"
+speech.decimal: "virgule"
+speech.unit.celsius: "degré|degrés"
+speech.unit.percent: "pour cent|pour cent"
+speech.unit.kmh: "kilomètre heure|kilomètres heure"
+speech.unit.mm: "millimètre|millimètres"
 weather.no_location: "Je ne connais pas encore l'adresse de la maison pour la météo."
 weather.unavailable: "Je n'arrive pas à obtenir la météo pour le moment."
 tool.checking: "Je regarde."

@@ -75,6 +75,21 @@ Kokoro runs on the CPU with 8 threads (`tts.cpu_threads`), which is faster than 
 
 First listening session (Ben, 6 answers with the microphone): first audio median 1.19 s, max 1.31 s. The speech felt slow and choppy. The model pads every piece with about 400 ms of silence on each side, which made gaps of 800 ms between sentences. The padding is now trimmed to a pause that fits the punctuation (80 ms after a comma, 180 ms after a sentence, on top of the fading last syllable). This also brings the first audio about 350 ms earlier. The dev laptop's voice speed is set to 1.1.
 
+## P-04b — Spoken numbers
+
+**Scope**: numbers with a sign, a decimal part or a unit are read as words. In Ben's session, "entre -0,3 et 2,5 °C" was read "moins, zéro, trois, degré C".
+
+**Acceptance criteria**
+- [ ] A weather answer with negative and decimal temperatures sounds natural to Ben.
+- [ ] What is shown and logged keeps the written form.
+
+**Delivered (2026-12-07)**:
+- **Why it was read badly.** The Kokoro backend splits the text at punctuation to put it back between espeak runs (`_PUNCTUATION` in `backends/kokoro.py`), including the comma between "0" and "3": a pause. espeak dropped the minus sign before a number and read "°C" as "degré C" and "km/h" as "kilomètre ache".
+- **The spoken form** (`shared/spoken.py`). Just before synthesis, `jarvis talk` writes the sign, the decimal separator and the units as words from the locales (`speech.*`): "moins 0 virgule 3", "2 virgule 5 degrés", "40 pour cent", "25 kilomètres heure", "3 millimètres". Units agree in number (French: singular below 2). Digits stay digits: espeak reads them well. Times ("18:30", "18h30"), ranges ("2-3 mai") and lists ("1, 2 et 3") are unchanged; in English, "1,000" is left to the voice.
+- **Cost.** About 7 µs per sentence.
+- **Tests and the household's location.** `.env` and `JARVIS*` variables take precedence over the values a test passes. Once Ben's `.env` held the household's location under the right names, the weather tests got it instead of their own. `tests/conftest.py` now turns both off for every test; the configuration tests turn `.env` back on in their empty folder.
+- **Not yet.** Times, dates and large numbers are left to espeak until a session shows they need it.
+
 ## P-05 — Prototype tools
 
 **Scope**: three MCP-style tools behind a minimal in-process tool registry using the manifest format: `time_and_timers` (local), `weather` (Open-Meteo), `web_search` (SearXNG if running, otherwise disabled with a spoken notice).
