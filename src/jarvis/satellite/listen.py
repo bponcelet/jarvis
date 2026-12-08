@@ -109,11 +109,13 @@ class LiveTranscription:
         show_partial: Callable[[str], None],
         *,
         on_started: Callable[[], None] | None = None,
+        on_abandoned: Callable[[], None] | None = None,
     ) -> None:
         self._transcriber = transcriber
         self._languages = list(languages)
         self._show_partial = show_partial
         self._on_started = on_started  # e.g. stop speaking: the person talks again
+        self._on_abandoned = on_abandoned  # no question came after all
         self._session: TranscriptionSession | None = None
         # Sessions of recordings that ended, in order: the next press may start while
         # the previous transcript is still being finished.
@@ -145,6 +147,8 @@ class LiveTranscription:
         session, self._session = self._session, None
         if session is not None:
             self._cancel(session)
+        if self._on_abandoned is not None:
+            self._on_abandoned()
 
     def take(self) -> TranscriptionSession | None:
         """The session of the oldest recording not yet transcribed."""

@@ -331,7 +331,8 @@ class VoiceActivityDetector(Protocol):
     Used to find the end of an utterance (technical spec, section 5, step 3; M1-06).
     The detector keeps state from one frame to the next, so frames must be given in
     order; `reset` starts a new stream. Runs on the satellite, on the CPU: about
-    0.1 ms per frame.
+    0.1 ms per frame. A detector whose model cannot be loaded raises
+    `EngineUnavailableError` when it is created.
     """
 
     @property

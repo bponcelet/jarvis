@@ -270,6 +270,7 @@ def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatc
         ("audio: {vad_threshold: 1.5}\n", "audio.vad_threshold"),
         ("audio: {listen_timeout_s: 0}\n", "audio.listen_timeout_s"),
         ("audio: {vad: webrtc}\n", "audio.vad"),
+        ("audio: {listen_timeout_s: 40}\n", "listen_timeout_s"),
     ],
 )
 def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:

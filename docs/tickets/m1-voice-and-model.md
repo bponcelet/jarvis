@@ -114,7 +114,9 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **Acceptance criteria**
 - [x] With `audio.mode: voice`, an utterance ends 500 ms (± 50 ms) after the voice stops (generated audio in tests): 512 to 544 ms on generated arrays; with Silero on five questions synthesized by Kokoro, 500 to 546 ms after the voice fades to -50 dB (539 to 565 ms after -40 dB).
 - [x] Short pauses inside a sentence (under 500 ms) do not cut it: 300 and 450 ms pauses with Silero on synthesized speech, 400 and 450 ms on generated arrays; commas in synthesized questions.
-- [ ] Ben uses it for a session; failures go to the trial log.
+- [x] Ben uses it for a session; failures go to the trial log (2026-12-08: 4 answers with Ben's voice, laptop microphone array, first audio median 1,022 ms after the detected end, about 1.5 s after the voice stopped; « Bonjour Jarvis » heard right).
+  - Nothing went to the trial log. Ben had to tap again before each question, as designed until the follow-up window (M1-09).
+  - Twice, listening closed after 5 s without speech. That matches the bug the review found: the key, still held after the question ended, reopened listening through Windows' auto-repeat. Fixed before merging.
 
 ---
 

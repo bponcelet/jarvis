@@ -153,6 +153,7 @@ def test_the_detector_starts_fresh_at_each_tap() -> None:
     capture = make(clock, detector)
     for _ in range(2):
         capture.key_down()
+        capture.key_up()
         assert len(feed(capture, clock, np.concatenate([voice(0.6), silence(1.0)]))) == 1
     assert detector.resets == 2
 
@@ -171,6 +172,7 @@ def test_without_speech_listening_closes_after_the_timeout() -> None:
     assert live.events.count("abandoned") == 1 and "ended" not in live.events
     assert feed(capture, clock, np.concatenate([voice(0.6), silence(1.0)])) == []  # closed
 
+    capture.key_up()
     capture.key_down()  # a new tap listens again
     assert len(feed(capture, clock, np.concatenate([voice(0.6), silence(1.0)]))) == 1
 
@@ -194,7 +196,7 @@ def test_a_sound_shorter_than_the_minimum_is_not_an_utterance() -> None:
 
 def test_speech_that_never_stops_is_cut_at_the_maximum() -> None:
     clock, live = FakeClock(), Live()
-    capture = make(clock, live=live, max_utterance_s=2.0)
+    capture = make(clock, live=live, max_utterance_s=2.0, listen_timeout_s=1.0)
     capture.key_down()
     done = feed(capture, clock, voice(3.0), block=333)
 
@@ -221,6 +223,23 @@ def test_the_key_release_and_auto_repeat_change_nothing() -> None:
     assert done[0][1].audio.duration_s == pytest.approx(0.8 + 0.5, abs=0.05)
 
 
+def test_a_key_still_held_after_the_end_does_not_listen_again() -> None:
+    # Held through the question, the key repeats key-down after the cut: Jarvis is
+    # answering by then, and a new listening would interrupt it (review of M1-06).
+    clock, live = FakeClock(), Live()
+    capture = make(clock, live=live)
+    capture.key_down()
+    assert len(feed(capture, clock, np.concatenate([voice(0.6), silence(1.0)]))) == 1
+    capture.key_down()  # auto-repeat, the key still held
+    assert feed(capture, clock, np.concatenate([voice(0.6), silence(1.0)])) == []
+    assert live.events.count("started") == 1
+
+    assert capture.key_up() is None  # released at last
+    capture.key_down()  # a new press listens again
+    assert len(feed(capture, clock, np.concatenate([voice(0.6), silence(1.0)]))) == 1
+    assert live.events.count("started") == 2
+
+
 def test_live_audio_follows_the_utterance() -> None:
     clock, live = FakeClock(), Live()
     capture = make(clock, live=live, pre_roll_s=0.1)
@@ -241,6 +260,8 @@ def test_invalid_settings_are_rejected() -> None:
         make(clock, min_utterance_s=2.0, max_utterance_s=1.0)
     with pytest.raises(ValueError):
         make(clock, threshold=1.5)
+    with pytest.raises(ValueError):  # silence would be cut at the maximum as an utterance
+        make(clock, listen_timeout_s=30.0, max_utterance_s=30.0)
 
 
 async def test_utterances_yields_a_recording_without_a_key_release() -> None:

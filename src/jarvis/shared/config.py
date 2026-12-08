@@ -214,7 +214,8 @@ class AudioSettings(_Section):
     pre_roll_s: float = Field(default=0.2, ge=0.0, le=2.0)
     # How an utterance ends (M1-06). push_to_talk: hold the key, release it at the end.
     # voice: a tap opens listening (until the wake word, M1-07), and the utterance ends
-    # after end_silence_s without speech. min_ and max_utterance_s then count the speech.
+    # after end_silence_s without speech. min_utterance_s then counts the speech, and
+    # max_utterance_s the time since the tap.
     mode: Literal["push_to_talk", "voice"] = "push_to_talk"
     vad: Literal["silero", "fake"] = "silero"  # voice activity detection, on the CPU
     end_silence_s: float = Field(default=0.5, gt=0.0, le=5.0)
@@ -226,6 +227,8 @@ class AudioSettings(_Section):
     def _durations(self) -> AudioSettings:
         if self.min_utterance_s >= self.max_utterance_s:
             raise ValueError("min_utterance_s must be lower than max_utterance_s")
+        if self.listen_timeout_s >= self.max_utterance_s:
+            raise ValueError("listen_timeout_s must be lower than max_utterance_s")
         return self
 
 

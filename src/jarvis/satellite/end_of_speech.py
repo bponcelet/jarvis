@@ -61,6 +61,8 @@ class EndOfSpeech:
             raise ValueError("expected 0 < threshold < 1")
         if not 0 <= min_utterance_s < max_utterance_s:
             raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
+        if listen_timeout_s >= max_utterance_s:
+            raise ValueError("expected listen_timeout_s < max_utterance_s")
         self._detector = detector
         frame = detector.frame_samples
         self._frame = frame
@@ -74,6 +76,7 @@ class EndOfSpeech:
         self._clock = clock
         self._live = live
         self._state: Literal["idle", "listening"] = "idle"
+        self._held = False  # the key is down: its auto-repeat must not open listening again
         self._blocks: list[AudioArray] = []
         self._pending = np.zeros(0, np.float32)  # audio not scored yet (less than a frame)
         self._listened = 0  # samples since the tap
@@ -83,8 +86,9 @@ class EndOfSpeech:
         self._started_at = datetime.now(UTC)
 
     def key_down(self) -> None:
-        if self._state != "idle":
-            return  # auto-repeat, or a tap while listening
+        if self._held or self._state != "idle":
+            return  # auto-repeat (even after the end), or a tap while listening
+        self._held = True
         self._state = "listening"
         self._detector.reset()
         self._blocks = self._pre_roll.take()
@@ -98,9 +102,13 @@ class EndOfSpeech:
             for block in self._blocks:
                 self._live.recorded(block)
         for block in self._blocks:
-            self._score(block)  # a word started before the tap counts as speech
+            # A word started before the tap counts as speech. An end found inside the
+            # pre-roll alone (pre_roll_s above end_silence_s) is ignored: what follows the
+            # tap decides.
+            self._score(block)
 
     def key_up(self) -> Recording | None:
+        self._held = False
         return None  # the voice ends the utterance, not the key
 
     def audio(self, samples: AudioArray) -> Recording | None:

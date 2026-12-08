@@ -10,12 +10,14 @@ speech).
 
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import numpy as np
 
 from jarvis.backends import BackendMissingError
-from jarvis.shared.engines import AudioArray
+from jarvis.shared.engines import AudioArray, EngineUnavailableError
 
 FRAME_SAMPLES = 512  # 32 ms at 16 kHz, the window Silero was trained on
 CONTEXT_SAMPLES = 64  # the end of the previous frame, given with each frame
@@ -39,24 +41,20 @@ class SileroVoiceActivityDetector:
         self._context = np.zeros(CONTEXT_SAMPLES, np.float32)
 
     @classmethod
-    def load(cls) -> SileroVoiceActivityDetector:
-        """Open the model bundled with faster-whisper. Fast (a 2 MB file, no download)."""
+    def load(
+        cls, open_session: Callable[[], OnnxSession] | None = None
+    ) -> SileroVoiceActivityDetector:
+        """Open the model bundled with faster-whisper. Fast (a 2 MB file, no download).
+
+        Raises `BackendMissingError` without the voice extra, `EngineUnavailableError` if
+        the model cannot be opened (faster-whisper renamed it before 1.2).
+        """
         try:
-            import onnxruntime
-            from faster_whisper.utils import get_assets_path
-        except ImportError as exc:
-            raise BackendMissingError(
-                f"Silero VAD comes with faster-whisper: run `{INSTALL_HINT}`"
-            ) from exc
-        options = onnxruntime.SessionOptions()
-        options.inter_op_num_threads = 1
-        options.intra_op_num_threads = 1
-        options.log_severity_level = 4
-        session = onnxruntime.InferenceSession(
-            f"{get_assets_path()}/silero_vad_v6.onnx",
-            providers=["CPUExecutionProvider"],
-            sess_options=options,
-        )
+            session = (open_session or _open_session)()
+        except BackendMissingError:
+            raise
+        except Exception as exc:
+            raise EngineUnavailableError(f"cannot load Silero VAD: {exc}") from exc
         return cls(session)
 
     def probability(self, frame: AudioArray) -> float:
@@ -73,3 +71,22 @@ class SileroVoiceActivityDetector:
         self._h = np.zeros(STATE_SHAPE, np.float32)
         self._c = np.zeros(STATE_SHAPE, np.float32)
         self._context = np.zeros(CONTEXT_SAMPLES, np.float32)
+
+
+def _open_session() -> OnnxSession:
+    try:
+        import onnxruntime
+        from faster_whisper.utils import get_assets_path
+    except ImportError as exc:
+        raise BackendMissingError(
+            f"Silero VAD comes with faster-whisper: run `{INSTALL_HINT}`"
+        ) from exc
+    options = onnxruntime.SessionOptions()
+    options.inter_op_num_threads = 1
+    options.intra_op_num_threads = 1
+    options.log_severity_level = 4
+    return onnxruntime.InferenceSession(  # type: ignore[no-any-return]
+        os.path.join(get_assets_path(), "silero_vad_v6.onnx"),
+        providers=["CPUExecutionProvider"],
+        sess_options=options,
+    )

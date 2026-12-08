@@ -158,6 +158,10 @@ class Talk:
         self.interrupt()
         self._speaker.stop()
 
+    def not_listening(self) -> None:
+        """The press made no question (too short, or nothing said): timers may ring again."""
+        self._listening = False
+
     def answer(self, recording: Recording, session: TranscriptionSession) -> None:
         self._listening = False
         self.interrupt()
@@ -437,7 +441,13 @@ async def run_talk(
         )
         if tools is not None:
             talk.registry = tools(talk.timers)
-        live = LiveTranscription(transcriber, languages, show_partial, on_started=talk.listening)
+        live = LiveTranscription(
+            transcriber,
+            languages,
+            show_partial,
+            on_started=talk.listening,
+            on_abandoned=talk.not_listening,
+        )
         capture = make_capture(settings, detector, clock=time.perf_counter, live=live)
         try:
             microphone = Microphone(input_device, open_input=open_input)
@@ -455,7 +465,8 @@ async def run_talk(
             await talk.wait()
             await talk.timers.close()
             await live.close()
-            print(summarize(talk.timings), file=out, flush=True)
+            detection_ms = settings.end_silence_s * 1000 if settings.mode == "voice" else 0.0
+            print(summarize(talk.timings, detection_ms=detection_ms), file=out, flush=True)
     return talk.timings
 
 
@@ -483,14 +494,25 @@ async def _closing[T](stream: AsyncIterator[T]) -> AsyncIterator[AsyncIterator[T
             await aclose()
 
 
-def summarize(timings: Sequence[TurnTimings]) -> str:
-    """Median time to first audio over answers that played (target from ticket P-04)."""
+def summarize(timings: Sequence[TurnTimings], *, detection_ms: float = 0.0) -> str:
+    """Median time to first audio over answers that played (target from ticket P-04).
+
+    `detection_ms`: the silence that ended each question in `audio.mode: voice` (M1-06).
+    The timings start after it, but the target counts from when the voice stopped.
+    """
     heard = [t.first_audio for t in timings if t.first_audio is not None and not t.interrupted]
     if not heard:
         return "No answer played."
     median = statistics.median(heard)
-    verdict = "met" if median < TARGET_FIRST_AUDIO_MS else "not met"
+    waited = median + detection_ms
+    verdict = "met" if waited < TARGET_FIRST_AUDIO_MS else "not met"
+    if not detection_ms:
+        return (
+            f"{len(heard)} answers: first audio median {median:.0f} ms after the end of speech, "
+            f"max {max(heard):.0f} ms (target < {TARGET_FIRST_AUDIO_MS} ms: {verdict})."
+        )
     return (
-        f"{len(heard)} answers: first audio median {median:.0f} ms after the end of speech, "
-        f"max {max(heard):.0f} ms (target < {TARGET_FIRST_AUDIO_MS} ms: {verdict})."
+        f"{len(heard)} answers: first audio median {median:.0f} ms after the end of speech "
+        f"was detected, {waited:.0f} ms after the voice stopped, max "
+        f"{max(heard) + detection_ms:.0f} ms (target < {TARGET_FIRST_AUDIO_MS} ms: {verdict})."
     )

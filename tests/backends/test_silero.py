@@ -7,9 +7,10 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jarvis.backends import BackendMissingError
 from jarvis.backends.fake import FakeVoiceActivityDetector
 from jarvis.backends.silero import CONTEXT_SAMPLES, FRAME_SAMPLES, SileroVoiceActivityDetector
-from jarvis.shared.engines import VoiceActivityDetector
+from jarvis.shared.engines import EngineUnavailableError, VoiceActivityDetector
 
 
 class FakeSession:
@@ -75,3 +76,19 @@ def test_the_fake_detector_hears_energy_only() -> None:
     assert detector.frames == 2
     with pytest.raises(ValueError):
         detector.probability(np.zeros(10, np.float32))
+
+
+def test_a_model_that_cannot_be_opened_makes_the_engine_unavailable() -> None:
+    def missing() -> FakeSession:
+        raise FileNotFoundError("silero_vad_v6.onnx")
+
+    with pytest.raises(EngineUnavailableError, match="Silero VAD"):
+        SileroVoiceActivityDetector.load(open_session=missing)
+
+
+def test_a_missing_extra_says_how_to_install_it() -> None:
+    def no_extra() -> FakeSession:
+        raise BackendMissingError("Silero VAD comes with faster-whisper: run `uv sync`")
+
+    with pytest.raises(BackendMissingError):
+        SileroVoiceActivityDetector.load(open_session=no_extra)

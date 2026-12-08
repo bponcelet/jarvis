@@ -14,3 +14,7 @@ Business code only talks to `LLMClient`, `Transcriber`, `Synthesizer` and `Speak
 ## Consequences
 
 No CUDA call outside adapters. CI runs on CPU only. A hardware target is declared supported only after passing the latency and tool-calling suites.
+
+## Follow-up
+
+- 2026-12-08 (M1-06): the set of interfaces grows with the engines Jarvis needs, on the same rule. `VoiceActivityDetector` (Silero VAD, ONNX on the CPU) ends utterances; `WakeWordDetector` is planned with M1-07.
