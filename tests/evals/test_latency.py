@@ -1,0 +1,251 @@
+"""The latency suite (ticket M1-03), with scripted engines: no GPU, no network, no waiting."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from jarvis.backends.fake import FakeLLM
+from jarvis.backends.power import GpuState
+from jarvis.evals import latency
+from jarvis.evals.latency import LatencyRun, Measure, Request, Suite
+from jarvis.services.memory.personality import load_core
+from jarvis.shared.buffered_session import BufferedSession
+from jarvis.shared.config import load_config
+from jarvis.shared.engines import (
+    CAPTURE_SAMPLE_RATE,
+    AudioChunk,
+    Transcript,
+    require_capture_rate,
+)
+
+CONFIG = load_config(Path("config/dev-laptop.yaml"))
+CORE = load_core(CONFIG.personality.core_path)
+
+
+class ToneSynthesizer:
+    """50 ms of a quiet tone per word, at Kokoro's 24 kHz: speech that is not silence."""
+
+    sample_rate = 24_000
+
+    def __init__(self) -> None:
+        self.spoken: list[str] = []
+
+    async def synthesize(
+        self, text: str, lang: str, voice: str | None = None
+    ) -> AsyncIterator[AudioChunk]:
+        self.spoken.append(text)
+        for _word in text.split():
+            yield AudioChunk(np.full(self.sample_rate // 20, 0.1, np.float32), self.sample_rate)
+
+
+class ScriptedTranscriber:
+    """Hears the given texts in order, one per utterance; records the audio lengths."""
+
+    def __init__(self, texts: Sequence[str]) -> None:
+        self.texts = list(texts)
+        self.durations: list[float] = []
+
+    def open_session(self, languages: Sequence[str]) -> BufferedSession:
+        return BufferedSession(self, languages)
+
+    async def transcribe(self, audio: AudioChunk, languages: Sequence[str]) -> Transcript:
+        require_capture_rate(audio)
+        self.durations.append(audio.duration_s)
+        text = self.texts.pop(0)
+        return Transcript(text=text, lang="fr", confidence=1.0, duration_s=audio.duration_s)
+
+
+class Sleeps:
+    """Records each wait instead of waiting."""
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
+
+
+REQUESTS = [
+    Request(kind="warm_up", input="Bonjour Jarvis."),
+    Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
+    Request(kind="fast", input="Stop."),
+    Request(
+        kind="fast", input="Oublie le nom de mon chat.", memory=["votre chat s'appelle Moustache"]
+    ),
+]
+
+
+def suite(texts: Sequence[str], sleeps: Sleeps, llm: FakeLLM | None = None) -> Suite:
+    return Suite(
+        CONFIG,
+        llm or FakeLLM("Bruxelles. C'est la capitale."),
+        ScriptedTranscriber(texts),
+        ToneSynthesizer(),
+        CORE,
+        sleep=sleeps,
+    )
+
+
+def test_the_requests_file_holds_50_measured_requests_of_each_kind() -> None:
+    requests = latency.load_requests()
+    measured = [request for request in requests if request.kind != "warm_up"]
+    kinds = {kind: sum(r.kind == kind for r in measured) for kind in latency.KINDS}
+    assert len(measured) == 50 and kinds == {"question": 20, "fast": 10, "tool": 20}
+    assert requests[0].kind == "warm_up"  # the warm-up comes first, then never again
+    assert all(r.kind == "warm_up" for r in requests[: len(requests) - len(measured)])
+    inputs = [request.input for request in requests]
+    assert len(inputs) == len(set(inputs))
+
+
+def test_a_bad_request_is_named_with_its_line(tmp_path: Path) -> None:
+    path = tmp_path / "fr.jsonl"
+    path.write_text('{"kind": "question", "input": "Bonjour"}\n{"kind": "chat"}\n', "utf-8")
+    with pytest.raises(latency.RequestError, match=r"fr\.jsonl:2"):
+        latency.load_requests(path)
+
+
+async def test_each_request_is_spoken_in_real_time_then_answered() -> None:
+    sleeps = Sleeps()
+    texts = [r.input for r in REQUESTS]
+    run = await latency.run_suite(suite(texts, sleeps), REQUESTS, requests_text="x")
+
+    # The warm-up is not measured; the others keep their order.
+    assert [m.input for m in run.measures] == [r.input for r in REQUESTS[1:]]
+    question, stop, forget = run.measures
+    assert question.heard == "Quelle est la capitale de la Belgique ?"
+    assert question.answer == "Bruxelles. C'est la capitale."
+    stages = [question.transcript_ms, question.first_token_ms, question.first_sentence_ms]
+    assert all(ms is not None for ms in [*stages, question.first_audio_ms])
+    assert stages == sorted(stages)
+    # "Stop." with nothing ringing: heard and decided, nothing to say.
+    assert stop.transcript_ms is not None and stop.first_audio_ms is None
+    # The fast path forgets without the model and says so.
+    assert forget.first_token_ms is not None and forget.first_audio_ms is not None
+    assert "Moustache" in forget.answer
+    # Audio in 20 ms pieces at the capture rate, paced like speech, then a pause.
+    assert latency.CHUNK_S in sleeps.waits or any(0 < w <= latency.CHUNK_S for w in sleeps.waits)
+    assert sleeps.waits.count(latency.PAUSE_S) == len(REQUESTS)
+
+
+async def test_the_requests_are_synthesized_at_the_capture_rate_before_measuring() -> None:
+    sleeps = Sleeps()
+    tested = suite([r.input for r in REQUESTS], sleeps)
+    await latency.run_suite(tested, REQUESTS, requests_text="x")
+    synthesizer = tested.synthesizer
+    assert isinstance(synthesizer, ToneSynthesizer)
+    assert synthesizer.spoken[: len(REQUESTS)] == [r.input for r in REQUESTS]
+    transcriber = tested.transcriber
+    assert isinstance(transcriber, ScriptedTranscriber)
+    # 50 ms per word: "Bonjour Jarvis." lasts 0.1 s once resampled to 16 kHz.
+    assert transcriber.durations[0] == pytest.approx(0.1, abs=0.005)
+    assert CAPTURE_SAMPLE_RATE == 16_000
+
+
+async def test_a_request_not_heard_is_kept_without_timings() -> None:
+    sleeps = Sleeps()
+    requests = [Request(kind="question", input="Quelle heure est-il ?")]
+    run = await latency.run_suite(suite([""], sleeps), requests, requests_text="x")
+    (measure,) = run.measures
+    assert measure.heard == "" and measure.transcript_ms is None
+    assert run.stats()["question"]["first_audio"]["n"] == 0
+
+
+async def test_the_gpu_is_sampled_during_the_warm_up() -> None:
+    sleeps = Sleeps()
+    # The busiest sample is kept, whichever comes when.
+    states = iter([GpuState("P0", 104.5, 2400), GpuState("P8", 12.0, 210)])
+
+    def sample() -> GpuState | None:
+        return next(states, None)
+
+    texts = [r.input for r in REQUESTS[:2]]
+    run = await latency.run_suite(
+        suite(texts, sleeps), REQUESTS[:2], requests_text="x", sample_gpu=sample, scheme="Turbo"
+    )
+    assert run.gpu == {"pstate": "P0", "power_w": 104.5, "clock_mhz": 2400}
+    assert run.power_scheme == "Turbo" and run.warnings == []
+
+
+@pytest.mark.parametrize(
+    ("scheme", "gpu", "warned"),
+    [
+        ("Performance", GpuState("P0", 110.0, 2400), []),
+        ("Silent", GpuState("P0", 110.0, 2400), ["Silent"]),
+        ("Turbo", GpuState("P5", 32.0, 800), ["32 W"]),
+        (None, None, []),
+    ],
+)
+def test_the_machine_state_warns_when_timings_would_be_skewed(
+    scheme: str | None, gpu: GpuState | None, warned: list[str]
+) -> None:
+    warnings = latency.machine_warnings(scheme, gpu)
+    assert len(warnings) == len(warned)
+    assert all(word in warning for word, warning in zip(warned, warnings, strict=True))
+
+
+def test_the_90th_percentile_is_the_nearest_rank() -> None:
+    assert latency.percentile([5.0], 0.9) == 5.0
+    assert latency.percentile([float(v) for v in range(1, 11)], 0.9) == 9.0
+    assert latency.percentile([float(v) for v in range(1, 21)], 0.9) == 18.0
+    assert latency.percentile([float(v) for v in range(1, 21)], 0.5) == 10.0
+
+
+def run_of(measures: list[Measure]) -> LatencyRun:
+    return LatencyRun(
+        model="gemma4:26b",
+        stt_model="large-v3-turbo",
+        voice="ff_siwis",
+        started_at="2026-12-08T09:30:00+00:00",
+        requests="abc123",
+        duration_s=200.0,
+        measures=measures,
+        power_scheme="Turbo",
+        gpu={"pstate": "P0", "power_w": 104.5, "clock_mhz": 2400},
+    )
+
+
+def measure(kind: str, first_audio: float | None, transcript: float = 200.0) -> Measure:
+    return Measure(
+        kind=kind,
+        input=f"{kind} {first_audio}",
+        heard="x",
+        answer="y",
+        transcript_ms=transcript,
+        first_token_ms=None if first_audio is None else first_audio - 300,
+        first_sentence_ms=None if first_audio is None else first_audio - 100,
+        first_audio_ms=first_audio,
+    )
+
+
+def test_stats_give_median_and_90th_percentile_per_kind_and_stage() -> None:
+    run = run_of([measure("question", float(ms)) for ms in range(1000, 2000, 100)])
+    first_audio = run.stats()["question"]["first_audio"]
+    assert first_audio == {"median": 1450.0, "p90": 1800.0, "n": 10}
+    assert run.stats()["tool"]["transcript"] == {"median": None, "p90": None, "n": 0}
+
+
+def test_the_report_compares_first_audio_with_the_targets() -> None:
+    run = run_of([measure("question", 1500.0), measure("fast", 1200.0), measure("tool", 2500.0)])
+    text = latency.report(run)
+    assert "gemma4:26b" in text and "Turbo" in text and "104 W" in text
+    assert "question" in text and "1500" in text
+    assert "target 1800 ms: met" in text
+    assert "target 1000 ms: not met" in text
+
+
+def test_save_writes_the_results_and_one_summary_line(tmp_path: Path) -> None:
+    run = run_of([measure("question", 1500.0), measure("tool", 2500.0)])
+    path = latency.save(run, tmp_path)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert path.name == "latency-20261208T0930-gemma4_26b.json"
+    assert saved["stats"]["question"]["first_audio"]["median"] == 1500.0
+    assert len(saved["measures"]) == 2
+    latency.save(run, tmp_path)
+    summary = (tmp_path / "latency.md").read_bytes().decode("utf-8")
+    assert "\r" not in summary and summary.count("| 2026-12-08T09:30 | gemma4:26b |") == 2
+    assert "| 1500 / 1500 |" in summary  # question first audio: median / p90

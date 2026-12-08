@@ -21,11 +21,11 @@ import statistics
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TextIO
+from typing import Protocol, TextIO
 
 from jarvis.satellite import streams
 from jarvis.satellite.capture import Microphone, PushToTalk, Recording, utterances
@@ -65,6 +65,14 @@ from jarvis.shared.spoken import spoken_form
 TARGET_FIRST_AUDIO_MS = 1800
 
 
+class Playback(Protocol):
+    """Where answers are played: the speaker, or a sink that only consumes (M1-03)."""
+
+    async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool: ...
+
+    def stop(self) -> None: ...
+
+
 @dataclass
 class TurnTimings:
     """Milliseconds from the key release; None when the stage was not reached."""
@@ -99,7 +107,7 @@ class Talk:
         *,
         llm: LLMClient,
         synthesizer: Synthesizer,
-        speaker: Speaker,
+        speaker: Playback,
         conversation: Conversation,
         out: TextIO,
         assistant_name: str = "Jarvis",
@@ -191,9 +199,21 @@ class Talk:
         if is_stop(question, lang, self._name):
             said = self._stop()
             self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
-            for speech_text, speech_lang in said.items():
-                await self._say(speech_text, speech_lang)
-            return None
+
+            async def confirmations() -> AsyncIterator[AudioChunk]:
+                for speech_text, speech_lang in said.items():
+                    audio = self._synthesize(speech_text, speech_lang)
+                    async with _closing(audio):
+                        async for chunk in audio:
+                            if timings.first_audio is None:
+                                timings.first_audio = since_release()
+                            yield chunk
+
+            with contextlib.suppress(EngineUnavailableError):
+                async with self._speaking:
+                    await self._speaker.play(confirmations())
+            self._print(timings.line())
+            return timings
         if self._trial_log is not None and is_trial(question, lang, self._name):
             reply = self._note_trial(lang)
             self._log(heard.model_copy(update={"kind": "trial", "answer": reply}))

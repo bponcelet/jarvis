@@ -1,5 +1,6 @@
 """Command-line entry point (`uv run jarvis`)."""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -253,6 +254,45 @@ def test_eval_only_runs_one_category(  # type: ignore[no-untyped-def]
     cases = _eval_config(isolated, monkeypatch)
     assert main(["eval", "tools", "--cases", str(cases), "--only", "chat"]) == 0
     assert "100% (1/1)" in capsys.readouterr().out
+
+
+def test_eval_latency_measures_the_requests_and_saves_the_results(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _eval_config(isolated, monkeypatch)
+    config = isolated / "eval.yaml"  # fake ears and voice too: no model to load
+    config.write_text(
+        config.read_text(encoding="utf-8") + "stt: {backend: fake}\ntts: {backend: fake}\n",
+        encoding="utf-8",
+    )
+    requests = isolated / "fr.jsonl"
+    lines = [
+        '{"kind": "warm_up", "input": "Bonjour."}',
+        '{"kind": "question", "input": "Quelle est la capitale de la Belgique ?"}',
+        '{"kind": "tool", "input": "Quelle heure est-il ?"}',
+    ]
+    requests.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr("jarvis.evals.latency.PAUSE_S", 0.0)
+
+    # --only keeps the warm-up and the requests of that kind.
+    assert main(["eval", "latency", "--cases", str(requests), "--only", "tool"]) == 0
+    out = capsys.readouterr().out
+    assert "2 requests on test-model" in out and "Power scheme:" in out
+    (saved,) = (isolated / "evals" / "results").glob("latency-*-test-model.json")
+    assert [m["input"] for m in json.loads(saved.read_text("utf-8"))["measures"]] == [
+        "Quelle heure est-il ?"
+    ]
+    assert (isolated / "evals" / "results" / "latency.md").exists()
+
+
+def test_eval_latency_names_a_bad_request(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _eval_config(isolated, monkeypatch)
+    requests = isolated / "fr.jsonl"
+    requests.write_text('{"kind": "chat", "input": "x"}\n', encoding="utf-8")
+    assert main(["eval", "latency", "--cases", str(requests)]) == 2
+    assert "fr.jsonl:1" in capsys.readouterr().err
 
 
 def test_eval_needs_a_known_suite(  # type: ignore[no-untyped-def]
