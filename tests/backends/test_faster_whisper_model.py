@@ -26,6 +26,8 @@ from jarvis.shared.engines import AudioChunk
 from jarvis.shared.i18n import t
 
 pytestmark = pytest.mark.model
+import jarvis.backends  # noqa: E402, F401  (gives faster-whisper its empty `av`, M1-11)
+
 pytest.importorskip("faster_whisper", reason="needs the voice extra")
 
 from jarvis.backends.faster_whisper import FasterWhisperTranscriber  # noqa: E402

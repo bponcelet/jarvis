@@ -228,3 +228,25 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - ~~Round temperatures to the degree when spoken?~~ Yes (Ben, 2026-12-08).
 - ~~Keep the tool results' values in the local turn log?~~ Yes (Ben, 2026-12-08).
 - ~~Belgian numerals with digits?~~ Read the French way for now (Ben, 2026-12-08); revisit if the family notices.
+
+---
+
+## M1-11 — No GPL library inside the Jarvis process
+
+**Label**: `licenses`. Found in the review of M1-07 part 1 (2026-12-08).
+
+**Goal**: no GPL code is installed with Jarvis or loaded into its process (AGENTS rule 2: GPL only as a separate, unmodified service).
+
+**What happened**: faster-whisper does `import av` when it loads. PyAV's wheels declare BSD-3-Clause, but they bundle FFmpeg built with `libx264` and `libx265` (GPL-2.0-or-later). Those DLLs were loaded into Jarvis's process at every voice session. The license check reads PyPI's license field, so it could not see them. Jarvis never uses PyAV: it always passes numpy arrays to faster-whisper, which only decodes audio files with PyAV.
+
+**Ben's decision (2026-12-08)**: option A.
+- PyAV is not installed: a uv override with a marker that is never true removes it from the lock.
+- faster-whisper gets an empty `av` module before it is imported. Any use of it raises an error that says why.
+
+The rejected options were a separate transcription process (more latency) and an exception in the allowlist.
+
+**Acceptance criteria**
+- [ ] `av` is absent from `uv.lock` and from an environment synced with every extra.
+- [ ] Transcription and Silero VAD load and work as before (model tests).
+- [ ] A test fails if a lock brings PyAV back.
+

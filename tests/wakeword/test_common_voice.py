@@ -247,7 +247,11 @@ def test_odd_descriptions_are_refused_before_downloading(
 
 def test_decode_mp3_gives_16_khz_mono_in_memory() -> None:
     pytest.importorskip("miniaudio", reason="needs the training extra")
-    av = pytest.importorskip("av", reason="encodes the test MP3; installed by faster-whisper")
+    av = pytest.importorskip("av", reason="encodes the test MP3; PyAV is not installed (M1-11)")
+    from jarvis.backends import no_pyav
+
+    if no_pyav.is_stub(av):
+        pytest.skip("encodes the test MP3; PyAV is not installed (M1-11)")
     common_voice.check_decoder()
     buffer = io.BytesIO()
     t = np.arange(48_000) / 48_000
