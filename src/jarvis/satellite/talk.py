@@ -77,6 +77,11 @@ class Playback(Protocol):
     def stop(self) -> None: ...
 
 
+async def _chunks(chunks: list[AudioChunk]) -> AsyncIterator[AudioChunk]:
+    for chunk in chunks:
+        yield chunk
+
+
 class WatchedPlayback:
     """A `Playback` that says when Jarvis is speaking, for barge-in by voice (M1-08)."""
 
@@ -388,15 +393,16 @@ class Talk:
             if self._listening:
                 return
             self._print(f"(timer {timer.label} ringing)")
-
-            async def ring() -> AsyncIterator[AudioChunk]:
-                yield chime()
-                speech = self._synthesize(timer_speech("done", timer.label, timer.lang), timer.lang)
-                async with _closing(speech):
-                    async for chunk in speech:
-                        yield chunk
-
-            await self._speaker.play(ring())
+            # The words are synthesized first, then played apart from the chime: barge-in
+            # learns how loud Jarvis is from its first sound, and the chime is not speech.
+            words: list[AudioChunk] = []
+            with contextlib.suppress(EngineUnavailableError):  # the chime alone still rings
+                text = timer_speech("done", timer.label, timer.lang)
+                words = [chunk async for chunk in self._synthesize(text, timer.lang)]
+            if self._listening:
+                return
+            if await self._speaker.play(_chunks([chime()])) and words:
+                await self._speaker.play(_chunks(words))
 
     async def _apologize(self, lang: str) -> bool:
         return await self._say(t("error.engine_unavailable", lang), lang)

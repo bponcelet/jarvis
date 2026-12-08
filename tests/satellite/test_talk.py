@@ -9,12 +9,13 @@ import asyncio
 import io
 import json
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from jarvis.backends.fake import (
     FakeLLM,
@@ -719,7 +720,7 @@ async def test_jarvis_is_watched_from_its_first_sound_not_while_it_thinks() -> N
     events: list[str] = []
 
     class Sink:
-        async def play(self, chunks: AsyncIterator[AudioChunk]) -> bool:
+        async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
             async for _ in chunks:
                 events.append("chunk")
             return True
@@ -744,3 +745,49 @@ async def test_jarvis_is_watched_from_its_first_sound_not_while_it_thinks() -> N
 
     await playback.play(nothing())
     assert events == []  # nothing played, nothing watched
+
+    class Broken(Sink):
+        async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
+            async for _ in chunks:
+                raise RuntimeError("sound card gone")
+            return True
+
+    broken = WatchedPlayback(Broken())
+    broken.on_speaking = lambda on: events.append(f"speaking {on}")
+    with pytest.raises(RuntimeError):
+        await broken.play(slow())
+    assert events == ["thinking", "speaking True", "speaking False"]  # the watch ends anyway
+
+
+async def test_a_ring_s_chime_and_words_are_played_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Barge-in learns Jarvis's level from its first sound: from its words, not from the
+    # chime, which Silero does not hear as speech (review of M1-08).
+    from jarvis.satellite.chime import chime
+    from jarvis.satellite.talk import WatchedPlayback
+
+    plays: list[list[AudioChunk]] = []
+    original = WatchedPlayback.play
+
+    async def spy(self: WatchedPlayback, chunks: AsyncIterable[AudioChunk]) -> bool:
+        seen: list[AudioChunk] = []
+        plays.append(seen)
+
+        async def tap() -> AsyncIterator[AudioChunk]:
+            async for chunk in chunks:
+                seen.append(chunk)
+                yield chunk
+
+        return await original(self, tap())
+
+    monkeypatch.setattr(WatchedPlayback, "play", spy)
+    harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(350, sleep=0.005)
+    await harness.quit()
+
+    bell = chime().samples
+    rang = [p for p in plays if p and np.array_equal(p[0].samples, bell)]
+    assert len(rang) >= 2
+    assert all(len(p) == 1 for p in rang)  # the chime alone
+    words = [p for p in plays if p and not np.array_equal(p[0].samples, bell)]
+    assert len(words) >= 3  # the confirmation, then the words of each ring

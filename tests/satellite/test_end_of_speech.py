@@ -321,15 +321,15 @@ def test_a_window_longer_than_the_maximum_is_refused() -> None:
 def jarvis(seconds: float, level: float) -> np.ndarray:
     """Jarvis's own voice as the microphone hears it: a tone at `level` RMS."""
     t = np.arange(round(seconds * RATE)) / RATE
-    return (level * np.sqrt(2) * np.sin(2 * np.pi * 330 * t)).astype(np.float32)
+    return np.asarray(level * np.sqrt(2) * np.sin(2 * np.pi * 330 * t), np.float32)
 
 
 def person(seconds: float, level: float = 0.2) -> np.ndarray:
-    return voice(seconds) * np.float32(level / (0.3 / np.sqrt(2)))
+    return np.asarray(voice(seconds) * np.float32(level / (0.3 / np.sqrt(2))), np.float32)
 
 
-def barge(clock: FakeClock, live: Live, **overrides: float) -> EndOfSpeech:
-    return make(clock, live=live, barge_in_s=0.3, barge_in_margin=2.0, pre_roll_s=0.2, **overrides)
+def barge(clock: FakeClock, live: Live) -> EndOfSpeech:
+    return make(clock, live=live, barge_in_s=0.3, barge_in_margin=2.0, pre_roll_s=0.2)
 
 
 def started_after(capture: EndOfSpeech, clock: FakeClock, live: Live, audio: np.ndarray) -> float:

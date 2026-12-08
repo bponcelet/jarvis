@@ -27,9 +27,10 @@ a frame only counts as the person's when Silero hears speech and the frame is
 `barge_in_margin` times louder than Jarvis's voice at the microphone. That level is the
 70th percentile of the last `ECHO_HISTORY_S` of frames kept: every frame during the first
 `ECHO_LEARN_S` after Jarvis's first sound (no barge-in then), afterwards only the frames
-where Silero hears Jarvis, so that pauses in an answer do not lower it and the person does
-not raise it. `barge_in_s` of such frames (10 of the last 13 for 300 ms) interrupt Jarvis;
-the question keeps them from the first one, with the pre-roll before them. With a
+where Silero hears speech that is not the person's, so that pauses in an answer do not
+lower it. A ring's chime is played apart from its words, so its level is not learnt.
+`barge_in_s` of such frames (10 of the last 13 for 300 ms) interrupt Jarvis; the question
+keeps them from the first one, with the pre-roll before them. With a
 headset, Jarvis's voice barely reaches the microphone and any voice interrupts it.
 
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
@@ -100,7 +101,6 @@ class EndOfSpeech:
         self._pre_roll_s = pre_roll_s
         self._pre_roll = PreRoll(pre_roll_s)
         # Barge-in (M1-08): 0 frames when off.
-        self._barge_in_s = barge_in_s
         self._barge_frames = math.ceil(barge_in_s * CAPTURE_SAMPLE_RATE / frame)
         self._barge_margin = barge_in_margin
         self._watching = False
@@ -151,7 +151,6 @@ class EndOfSpeech:
             self._watched = 0
             if self._state == "idle":
                 self._detector.reset()
-            # Room for the speech that interrupts, and the pre-roll before it.
             # Room for the speech that interrupts (its window may hold gaps), the frame not
             # scored yet, and the pre-roll before them.
             window = (self._barge_frames + BARGE_IN_SLACK + 1) * self._frame
