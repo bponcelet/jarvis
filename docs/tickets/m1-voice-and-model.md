@@ -154,8 +154,8 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - **Limit:** with laptop speakers, someone speaking softer than twice Jarvis's level at the microphone does not interrupt it; the key still does. If Ben's sessions show that, a real echo canceller is the next step, LiveKit's first.
 
 **Acceptance criteria**
-- [ ] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session. Synthesized so far: Jarvis's voice alone, at three levels and with a 1.4× rise inside an answer (generated arrays), pauses of 1.5 and 3 s inside an answer, and a whole Kokoro answer through Silero, with and without a 2 s pause: never interrupted.
-- [ ] Ben interrupts Jarvis by voice within 500 ms of starting to speak. Synthesized so far: 300 to 350 ms on generated arrays; 348 ms after the first word with Silero, for a Kokoro question over a Kokoro answer five times quieter.
+- [x] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session. Ben's session on the laptop speakers, without a headset (2026-12-08): 13 answers of 1.5 to 8.7 s, including one with a weather tool call and one of three sentences, and none interrupted by Jarvis's own voice; the only interruption was Ben's. Ben accepted the session as sufficient (13 answers, not 20). Synthesized: Jarvis's voice alone, at three levels and with a 1.4× rise inside an answer (generated arrays), pauses of 1.5 and 3 s inside an answer, and a whole Kokoro answer through Silero, with and without a 2 s pause: never interrupted.
+- [x] Ben interrupts Jarvis by voice within 500 ms of starting to speak. In the same session, Ben spoke over an 8.7 s answer: Jarvis stopped, and the speech that interrupted it became the next question, transcribed in full. The delay is not in the logs; Ben judged it fine. Synthesized: 300 to 350 ms on generated arrays; 348 ms after the first word with Silero, for a Kokoro question over a Kokoro answer five times quieter.
 - [x] No audio is kept after the turn (tests with generated arrays): once Jarvis stops speaking, only the 0.2 s pre-roll remains, not the longer one kept while watching.
 
 ---
