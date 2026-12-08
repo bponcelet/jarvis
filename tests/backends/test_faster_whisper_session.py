@@ -111,7 +111,7 @@ class WordModel:
 
 
 def make(
-    model: WordModel | None = None, **settings: Any
+    model: WordModel | None = None, prompts: dict[str, str] | None = None, **settings: Any
 ) -> tuple[FasterWhisperTranscriber, WordModel]:
     model = model or WordModel()
 
@@ -119,7 +119,11 @@ def make(
         return model
 
     transcriber = FasterWhisperTranscriber.load(
-        STTSettings(**settings), hardware="nvidia-cuda", load_model=loader, find_speech=find_speech
+        STTSettings(**settings),
+        hardware="nvidia-cuda",
+        load_model=loader,
+        find_speech=find_speech,
+        prompts=prompts,
     )
     model.calls.clear()  # forget the warm-up
     return transcriber, model
@@ -205,6 +209,19 @@ async def test_committed_text_is_the_context_of_later_passes() -> None:
 
     assert model.calls[0].get("initial_prompt") is None
     assert model.calls[-1]["initial_prompt"] == "un deux."
+
+
+async def test_every_pass_starts_with_the_language_prompt() -> None:
+    # Background passes and the final pass alike, before the committed text (M1-05).
+    transcriber, model = make(prompts={"fr": "Bonjour Jarvis."})
+    session = transcriber.open_session(["fr"])
+
+    await speak(session, utterance("un", "deux", PAUSE, "trois"))
+    await session.finish()
+
+    assert len(model.calls) > 1
+    assert model.calls[0]["initial_prompt"] == "Bonjour Jarvis."
+    assert model.calls[-1]["initial_prompt"] == "Bonjour Jarvis. un deux."
 
 
 async def test_passes_are_paced_and_never_overlap() -> None:

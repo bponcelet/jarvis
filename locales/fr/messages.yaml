@@ -20,6 +20,8 @@ speech.unit.mm: "millimètre|millimètres"
 # jarvis check (P-09) : question au modèle, phrase synthétisée puis retranscrite en mémoire.
 check.llm_question: "Réponds seulement : prêt."
 check.sample_sentence: "Bonjour, je vérifie que tout fonctionne bien."
+# Context given to speech-to-text so that it writes the name as configured (M1-05); never spoken.
+stt.prompt: "Bonjour {name}."
 weather.no_location: "Je ne connais pas encore l'adresse de la maison pour la météo."
 weather.unavailable: "Je n'arrive pas à obtenir la météo pour le moment."
 tool.checking: "Je regarde."

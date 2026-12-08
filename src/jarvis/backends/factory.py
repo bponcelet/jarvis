@@ -10,6 +10,7 @@ from __future__ import annotations
 from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import EngineUnavailableError, LLMClient, Synthesizer, Transcriber
+from jarvis.shared.i18n import t
 
 
 def make_synthesizer(config: JarvisConfig) -> Synthesizer:
@@ -31,16 +32,24 @@ def make_llm(config: JarvisConfig) -> LLMClient:
 
 
 def make_transcriber(config: JarvisConfig) -> Transcriber:
-    """Load the configured speech-to-text engine. Slow (model load and warm-up)."""
+    """Load the configured speech-to-text engine. Slow (model load and warm-up).
+
+    The engine is given, per language, a sentence with the assistant's name, so that it
+    writes the name as configured (M1-05).
+    """
     stt = config.stt
+    prompts = {lang: t("stt.prompt", lang, name=config.assistant_name) for lang in config.languages}
     if stt.backend == "fake":
-        return FakeTranscriber()
+        return FakeTranscriber(prompts=prompts)
     if stt.backend == "faster-whisper":
         # Imported here: the module is cheap, but its loader pulls in the voice extra.
         from jarvis.backends import faster_whisper
 
         return faster_whisper.FasterWhisperTranscriber.load(
-            stt, hardware=config.hardware, load_model=faster_whisper.load_whisper_model
+            stt,
+            hardware=config.hardware,
+            load_model=faster_whisper.load_whisper_model,
+            prompts=prompts,
         )
     raise EngineUnavailableError(
         f"stt.backend {stt.backend!r} is not implemented yet (whisper.cpp comes with AMD, "

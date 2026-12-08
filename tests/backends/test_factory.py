@@ -15,13 +15,28 @@ from jarvis.shared.engines import EngineUnavailableError
 from .test_faster_whisper import FakeWhisperModel
 
 
-def config(llm: dict[str, Any] | None = None, **stt: Any) -> JarvisConfig:
+def config(
+    llm: dict[str, Any] | None = None, assistant_name: str = "Jarvis", **stt: Any
+) -> JarvisConfig:
     llm = {"model": "test", **(llm or {})}
-    return JarvisConfig(llm=llm, hardware="nvidia-cuda", stt=stt)  # type: ignore[arg-type]
+    return JarvisConfig(
+        llm=llm,  # type: ignore[arg-type]
+        hardware="nvidia-cuda",
+        stt=stt,  # type: ignore[arg-type]
+        assistant_name=assistant_name,
+    )
 
 
 def test_fake_backend() -> None:
     assert isinstance(factory.make_transcriber(config(backend="fake")), FakeTranscriber)
+
+
+@pytest.mark.parametrize("name", ["Jarvis", "Nestor"])
+def test_the_transcriber_is_given_the_assistant_name(name: str) -> None:
+    # Whisper heard "Bonjour Jarvie" without it (M1-05); any name works by configuration.
+    transcriber = factory.make_transcriber(config(backend="fake", assistant_name=name))
+    assert isinstance(transcriber, FakeTranscriber)
+    assert transcriber.prompts == {"fr": f"Bonjour {name}."}
 
 
 def test_faster_whisper_backend(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -32,10 +47,13 @@ def test_faster_whisper_backend(monkeypatch: pytest.MonkeyPatch) -> None:
         return FakeWhisperModel()
 
     monkeypatch.setattr(faster_whisper, "load_whisper_model", loader)
-    transcriber = factory.make_transcriber(config(backend="faster-whisper"))
+    transcriber = factory.make_transcriber(
+        config(backend="faster-whisper", assistant_name="Nestor")
+    )
 
     assert isinstance(transcriber, faster_whisper.FasterWhisperTranscriber)
     assert attempts == ["cuda"]  # hardware comes from the top of the configuration
+    assert transcriber.prompts == {"fr": "Bonjour Nestor."}
 
 
 def test_whisper_cpp_is_not_there_yet() -> None:
