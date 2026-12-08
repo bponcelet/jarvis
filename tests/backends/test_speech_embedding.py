@@ -90,3 +90,18 @@ def test_uneven_blocks_give_the_same_embeddings() -> None:
     blocks = np.split(clip, cuts[cuts < len(clip)])
     live = np.concatenate([stream.push(block) for block in blocks])
     np.testing.assert_allclose(live, embedder.embed(clip), rtol=1e-6)
+
+
+def test_training_can_ask_for_more_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jarvis.backends import speech_embedding
+
+    opened: list[int] = []
+    monkeypatch.setattr(speech_embedding.os.path, "exists", lambda path: True)
+    monkeypatch.setattr(
+        speech_embedding,
+        "_open_session",
+        lambda path, threads: opened.append(threads) or FakeSession(),
+    )
+    SpeechEmbedder.load("model.onnx")
+    SpeechEmbedder.load("model.onnx", threads=4)
+    assert opened == [1, 4]

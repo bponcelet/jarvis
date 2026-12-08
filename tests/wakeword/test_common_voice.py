@@ -106,14 +106,19 @@ def test_padding_is_a_noise_floor_not_digital_silence() -> None:
         seen.append(audio)
         return fake_embed(audio)
 
-    common_voice.read_archive(io.BytesIO(archive(CLIPS, TABLE)), embed, fake_decode)
-    lead = seen[0][: int(common_voice.LEAD_S * 16_000)]
-    assert lead.any() and np.abs(lead).max() < 1e-3
+    negatives = common_voice.read_archive(io.BytesIO(archive(CLIPS, TABLE)), embed, fake_decode)
+    leads = [audio[: int(common_voice.LEAD_S * 16_000)] for audio in seen]
+    assert all(lead.any() for lead in leads)
+    clean = [lead for lead, rough in zip(leads, negatives.roughened, strict=True) if not rough]
+    assert all(np.abs(lead).max() < 1e-3 for lead in clean)
 
 
 def test_negatives_round_trip_and_count_hours(tmp_path: Path) -> None:
     negatives = Negatives(
-        np.zeros((45_000, 96), np.float16), np.array([0, 20_000]), np.array([1, 2], np.int8)
+        np.zeros((45_000, 96), np.float16),
+        np.array([0, 20_000]),
+        np.array([1, 2], np.int8),
+        np.array([True, False]),
     )
     negatives.save(tmp_path / "n.npz")
     loaded = Negatives.load(tmp_path / "n.npz")
@@ -282,7 +287,44 @@ def test_half_of_the_clips_get_rooms_and_noise() -> None:
         seen.append(audio)
         return fake_embed(audio)
 
-    common_voice.read_archive(io.BytesIO(archive(clean, table)), embed, fake_decode)
+    negatives = common_voice.read_archive(io.BytesIO(archive(clean, table)), embed, fake_decode)
     lead = int(common_voice.LEAD_S * 16_000)
     changed = [not np.allclose(a[lead : lead + 32_000], 0.1, atol=1e-3) for a in seen]
     assert 0.3 < np.mean(changed) < 0.7
+    assert sorted(negatives.roughened.tolist()) == sorted(changed)  # recorded per clip
+    noisy = [a for a, c in zip(seen, changed, strict=True) if c]
+    assert all(np.abs(a[:lead]).max() > 1e-3 for a in noisy)  # noise before the clip too
+
+
+def test_oversized_members_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(common_voice, "MAX_MEMBER_BYTES", 1)
+    data = archive({"a.mp3": b"2", "b.mp3": b"22"}, TABLE)  # b.mp3 is 2 bytes
+    negatives = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+    assert len(negatives.starts) == 1
+
+
+def test_a_gzip_encoded_response_is_read_as_published() -> None:
+    """A CDN may label the .tar.gz as gzip-encoded; the bytes hashed are the published ones."""
+    data = archive(CLIPS, TABLE)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/api/datasets/{DATASET_ID}":
+            info = description(checksum=hashlib.sha256(data).hexdigest(), size=len(data))
+            return httpx.Response(200, json={"data": info})
+        if request.url.path.endswith("/download"):
+            return httpx.Response(200, json={"downloadUrl": "https://files.example/cv.tar.gz"})
+        headers = {"Content-Encoding": "gzip"}
+        return httpx.Response(200, headers=headers, stream=httpx.ByteStream(data))
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    negatives = common_voice.download(
+        DATASET_ID, "test-key", fake_embed, fake_decode, client=client
+    )
+    assert len(negatives.starts) == 3
+
+
+def test_a_refused_download_gives_its_http_status() -> None:
+    with pytest.raises(CommonVoiceError, match="HTTP 500"):
+        common_voice.download(
+            DATASET_ID, "test-key", fake_embed, fake_decode, client=server(b"", status=500)
+        )

@@ -19,7 +19,6 @@ from jarvis.shared.engines import EngineUnavailableError
 
 DATA = Path("data") / "wakeword"
 EMBEDDING_MODEL = Path("models") / "speech_embedding.onnx"
-TRAINING_THREADS = 4
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,13 +32,15 @@ def main(argv: list[str] | None = None) -> int:
         "dataset", nargs="*", default=["scripted", "spontaneous"], help="scripted, spontaneous"
     )
     voice.add_argument("--limit", type=int, help="read only this many clips (a trial)")
+    for step in (synth, voice):
+        step.add_argument("--threads", type=int, default=4, help="CPU threads for embeddings")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     for name in ("httpx", "httpcore", "huggingface_hub"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
     try:
-        embedder = SpeechEmbedder.load(str(EMBEDDING_MODEL), threads=TRAINING_THREADS)
+        embedder = SpeechEmbedder.load(str(EMBEDDING_MODEL), threads=max(1, args.threads))
     except EngineUnavailableError as exc:
         print(f"wakeword: {exc}", file=sys.stderr)
         return 2

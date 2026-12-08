@@ -71,6 +71,8 @@ def test_examples_cover_every_speaker_and_phrase() -> None:
         p.removeprefix("ˈe ") for p in said
     }
     assert all(0.8 <= speed <= 1.25 or speed == 1.0 for _, _, speed in kokoro.said)
+    prefixed = {p for p, _, _ in kokoro.said if p.startswith("ˈe <")}
+    assert prefixed & {"ˈe <Gervais>", "ˈe <jardin>"}  # near misses get "Hé" too
 
 
 def test_a_blend_mixes_two_voices() -> None:

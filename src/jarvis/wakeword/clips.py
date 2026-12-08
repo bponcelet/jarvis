@@ -30,7 +30,7 @@ ROOM_PROBABILITY = 0.6
 BABBLE_PROBABILITY = 0.3
 FLOOR = 1e-4  # a microphone's own noise, always there
 NOISE_FLOOR_HZ = 60.0
-DIRECT_TO_TAIL = (0.5, 2.5)  # amplitude of the direct path against the tail's
+DIRECT_TO_TAIL_DB = (-6.0, 8.0)  # the direct path's energy against the tail's
 
 
 def rms(audio: Floats) -> float:
@@ -45,7 +45,8 @@ def room(audio: Floats, rng: np.random.Generator, rt60_s: float) -> Floats:
     """
     length = max(2, int(rt60_s * RATE))
     response = rng.standard_normal(length) * np.exp(-6.9 * np.arange(length) / length)
-    response[0] = rng.uniform(*DIRECT_TO_TAIL) * np.sqrt(np.sum(response[1:] ** 2))
+    direct_db = rng.uniform(*DIRECT_TO_TAIL_DB)
+    response[0] = 10 ** (direct_db / 20) * np.sqrt(np.sum(response[1:] ** 2))
     response /= np.sqrt(np.sum(response**2))
     size = len(audio) + length - 1
     wet = np.fft.irfft(np.fft.rfft(audio, size) * np.fft.rfft(response, size), size)
@@ -104,9 +105,9 @@ def augment(
         other = babble[int(rng.integers(len(babble)))]
         start = int(rng.integers(-len(other), WINDOW_SAMPLES))
         under = place(other, WINDOW_SAMPLES - start - len(other))
-        if rms(under) > 0:
+        if rms(under) > 0:  # the level of the speech itself, not of the window it fills
             snr = rng.uniform(*BABBLE_SNR_DB)
-            window = window + under * (level / rms(under) / 10 ** (snr / 20))
+            window = window + under * (level / rms(other) / 10 ** (snr / 20))
     return _noise(window, rng, level)
 
 

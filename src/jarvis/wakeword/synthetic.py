@@ -163,7 +163,7 @@ def examples(
     for index, speaker in enumerate(everyone, 1):
         style = synthesis.style(speaker)
         follow_ups = [synthesis.say(synthesis.text(t), style, 1.0) for t in phrases.follow_ups]
-        babble = others or follow_ups
+        babble = others  # none for the very first speaker
         for window in _positive_windows(
             synthesis, style, phrases, rng, augmentations, follow_ups, babble
         ):
@@ -225,7 +225,8 @@ def _negative_windows(
     that only the word tells them apart.
     """
     for text in phrases.confusables:
-        audio = synthesis.say(synthesis.text(text), style, float(rng.uniform(*SPEEDS)))
+        prefix = phrases.prefixes[int(rng.integers(len(phrases.prefixes)))]  # "Hé Gervais"
+        audio = synthesis.say(prefix + synthesis.text(text), style, float(rng.uniform(*SPEEDS)))
         end_s = float(rng.uniform(*clips.WORD_END_S))
         after = _follow_up(follow_ups, rng)
         yield clips.augment(audio, rng, end_s=end_s, babble=babble, after=after)

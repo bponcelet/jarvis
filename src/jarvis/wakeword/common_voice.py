@@ -163,11 +163,13 @@ class _Reader(io.RawIOBase):
 
 @dataclass
 class Negatives:
-    """Embeddings of every clip, one after the other, and each clip's start and fold."""
+    """Embeddings of every clip, one after the other; each clip's start, fold, and
+    whether it went through `clips.roughen` (to measure clean and noisy speech apart)."""
 
     embeddings: npt.NDArray[np.float16]
     starts: npt.NDArray[np.int64]
     folds: npt.NDArray[np.int8]
+    roughened: npt.NDArray[np.bool_]
 
     @property
     def hours(self) -> float:
@@ -189,12 +191,18 @@ class Negatives:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(path, embeddings=self.embeddings, starts=self.starts, folds=self.folds)
+        np.savez_compressed(
+            path,
+            embeddings=self.embeddings,
+            starts=self.starts,
+            folds=self.folds,
+            roughened=self.roughened,
+        )
 
     @classmethod
     def load(cls, path: Path) -> Negatives:
         with np.load(path) as data:
-            return cls(data["embeddings"], data["starts"], data["folds"])
+            return cls(data["embeddings"], data["starts"], data["folds"], data["roughened"])
 
 
 def fold_of(speaker: str) -> int:
@@ -222,6 +230,7 @@ def read_archive(
     after them may not be seen, so clips without a speaker are kept, all in one fold.
     """
     per_clip: dict[str, npt.NDArray[np.float16]] = {}
+    roughened: set[str] = set()
     tables = _Tables({}, {})
     rng = np.random.default_rng(seed)
     started = time.perf_counter()
@@ -246,12 +255,14 @@ def read_archive(
                 except Exception as exc:  # one damaged clip does not stop the rest
                     log.warning("skipped a clip that does not decode: %s", type(exc).__name__)
                     continue
-                if rng.random() < ROUGHENED_SHARE:
-                    audio = clips.roughen(audio, rng)
-                per_clip[name] = embed(_padded(audio, rng)).astype(np.float16)
+                padded = _padded(audio, rng)
+                if rng.random() < ROUGHENED_SHARE:  # the whole stream, quiet included
+                    padded = clips.roughen(padded, rng)
+                    roughened.add(name)
+                per_clip[name] = embed(padded).astype(np.float16)
                 if len(per_clip) % 1000 == 0:
                     log.info("%d clips, %.0f s", len(per_clip), time.perf_counter() - started)
-    return _assemble(per_clip, tables, trial=limit is not None)
+    return _assemble(per_clip, roughened, tables, trial=limit is not None)
 
 
 def _padded(audio: Floats, rng: np.random.Generator) -> Floats:
@@ -263,7 +274,11 @@ def _padded(audio: Floats, rng: np.random.Generator) -> Floats:
 
 
 def _assemble(
-    per_clip: dict[str, npt.NDArray[np.float16]], tables: _Tables, *, trial: bool
+    per_clip: dict[str, npt.NDArray[np.float16]],
+    roughened: set[str],
+    tables: _Tables,
+    *,
+    trial: bool,
 ) -> Negatives:
     if not per_clip:
         raise CommonVoiceError("the archive held no clip that could be read")
@@ -290,6 +305,7 @@ def _assemble(
         else np.zeros((0, 96), np.float16),
         np.cumsum([0, *lengths[:-1]]).astype(np.int64)[: len(names)],
         np.array([folds[name] for name in names], np.int8),
+        np.array([name in roughened for name in names], np.bool_),
     )
 
 
@@ -337,7 +353,9 @@ def download(
             negatives = read_archive(io.BufferedReader(reader, 1 << 20), embed, decode, limit=limit)
             if limit is None:
                 reader.drain()
-    except httpx.HTTPError as exc:  # the message may hold the signed download URL
+    except httpx.HTTPStatusError as exc:  # the message would hold the signed URL
+        raise CommonVoiceError(f"download failed: HTTP {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
         raise CommonVoiceError(f"download failed: {type(exc).__name__}") from exc
     except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
         raise CommonVoiceError(f"the archive is damaged or cut: {exc}") from exc
