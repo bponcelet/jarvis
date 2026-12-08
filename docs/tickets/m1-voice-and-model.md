@@ -77,7 +77,7 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 
 **Acceptance criteria**
 - [x] Median time from transcript to first sentence under 600 ms on simple questions (M1-03 medians, first sentence minus transcript: 397 − 161 ms at 32k context, 417 − 159 ms at 16k).
-- [ ] M1-01 score not lower than before the changes.
+- [x] M1-01 score not lower than before the changes (99%, 890/903, against 98%, 887/903; traps 95%, against 94%).
 - [x] Each kept change is described with its measured gain in the PR.
 
 ---
