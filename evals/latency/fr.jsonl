@@ -7,21 +7,21 @@
 {"kind": "question", "input": "Donne-moi un synonyme de rapide."}
 {"kind": "question", "input": "Combien y a-t-il de jours dans une semaine ?"}
 {"kind": "question", "input": "Qui a écrit Les Misérables ?"}
-{"kind": "question", "input": "Quelle est la couleur d'une banane mûre ?"}
+{"kind": "question", "input": "Quelle est la couleur d'une banane ?"}
 {"kind": "question", "input": "Raconte-moi une blague courte."}
 {"kind": "question", "input": "Combien de pattes a une araignée ?"}
 {"kind": "question", "input": "Quel est le contraire de froid ?"}
 {"kind": "question", "input": "Comment s'appelle le petit de la vache ?"}
 {"kind": "question", "input": "Quelle est la plus grande planète du système solaire ?"}
 {"kind": "question", "input": "Donne-moi une idée de dessert facile."}
-{"kind": "question", "input": "Combien font cent moins trente-sept ?"}
+{"kind": "question", "input": "Combien font cent moins quarante ?"}
 {"kind": "question", "input": "Quel est l'animal le plus rapide du monde ?"}
 {"kind": "question", "input": "Quelle langue parle-t-on au Brésil ?"}
 {"kind": "question", "input": "Combien de minutes y a-t-il dans une heure ?"}
 {"kind": "question", "input": "Qui a peint la Joconde ?"}
 {"kind": "question", "input": "Quelle est la capitale de l'Italie ?"}
 {"kind": "question", "input": "Tu peux me donner un prénom de chien ?"}
-{"kind": "fast", "input": "Stop."}
+{"kind": "fast", "input": "Silence."}
 {"kind": "fast", "input": "Arrête."}
 {"kind": "fast", "input": "Jarvis, stop."}
 {"kind": "fast", "input": "Tais-toi."}
@@ -33,11 +33,11 @@
 {"kind": "fast", "input": "Ne retiens plus que je suis allergique aux noix.", "memory": ["vous êtes allergique aux noix"]}
 {"kind": "tool", "input": "Quelle heure est-il ?"}
 {"kind": "tool", "input": "On est quel jour ?"}
-{"kind": "tool", "input": "Quelle est la date d'aujourd'hui ?"}
+{"kind": "tool", "input": "Quelle est la date du jour ?"}
 {"kind": "tool", "input": "Il est quelle heure ?"}
 {"kind": "tool", "input": "Quel jour de la semaine sommes-nous ?"}
 {"kind": "tool", "input": "En quelle année sommes-nous ?"}
-{"kind": "tool", "input": "Mets un minuteur de cinq minutes."}
+{"kind": "tool", "input": "Démarre un minuteur de cinq minutes."}
 {"kind": "tool", "input": "Minuteur de dix minutes pour les pâtes."}
 {"kind": "tool", "input": "Préviens-moi dans un quart d'heure."}
 {"kind": "tool", "input": "Mets un minuteur de trois minutes pour le thé."}

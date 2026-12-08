@@ -155,35 +155,41 @@ async def test_a_request_not_heard_is_kept_without_timings() -> None:
     assert run.stats()["question"]["first_audio"]["n"] == 0
 
 
-async def test_the_gpu_is_sampled_during_the_warm_up() -> None:
+async def test_the_gpu_is_watched_during_the_whole_run() -> None:
     sleeps = Sleeps()
-    # The busiest sample is kept, whichever comes when.
-    states = iter([GpuState("P0", 104.5, 2400), GpuState("P8", 12.0, 210)])
+    tested = suite([r.input for r in REQUESTS[:2]], sleeps)
+    transcriber = tested.transcriber
+    assert isinstance(transcriber, ScriptedTranscriber)
 
     def sample() -> GpuState | None:
-        return next(states, None)
+        # Full power while warming up, then the laptop lowers the limit (seen on 2026-12-08).
+        if len(transcriber.texts) == 2:
+            return GpuState("P0", 104.5, 2400, 95.0)
+        return GpuState("P5", 20.0, 800, 33.0)
 
-    texts = [r.input for r in REQUESTS[:2]]
     run = await latency.run_suite(
-        suite(texts, sleeps), REQUESTS[:2], requests_text="x", sample_gpu=sample, scheme="Turbo"
+        tested, REQUESTS[:2], requests_text="x", sample_gpu=sample, scheme="Turbo"
     )
-    assert run.gpu == {"pstate": "P0", "power_w": 104.5, "clock_mhz": 2400}
-    assert run.power_scheme == "Turbo" and run.warnings == []
+    assert run.gpu == {"pstate": "P0", "power_w": 104.5, "clock_mhz": 2400, "power_limit_w": 95.0}
+    assert run.gpu_limit_w == 33.0 and run.power_scheme == "Turbo"
+    (warning,) = run.warnings
+    assert "33 W" in warning
 
 
 @pytest.mark.parametrize(
-    ("scheme", "gpu", "warned"),
+    ("scheme", "gpu", "limit", "warned"),
     [
-        ("Performance", GpuState("P0", 110.0, 2400), []),
-        ("Silent", GpuState("P0", 110.0, 2400), ["Silent"]),
-        ("Turbo", GpuState("P5", 32.0, 800), ["32 W"]),
-        (None, None, []),
+        ("Performance", GpuState("P0", 110.0, 2400), 95.0, []),
+        ("Silent", GpuState("P0", 110.0, 2400), 95.0, ["Silent"]),
+        ("Turbo", GpuState("P5", 32.0, 800), 95.0, ["32 W"]),
+        ("Turbo", GpuState("P0", 110.0, 2400), 33.0, ["33 W"]),
+        (None, None, None, []),
     ],
 )
 def test_the_machine_state_warns_when_timings_would_be_skewed(
-    scheme: str | None, gpu: GpuState | None, warned: list[str]
+    scheme: str | None, gpu: GpuState | None, limit: float | None, warned: list[str]
 ) -> None:
-    warnings = latency.machine_warnings(scheme, gpu)
+    warnings = latency.machine_warnings(scheme, gpu, limit)
     assert len(warnings) == len(warned)
     assert all(word in warning for word, warning in zip(warned, warnings, strict=True))
 
@@ -205,7 +211,8 @@ def run_of(measures: list[Measure]) -> LatencyRun:
         duration_s=200.0,
         measures=measures,
         power_scheme="Turbo",
-        gpu={"pstate": "P0", "power_w": 104.5, "clock_mhz": 2400},
+        gpu={"pstate": "P0", "power_w": 104.5, "clock_mhz": 2400, "power_limit_w": 95.0},
+        gpu_limit_w=95.0,
     )
 
 
@@ -233,6 +240,7 @@ def test_the_report_compares_first_audio_with_the_targets() -> None:
     run = run_of([measure("question", 1500.0), measure("fast", 1200.0), measure("tool", 2500.0)])
     text = latency.report(run)
     assert "gemma4:26b" in text and "Turbo" in text and "104 W" in text
+    assert "lowest power limit 95 W" in text
     assert "question" in text and "1500" in text
     assert "target 1800 ms: met" in text
     assert "target 1000 ms: not met" in text
@@ -249,3 +257,4 @@ def test_save_writes_the_results_and_one_summary_line(tmp_path: Path) -> None:
     summary = (tmp_path / "latency.md").read_bytes().decode("utf-8")
     assert "\r" not in summary and summary.count("| 2026-12-08T09:30 | gemma4:26b |") == 2
     assert "| 1500 / 1500 |" in summary  # question first audio: median / p90
+    assert "| 104 W P0, limit 95 W |" in summary

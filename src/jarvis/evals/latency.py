@@ -243,6 +243,7 @@ class LatencyRun:
     measures: list[Measure]
     power_scheme: str | None = None
     gpu: dict[str, Any] | None = None  # the busiest sample during the warm-up
+    gpu_limit_w: float | None = None  # the lowest power limit the GPU enforced in the run
     warnings: list[str] = field(default_factory=list)
 
     def stats(self) -> dict[str, dict[str, dict[str, float | int | None]]]:
@@ -270,8 +271,14 @@ def percentile(values: Sequence[float], share: float) -> float:
     return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
 
 
-def machine_warnings(scheme: str | None, gpu: GpuState | None) -> list[str]:
-    """Why the timings may not be valid, for the operator."""
+def machine_warnings(
+    scheme: str | None, gpu: GpuState | None, limit_w: float | None = None
+) -> list[str]:
+    """Why the timings may not be valid, for the operator.
+
+    `gpu`: the busiest sample while warming up; `limit_w`: the lowest power limit the GPU
+    enforced during the run (the dev laptop dropped to 33 W in "Turbo", on mains).
+    """
     warnings = []
     if scheme is not None and "silent" in scheme.casefold():
         warnings.append(
@@ -282,7 +289,36 @@ def machine_warnings(scheme: str | None, gpu: GpuState | None) -> list[str]:
             f"the GPU drew at most {gpu.power_w:.0f} W ({gpu.pstate}) while generating, "
             f"under {MIN_BUSY_WATTS:.0f} W: check the power profile and the mains"
         )
+    if limit_w is not None and limit_w < MIN_BUSY_WATTS:
+        warnings.append(
+            f"the GPU was limited to {limit_w:.0f} W: the timings are not valid; check the "
+            "laptop's power profile (Armoury Crate) and run again"
+        )
     return warnings
+
+
+class _GpuWatch:
+    """The busiest sample while warming up, and the lowest power limit of the whole run."""
+
+    def __init__(self, sample: Callable[[], GpuState | None]) -> None:
+        self.sample = sample
+        self.warming = True
+        self.busiest: GpuState | None = None
+        self.lowest_limit_w: float | None = None
+
+    def keep(self, state: GpuState | None) -> None:
+        if state is None:
+            return
+        if self.warming and (self.busiest is None or state.power_w > self.busiest.power_w):
+            self.busiest = state
+        limit = state.power_limit_w
+        if limit is not None and (self.lowest_limit_w is None or limit < self.lowest_limit_w):
+            self.lowest_limit_w = limit
+
+    async def watch(self) -> None:
+        while True:
+            self.keep(await asyncio.to_thread(self.sample))
+            await asyncio.sleep(GPU_SAMPLE_S)
 
 
 async def run_suite(
@@ -297,36 +333,24 @@ async def run_suite(
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
     audio = [await suite.speak(request) for request in requests]  # before any timing
     began = time.perf_counter()
-    busiest: GpuState | None = None
-
-    def keep(state: GpuState | None) -> None:
-        nonlocal busiest
-        if state is not None and (busiest is None or state.power_w > busiest.power_w):
-            busiest = state
-
-    async def watch() -> None:
-        while True:
-            keep(await asyncio.to_thread(sample_gpu))
-            await asyncio.sleep(GPU_SAMPLE_S)
-
+    gpu = _GpuWatch(sample_gpu)
+    watcher = asyncio.create_task(gpu.watch())
     measures = []
-    watcher: asyncio.Task[None] | None = asyncio.create_task(watch())
-    for request, spoken in zip(requests, audio, strict=True):
-        if request.kind != "warm_up" and watcher is not None:
-            watcher.cancel()
-            await asyncio.gather(watcher, return_exceptions=True)
-            keep(sample_gpu())
-            watcher = None
-        await suite.sleep(PAUSE_S)
-        measure = await suite.replay(request, spoken)
-        if request.kind != "warm_up":
-            measures.append(measure)
-            progress(measure)
-    if watcher is not None:
+    try:
+        for request, spoken in zip(requests, audio, strict=True):
+            if request.kind == "warm_up":
+                gpu.keep(sample_gpu())
+            else:
+                gpu.warming = False
+            await suite.sleep(PAUSE_S)
+            measure = await suite.replay(request, spoken)
+            if request.kind != "warm_up":
+                measures.append(measure)
+                progress(measure)
+        gpu.keep(sample_gpu())
+    finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
-        keep(sample_gpu())
-    gpu = asdict(busiest) if busiest is not None else None
     return LatencyRun(
         model=suite.config.llm.model,
         stt_model=suite.config.stt.model,
@@ -336,8 +360,9 @@ async def run_suite(
         duration_s=round(time.perf_counter() - began, 1),
         measures=measures,
         power_scheme=scheme,
-        gpu=gpu,
-        warnings=machine_warnings(scheme, busiest),
+        gpu=asdict(gpu.busiest) if gpu.busiest is not None else None,
+        gpu_limit_w=gpu.lowest_limit_w,
+        warnings=machine_warnings(scheme, gpu.busiest, gpu.lowest_limit_w),
     )
 
 
@@ -348,10 +373,12 @@ def _ms(value: float | int | None) -> str:
 def report(run: LatencyRun) -> str:
     gpu = run.gpu
     machine = (
-        f"GPU {gpu['pstate']} {gpu['power_w']:.0f} W {gpu['clock_mhz']:.0f} MHz"
+        f"GPU {gpu['pstate']} {gpu['power_w']:.0f} W {gpu['clock_mhz']:.0f} MHz while warming up"
         if gpu is not None
         else "GPU state unknown"
     )
+    if run.gpu_limit_w is not None:
+        machine += f", lowest power limit {run.gpu_limit_w:.0f} W"
     lines = [
         f"{run.model}, {run.stt_model}, {run.voice}: {len(run.measures)} requests "
         f"in {run.duration_s:.0f} s; power scheme {run.power_scheme or 'unknown'}, {machine}",
@@ -393,7 +420,8 @@ One line per run of `uv run jarvis eval latency` (ticket M1-03). Each cell is th
 90th percentile in milliseconds from the end of speech, over the requests of that kind.
 The full results stay in the JSON files next to this one, which are not committed.
 Targets for the first audio (technical spec, section 5): question 1,800 ms, fast path
-1,000 ms, with a tool 4,000 ms. "GPU" is the busiest sample during the warm-up.
+1,000 ms, with a tool 4,000 ms. "GPU" is the busiest sample during the warm-up, then the
+lowest power limit the GPU enforced during the run: under 60 W, the timings are not valid.
 
 | Started (UTC) | Model | STT | Transcript | Question, first audio | Fast, first audio | Tool, first audio | Question, first sentence | Duration | Scheme | GPU | Requests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -422,6 +450,8 @@ def save(run: LatencyRun, folder: Path = RESULTS) -> Path:
         else "- / -"
     )
     gpu = f"{run.gpu['power_w']:.0f} W {run.gpu['pstate']}" if run.gpu is not None else "-"
+    if run.gpu_limit_w is not None:
+        gpu += f", limit {run.gpu_limit_w:.0f} W"
     line = (
         f"| {run.started_at[:16]} | {run.model} | {run.stt_model} | {transcript} "
         f"| {cell('question', 'first_audio')} | {cell('fast', 'first_audio')} "

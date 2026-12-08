@@ -2,8 +2,9 @@
 
 Vendor- and OS-specific commands live here (AGENTS rule 1): `nvidia-smi` for an NVIDIA
 GPU, `powercfg` for the Windows power scheme. A laptop's quiet profile caps the GPU and
-skews every timing, and the scheme's name alone is no proof: the GPU's power draw
-during a generation is. Anything unreadable is None; nothing here raises.
+skews every timing, and the scheme's name alone is no proof: the power limit the GPU
+enforces is (33 W instead of 95 W on the dev laptop, in "Turbo", on mains), and so is its
+power draw during a generation. Anything unreadable is None; nothing here raises.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ class GpuState:
     pstate: str  # P0 is full speed, P8 idle
     power_w: float
     clock_mhz: float
+    power_limit_w: float | None = None  # enforced now: the laptop may lower it at any time
 
 
 def run_command(command: Sequence[str]) -> str | None:
@@ -39,25 +41,29 @@ def run_command(command: Sequence[str]) -> str | None:
 
 
 def gpu_state(hardware: str, run: Runner = run_command) -> GpuState | None:
-    """The GPU's performance state, power draw and graphics clock; NVIDIA only for now."""
+    """The GPU's performance state, power draw, clock and power limit; NVIDIA only for now."""
     if hardware != "nvidia-cuda":
         return None
     output = run(
         [
             "nvidia-smi",
-            "--query-gpu=pstate,power.draw,clocks.sm",
+            "--query-gpu=pstate,power.draw,clocks.sm,enforced.power.limit",
             "--format=csv,noheader,nounits",
         ]
     )
     if not output:
         return None
     fields = [field.strip() for field in output.splitlines()[0].split(",")]
-    if len(fields) != 3:
+    if len(fields) != 4:
         return None
     try:
-        return GpuState(fields[0], float(fields[1]), float(fields[2]))
+        state = GpuState(fields[0], float(fields[1]), float(fields[2]))
     except ValueError:  # "[N/A]" on some laptops
         return None
+    try:
+        return GpuState(state.pstate, state.power_w, state.clock_mhz, float(fields[3]))
+    except ValueError:
+        return state
 
 
 def power_scheme(run: Runner = run_command, *, platform: str = sys.platform) -> str | None:

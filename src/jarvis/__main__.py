@@ -136,7 +136,11 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
     # Engine loads and warnings; the per-request lines of the voice loop are not printed.
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     scheme = power.power_scheme()
-    print(f"Power scheme: {scheme or 'unknown'}", flush=True)
+    now = power.gpu_state(config.hardware)
+    limit = f", GPU power limit {now.power_limit_w:.0f} W" if now and now.power_limit_w else ""
+    print(f"Power scheme: {scheme or 'unknown'}{limit}", flush=True)
+    for warning in latency.machine_warnings(scheme, None, now.power_limit_w if now else None):
+        print(f"WARNING: {warning}", flush=True)
     print(
         f"Loading speech-to-text ({config.stt.model}) and speech synthesis "
         f"({config.tts.backend}); {len(requests)} requests on {config.llm.model}.",

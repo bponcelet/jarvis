@@ -20,21 +20,26 @@ def answering(text: str | None) -> power.Runner:
 
 
 def test_the_nvidia_gpu_state_is_read_with_nvidia_smi() -> None:
-    run = answering("P0, 104.53, 2407\n")
-    assert power.gpu_state("nvidia-cuda", run) == GpuState("P0", 104.53, 2407.0)
+    run = answering("P0, 104.53, 2407, 95.00\n")
+    assert power.gpu_state("nvidia-cuda", run) == GpuState("P0", 104.53, 2407.0, 95.0)
     (command,) = answering.commands  # type: ignore[attr-defined]
     assert command[0] == "nvidia-smi"
-    assert "--query-gpu=pstate,power.draw,clocks.sm" in command
+    assert "--query-gpu=pstate,power.draw,clocks.sm,enforced.power.limit" in command
 
 
-@pytest.mark.parametrize("output", [None, "", "garbage", "P0, [N/A], 2407"])
+def test_an_unknown_power_limit_keeps_the_rest() -> None:
+    run = answering("P8, 7.35, 225, [N/A]")
+    assert power.gpu_state("nvidia-cuda", run) == GpuState("P8", 7.35, 225.0, None)
+
+
+@pytest.mark.parametrize("output", [None, "", "garbage", "P0, 104, 2407", "P0, [N/A], 2407, 95.00"])
 def test_an_unreadable_gpu_state_is_none(output: str | None) -> None:
     assert power.gpu_state("nvidia-cuda", answering(output)) is None
 
 
 @pytest.mark.parametrize("hardware", ["cpu", "amd-rocm", "apple-metal", "vulkan"])
 def test_other_hardware_has_no_gpu_state_yet(hardware: str) -> None:
-    run = answering("P0, 104.53, 2407")
+    run = answering("P0, 104.53, 2407, 95.00")
     assert power.gpu_state(hardware, run) is None
     assert answering.commands == []  # type: ignore[attr-defined]
 

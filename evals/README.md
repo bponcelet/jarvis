@@ -5,7 +5,7 @@ Replayed on every model, prompt or audio-model change; deployment is blocked if 
 | Suite | Location | Threshold | Ticket |
 | --- | --- | --- | --- |
 | Tool calling, per language | `tool_calling/<lang>/cases.jsonl` | Over 90% correct; no forbidden tool called on trap cases | M1-01 |
-| Latency | `latency/` | Median under 1.8 s, 95th percentile under 2.5 s | M1-03 |
+| Latency | `latency/<lang>.jsonl` | Median first audio under 1.8 s for a question, 1 s on the fast path, 4 s with a tool (technical spec, section 5); 90th percentile reported | M1-03 |
 | Voice | Synthesized in memory, never recorded ([ADR 0013](../docs/adr/0013-synthetic-voice-suite.md)) | Word error rate under 8% | later |
 
 ## Tool-calling suite
@@ -51,3 +51,29 @@ One JSON object per line:
 A case passes when the expected tool succeeded with the expected arguments, no forbidden tool was called (no tool at all when none is expected) and the answer holds the expected words. A case whose tool does not exist yet is skipped, not scored.
 
 Cases come from real sessions, with personal details replaced: the cat is Moustache, the house is in Brussels. Target: 300 cases in French including 50 traps (technical spec, section 13).
+
+## Latency suite
+
+`uv run jarvis eval latency` replays `latency/fr.jsonl` through the voice loop, without a microphone (ticket M1-03), in about 5 minutes:
+
+1. Kokoro synthesizes every request in memory, resampled to 16 kHz; nothing is written to disk.
+2. Each request is fed to the real transcriber in 20 ms pieces at the pace of speech, so incremental transcription works as in `jarvis talk`; the end of the audio stands for the key release.
+3. The real voice loop answers: fast paths, the model, tools, sentences and speech synthesis. The answer is consumed, not played: "first audio" is when the first sound is ready for the speaker.
+
+Every request starts afresh (conversation, timers, memory). The weather answers from the tool suite's fixed world, so the internet's time is not measured. The warm-up requests come first and are not counted; a one-second pause separates requests, as in real use.
+
+One JSON object per line:
+
+```json
+{"kind": "fast", "input": "Oublie le nom de mon chat.", "memory": ["votre chat s'appelle Moustache"]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `warm_up` (not measured), `question` (no tool), `fast` (stop, forget: no model), `tool` (time, timers, weather) |
+| `input` | What the person says; choose wordings Kokoro and Whisper get right ("Stop." is heard "Sdob.", which goes to the model) |
+| `memory` | Facts Jarvis remembers before the request |
+
+The report gives the median and 90th percentile of each stage, from the end of speech, per kind: transcript, first token, first sentence, first audio. It lists the requests heard differently from what was said (numbers in figures are normal). The full results go to `results/latency-<date>-<model>.json` (not committed), one line to `results/latency.md`. `--only tool` runs the warm-up and one kind; `--model` another model.
+
+**The machine's state decides the timings.** Before and during the run, the suite reads the Windows power scheme and, on NVIDIA, the GPU's state and enforced power limit (`nvidia-smi`). It warns when the scheme is Silent, when the GPU drew under 60 W while warming up, or when its power limit fell under 60 W: on 2026-12-08 the dev laptop's limit dropped from 95 W to 33 W in the middle of a run, in "Turbo", on mains, and every stage became several times slower. A run with a warning is not valid; fix the power profile and run again.

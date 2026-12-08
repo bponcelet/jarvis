@@ -159,6 +159,14 @@ Every turn is written to `data/turns.jsonl` (ticket P-08), with the time of each
 
 Every tool call goes through `policy` first, and actions are confirmed from the locales, never by the model. Jarvis says "Je regarde." before tools that go online.
 
+### Measure the latency
+
+```powershell
+uv run jarvis eval latency
+```
+
+Replays 50 typical requests through the voice loop without a microphone and prints the median and 90th percentile of each stage (about 5 minutes; `evals/README.md`). Run it on mains, in the Performance or Turbo profile, with nothing else using the GPU. Read the first line: if it warns that the GPU is limited (for example to 33 W), the timings are not valid, even when the profile says Turbo; Armoury Crate may need the profile set again.
+
 ## 9. Start Claude Code
 
 Open the `jarvis` folder in VS Code, open the Claude Code panel, and start with:
