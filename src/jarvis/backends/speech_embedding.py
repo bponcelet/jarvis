@@ -102,15 +102,22 @@ class SpeechEmbedder:
 
     @classmethod
     def load(
-        cls, path: str, open_session: Callable[[str], OnnxSession] | None = None
+        cls,
+        path: str,
+        open_session: Callable[[str], OnnxSession] | None = None,
+        *,
+        threads: int = 1,
     ) -> SpeechEmbedder:
-        """Open the converted model. Raises `EngineUnavailableError` if it is missing."""
+        """Open the converted model. Raises `EngineUnavailableError` if it is missing.
+
+        One thread is enough live (1.3 ms every 80 ms); training uses more.
+        """
         if open_session is None and not os.path.exists(path):
             raise EngineUnavailableError(
                 f"no speech embedding model at {path}: run scripts/convert_speech_embedding.py"
             )
         try:
-            session = (open_session or _open_session)(path)
+            session = open_session(path) if open_session else _open_session(path, threads)
         except BackendMissingError:
             raise
         except Exception as exc:
@@ -156,14 +163,14 @@ class EmbeddingStream:
         self._audio = np.zeros(0, np.float32)
 
 
-def _open_session(path: str) -> OnnxSession:
+def _open_session(path: str, threads: int) -> OnnxSession:
     try:
         import onnxruntime
     except ImportError as exc:
         raise BackendMissingError(f"onnxruntime is missing: run `{INSTALL_HINT}`") from exc
     options = onnxruntime.SessionOptions()
     options.inter_op_num_threads = 1
-    options.intra_op_num_threads = 1
+    options.intra_op_num_threads = threads
     options.log_severity_level = 4
     return onnxruntime.InferenceSession(  # type: ignore[no-any-return]
         path, providers=["CPUExecutionProvider"], sess_options=options

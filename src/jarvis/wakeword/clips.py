@@ -30,6 +30,7 @@ ROOM_PROBABILITY = 0.6
 BABBLE_PROBABILITY = 0.3
 FLOOR = 1e-4  # a microphone's own noise, always there
 NOISE_FLOOR_HZ = 60.0
+DIRECT_TO_TAIL = (0.5, 2.5)  # amplitude of the direct path against the tail's
 
 
 def rms(audio: Floats) -> float:
@@ -37,10 +38,14 @@ def rms(audio: Floats) -> float:
 
 
 def room(audio: Floats, rng: np.random.Generator, rt60_s: float) -> Floats:
-    """`audio` heard in a room: a direct path, then a random tail decaying 60 dB in `rt60_s`."""
-    length = max(1, int(rt60_s * RATE))
+    """`audio` heard in a room: a direct path, then a random tail decaying 60 dB in `rt60_s`.
+
+    The direct path is 6 dB below to 8 dB above the tail, whatever `rt60_s`: near the
+    microphone or across the room.
+    """
+    length = max(2, int(rt60_s * RATE))
     response = rng.standard_normal(length) * np.exp(-6.9 * np.arange(length) / length)
-    response[0] = 8.0
+    response[0] = rng.uniform(*DIRECT_TO_TAIL) * np.sqrt(np.sum(response[1:] ** 2))
     response /= np.sqrt(np.sum(response**2))
     size = len(audio) + length - 1
     wet = np.fft.irfft(np.fft.rfft(audio, size) * np.fft.rfft(response, size), size)
@@ -94,12 +99,7 @@ def augment(
     if after is not None:
         gap = int(rng.uniform(0.05, 0.25) * RATE)
         window = window + place(after, end - gap - len(after))
-    if rng.random() < ROOM_PROBABILITY:
-        window = room(window, rng, rng.uniform(*ROOM_RT60_S))
-    peak = float(np.abs(window).max())
-    if peak > 0:
-        window = window * (10 ** (rng.uniform(*PEAK_DBFS) / 20) / peak)
-    level = rms(window[np.abs(window) > 0.1 * np.abs(window).max()]) if peak > 0 else 1e-2
+    window, level = _room_and_loudness(window, rng)
     if babble and rng.random() < BABBLE_PROBABILITY:
         other = babble[int(rng.integers(len(babble)))]
         start = int(rng.integers(-len(other), WINDOW_SAMPLES))
@@ -107,11 +107,38 @@ def augment(
         if rms(under) > 0:
             snr = rng.uniform(*BABBLE_SNR_DB)
             window = window + under * (level / rms(under) / 10 ** (snr / 20))
+    return _noise(window, rng, level)
+
+
+def roughen(audio: Floats, rng: np.random.Generator) -> Floats:
+    """A whole clip made like a training window: room, loudness, coloured noise, floor.
+
+    For Common Voice clips, which are kept only as embeddings: the negatives must
+    have rooms and noise as often as the positives, or the model learns that noise
+    means the word.
+    """
+    if not len(audio):
+        return audio
+    audio, level = _room_and_loudness(np.asarray(audio, np.float32), rng)
+    return _noise(audio, rng, level)
+
+
+def _room_and_loudness(audio: Floats, rng: np.random.Generator) -> tuple[Floats, float]:
+    if rng.random() < ROOM_PROBABILITY:
+        audio = room(audio, rng, rng.uniform(*ROOM_RT60_S))
+    peak = float(np.abs(audio).max())
+    if peak == 0:
+        return audio, 1e-2
+    audio = audio * np.float32(10 ** (rng.uniform(*PEAK_DBFS) / 20) / peak)
+    return audio, rms(audio[np.abs(audio) > 0.1 * np.abs(audio).max()])
+
+
+def _noise(audio: Floats, rng: np.random.Generator, level: float) -> Floats:
     snr = rng.uniform(*NOISE_SNR_DB)
-    noise = coloured_noise(WINDOW_SAMPLES, rng, float(rng.choice([0.0, 1.0, 2.0])))
-    window = window + noise * (level / 10 ** (snr / 20))
-    window = window + rng.standard_normal(WINDOW_SAMPLES).astype(np.float32) * FLOOR
-    return np.clip(window, -1.0, 1.0).astype(np.float32)
+    noise = coloured_noise(len(audio), rng, float(rng.choice([0.0, 1.0, 2.0])))
+    audio = audio + noise * np.float32(level / 10 ** (snr / 20))
+    audio = audio + rng.standard_normal(len(audio)).astype(np.float32) * np.float32(FLOOR)
+    return np.asarray(np.clip(audio, -1.0, 1.0), np.float32)
 
 
 def noise_window(rng: np.random.Generator) -> Floats:

@@ -10,6 +10,9 @@ Speakers are split into 10 folds by a hash of their Common Voice id, which is th
 dropped: the false-wake test runs on speakers the model never heard. A clip whose
 speaker is not in the archive's tables is dropped, so no speaker can end up in two
 folds. A clip whose sentence holds the wake word is dropped too: it is not a negative.
+Half of the clips (`ROUGHENED_SHARE`, drawn with a fixed seed) go through the same
+room, loudness and coloured noise as the positives before they are embedded: only
+embeddings are kept, so this cannot be added later.
 The platform's terms forbid re-identifying speakers; nothing here tries to.
 """
 
@@ -51,6 +54,8 @@ FOLDS = 10
 LEAD_S = 0.5  # quiet before each clip, so that its first words are seen whole
 TRAIL_S = 0.3
 MAX_UNMATCHED = 0.05  # clips without a speaker: above this share, the tables were not read
+MAX_MEMBER_BYTES = 20_000_000  # a clip is a few tens of kilobytes; larger members are skipped
+ROUGHENED_SHARE = 0.5  # clips given a room, a loudness and noise, like the positives
 WAKE_WORD = re.compile(r"jarvis", re.IGNORECASE)
 INSTALL_HINT = "uv sync --extra voice --extra training"
 _SPEAKER_COLUMNS = ("client_id",)
@@ -85,7 +90,8 @@ class Dataset(BaseModel):
 def dataset(client: httpx.Client, dataset_id: str) -> Dataset:
     """The dataset's description; refuses one that is not CC0 or is too large."""
     response = client.get(f"{API}/datasets/{dataset_id}")
-    response.raise_for_status()
+    if response.status_code != 200:
+        raise CommonVoiceError(f"no description of {dataset_id}: HTTP {response.status_code}")
     body = response.json()
     try:
         info = Dataset.model_validate(body.get("data", body))
@@ -165,6 +171,11 @@ class Negatives:
 
     @property
     def hours(self) -> float:
+        """Audio covered by the embeddings, the quiet around each clip included.
+
+        More than the detector scores: a clip of n embeddings gives n - 15 windows.
+        The false-wake rate counts the scored windows (`evaluate.hours`).
+        """
         return len(self.embeddings) * STEP_SAMPLES / clips.RATE / 3600
 
     def fold(self, folds: set[int]) -> list[npt.NDArray[np.float16]]:
@@ -227,11 +238,16 @@ def read_archive(
             elif name.endswith(".mp3"):
                 if limit is not None and len(per_clip) >= limit:
                     break  # a trial run: the rest is not downloaded
+                if member.size > MAX_MEMBER_BYTES:
+                    log.warning("skipped a %d-byte member: not a clip", member.size)
+                    continue
                 try:
                     audio = decode(file.read())
                 except Exception as exc:  # one damaged clip does not stop the rest
                     log.warning("skipped a clip that does not decode: %s", type(exc).__name__)
                     continue
+                if rng.random() < ROUGHENED_SHARE:
+                    audio = clips.roughen(audio, rng)
                 per_clip[name] = embed(_padded(audio, rng)).astype(np.float16)
                 if len(per_clip) % 1000 == 0:
                     log.info("%d clips, %.0f s", len(per_clip), time.perf_counter() - started)
@@ -316,7 +332,8 @@ def download(
             log.warning("a trial of %d clips: the archive's SHA-256 is not checked", limit)
         with client.stream("GET", url) as response:
             response.raise_for_status()
-            reader = _Reader(response.iter_bytes(1 << 20))
+            # The bytes as published, whatever HTTP encoding: they are what is hashed.
+            reader = _Reader(response.iter_raw(1 << 20))
             negatives = read_archive(io.BufferedReader(reader, 1 << 20), embed, decode, limit=limit)
             if limit is None:
                 reader.drain()

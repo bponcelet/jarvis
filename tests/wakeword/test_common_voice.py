@@ -148,7 +148,9 @@ def server(data: bytes, *, status: int = 200, **info: object) -> httpx.Client:
                 return httpx.Response(status)
             return httpx.Response(200, json={"downloadUrl": "https://files.example/cv.tar.gz"})
         if request.url.host == "files.example":
-            return httpx.Response(200, content=data)
+            if data == b"server error":
+                return httpx.Response(500)
+            return httpx.Response(200, stream=httpx.ByteStream(data))  # read raw, as a CDN
         return httpx.Response(404)
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
@@ -256,3 +258,31 @@ def test_decode_mp3_gives_16_khz_mono_in_memory() -> None:
 
     assert audio.dtype == np.float32 and len(audio) == pytest.approx(16_000, abs=100)
     assert float(np.sqrt(np.mean(audio**2))) == pytest.approx(0.3 / np.sqrt(2), rel=0.1)
+
+
+def test_a_failed_download_never_shows_the_signed_url() -> None:
+    client = server(b"server error")
+    with pytest.raises(CommonVoiceError) as caught:
+        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+    assert "files.example" not in str(caught.value) and "test-key" not in str(caught.value)
+
+
+def test_a_missing_dataset_gives_its_http_status() -> None:
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(404)))
+    with pytest.raises(CommonVoiceError, match="HTTP 404"):
+        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+
+
+def test_half_of_the_clips_get_rooms_and_noise() -> None:
+    clean = {f"{i}.mp3": b"2" for i in range(60)}
+    table = "client_id\tpath\n" + "".join(f"s{i}\t{i}.mp3\n" for i in range(60))
+    seen: list[np.ndarray] = []
+
+    def embed(audio: np.ndarray) -> np.ndarray:
+        seen.append(audio)
+        return fake_embed(audio)
+
+    common_voice.read_archive(io.BytesIO(archive(clean, table)), embed, fake_decode)
+    lead = int(common_voice.LEAD_S * 16_000)
+    changed = [not np.allclose(a[lead : lead + 32_000], 0.1, atol=1e-3) for a in seen]
+    assert 0.3 < np.mean(changed) < 0.7

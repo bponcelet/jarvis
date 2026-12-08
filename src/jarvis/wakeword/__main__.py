@@ -19,6 +19,7 @@ from jarvis.shared.engines import EngineUnavailableError
 
 DATA = Path("data") / "wakeword"
 EMBEDDING_MODEL = Path("models") / "speech_embedding.onnx"
+TRAINING_THREADS = 4
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -38,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger(name).setLevel(logging.WARNING)
 
     try:
-        embedder = SpeechEmbedder.load(str(EMBEDDING_MODEL))
+        embedder = SpeechEmbedder.load(str(EMBEDDING_MODEL), threads=TRAINING_THREADS)
     except EngineUnavailableError as exc:
         print(f"wakeword: {exc}", file=sys.stderr)
         return 2

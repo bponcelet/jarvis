@@ -51,6 +51,7 @@ TEST_VOICES = (
 )  # fmt: skip
 TRAIN_VOICES = tuple(voice for voice in VOICES if voice not in TEST_VOICES)
 SPEEDS = (0.8, 1.25)
+FOLLOW_UP_PROBABILITY = 0.4
 
 
 class Phrases(BaseModel):
@@ -158,12 +159,18 @@ def examples(
     negatives: list[tuple[Floats, str]] = []
     everyone = speakers(rng, blends)
     started = time.perf_counter()
+    others: list[Floats] = []  # the previous speaker's speech: babble from someone else
     for index, speaker in enumerate(everyone, 1):
         style = synthesis.style(speaker)
-        for window in _positive_windows(synthesis, style, phrases, rng, augmentations):
+        follow_ups = [synthesis.say(synthesis.text(t), style, 1.0) for t in phrases.follow_ups]
+        babble = others or follow_ups
+        for window in _positive_windows(
+            synthesis, style, phrases, rng, augmentations, follow_ups, babble
+        ):
             positives.append((embed(window), speaker.name))
-        for window in _negative_windows(synthesis, style, phrases, rng):
+        for window in _negative_windows(synthesis, style, phrases, rng, follow_ups, babble):
             negatives.append((embed(window), speaker.name))
+        others = follow_ups
         if index % 10 == 0 or index == len(everyone):
             log.info(
                 "%d/%d speakers, %d positive and %d negative windows, %.0f s",
@@ -178,41 +185,55 @@ def examples(
     return _pack(positives), _pack(negatives)
 
 
+def _follow_up(follow_ups: Sequence[Floats], rng: np.random.Generator) -> Floats | None:
+    """Speech after the word 40% of the time ("Jarvis, quelle heure..."), else none."""
+    if follow_ups and rng.random() < FOLLOW_UP_PROBABILITY:
+        return follow_ups[int(rng.integers(len(follow_ups)))]
+    return None
+
+
 def _positive_windows(
     synthesis: Synthesis,
     style: Floats,
     phrases: Phrases,
     rng: np.random.Generator,
     augmentations: int,
+    follow_ups: Sequence[Floats],
+    babble: Sequence[Floats],
 ) -> Iterator[Floats]:
-    follow_ups = [synthesis.say(synthesis.text(t), style, 1.0) for t in phrases.follow_ups]
     for word in phrases.wake_word:
         for speed in (rng.uniform(*SPEEDS) for _ in range(3)):
             prefix = phrases.prefixes[int(rng.integers(len(phrases.prefixes)))]
             audio = synthesis.say(prefix + word, style, float(speed))
             for _ in range(augmentations):
-                after = None
-                if follow_ups and rng.random() < 0.4:
-                    after = follow_ups[int(rng.integers(len(follow_ups)))]
                 end_s = float(rng.uniform(*clips.WORD_END_S))
-                yield clips.augment(audio, rng, end_s=end_s, babble=follow_ups, after=after)
+                after = _follow_up(follow_ups, rng)
+                yield clips.augment(audio, rng, end_s=end_s, babble=babble, after=after)
 
 
 def _negative_windows(
-    synthesis: Synthesis, style: Floats, phrases: Phrases, rng: np.random.Generator
+    synthesis: Synthesis,
+    style: Floats,
+    phrases: Phrases,
+    rng: np.random.Generator,
+    follow_ups: Sequence[Floats],
+    babble: Sequence[Floats],
 ) -> Iterator[Floats]:
-    """Near-miss words ending where the word would, and ordinary sentences anywhere."""
-    count = min(6, len(phrases.sentences))
-    sentences = rng.choice(len(phrases.sentences), size=count, replace=False)
-    spoken = [phrases.sentences[int(i)] for i in sentences]
-    babble: list[Floats] = []
+    """Near-miss words ending where the word would, and ordinary sentences anywhere.
+
+    Made exactly like the positives (babble, the rest of a request after the word), so
+    that only the word tells them apart.
+    """
     for text in phrases.confusables:
         audio = synthesis.say(synthesis.text(text), style, float(rng.uniform(*SPEEDS)))
-        end_s = float(rng.uniform(0.0, 0.5))
-        yield clips.augment(audio, rng, end_s=end_s, babble=babble)
-    for text in spoken:
+        end_s = float(rng.uniform(*clips.WORD_END_S))
+        after = _follow_up(follow_ups, rng)
+        yield clips.augment(audio, rng, end_s=end_s, babble=babble, after=after)
+    count = min(6, len(phrases.sentences))
+    chosen = rng.choice(len(phrases.sentences), size=count, replace=False)
+    for i in chosen:
+        text = phrases.sentences[int(i)]
         audio = synthesis.say(synthesis.text(text), style, float(rng.uniform(*SPEEDS)))
-        babble.append(audio)
         length_s = len(audio) / clips.RATE
         for _ in range(2):
             end_s = float(rng.uniform(-length_s + 0.5, 0.5))  # any part of the sentence

@@ -68,3 +68,12 @@ def test_noise_colours_and_rooms() -> None:
 def test_noise_windows_hold_no_loud_sound() -> None:
     rng = np.random.default_rng(2)
     assert all(np.abs(clips.noise_window(rng)).max() < 0.5 for _ in range(20))
+
+
+def test_roughen_keeps_a_clip_s_length_and_adds_noise() -> None:
+    rng = np.random.default_rng(4)
+    clip = word(3.0)
+    rough = clips.roughen(clip, rng)
+    assert rough.shape == clip.shape and rough.dtype == np.float32
+    assert np.abs(rough).max() <= 1.0 and not np.allclose(rough, clip)
+    assert len(clips.roughen(np.zeros(0, np.float32), rng)) == 0

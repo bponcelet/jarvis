@@ -8,4 +8,7 @@ trained here, in steps run by hand (`uv run python -m jarvis.wakeword --help`):
 2. `common-voice`: real French speech from Common Voice, CC0 (`common_voice`).
 
 Only embeddings are written, to `data/wakeword/`; audio never leaves memory.
+
+This is offline tooling, run by a developer. It builds the CPU backends it needs
+(Kokoro, the speech embedding) directly; none holds vendor-specific code (AGENTS rule 1).
 """
