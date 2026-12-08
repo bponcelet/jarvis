@@ -400,10 +400,15 @@ def _assemble(
     *,
     trial: bool,
 ) -> Negatives:
+    """The clips in archive order, moved out of `per_clip` (emptied) one by one.
+
+    Moved, not copied: for the whole corpus the embeddings take gigabytes, and holding
+    them twice made the system run short of memory.
+    """
     if not per_clip:
         raise CommonVoiceError("the archive held no clip that could be read")
-    said = [name for name in per_clip if WAKE_WORD.search(tables.sentences.get(name, ""))]
-    unmatched = [name for name in per_clip if name not in tables.speakers]
+    said = {name for name in per_clip if WAKE_WORD.search(tables.sentences.get(name, ""))}
+    unmatched = {name for name in per_clip if name not in tables.speakers}
     if said:
         log.info("dropped %d clips whose sentence holds the wake word", len(said))
     if trial:
@@ -417,13 +422,17 @@ def _assemble(
         if unmatched:
             log.warning("dropped %d clips without a speaker", len(unmatched))
         folds = {name: fold_of(tables.speakers[name]) for name in per_clip if name not in unmatched}
-    names = sorted(name for name in folds if name not in said)
-    lengths = [len(per_clip[name]) for name in names]
+    names = [name for name in per_clip if name in folds and name not in said]
+    lengths = np.array([len(per_clip[name]) for name in names], np.int64)
+    embeddings = np.empty((int(lengths.sum()), 96), np.float16)
+    position = 0
+    for name, length in zip(names, lengths, strict=True):
+        embeddings[position : position + length] = per_clip.pop(name)
+        position += int(length)
+    per_clip.clear()  # the dropped clips
     return Negatives(
-        np.concatenate([per_clip[name] for name in names])
-        if names
-        else np.zeros((0, 96), np.float16),
-        np.cumsum([0, *lengths[:-1]]).astype(np.int64)[: len(names)],
+        embeddings,
+        (np.cumsum(lengths) - lengths).astype(np.int64),
         np.array([folds[name] for name in names], np.int8),
         np.array([name in roughened for name in names], np.bool_),
     )

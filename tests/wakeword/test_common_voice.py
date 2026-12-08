@@ -143,6 +143,18 @@ def test_a_stopped_read_resumes_where_it_was_saved(tmp_path: Path) -> None:
     assert np.array_equal(resumed.roughened, whole.roughened)  # each clip's own draws
 
 
+def test_assembly_moves_the_clips_in_archive_order() -> None:
+    per_clip = {name: np.full((2, 96), i, np.float16) for i, name in enumerate(["b", "a", "c"])}
+    tables = common_voice._Tables({"a": "s1", "b": "s2", "c": "s3"}, {"c": "Jarvis, viens"})
+
+    negatives = common_voice._assemble(per_clip, {"a"}, tables, trial=False)
+
+    assert per_clip == {}  # moved, not held twice
+    assert negatives.embeddings[:, 0].tolist() == [0, 0, 1, 1]  # b then a; c says the word
+    assert negatives.starts.tolist() == [0, 2]
+    assert negatives.roughened.tolist() == [False, True]
+
+
 def test_a_part_cut_while_written_is_ignored(tmp_path: Path) -> None:
     parts = tmp_path / "x.parts"
     parts.mkdir()
