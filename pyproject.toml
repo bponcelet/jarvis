@@ -27,6 +27,9 @@ voice = [
     # Hugging Face; phonemes come from the separate espeak-ng program, not a package.
     "onnxruntime",
     "huggingface-hub",
+    # Decodes Common Voice MP3 clips in memory for the wake word (M1-07); BSD-3-Clause,
+    # its wheels bundle FFmpeg (LGPL). Already installed by faster-whisper.
+    "av",
 ]
 # NVIDIA GPU runtime for faster-whisper (ticket P-02): cuBLAS 12, which CTranslate2 loads
 # but does not bundle (cuDNN 9 is bundled). NVIDIA proprietary license, redistributable:

@@ -800,6 +800,7 @@ server = [
     { name = "wyoming" },
 ]
 voice = [
+    { name = "av" },
     { name = "faster-whisper" },
     { name = "huggingface-hub" },
     { name = "onnxruntime" },
@@ -822,6 +823,7 @@ requires-dist = [
     { name = "aiosqlite", marker = "extra == 'server'" },
     { name = "alembic", marker = "extra == 'server'" },
     { name = "asyncpg", marker = "extra == 'server'" },
+    { name = "av", marker = "extra == 'voice'" },
     { name = "fastapi", marker = "extra == 'server'" },
     { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.2" },
     { name = "httpx", specifier = ">=0.27" },
