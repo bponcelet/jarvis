@@ -87,7 +87,7 @@ def _synthesize(embedder: SpeechEmbedder, *, blends: int, seed: int) -> int:
 def _common_voice(
     embedder: SpeechEmbedder, names: list[str], *, limit: int | None, share: float
 ) -> int:
-    from dotenv import load_dotenv
+    from dotenv import find_dotenv, load_dotenv
 
     from jarvis.wakeword import common_voice
 
@@ -96,7 +96,9 @@ def _common_voice(
     except common_voice.CommonVoiceError as exc:
         print(f"wakeword: {exc}", file=sys.stderr)
         return 2
-    load_dotenv()  # MDC_API_KEY, set by the operator; never printed
+    # MDC_API_KEY, set by the operator; never printed. The .env of the folder the command
+    # runs in, not one next to the installed code.
+    load_dotenv(find_dotenv(usecwd=True))
     key = os.environ.get("MDC_API_KEY", "")
     for name in names:
         dataset_id = common_voice.DATASETS.get(name, name)
