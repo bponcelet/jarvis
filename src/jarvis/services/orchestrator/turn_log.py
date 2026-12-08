@@ -35,6 +35,9 @@ class ToolCallRecord(BaseModel):
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     status: str
+    # What the tool answered, so that an answer can be checked against it (M1-10).
+    summary: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
 
 
 class TurnRecord(BaseModel):

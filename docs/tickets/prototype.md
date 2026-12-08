@@ -226,7 +226,7 @@ A third pull request fixes what Ben's first session with tools showed:
   - the end of speech, as a UTC time;
   - the milliseconds from it to the transcript, the first token, the first sentence and the first audio;
   - the question and the answer, and the language;
-  - each tool call with its arguments and status;
+  - each tool call with its arguments and status, and since M1-10 what the tool answered (`summary`, `data`). Today that is weather, time and timer values and web snippets. Before account plugins (mail, calendar, M2) write here, decide how their data is scoped per person and erased with a profile. Web snippets are untrusted: anything that replays this file to a model must put them in a tagged data block;
   - whether the answer was interrupted;
   - the model and the voice;
   - the kind of turn: `answer`, `stop` or `trial`.

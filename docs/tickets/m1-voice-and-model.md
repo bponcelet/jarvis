@@ -202,11 +202,29 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - Tool-suite cases (`evals/tool_calling/fr/cases.jsonl`), in the fixed world (Tuesday 8 December 2026): the current weather, whose feels-like temperature is -1.8 °C, and Friday, whose minimum is -2.6 °C. `expect.say` lists the digit forms that are accepted, for example `[["-1,8", "−1,8", "-1.8", "-2"]]` (the last one if Ben chooses rounding). `say` and `never_say` match substrings of the whole answer, so "moins de" cannot be forbidden only before the value: the digit forms are what is checked.
 - The tool suite's last Gemma run already shows the problem: 20 of its 129 weather answers wrote numbers in words ("moins deux degrés", "moins deux et demi degrés"). The new cases must fail for that reason before the change.
 
+**Outcome (2026-12-08)**
+- **Ben's decisions:** temperatures are rounded to the degree, and the turn log keeps what tools answered.
+- **Rounding** is done by the weather tool, not the model: every temperature it returns is a whole number, halves away from zero (-2.5 gives -3), never "-0"; a missing value stays missing. The model cannot get it wrong, and the summary it reads has the same values.
+- **Digits:** one line in the personality core's Tone section asks for measurements in digits with their sign and unit, as a tool gives them. Times are not in it (P-04b leaves them to espeak).
+- **Turn log:** each tool call now also holds the tool's `summary` and `data`, the values the model received (`ToolCallRecord`). Local like the rest of the file, removed after 30 days.
+- **Tool-suite cases**, each accepting the hyphen or the Unicode minus:
+  - "Quel est le ressenti dehors ?" must hold -2 (the feels-like temperature, -1.8 °C);
+  - "Il fera combien vendredi au plus froid ?" must hold -3 (Friday's minimum, -2.6 °C);
+  - "Tu peux me donner la météo ?" (Ben's words) must hold -1 or -2 (today's minimum or the feels-like temperature). The answer often gives the range without the feels-like temperature, so this case rarely catches the problem: it failed once in three runs without the line.
+- **The eval report** printed to a console or pipe in a legacy code page crashed on the Unicode minus; `jarvis` now replaces characters it cannot print.
+- **Measured** (gemma4:26b, the final cases: 46 weather cases × 3):
+  - Without the line: weather 95% (131/138). The feels-like and Friday cases failed 3 times out of 3 ("le ressenti est de moins deux degrés", "il fera moins trois degrés"), the "météo" case once. 84 of the 138 answers had numbers in words.
+  - With it: weather 100% (138/138), and no answer with numbers in words.
+  - An earlier pair of runs, on a first version of the cases, gave 96% and 100%, and 77 then 0 answers in words out of 135.
+  - The GPU was capped at 33 W during the final runs: the scores hold, not the timings.
+  - Whole suite with it, once (before the feels-like case was added): 98% (298/303), traps 95%, against 99% and 95% in the previous run (three repeats). The one case that went from passing to failing, "Annule mon minuteur", passed three times out of three when the timer cases were rerun. Timer cases × 3: 98% with and without the line, failing the same case ("Combien de temps pour le gâteau ?").
+- **Belgian numerals:** with digits, espeak reads 70 and 90 the French way. Ben accepts that for now (2026-12-08).
+
 **Acceptance criteria**
-- [ ] In the tool suite, the new weather cases pass: negative and decimal temperatures written as digits with their sign. The overall score does not drop.
-- [ ] Ben hears a negative temperature read correctly in a session.
+- [x] In the tool suite, the new weather cases pass: negative and decimal temperatures written as digits with their sign. The overall score does not drop.
+- [x] Ben hears a negative temperature read correctly in a session. Ben's session (2026-12-08): "des températures comprises entre -2 °C et 1 °C" and "Le ressenti actuel est de -4 °C", written in digits and read through the spoken form; Ben reported no problem.
 
 **Open questions**
-- Round temperatures to the degree when spoken? The core asks for exact numbers; Ben decides, and the accepted forms in the cases follow (both are accepted until then).
-- Belgian numerals: the core welcomes "septante" and "nonante", but digits are read by espeak's French voice, probably "soixante-dix" (not checked). Keep digits and lose them, or teach the spoken form (P-04b) to write them?
-- Keep the tool results' values in the local turn log, so that such a case can be checked afterwards?
+- ~~Round temperatures to the degree when spoken?~~ Yes (Ben, 2026-12-08).
+- ~~Keep the tool results' values in the local turn log?~~ Yes (Ben, 2026-12-08).
+- ~~Belgian numerals with digits?~~ Read the French way for now (Ben, 2026-12-08); revisit if the family notices.

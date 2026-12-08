@@ -467,7 +467,13 @@ async def test_each_turn_is_written_with_its_timings_and_tools(tmp_path: Path) -
     assert answer["kind"] == "answer" and answer["question"] == "Mets un minuteur pour les pâtes."
     assert answer["answer"] == "C'est parti pour 10 minutes, minuteur pâtes."
     assert answer["tools"] == [
-        {"name": "timer_start", "arguments": {"label": "pâtes", "minutes": 10}, "status": "done"}
+        {
+            "name": "timer_start",
+            "arguments": {"label": "pâtes", "minutes": 10},
+            "status": "done",
+            "summary": "timer started for 600 s",  # what the tool answered (M1-10)
+            "data": {},
+        }
     ]
     # End of speech, then every stage after it (acceptance criterion of P-08).
     assert started <= datetime.fromisoformat(answer["ended_at"]) <= datetime.now(UTC)
