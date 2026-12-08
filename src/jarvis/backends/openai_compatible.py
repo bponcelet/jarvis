@@ -76,9 +76,15 @@ class OpenAICompatibleLLM:
         }
         if self._settings.top_p is not None:
             request["top_p"] = self._settings.top_p
+        extra: dict[str, Any] = {}
         if self._settings.reasoning == "off":
             # Ollama maps it to `think: false`; models that never think ignore it (M1-02).
-            request["extra_body"] = {"reasoning_effort": "none"}
+            extra["reasoning_effort"] = "none"
+        if self._settings.keep_alive is not None:
+            # Ollama's own field: how long the model stays loaded after this request (M1-04).
+            extra["keep_alive"] = self._settings.keep_alive
+        if extra:
+            request["extra_body"] = extra
         if tools:
             request["tools"] = [_tool(t) for t in tools]
         try:

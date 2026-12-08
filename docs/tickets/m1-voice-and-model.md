@@ -64,16 +64,21 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 
 ## M1-04 — Faster first sentence
 
-**Goal**: the model's first sentence within 600 ms of the transcript (technical spec, section 5); today the first token takes 700 to 800 ms.
+**Goal**: the model's first sentence within 600 ms of the transcript (technical spec, section 5); with Mistral and Qwen the first token took 700 to 800 ms.
 
 **Scope**
 - Measure with M1-03 what each change brings, one at a time, through configuration where possible: Ollama `keep_alive`, `num_ctx`, the size and order of the system prompt (cached prefix), the number of tools offered, the first sentence cut.
 - Keep only what improves the median without lowering the M1-01 score.
 
+**Outcome (2026-12-08)**
+- With Gemma 4 (M1-02) the target was already met: about 240 ms from the transcript to the first sentence on simple questions, so the prompt and the tools were left as they are.
+- The wait that remained was the model loading again, about 25 s, on the first question after 5 idle minutes (Ollama's default). `llm.keep_alive` now goes with every request: `-1` (always loaded) by default, `30m` on the laptop. After 6 idle minutes the first answer came in 0.5 s with it; without it the model had been unloaded.
+- Ollama ignores `num_ctx` on its OpenAI-compatible API. 16,384 tokens instead of 32,768 saved neither memory nor time, so the laptop configuration says 32,768 and `jarvis check` warns when Ollama loaded another context.
+
 **Acceptance criteria**
-- [ ] Median time from transcript to first sentence under 600 ms on simple questions (M1-03).
+- [x] Median time from transcript to first sentence under 600 ms on simple questions (M1-03 medians, first sentence minus transcript: 397 − 161 ms at 32k context, 417 − 159 ms at 16k).
 - [ ] M1-01 score not lower than before the changes.
-- [ ] Each kept change is described with its measured gain in the PR.
+- [x] Each kept change is described with its measured gain in the PR.
 
 ---
 

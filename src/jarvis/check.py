@@ -116,6 +116,8 @@ class Checks:
             yield await self.llm_answer()
             if (memory := await self.llm_memory()) is not None:
                 yield memory
+            if (context := await self.llm_context()) is not None:
+                yield context
         for check in (self.speech_to_text, self.espeak, self.speech_synthesis, self.round_trip):
             if (result := await check()) is not None:
                 yield result
@@ -203,9 +205,26 @@ class Checks:
             return Result("model in GPU memory", Status.WARN, "unknown (not an Ollama server?)")
         if share < 1.0:
             detail = f"{share:.0%} in GPU memory, the rest on the CPU: answers are slower"
-            hint = "close other programs using the GPU, or lower llm.context_tokens"
+            hint = "close other programs using the GPU, or give Ollama a smaller context"
             return Result("model in GPU memory", Status.WARN, detail, hint)
         return Result("model in GPU memory", Status.OK, "all of it")
+
+    async def llm_context(self) -> Result | None:
+        """Ollama's OpenAI-compatible API ignores `llm.context_tokens`: compare (M1-04)."""
+        llm = self.config.llm
+        if llm.backend == "fake":
+            return None
+        loaded = await ollama.context_length(str(llm.base_url), llm.model, self.probes.get_json)
+        if loaded is None:
+            return None
+        if loaded == llm.context_tokens:
+            return Result("model context", Status.OK, f"{loaded} tokens")
+        detail = f"Ollama loaded {loaded} tokens, llm.context_tokens is {llm.context_tokens}"
+        hint = (
+            "[Environment]::SetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', "
+            f"'{llm.context_tokens}', 'User'), then quit and restart Ollama"
+        )
+        return Result("model context", Status.WARN, detail, hint)
 
     # --- Speech ---------------------------------------------------------------------------
 

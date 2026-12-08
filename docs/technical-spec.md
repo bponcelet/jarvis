@@ -501,7 +501,8 @@ assistant_name: Jarvis
 llm:
   base_url: http://localhost:11434/v1
   model: gemma4:26b          # chosen at milestone 1 (ADR 0014)
-  context_tokens: 16384
+  context_tokens: 32768       # Ollama: OLLAMA_CONTEXT_LENGTH decides; `jarvis check` compares
+  keep_alive: 30m            # how long Ollama keeps the model loaded; -1 (default): always
 stt:
   backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan
   model: large-v3-turbo
