@@ -154,7 +154,7 @@ Below a speaker confidence of 0.75, the request runs with "guest" permissions, a
 
 Target: under 2 s from end of speech to start of reply for a simple question, under 1 s on the fast path, under 4 s with a tool call.
 
-1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word.
+1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word (`audio.follow_up_s`, M1-09): it opens once the reply has been heard to the end, never after an interrupted one or a "stop" with nothing to confirm, drops its first 300 ms (still Jarvis's own voice), and closes after 8 s without speech.
 2. **Capture**: 16 kHz mono PCM, streamed over Wyoming, with echo cancellation on the satellite. The sound card runs at its native rate (48 or 44.1 kHz); the satellite downmixes and resamples in Python (`jarvis.shared.resample`), and playback converts synthesized audio to the device rate the same way.
 3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace. It scores the audio in 32 ms frames on the CPU (the model faster-whisper ships, about 0.1 ms per frame); the silence is counted in whole frames, so a shorter pause never cuts a sentence. The turn log's timings start at the frame that ends the utterance; the silence before it is the first line of the budget below, so `jarvis talk` judges the 1,800 ms target on the timings plus `audio.end_silence_s`. Until the wake word exists, a tap on a key opens listening (`audio.mode: voice`, M1-06); holding the key remains available (`push_to_talk`).
 4. **Transcription and identification in parallel**: faster-whisper transcribes incrementally while the person speaks, committing text at pauses, so the end of speech only leaves a short final pass ([ADR 0009](adr/0009-incremental-transcription.md); committing on agreement was measured and rejected, [ADR 0010](adr/0010-commit-on-agreement.md)). Every decoding starts its prompt with a sentence in the utterance's language containing the assistant's name (`stt.prompt` in the locales, "Bonjour Jarvis."), so that Whisper writes the configured name instead of a near homophone (M1-05). ECAPA embedding on the whole utterance.
@@ -516,6 +516,7 @@ audio:
   host_api: wasapi
   mode: voice                # tap, speak; push_to_talk: hold the key, release it at the end
   end_silence_s: 0.5         # silence that ends an utterance (Silero VAD)
+  follow_up_s: 8             # after a reply, listening stays open without the key or wake word
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75

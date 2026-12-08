@@ -33,6 +33,7 @@ audio:                       # list devices with: uv run jarvis devices
   push_to_talk_key: ctrl_r   # right Ctrl
   mode: voice                # tap the key, speak; 500 ms of silence ends it (M1-06)
   end_silence_s: 0.5
+  follow_up_s: 8             # after an answer, go on without tapping (M1-09); 0: off
 memory:
   db_path: data/memory.sqlite3  # facts the family asked Jarvis to remember; never committed
 personality:

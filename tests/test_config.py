@@ -247,6 +247,7 @@ def test_audio_defaults(isolated: Path) -> None:
     assert audio.end_silence_s == 0.5
     assert audio.vad_threshold == 0.5
     assert audio.listen_timeout_s == 5.0
+    assert audio.follow_up_s == 8.0  # after an answer, in voice mode (M1-09)
 
 
 def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,6 +272,9 @@ def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatc
         ("audio: {listen_timeout_s: 0}\n", "audio.listen_timeout_s"),
         ("audio: {vad: webrtc}\n", "audio.vad"),
         ("audio: {mode: voice, listen_timeout_s: 40}\n", "listen_timeout_s"),
+        ("audio: {mode: voice, follow_up_s: 30}\n", "follow_up_s"),
+        ("audio: {follow_up_s: -1}\n", "audio.follow_up_s"),
+        ("audio: {follow_up_s: 0.5}\n", "follow_up_s"),
     ],
 )
 def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
