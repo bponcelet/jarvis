@@ -155,14 +155,28 @@ class FakeSpeakerEncoder:
         return (vector / np.linalg.norm(vector)).astype(np.float32)
 
 
-if TYPE_CHECKING:
-    # mypy checks full signatures here; `isinstance` on the protocols only checks names.
-    from jarvis.shared.engines import LLMClient, SpeakerEncoder, Synthesizer, Transcriber
+class FakeWakeWordDetector:
+    """Hears a loud frame as the name: 1.0 when a frame's RMS is above `level`.
 
-    _llm: LLMClient = FakeLLM()
-    _transcriber: Transcriber = FakeTranscriber()
-    _synthesizer: Synthesizer = FakeSynthesizer()
-    _speaker_encoder: SpeakerEncoder = FakeSpeakerEncoder()
+    Frames of 1280 samples, like the real detector; counts the frames scored and resets.
+    """
+
+    frame_samples = 1280
+    word = "Jarvis"
+
+    def __init__(self, level: float = 0.5) -> None:
+        self.level = level
+        self.frames = 0
+        self.resets = 0
+
+    def score(self, frame: npt.NDArray[np.float32]) -> float:
+        if len(frame) != self.frame_samples:
+            raise ValueError(f"expected {self.frame_samples} samples, got {len(frame)}")
+        self.frames += 1
+        return 1.0 if float(np.sqrt(np.mean(np.square(frame)))) > self.level else 0.0
+
+    def reset(self) -> None:
+        self.resets += 1
 
 
 class FakeVoiceActivityDetector:
@@ -186,3 +200,22 @@ class FakeVoiceActivityDetector:
 
     def reset(self) -> None:
         self.resets += 1
+
+
+if TYPE_CHECKING:
+    # mypy checks full signatures here; `isinstance` on the protocols only checks names.
+    from jarvis.shared.engines import (
+        LLMClient,
+        SpeakerEncoder,
+        Synthesizer,
+        Transcriber,
+        VoiceActivityDetector,
+        WakeWordDetector,
+    )
+
+    _llm: LLMClient = FakeLLM()
+    _transcriber: Transcriber = FakeTranscriber()
+    _synthesizer: Synthesizer = FakeSynthesizer()
+    _speaker_encoder: SpeakerEncoder = FakeSpeakerEncoder()
+    _wake_word: WakeWordDetector = FakeWakeWordDetector()
+    _vad: VoiceActivityDetector = FakeVoiceActivityDetector()

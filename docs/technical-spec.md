@@ -78,7 +78,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | Main LLM | Gemma 4 26B A4B, 4-bit ([ADR 0014](adr/0014-gemma-4-as-the-main-model.md)) | Apache 2.0 | Qwen3.6 27B, Mistral Small 3.2 24B | Chosen at milestone 1 on our French tool-calling suite: 98% against 95% and 90%, first sentence in 0.3 s; a mixture of experts, about 4 billion parameters active per token |
 | Transcription | faster-whisper, large-v3-turbo model, int8 | MIT | whisper.cpp | About 2 GB of VRAM |
 | Voice activity detection | Silero VAD | MIT | WebRTC VAD | Splits utterances, detects end of speech and barge-in |
-| Wake word | openWakeWord, our own trained model | Code open source; bundled models CC BY-NC-SA | microWakeWord (Apache 2.0) | Never ship the pre-trained models in the product |
+| Wake word | Our own small network over Google's speech_embedding (converted to ONNX by us), trained on Kokoro voices and Common Voice FR ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)) | Apache 2.0 (extractor, Kokoro); CC0 (Common Voice) | microWakeWord (Apache 2.0) | No openWakeWord code or model: its bundled models are CC BY-NC-SA and its ONNX extractor files have no confirmed license |
 | Speaker identification | SpeechBrain ECAPA-TDNN | Apache 2.0 | pyannote | 192-value embedding, cosine similarity |
 | Speech synthesis | Kokoro | Apache 2.0 | Piper (GPL-3.0, separate service only) | More natural than Piper; sentence-level streaming |
 | Web search | Self-hosted SearXNG | AGPL-3.0 | — | Separate, unmodified service |
@@ -94,7 +94,7 @@ Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.co
 
 ### Hardware independence
 
-Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, and `VoiceActivityDetector` since M1-06); only the adapters in `backends/` know which hardware they run on.
+Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, `VoiceActivityDetector` since M1-06, and `WakeWordDetector` since M1-07); only the adapters in `backends/` know which hardware they run on.
 
 | Hardware | LLM | Transcription | Voice and speaker embeddings |
 | --- | --- | --- | --- |
@@ -482,6 +482,7 @@ jarvis/
       scheduler/            # timers, routines, proactivity
       channel_telegram/
     satellite/              # satellite client (laptop, then Raspberry Pi)
+    wakeword/               # wake-word training tooling (M1-07): data, model, measurement
   plugins/                  # one folder per MCP plugin + manifest.yaml
   locales/                  # user-facing text per language
   personality/core.md       # personality core, hand-written in English

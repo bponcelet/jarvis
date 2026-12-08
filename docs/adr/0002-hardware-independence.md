@@ -17,4 +17,4 @@ No CUDA call outside adapters. CI runs on CPU only. A hardware target is declare
 
 ## Follow-up
 
-- 2026-12-08 (M1-06): the set of interfaces grows with the engines Jarvis needs, on the same rule. `VoiceActivityDetector` (Silero VAD, ONNX on the CPU) ends utterances; `WakeWordDetector` is planned with M1-07.
+- 2026-12-08 (M1-06): the set of interfaces grows with the engines Jarvis needs, on the same rule. `VoiceActivityDetector` (Silero VAD, ONNX on the CPU) ends utterances; `WakeWordDetector` (M1-07) says whether the name was just said, from our own model over Google's speech embedding (ONNX on the CPU).

@@ -1,0 +1,64 @@
+# Synthesized training examples for the wake word "Jarvis" in French (ticket M1-07).
+# Training data only: never spoken or shown to the family.
+
+# How the word is said, as Kokoro phonemes. espeak-ng reads "Jarvis" without its final
+# "s" (ʒaʁvˈi), but the family says it, so the phonemes are given here. The English
+# ones cover the film's pronunciation.
+wake_word: ["ʒaʁvˈis", "ʒˈaʁvis", "ʒaʁvˈiːs", "ʤˈɑːɹvɪs", "ʤˈɑɹvɪs"]
+# Said before the word, as phonemes ("" is the word alone; "Hé", "Dis").
+prefixes: ["", "", "ˈe ", "dˈi "]
+
+# What may follow the word in the same breath: the window then ends inside it.
+follow_ups:
+  - "Quelle heure est-il ?"
+  - "Mets un minuteur de dix minutes."
+  - "Quel temps fera-t-il demain ?"
+  - "Rappelle-moi d'acheter du pain."
+  - "Tu peux baisser le son ?"
+  - "C'est quoi la capitale du Pérou ?"
+
+# Words and phrases that sound close to the word: negatives the model must refuse.
+confusables:
+  - "Gervais"
+  - "jardin"
+  - "Jarnac"
+  - "Jarry"
+  - "j'arrive"
+  - "Marvin"
+  - "Travis"
+  - "service"
+  - "Narvik"
+  - "j'avais vu"
+  - "Javel"
+  - "jasmin"
+  - "jarre"
+  - "avis"
+  - "gare d'Avis"
+  - "Charles Ives"
+  - "J'arrive vite."
+  - "Le jardin de Gervais."
+  - "Marvin a un service à rendre."
+  - "Elle a bu de l'eau de Javel."
+
+# Ordinary sentences: negatives, heard in every position of the window.
+sentences:
+  - "Il fait vraiment froid ce matin, tu as vu le givre sur la voiture ?"
+  - "On mange des pâtes ce soir, ou tu préfères une soupe ?"
+  - "Le chat a encore renversé son bol d'eau dans la cuisine."
+  - "Je pars au travail, n'oublie pas de fermer la porte à clé."
+  - "Les enfants rentrent de l'école à seize heures trente."
+  - "Tu peux mettre la table pendant que je finis la sauce ?"
+  - "Le match commence à vingt heures, on le regarde ensemble ?"
+  - "J'ai rendez-vous chez le dentiste jeudi après-midi."
+  - "Il faudra appeler le plombier pour la fuite sous l'évier."
+  - "Mamie vient dîner dimanche avec mon oncle."
+  - "Range tes chaussures dans l'entrée, s'il te plaît."
+  - "La voisine a promis de nous prêter son échelle."
+  - "Je ne trouve plus mes clés, tu les as vues quelque part ?"
+  - "On devrait partir tôt pour éviter les bouchons."
+  - "Le film était long, mais la fin était vraiment belle."
+  - "Quelle heure est-il ? Je crois que je suis en retard."
+  - "Mets un minuteur de dix minutes pour les œufs."
+  - "Il va pleuvoir tout le week-end, d'après la météo."
+  - "Tu as pensé à acheter du lait et des yaourts ?"
+  - "Les vacances commencent dans trois semaines, on part à la mer."

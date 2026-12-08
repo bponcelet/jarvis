@@ -28,6 +28,12 @@ voice = [
     "onnxruntime",
     "huggingface-hub",
 ]
+# Wake-word training on the developer's machine (M1-07), never needed to run Jarvis.
+# miniaudio (MIT; its C decoders are public domain or MIT-0) decodes Common Voice MP3
+# clips in memory. Not PyAV: its wheels bundle libx264/libx265 (GPL) into the process.
+training = [
+    "miniaudio>=1.60",
+]
 # NVIDIA GPU runtime for faster-whisper (ticket P-02): cuBLAS 12, which CTranslate2 loads
 # but does not bundle (cuDNN 9 is bundled). NVIDIA proprietary license, redistributable:
 # see docs/license-allowlist.md. 12.9.3 dropped the Windows wheel.
@@ -80,6 +86,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # Phonetic symbols (IPA) are the point of these files, not look-alike letters.
 "**/*kokoro*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/wakeword/test_synthetic.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -103,6 +110,6 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 module = [
     "sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*", "onnxruntime",
-    "huggingface_hub",
+    "huggingface_hub", "miniaudio",
 ]
 ignore_missing_imports = true

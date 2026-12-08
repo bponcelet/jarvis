@@ -93,6 +93,23 @@ async def test_a_sentence_becomes_24_khz_audio() -> None:
     assert feed["speed"].tolist() == pytest.approx([1.2])
 
 
+def test_render_reads_any_phonemes_with_any_style_and_speed() -> None:
+    """Training data for the wake word (M1-07): an English voice, French phonemes."""
+    session = FakeSession()
+    synth = synthesizer(session=session)
+    blend = (synth.style_table("af_heart") + synth.style_table("ff_siwis")) / 2
+
+    samples = synth.render("ʒaʁvˈis", blend, speed=0.8)
+
+    (feed,) = session.runs
+    assert feed["input_ids"][0, 1:-1].tolist() == [VOCAB[s] for s in "ʒaʁvˈis"]
+    assert feed["speed"].tolist() == pytest.approx([0.8])
+    assert feed["style"][0, 0] == 7  # the blend's row for 7 tokens
+    assert samples.dtype == np.float32 and len(samples) > 0
+    assert len(synth.render("§", blend)) == 0  # no known phoneme: no run
+    assert len(session.runs) == 1
+
+
 @pytest.mark.parametrize("text", ["", "   ", "\n"])
 async def test_blank_text_gives_no_audio(text: str) -> None:
     session = FakeSession()

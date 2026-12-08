@@ -255,6 +255,30 @@ class KokoroSynthesizer:
             )
             yield AudioChunk(samples, SAMPLE_RATE)
 
+    def style_table(self, voice: str) -> npt.NDArray[np.float32]:
+        """A voice's style vectors, shape (n, 256), whatever its language (training data)."""
+        if not re.fullmatch(r"[a-z]{2}_[a-z0-9]+", voice):
+            raise ValueError(f"unknown Kokoro voice {voice!r}")
+        return self._voice(voice)
+
+    def phonemes(self, text: str, lang: str) -> str:
+        """The phonemes Kokoro would read for `text`. Blocking (runs espeak-ng)."""
+        return self._phonemize(text, lang)
+
+    def render(
+        self, phonemes: str, style_table: npt.NDArray[np.float32], *, speed: float = 1.0
+    ) -> npt.NDArray[np.float32]:
+        """Speech for `phonemes` at 24 kHz, without the model's silent padding. Blocking.
+
+        For training data (wake word, ticket M1-07): any phonemes, any style table (a
+        voice's, or a blend of two), any speed. Not used to answer the family.
+        """
+        tokens = [self._vocab[symbol] for symbol in phonemes if symbol in self._vocab]
+        if not tokens:
+            return np.zeros(0, np.float32)
+        samples = np.asarray(self._infer(tokens[:MAX_TOKENS], style_table, speed), np.float32)
+        return _trim(samples, pause_s=0.0)
+
     def _voice_name(self, lang: str, voice: str | None) -> str:
         if voice is None:
             configured = self._settings.voice
@@ -294,12 +318,17 @@ class KokoroSynthesizer:
         ending = "".join(self._symbols.get(t, "") for t in tokens[-3:]).rstrip(' "”)')
         return PAUSES_S.get(ending[-1:], WORD_PAUSE_S)
 
-    def _infer(self, tokens: list[int], style_table: npt.NDArray[np.float32]) -> Any:
+    def _infer(
+        self,
+        tokens: list[int],
+        style_table: npt.NDArray[np.float32],
+        speed: float | None = None,
+    ) -> Any:
         style = style_table[min(len(tokens), len(style_table) - 1)][np.newaxis, :]
         feed = {
             "input_ids": np.array([[0, *tokens, 0]], dtype=np.int64),
             "style": style.astype(np.float32),
-            "speed": np.array([self._settings.speed], dtype=np.float32),
+            "speed": np.array([self._settings.speed if speed is None else speed], dtype=np.float32),
         }
         with self._lock:
             try:
