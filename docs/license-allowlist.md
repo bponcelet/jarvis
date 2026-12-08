@@ -40,6 +40,8 @@ Forbidden: any non-commercial license (CC BY-NC, CC BY-NC-SA...), "personal use 
 
 LGPL is accepted for dynamic linking only, which is how Python imports work; never vendor or modify LGPL code.
 
+A wheel's declared license does not cover the native libraries it bundles: check them when a dependency ships binaries. PyAV (BSD-3-Clause on PyPI) bundles FFmpeg built with libx264 and libx265 (GPL-2.0-or-later), so it is never installed; faster-whisper, which imports it, gets an empty module instead ([ADR 0015](adr/0015-no-pyav-in-the-jarvis-process.md), `[tool.uv] override-dependencies` in `pyproject.toml`). The override applies to uv only: an installer that does not use `uv.lock` (`pip install` of a Jarvis wheel, the packaged installer of M12) must exclude PyAV too.
+
 ## Exceptions
 
 Each exception needs a reason and Ben's approval (name and date); rows with an empty `Approved` cell are ignored. Temporary exceptions say what removes them.

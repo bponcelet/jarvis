@@ -228,3 +228,26 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - ~~Round temperatures to the degree when spoken?~~ Yes (Ben, 2026-12-08).
 - ~~Keep the tool results' values in the local turn log?~~ Yes (Ben, 2026-12-08).
 - ~~Belgian numerals with digits?~~ Read the French way for now (Ben, 2026-12-08); revisit if the family notices.
+
+---
+
+## M1-11 — No GPL library inside the Jarvis process
+
+**Label**: `licenses`. Found in the review of M1-07 part 1 (2026-12-08).
+
+**Goal**: no GPL code is installed with Jarvis or loaded into its process (AGENTS rule 2: GPL only as a separate, unmodified service).
+
+**What happened**: faster-whisper does `import av` when it loads. PyAV's wheels declare BSD-3-Clause, but they bundle FFmpeg built with `libx264` and `libx265` (GPL-2.0-or-later). Those DLLs were loaded into Jarvis's process at every voice session. The license check reads PyPI's license field, so it could not see them. Jarvis never uses PyAV: it always passes numpy arrays to faster-whisper, which only decodes audio files with PyAV.
+
+**Ben's decision (2026-12-08)**: option A, recorded in [ADR 0015](../adr/0015-no-pyav-in-the-jarvis-process.md).
+- PyAV is not installed: a uv override with a marker that is never true removes it from the lock.
+- faster-whisper gets an empty `av` module before it is imported. Any use of it raises an error that says why.
+
+The rejected options were a separate transcription process (more latency) and an exception in the allowlist.
+
+**Acceptance criteria**
+- [x] No install of Jarvis gets PyAV: `uv.lock` keeps it only behind the never-true marker, with no wheel, and an environment synced with `--all-extras --all-groups` has no `av` (checked with `voice`, `cuda`, `training` and the `dev` group, and by a dry run with every extra).
+- [x] Transcription and Silero VAD load and work as before: in that environment, the model tests of Silero, faster-whisper (on the GPU) and Kokoro pass (18), and the unit suite too (1,038).
+- [x] A test fails if a lock brings PyAV back (`tests/backends/test_no_pyav.py`).
+
+**After merging**: `uv sync --extra voice --extra cuda --extra training` removes PyAV from an existing environment.

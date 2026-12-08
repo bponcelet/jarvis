@@ -103,6 +103,8 @@ async def test_first_clause_is_ready_in_under_400_ms_on_the_cpu(
 
 @pytest.fixture(scope="module")
 def whisper() -> Transcriber:
+    import jarvis.backends  # noqa: F401  (gives faster-whisper its empty `av`, M1-11)
+
     pytest.importorskip("faster_whisper", reason="needs the voice extra")
     from jarvis.backends.faster_whisper import FasterWhisperTranscriber
 

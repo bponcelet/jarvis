@@ -73,6 +73,12 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# PyAV, required by faster-whisper, is never installed: its wheels bundle GPL codecs
+# (libx264, libx265) that would load into Jarvis's process. faster-whisper gets an
+# empty `av` module instead (jarvis.backends.no_pyav, ticket M1-11).
+override-dependencies = ["av; sys_platform == 'never'"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/jarvis"]
 
