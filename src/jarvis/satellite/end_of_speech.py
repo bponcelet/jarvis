@@ -28,7 +28,7 @@ a frame only counts as the person's when Silero hears speech and the frame is
 70th percentile of the last `ECHO_HISTORY_S` of frames kept: every frame during the first
 `ECHO_LEARN_S` after Jarvis's first sound (no barge-in then), afterwards only the frames
 where Silero hears speech that is not the person's, so that pauses in an answer do not
-lower it. A ring's chime is played apart from its words, so its level is not learnt.
+lower it. A ring's chime is played apart from its words: its level is dropped when they start.
 `barge_in_s` of such frames (10 of the last 13 for 300 ms) interrupt Jarvis; the question
 keeps them from the first one, with the pre-roll before them. With a
 headset, Jarvis's voice barely reaches the microphone and any voice interrupts it.

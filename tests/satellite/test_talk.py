@@ -759,10 +759,8 @@ async def test_jarvis_is_watched_from_its_first_sound_not_while_it_thinks() -> N
     assert events == ["thinking", "speaking True", "speaking False"]  # the watch ends anyway
 
 
-async def test_a_ring_s_chime_and_words_are_played_apart(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Barge-in learns Jarvis's level from its first sound: from its words, not from the
-    # chime, which Silero does not hear as speech (review of M1-08).
-    from jarvis.satellite.chime import chime
+def spy_on_plays(monkeypatch: pytest.MonkeyPatch) -> list[list[AudioChunk]]:
+    """The chunks of each `play()` on the watched speaker, one list per call."""
     from jarvis.satellite.talk import WatchedPlayback
 
     plays: list[list[AudioChunk]] = []
@@ -780,14 +778,80 @@ async def test_a_ring_s_chime_and_words_are_played_apart(monkeypatch: pytest.Mon
         return await original(self, tap())
 
     monkeypatch.setattr(WatchedPlayback, "play", spy)
+    return plays
+
+
+def chimes(plays: list[list[AudioChunk]]) -> list[list[AudioChunk]]:
+    from jarvis.satellite.chime import chime
+
+    bell = chime().samples
+    return [p for p in plays if p and np.array_equal(p[0].samples, bell)]
+
+
+async def test_a_ring_s_chime_and_words_are_played_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Barge-in learns Jarvis's level from its first sound: from its words, not from the
+    # chime, which Silero does not hear as speech (review of M1-08).
+    plays = spy_on_plays(monkeypatch)
     harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
     await harness.ask()
     await harness.play(350, sleep=0.005)
     await harness.quit()
 
-    bell = chime().samples
-    rang = [p for p in plays if p and np.array_equal(p[0].samples, bell)]
+    rang = chimes(plays)
     assert len(rang) >= 2
     assert all(len(p) == 1 for p in rang)  # the chime alone
-    words = [p for p in plays if p and not np.array_equal(p[0].samples, bell)]
-    assert len(words) >= 3  # the confirmation, then the words of each ring
+    assert len([p for p in plays if p]) - len(rang) >= 3  # the confirmation, each ring's words
+
+
+async def test_without_speech_synthesis_a_timer_still_chimes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plays = spy_on_plays(monkeypatch)
+    harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(100)  # the confirmation is spoken
+    harness.synthesizer.available = False
+    await harness.play(350, sleep=0.005)
+    await harness.quit()
+
+    assert len(chimes(plays)) >= 2
+    assert harness.printed.count("(timer pâtes ringing)") >= 2
+
+
+async def test_a_tap_while_the_ring_is_synthesized_silences_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Gated(RecordingSynthesizer):
+        """Holds the ring's words until the gate opens."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.gate, self.waiting = asyncio.Event(), False
+
+        async def synthesize(
+            self, text: str, lang: str, voice: str | None = None
+        ) -> AsyncIterator[AudioChunk]:
+            if "terminé" in text:
+                self.waiting = True
+                await self.gate.wait()
+            async for chunk in super().synthesize(text, lang, voice):
+                yield chunk
+
+    plays = spy_on_plays(monkeypatch)
+    synthesizer = Gated()
+    harness = Harness(
+        llm=timer_call(), synthesizer=synthesizer, heard="Mets un minuteur.", tools=True
+    )
+    await harness.ask()
+    for _ in range(300):
+        await harness.play(1, sleep=0.005)
+        if synthesizer.waiting:
+            break
+    assert synthesizer.waiting
+    harness.keys.press()  # the person starts a question while the ring is being prepared
+    await harness.play(5, sleep=0.005)
+    synthesizer.gate.set()
+    await harness.play(30, sleep=0.005)
+    assert chimes(plays) == []  # neither the chime nor the words over the question
+    harness.keys.release()
+    await harness.quit()

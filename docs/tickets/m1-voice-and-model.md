@@ -153,8 +153,9 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
   - A timer ring plays its chime and its words apart, so the level is learnt from the words. Watched as one playback, the chime (which Silero does not hear as speech) set the level, and the louder words interrupted the ring in about 8 of 60 simulated rooms.
   - This needs voice mode. Push-to-talk keeps the key.
 - **Limits** (the key always works):
-  - With laptop speakers, the person must be about 3 to 4 times (10 to 12 dB) louder than Jarvis at the microphone, over a sentence. The margin of 2 applies frame by frame against Jarvis's usual level, and 10 of 13 of the person's frames must clear it; their quieter frames are learnt as Jarvis's. With reverberation, 2 times never interrupted in simulation, 3 times did 3 of 5, 4 times did 5 of 5. Ben's session interrupted at normal speaking distance.
+  - With laptop speakers, the person must be about 3 to 4 times (9.5 to 12 dB) louder than Jarvis at the microphone, over a sentence. The margin of 2 applies frame by frame against Jarvis's usual level, and 10 of 13 of the person's frames must clear it; their quieter frames are learnt as Jarvis's. With reverberation, 2 times never interrupted in simulation, 3 times did 3 of 5, 4 times did 5 of 5. Ben's session interrupted at normal speaking distance.
   - Someone who starts speaking in the first 0.5 s of an answer is learnt as Jarvis: on speakers they cannot interrupt by voice for about 2 s, with a headset for the rest of the answer.
+  - A ring can be stopped by voice only once the first half-second of its words has passed: the chime and that half-second are learning time. Speaking when the chime sounds is learnt as Jarvis's level.
   - If Jarvis's sound reaches the microphone more than about 0.35 s after its first chunk (a Bluetooth speaker), the learning window holds no voice and Jarvis interrupts itself. The laptop's own speakers are well under that (Kokoro trims leading silence to about 20 ms).
   - If these limits show up in use, a real echo canceller is the next step, LiveKit's first.
 

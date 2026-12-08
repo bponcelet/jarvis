@@ -397,11 +397,13 @@ class Talk:
             # learns how loud Jarvis is from its first sound, and the chime is not speech.
             words: list[AudioChunk] = []
             with contextlib.suppress(EngineUnavailableError):  # the chime alone still rings
-                text = timer_speech("done", timer.label, timer.lang)
-                words = [chunk async for chunk in self._synthesize(text, timer.lang)]
+                speech = self._synthesize(timer_speech("done", timer.label, timer.lang), timer.lang)
+                async with _closing(speech):
+                    words = [chunk async for chunk in speech]
             if self._listening:
                 return
-            if await self._speaker.play(_chunks([chime()])) and words:
+            played = await self._speaker.play(_chunks([chime()]))
+            if played and words and not self._listening:
                 await self._speaker.play(_chunks(words))
 
     async def _apologize(self, lang: str) -> bool:
