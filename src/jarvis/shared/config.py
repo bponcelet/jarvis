@@ -227,7 +227,7 @@ class AudioSettings(_Section):
     def _durations(self) -> AudioSettings:
         if self.min_utterance_s >= self.max_utterance_s:
             raise ValueError("min_utterance_s must be lower than max_utterance_s")
-        if self.listen_timeout_s >= self.max_utterance_s:
+        if self.mode == "voice" and self.listen_timeout_s >= self.max_utterance_s:
             raise ValueError("listen_timeout_s must be lower than max_utterance_s")
         return self
 

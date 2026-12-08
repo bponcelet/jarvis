@@ -270,7 +270,7 @@ def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatc
         ("audio: {vad_threshold: 1.5}\n", "audio.vad_threshold"),
         ("audio: {listen_timeout_s: 0}\n", "audio.listen_timeout_s"),
         ("audio: {vad: webrtc}\n", "audio.vad"),
-        ("audio: {listen_timeout_s: 40}\n", "listen_timeout_s"),
+        ("audio: {mode: voice, listen_timeout_s: 40}\n", "listen_timeout_s"),
     ],
 )
 def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
@@ -361,3 +361,8 @@ def test_invalid_household_and_timer_settings_are_rejected(
     isolated: Path, yaml_text: str, expected: str
 ) -> None:
     assert expected in _error(isolated, MINIMAL + yaml_text)
+
+
+def test_push_to_talk_ignores_the_listen_timeout(isolated: Path) -> None:
+    audio = load_config(_write(isolated, MINIMAL + "audio: {max_utterance_s: 4}\n")).audio
+    assert audio.max_utterance_s == 4  # listen_timeout_s (5 s) only matters in voice mode
