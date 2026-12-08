@@ -21,6 +21,16 @@ person can go on without tapping (follow-up window, M1-09). It keeps no pre-roll
 drops its first `ECHO_GUARD_S`: what comes then is still Jarvis's own voice, from the
 sound card's buffer, the room, and microphone blocks already on their way.
 
+While Jarvis speaks (`speaking(True)`), speech over it starts a question, as a tap would
+(barge-in, M1-08). Silero hears Jarvis's own voice too when it comes out of speakers, so
+a frame only counts as the person's when Silero hears speech and the frame is
+`barge_in_margin` times louder than Jarvis's voice at the microphone. That level is the
+70th percentile of the frames since this playback started, the person's excepted, learnt
+during its first `ECHO_LEARN_S`: no barge-in before. `barge_in_s` of such frames (10 of
+the last 13 for 300 ms) interrupt Jarvis; the question keeps them, with the pre-roll
+before them. With a headset, Jarvis's voice barely reaches the microphone and any voice
+interrupts it.
+
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
 """
 
@@ -29,6 +39,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Literal
@@ -43,6 +54,10 @@ log = logging.getLogger(__name__)
 
 HYSTERESIS = 0.15  # speech goes on until the probability drops this far below the threshold
 ECHO_GUARD_S = 0.3  # dropped when the follow-up window opens: the end of Jarvis's voice
+ECHO_LEARN_S = 0.5  # of each playback, to learn how loud Jarvis is at the microphone
+ECHO_HISTORY_S = 2.0  # how far back that level is taken
+ECHO_PERCENTILE = 70
+BARGE_IN_SLACK = 3  # frames of the barge-in window that may fall short (syllable gaps)
 
 
 class EndOfSpeech:
@@ -60,6 +75,8 @@ class EndOfSpeech:
         pre_roll_s: float,
         clock: Callable[[], float] = time.monotonic,
         live: LiveAudio | None = None,
+        barge_in_s: float = 0.0,
+        barge_in_margin: float = 2.0,
     ) -> None:
         if end_silence_s <= 0 or listen_timeout_s <= 0:
             raise ValueError("expected end_silence_s > 0 and listen_timeout_s > 0")
@@ -79,7 +96,17 @@ class EndOfSpeech:
         self._max_samples = round(max_utterance_s * CAPTURE_SAMPLE_RATE)
         self._threshold = threshold
         self._low = max(threshold - HYSTERESIS, 0.01)
+        self._pre_roll_s = pre_roll_s
         self._pre_roll = PreRoll(pre_roll_s)
+        # Barge-in (M1-08): 0 frames when off.
+        self._barge_in_s = barge_in_s
+        self._barge_frames = math.ceil(barge_in_s * CAPTURE_SAMPLE_RATE / frame)
+        self._barge_margin = barge_in_margin
+        self._watching = False
+        self._watch_pending = np.zeros(0, np.float32)
+        self._over: deque[bool] = deque(maxlen=self._barge_frames + BARGE_IN_SLACK)
+        self._echo: deque[float] = deque(maxlen=round(ECHO_HISTORY_S * CAPTURE_SAMPLE_RATE / frame))
+        self._learn_frames = round(ECHO_LEARN_S * CAPTURE_SAMPLE_RATE / frame)
         self._clock = clock
         self._live = live
         self._state: Literal["idle", "listening"] = "idle"
@@ -97,7 +124,29 @@ class EndOfSpeech:
         was_held, self._held = self._held, True
         if was_held or self._state != "idle":
             return  # auto-repeat (even after the end), or a tap while listening
-        self._listen(self._pre_roll.take(), self._tap_timeout_samples)
+        self._listen(self._pre_roll.take(self._pre_roll_s), self._tap_timeout_samples)
+
+    @property
+    def buffered_s(self) -> float:
+        """Audio held right now, recording and pre-roll: none beyond the pre-roll when idle."""
+        held = sum(len(block) for block in self._blocks) / CAPTURE_SAMPLE_RATE
+        return held + self._pre_roll.seconds
+
+    def speaking(self, on: bool) -> None:
+        """Jarvis starts or stops playing: watch for a person speaking over it (M1-08)."""
+        if not self._barge_frames or on == self._watching:
+            return
+        self._watching = on
+        if on:
+            self._watch_pending = np.zeros(0, np.float32)
+            self._over.clear()
+            self._echo.clear()
+            if self._state == "idle":
+                self._detector.reset()
+            # Room for the speech that interrupts, and the pre-roll before it.
+            self._pre_roll.resize(self._pre_roll_s + self._barge_in_s + 0.1)
+        else:
+            self._pre_roll.resize(self._pre_roll_s)
 
     def open(self, timeout_s: float) -> bool:
         """Listen without the key until speech ends, or `timeout_s` without speech (M1-09).
@@ -115,21 +164,31 @@ class EndOfSpeech:
         self._skip = round(ECHO_GUARD_S * CAPTURE_SAMPLE_RATE)
         return True
 
-    def _listen(self, pre_roll: list[AudioArray], timeout_samples: int) -> None:
+    def _listen(
+        self, pre_roll: list[AudioArray], timeout_samples: int, *, barged: bool = False
+    ) -> None:
         self._state = "listening"
         self._skip = 0
         self._timeout_samples = timeout_samples
-        self._detector.reset()
         self._blocks = pre_roll
-        self._pending = np.zeros(0, np.float32)
         self._listened = 0
-        self._speaking = False
-        self._speech_frames = self._silent_frames = 0
         self._started_at = datetime.now(UTC)
+        if barged:
+            # Already in speech, already scored: the detector goes on where the watch was.
+            self._pending = self._watch_pending
+            self._speaking = True
+            self._speech_frames, self._silent_frames = self._barge_frames, 0
+        else:
+            self._detector.reset()
+            self._pending = np.zeros(0, np.float32)
+            self._speaking = False
+            self._speech_frames = self._silent_frames = 0
         if self._live is not None:
             self._live.started()
             for block in self._blocks:
                 self._live.recorded(block)
+        if barged:
+            return
         for block in self._blocks:
             # A word started before the tap counts as speech. An end found inside the
             # pre-roll alone (pre_roll_s above end_silence_s) is ignored: what follows the
@@ -143,6 +202,10 @@ class EndOfSpeech:
     def audio(self, samples: AudioArray) -> Recording | None:
         if self._state == "idle":
             self._pre_roll.keep(samples)
+            if self._watching and self._someone_speaks(samples):
+                log.info("barge-in: speech over Jarvis")
+                blocks = self._pre_roll.take(self._pre_roll_s + self._barge_in_s)
+                self._listen(blocks, self._tap_timeout_samples, barged=True)
             return None
         if self._skip:
             dropped = min(self._skip, len(samples))
@@ -166,6 +229,27 @@ class EndOfSpeech:
             if self._live is not None:
                 self._live.abandoned()
         return None
+
+    def _someone_speaks(self, samples: AudioArray) -> bool:
+        """Score the frames `samples` completes while Jarvis speaks; True on a barge-in."""
+        pending = np.concatenate([self._watch_pending, samples])
+        frames = len(pending) // self._frame
+        for index in range(frames):
+            frame = pending[index * self._frame : (index + 1) * self._frame]
+            loudness = float(np.sqrt(np.mean(np.square(frame))))
+            speech = self._detector.probability(frame) >= self._threshold
+            learnt = len(self._echo) >= self._learn_frames
+            jarvis = float(np.percentile(self._echo, ECHO_PERCENTILE)) if learnt else 0.0
+            over = learnt and speech and loudness > self._barge_margin * jarvis
+            self._over.append(over)
+            if not over:  # the person's frames would raise Jarvis's level and hide them
+                self._echo.append(loudness)
+            if sum(self._over) >= self._barge_frames:
+                self._watch_pending = pending[(index + 1) * self._frame :]
+                self._over.clear()
+                return True
+        self._watch_pending = pending[frames * self._frame :]
+        return False
 
     def _record(self, samples: AudioArray) -> None:
         self._blocks.append(samples)
@@ -251,6 +335,8 @@ def make_capture(
         pre_roll_s=settings.pre_roll_s,
         clock=clock,
         live=live,
+        barge_in_s=settings.barge_in_s,
+        barge_in_margin=settings.barge_in_margin,
     )
 
 

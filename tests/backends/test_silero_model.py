@@ -105,3 +105,60 @@ async def test_only_a_pause_of_half_a_second_ends_the_question(
         assert ended > (len(first) + len(gap)) / RATE + 0.5  # the whole question
     else:
         assert ended == pytest.approx(len(first) / RATE + 0.5, abs=0.05)
+
+
+# --- Barge-in (M1-08) ---------------------------------------------------------------------------
+
+
+def rms(audio: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(np.square(audio))))
+
+
+async def test_a_person_over_jarvis_interrupts_it_and_jarvis_alone_does_not(
+    synthesizer: KokoroSynthesizer,
+) -> None:
+    """Jarvis's voice as speakers bring it back (quieter), and a person speaking over it.
+
+    Both voices are Kokoro's French voice: Silero hears speech in both, only the level differs.
+    """
+    answer = await say(
+        synthesizer,
+        "Demain il fera beau à Bruxelles, avec un peu de vent l'après-midi, et vingt degrés.",
+    )
+    question = await say(synthesizer, "Non, attends, et pour samedi ?")
+    echo = answer * np.float32(0.03 / rms(answer))  # Jarvis at the microphone
+    speech = question * np.float32(0.15 / rms(question))
+    start = RATE  # the person speaks one second into the answer
+    mixed = echo.copy()
+    mixed[start : start + len(speech)] += speech[: len(mixed) - start]
+
+    def barge_in(audio: np.ndarray) -> float:
+        """Seconds into `audio` when Jarvis is interrupted, inf if never."""
+        heard: list[str] = []
+
+        class Live:
+            def started(self) -> None:
+                heard.append("started")
+
+            def recorded(self, samples: np.ndarray) -> None: ...
+
+            def ended(self) -> None: ...
+
+            def abandoned(self) -> None: ...
+
+        settings = AudioSettings(mode="voice", pre_roll_s=0.2)
+        detector = SileroVoiceActivityDetector.load()
+        end = make_capture(settings, detector, clock=lambda: 0.0, live=Live())
+        assert isinstance(end, EndOfSpeech)
+        end.speaking(True)
+        for index in range(0, len(audio), BLOCK):
+            end.audio(audio[index : index + BLOCK])
+            if heard:
+                return (index + BLOCK) / RATE
+        return float("inf")
+
+    assert barge_in(echo) == float("inf")  # Jarvis alone, for the whole answer
+    first_word = int(np.flatnonzero(np.abs(speech) > 0.01)[0]) / RATE
+    delay = barge_in(mixed) - start / RATE - first_word
+    print(f"barge-in {delay * 1000:.0f} ms after the person's first word")
+    assert delay < 0.5

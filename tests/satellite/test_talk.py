@@ -667,3 +667,45 @@ async def test_a_timer_ending_in_the_window_rings_once_it_closes() -> None:
             break
     await harness.quit()
     assert "(timer pâtes ringing)" in harness.printed
+
+
+# --- Barge-in by voice (M1-08) -------------------------------------------------------------------
+
+
+async def test_speaking_over_jarvis_interrupts_it_and_asks_again() -> None:
+    harness = Harness(llm=EndlessLLM(), settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    for _ in range(200):  # until Jarvis speaks
+        await harness.play(1, sleep=0.002)
+        if "jarvis:" in harness.printed:
+            break
+    for _ in range(30):  # 0.6 s of Jarvis speaking, a headset: the microphone hears nothing
+        harness.input.feed(np.zeros((960, 4), np.float32))
+        await harness.play(1)
+    for _ in range(20):  # then 0.4 s of speech over it: no key
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+        await harness.play(1)
+    for _ in range(35):  # and the end of the question
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    for _ in range(200):
+        await harness.play(1, sleep=0.002)
+        if harness.printed.count("you:") >= 2:
+            break
+    await harness.quit()
+
+    assert "(interrupted)" in harness.printed
+    assert harness.printed.count("you:") == 2  # the speech over Jarvis was a new question
+
+
+async def test_in_push_to_talk_speech_over_jarvis_does_not_interrupt() -> None:
+    harness = Harness(llm=EndlessLLM())
+    await harness.ask()
+    for _ in range(200):
+        await harness.play(1, sleep=0.002)
+        if "jarvis:" in harness.printed:
+            break
+    for _ in range(60):
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+        await harness.play(1)
+    await harness.quit()
+    assert harness.printed.count("you:") == 1

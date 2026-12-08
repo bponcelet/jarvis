@@ -77,6 +77,26 @@ class Playback(Protocol):
     def stop(self) -> None: ...
 
 
+class WatchedPlayback:
+    """A `Playback` that says when Jarvis is speaking, for barge-in by voice (M1-08)."""
+
+    def __init__(self, playback: Playback) -> None:
+        self._playback = playback
+        self.on_speaking: Callable[[bool], None] | None = None
+
+    async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
+        if self.on_speaking is not None:
+            self.on_speaking(True)
+        try:
+            return await self._playback.play(chunks)
+        finally:
+            if self.on_speaking is not None:
+                self.on_speaking(False)
+
+    def stop(self) -> None:
+        self._playback.stop()
+
+
 @dataclass
 class TurnTimings:
     """Milliseconds from the key release; None when the stage was not reached."""
@@ -440,7 +460,8 @@ async def run_talk(
     if warm_up:
         print("Warming up the language model...", file=out, flush=True)
         await _warm_up(llm, conversation, out)
-    with Speaker(output_device, open_output=open_output) as speaker:
+    with Speaker(output_device, open_output=open_output) as device:
+        speaker = WatchedPlayback(device)
         talk = Talk(
             llm=llm,
             synthesizer=synthesizer,
@@ -471,6 +492,8 @@ async def run_talk(
                     print(f"(follow-up: listening for {settings.follow_up_s:g} s)", file=out)
 
             talk.on_finished = follow_up
+        if isinstance(capture, EndOfSpeech):
+            speaker.on_speaking = capture.speaking  # barge-in by voice (M1-08)
         try:
             microphone = Microphone(input_device, open_input=open_input)
             async for recording in utterances(microphone, keys, capture):

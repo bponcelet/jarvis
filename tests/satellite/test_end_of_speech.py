@@ -315,6 +315,105 @@ def test_a_window_longer_than_the_maximum_is_refused() -> None:
         capture.open(timeout_s=10.0)
 
 
+# --- Barge-in by voice (M1-08) ------------------------------------------------------------------
+
+
+def jarvis(seconds: float, level: float) -> np.ndarray:
+    """Jarvis's own voice as the microphone hears it: a tone at `level` RMS."""
+    t = np.arange(round(seconds * RATE)) / RATE
+    return (level * np.sqrt(2) * np.sin(2 * np.pi * 330 * t)).astype(np.float32)
+
+
+def person(seconds: float, level: float = 0.2) -> np.ndarray:
+    return voice(seconds) * np.float32(level / (0.3 / np.sqrt(2)))
+
+
+def barge(clock: FakeClock, live: Live, **overrides: float) -> EndOfSpeech:
+    return make(clock, live=live, barge_in_s=0.3, barge_in_margin=2.0, pre_roll_s=0.2, **overrides)
+
+
+def started_after(capture: EndOfSpeech, clock: FakeClock, live: Live, audio: np.ndarray) -> float:
+    """Feed `audio` in 10 ms blocks; seconds into it when listening started (inf if never)."""
+    for start in range(0, len(audio), 160):
+        capture.audio(audio[start : start + 160])
+        if "started" in live.events:
+            return (start + 160) / RATE
+    return float("inf")
+
+
+def test_speaking_over_jarvis_for_300_ms_starts_a_question() -> None:
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    echo = jarvis(1.0, 0.05)  # laptop speakers: Jarvis is heard by the microphone
+    after = started_after(capture, clock, live, np.concatenate([echo, echo + person(1.0)]))
+
+    assert after - 1.0 == pytest.approx(0.3, abs=0.05)  # within 500 ms (ticket M1-08)
+    capture.speaking(False)  # playback stopped by the interruption
+    done = feed(capture, clock, np.concatenate([person(0.5), silence(1.0)]))
+    assert len(done) == 1
+    # The question keeps its start: the pre-roll, the 0.3 s that interrupted, then the rest.
+    assert done[0][1].audio.duration_s == pytest.approx(0.2 + 0.3 + 0.5 + 0.5, abs=0.1)
+
+
+def test_jarvis_s_own_voice_does_not_interrupt_it() -> None:
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    for level in (0.05, 0.2, 0.02):  # three answers, louder and quieter
+        capture.speaking(True)
+        varying = np.concatenate([jarvis(1.0, level), silence(0.2), jarvis(2.0, level * 1.4)])
+        assert started_after(capture, clock, live, varying) == float("inf")
+        capture.speaking(False)
+    assert live.events == []
+
+
+@pytest.mark.parametrize("before_s", [0.6, 1.0])
+def test_with_a_headset_a_normal_voice_interrupts(before_s: float) -> None:
+    # Little of Jarvis's level learnt yet: the person's own frames must not raise it.
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    quiet = jarvis(before_s, 0.001)  # the headset leaks almost nothing
+    after = started_after(capture, clock, live, np.concatenate([quiet, person(1.0, 0.03)]))
+    assert after - before_s == pytest.approx(0.3, abs=0.05)
+
+
+def test_a_short_sound_over_jarvis_does_not_interrupt() -> None:
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    echo = jarvis(2.0, 0.05)
+    cough = np.concatenate(
+        [echo[:RATE], echo[RATE : RATE + 3200] + person(0.2), echo[RATE + 3200 :]]
+    )
+    assert started_after(capture, clock, live, cough) == float("inf")
+
+
+def test_nothing_is_watched_while_jarvis_is_silent_or_with_barge_in_off() -> None:
+    clock, live = FakeClock(), Live()
+    detector = FakeVoiceActivityDetector()
+    capture = make(clock, detector, live=live, barge_in_s=0.3, barge_in_margin=2.0)
+    feed(capture, clock, person(1.0))  # Jarvis silent: no barge-in, no scoring
+    assert detector.frames == 0 and live.events == []
+
+    off = make(clock, FakeVoiceActivityDetector(), live=live, barge_in_s=0.0)
+    off.speaking(True)
+    feed(off, clock, np.concatenate([jarvis(1.0, 0.001), person(1.0)]))
+    assert live.events == []
+
+
+def test_no_audio_is_kept_after_the_turn() -> None:
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    started_after(capture, clock, live, np.concatenate([jarvis(1.0, 0.05), person(1.0)]))
+    capture.speaking(False)
+    feed(capture, clock, np.concatenate([person(0.3), silence(1.0), jarvis(3.0, 0.05)]))
+
+    # Only the pre-roll remains, for the next tap: 0.2 s, not the barge-in's longer one.
+    assert capture.buffered_s == pytest.approx(0.2, abs=0.01)
+
+
 def test_live_audio_follows_the_utterance() -> None:
     clock, live = FakeClock(), Live()
     capture = make(clock, live=live, pre_roll_s=0.1)

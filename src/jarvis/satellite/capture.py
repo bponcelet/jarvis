@@ -94,24 +94,43 @@ class PreRoll:
         self._blocks: deque[AudioArray] = deque()
         self._length = 0
 
+    @property
+    def seconds(self) -> float:
+        """How much audio is kept now."""
+        return self._length / CAPTURE_SAMPLE_RATE
+
     def keep(self, samples: AudioArray) -> None:
         if self._samples == 0:
             return
         self._blocks.append(samples)
         self._length += len(samples)
-        while self._length - len(self._blocks[0]) >= self._samples:
-            self._length -= len(self._blocks.popleft())
-        excess = self._length - self._samples
-        if excess > 0:
-            self._blocks[0] = self._blocks[0][excess:]
-            self._length -= excess
+        self._trim(self._samples)
 
-    def take(self) -> list[AudioArray]:
-        """The kept audio, oldest first; the pre-roll is then empty."""
+    def resize(self, seconds: float) -> None:
+        """Keep `seconds` from now on; older audio beyond it is dropped at once."""
+        self._samples = round(seconds * CAPTURE_SAMPLE_RATE)
+        self._trim(self._samples)
+
+    def take(self, seconds: float | None = None) -> list[AudioArray]:
+        """The kept audio (its last `seconds` if given), oldest first; then empty."""
+        if seconds is not None:
+            self._trim(round(seconds * CAPTURE_SAMPLE_RATE))
         blocks = list(self._blocks)
         self._blocks.clear()
         self._length = 0
         return blocks
+
+    def _trim(self, samples: int) -> None:
+        if samples == 0:
+            self._blocks.clear()
+            self._length = 0
+            return
+        while self._blocks and self._length - len(self._blocks[0]) >= samples:
+            self._length -= len(self._blocks.popleft())
+        excess = self._length - samples
+        if excess > 0:
+            self._blocks[0] = self._blocks[0][excess:]
+            self._length -= excess
 
 
 class PushToTalk:

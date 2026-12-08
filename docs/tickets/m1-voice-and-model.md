@@ -144,10 +144,19 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - Voice detection stays on during playback; 300 ms of speech stops playback and starts a new turn.
 - Jarvis's own voice through the laptop speakers must not stop it: try Windows' echo cancellation (communications mode) first, then subtracting the played signal; a headset always works.
 
+**Outcome (2026-12-08)**
+- **Windows' echo cancellation was not tried.** PortAudio's WASAPI host API has a "communications" stream category, but `sounddevice` does not expose it (`WasapiSettings` only takes `exclusive`, `auto_convert` and `explicit_sample_format`). Even with it, echo cancellation depends on the sound driver's processing. The echo cancellers that subtract the played signal (speexdsp, WebRTC) ship no Windows wheels.
+- **What was built instead: a level gate.**
+  - While Jarvis speaks, a frame counts as the person's only when Silero hears speech and the frame is twice as loud (`audio.barge_in_margin`) as Jarvis's own voice at the microphone.
+  - That level is learnt from each playback's first 0.5 s, so there is no barge-in during that time, then followed on 2 s.
+  - 10 such frames out of the last 13 (300 ms, `audio.barge_in_s`) stop Jarvis and start a question that keeps them, with the pre-roll before them.
+  - This needs voice mode. Push-to-talk keeps the key.
+- **Limit:** with laptop speakers, someone speaking softer than twice Jarvis's level at the microphone does not interrupt it; the key still does. If Ben's sessions show that, a real echo canceller is the next step.
+
 **Acceptance criteria**
-- [ ] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session.
-- [ ] Ben interrupts Jarvis by voice within 500 ms of starting to speak.
-- [ ] No audio is kept after the turn (tests with generated arrays).
+- [ ] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session. Synthesized so far: Jarvis's voice alone, at three levels and with a 1.4× rise inside an answer (generated arrays), and a whole Kokoro answer through Silero, never interrupted.
+- [ ] Ben interrupts Jarvis by voice within 500 ms of starting to speak. Synthesized so far: 300 to 350 ms on generated arrays; 348 ms after the first word with Silero, for a Kokoro question over a Kokoro answer five times quieter.
+- [x] No audio is kept after the turn (tests with generated arrays): once Jarvis stops speaking, only the 0.2 s pre-roll remains, not the longer one kept while watching.
 
 ---
 
