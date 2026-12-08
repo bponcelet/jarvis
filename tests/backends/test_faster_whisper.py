@@ -346,7 +346,9 @@ async def test_latency_is_logged_but_never_the_text(caplog: pytest.LogCaptureFix
     assert record.stt_ms >= 0  # type: ignore[attr-defined]
     assert record.device == "cuda" and record.lang == "fr"  # type: ignore[attr-defined]
     for r in caplog.records:
-        assert "4321" not in r.getMessage() and "4321" not in str(vars(r))
+        # Text fields only: timestamps, thread ids and timings may hold these digits by chance.
+        texts = [r.getMessage(), *(v for v in vars(r).values() if isinstance(v, str))]
+        assert not any("4321" in text for text in texts)
 
 
 # --- Vocabulary (M1-05) -------------------------------------------------------------------
