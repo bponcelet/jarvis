@@ -106,10 +106,17 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - The key remains available as a fallback (`audio.mode: push_to_talk | voice`).
 - Time is measured from the detected end of speech, so the turn log stays comparable.
 
+**Outcome (2026-12-08)**
+- Until the wake word exists (M1-07), a tap on the key opens listening: nothing is listened to before it, as nothing will be before the wake word. Without speech within 5 s (`audio.listen_timeout_s`), listening closes.
+- Silero VAD is the model faster-whisper already ships (MIT), run frame by frame on the CPU: 0.12 ms per 32 ms frame, the same probabilities as faster-whisper's batch version.
+- The silence is counted in whole frames, rounded up (16 frames for 500 ms), so a shorter pause never cuts a sentence. The recording stops at the frame that decided, and the latency budget starts there. The turn log records `audio_mode`.
+
 **Acceptance criteria**
-- [ ] With `audio.mode: voice`, an utterance ends 500 ms (± 50 ms) after the voice stops (generated audio in tests).
-- [ ] Short pauses inside a sentence (under 500 ms) do not cut it.
-- [ ] Ben uses it for a session; failures go to the trial log.
+- [x] With `audio.mode: voice`, an utterance ends 500 ms (± 50 ms) after the voice stops (generated audio in tests): 512 to 544 ms on generated arrays; with Silero on five questions synthesized by Kokoro, 500 to 546 ms after the voice fades to -50 dB (539 to 565 ms after -40 dB).
+- [x] Short pauses inside a sentence (under 500 ms) do not cut it: 300 and 450 ms pauses with Silero on synthesized speech, 400 and 450 ms on generated arrays; commas in synthesized questions.
+- [x] Ben uses it for a session; failures go to the trial log (2026-12-08: 4 answers with Ben's voice, laptop microphone array, first audio median 1,022 ms after the detected end, about 1.5 s after the voice stopped; « Bonjour Jarvis » heard right).
+  - Nothing went to the trial log. Ben had to tap again before each question, as designed until the follow-up window (M1-09).
+  - Twice, listening closed after 5 s without speech. That matches the bug the review found: the key, still held after the question ended, reopened listening through Windows' auto-repeat. Fixed before merging.
 
 ---
 

@@ -230,6 +230,7 @@ def test_dev_laptop_uses_wasapi_and_right_ctrl() -> None:
 
     assert audio.host_api == "wasapi"
     assert audio.push_to_talk_key == "ctrl_r"
+    assert audio.mode == "voice"  # a tap opens listening, the voice ends it (M1-06)
 
 
 def test_audio_defaults(isolated: Path) -> None:
@@ -240,6 +241,12 @@ def test_audio_defaults(isolated: Path) -> None:
     assert audio.push_to_talk_key == "ctrl_r"
     assert (audio.min_utterance_s, audio.max_utterance_s) == (0.3, 30.0)
     assert 0 < audio.pre_roll_s <= 0.5
+    # End of speech from the voice (M1-06): off by default, 500 ms of silence when on.
+    assert audio.mode == "push_to_talk"
+    assert audio.vad == "silero"
+    assert audio.end_silence_s == 0.5
+    assert audio.vad_threshold == 0.5
+    assert audio.listen_timeout_s == 5.0
 
 
 def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,6 +265,12 @@ def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatc
         ("audio: {max_utterance_s: 0}\n", "audio.max_utterance_s"),
         ("audio: {input_device: ''}\n", "audio.input_device"),
         ("audio: {micro: 1}\n", "audio.micro"),
+        ("audio: {mode: always}\n", "audio.mode"),
+        ("audio: {end_silence_s: 0}\n", "audio.end_silence_s"),
+        ("audio: {vad_threshold: 1.5}\n", "audio.vad_threshold"),
+        ("audio: {listen_timeout_s: 0}\n", "audio.listen_timeout_s"),
+        ("audio: {vad: webrtc}\n", "audio.vad"),
+        ("audio: {mode: voice, listen_timeout_s: 40}\n", "listen_timeout_s"),
     ],
 )
 def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:
@@ -348,3 +361,8 @@ def test_invalid_household_and_timer_settings_are_rejected(
     isolated: Path, yaml_text: str, expected: str
 ) -> None:
     assert expected in _error(isolated, MINIMAL + yaml_text)
+
+
+def test_push_to_talk_ignores_the_listen_timeout(isolated: Path) -> None:
+    audio = load_config(_write(isolated, MINIMAL + "audio: {max_utterance_s: 4}\n")).audio
+    assert audio.max_utterance_s == 4  # listen_timeout_s (5 s) only matters in voice mode

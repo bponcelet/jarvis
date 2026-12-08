@@ -94,7 +94,7 @@ Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.co
 
 ### Hardware independence
 
-Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to four interfaces (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`); only the adapters in `backends/` know which hardware they run on.
+Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, and `VoiceActivityDetector` since M1-06); only the adapters in `backends/` know which hardware they run on.
 
 | Hardware | LLM | Transcription | Voice and speaker embeddings |
 | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ Target: under 2 s from end of speech to start of reply for a simple question, un
 
 1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word.
 2. **Capture**: 16 kHz mono PCM, streamed over Wyoming, with echo cancellation on the satellite. The sound card runs at its native rate (48 or 44.1 kHz); the satellite downmixes and resamples in Python (`jarvis.shared.resample`), and playback converts synthesized audio to the device rate the same way.
-3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace.
+3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace. It scores the audio in 32 ms frames on the CPU (the model faster-whisper ships, about 0.1 ms per frame); the silence is counted in whole frames, so a shorter pause never cuts a sentence. The turn log's timings start at the frame that ends the utterance; the silence before it is the first line of the budget below, so `jarvis talk` judges the 1,800 ms target on the timings plus `audio.end_silence_s`. Until the wake word exists, a tap on a key opens listening (`audio.mode: voice`, M1-06); holding the key remains available (`push_to_talk`).
 4. **Transcription and identification in parallel**: faster-whisper transcribes incrementally while the person speaks, committing text at pauses, so the end of speech only leaves a short final pass ([ADR 0009](adr/0009-incremental-transcription.md); committing on agreement was measured and rejected, [ADR 0010](adr/0010-commit-on-agreement.md)). Every decoding starts its prompt with a sentence in the utterance's language containing the assistant's name (`stt.prompt` in the locales, "Bonjour Jarvis."), so that Whisper writes the configured name instead of a near homophone (M1-05). ECAPA embedding on the whole utterance.
 5. **Fast path**: `fast-intents` tries a per-language grammar (timers, alarms, stop, volume, lists). On a match, it acts immediately and confirms briefly by voice, without the LLM.
 6. **LLM**: otherwise the orchestrator assembles the context (profile, relevant memory, allowed tools, personality) and streams the model.
@@ -512,6 +512,10 @@ stt:
 tts:
   backend: kokoro-onnx       # Kokoro ONNX on the CPU; phonemes from the espeak-ng program (ADR 0011)
   voice: ff_siwis
+audio:
+  host_api: wasapi
+  mode: voice                # tap, speak; push_to_talk: hold the key, release it at the end
+  end_silence_s: 0.5         # silence that ends an utterance (Silero VAD)
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75

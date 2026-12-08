@@ -1,0 +1,228 @@
+"""End of speech from the voice (ticket M1-06, technical spec section 5, step 3).
+
+With `audio.mode: voice`, a tap on the key opens listening; the utterance ends once the
+voice has stopped for `end_silence_s` (500 ms by default), so nobody has to hold the key.
+The tap stands in for the wake word until it exists (M1-07): nothing is listened to
+before it, as nothing will be before the wake word.
+
+A `VoiceActivityDetector` (Silero) scores the audio in frames of 32 ms. Speech starts at a
+frame above `threshold` and goes on until `end_silence_s` of frames below
+`threshold - 0.15` (Silero's own hysteresis). The silence is counted in whole frames,
+rounded up (16 frames, 512 ms, for 500 ms): a pause shorter than `end_silence_s` never
+cuts a sentence, and the end comes between `end_silence_s` and one frame more after the
+voice stops. Silero hears the end of a syllable until it fades to about -50 dB.
+
+The end of the utterance is the frame that decided it: the recording stops there, and its
+`ended_monotonic`, where the latency budget starts, is when that frame was captured. The
+turn log keeps measuring from the end of speech, as with the key.
+
+Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Literal
+
+import numpy as np
+
+from jarvis.satellite.capture import Capture, LiveAudio, PreRoll, PushToTalk, Recording
+from jarvis.shared.config import AudioSettings
+from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioArray, AudioChunk, VoiceActivityDetector
+
+log = logging.getLogger(__name__)
+
+HYSTERESIS = 0.15  # speech goes on until the probability drops this far below the threshold
+
+
+class EndOfSpeech:
+    """A `Capture` whose utterances end when the voice stops. Runs on the event loop."""
+
+    def __init__(
+        self,
+        detector: VoiceActivityDetector,
+        *,
+        end_silence_s: float,
+        threshold: float,
+        listen_timeout_s: float,
+        min_utterance_s: float,
+        max_utterance_s: float,
+        pre_roll_s: float,
+        clock: Callable[[], float] = time.monotonic,
+        live: LiveAudio | None = None,
+    ) -> None:
+        if end_silence_s <= 0 or listen_timeout_s <= 0:
+            raise ValueError("expected end_silence_s > 0 and listen_timeout_s > 0")
+        if not 0 < threshold < 1:
+            raise ValueError("expected 0 < threshold < 1")
+        if not 0 <= min_utterance_s < max_utterance_s:
+            raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
+        if listen_timeout_s >= max_utterance_s:
+            raise ValueError("expected listen_timeout_s < max_utterance_s")
+        self._detector = detector
+        frame = detector.frame_samples
+        self._frame = frame
+        self._silence_frames = math.ceil(end_silence_s * CAPTURE_SAMPLE_RATE / frame)
+        self._min_speech_frames = math.ceil(min_utterance_s * CAPTURE_SAMPLE_RATE / frame)
+        self._timeout_samples = round(listen_timeout_s * CAPTURE_SAMPLE_RATE)
+        self._max_samples = round(max_utterance_s * CAPTURE_SAMPLE_RATE)
+        self._threshold = threshold
+        self._low = max(threshold - HYSTERESIS, 0.01)
+        self._pre_roll = PreRoll(pre_roll_s)
+        self._clock = clock
+        self._live = live
+        self._state: Literal["idle", "listening"] = "idle"
+        self._held = False  # the key is down: its auto-repeat must not open listening again
+        self._blocks: list[AudioArray] = []
+        self._pending = np.zeros(0, np.float32)  # audio not scored yet (less than a frame)
+        self._listened = 0  # samples since the tap
+        self._speaking = False
+        self._speech_frames = 0  # from the first speech frame to the last one
+        self._silent_frames = 0  # since the last speech frame
+        self._started_at = datetime.now(UTC)
+
+    def key_down(self) -> None:
+        if self._held or self._state != "idle":
+            return  # auto-repeat (even after the end), or a tap while listening
+        self._held = True
+        self._state = "listening"
+        self._detector.reset()
+        self._blocks = self._pre_roll.take()
+        self._pending = np.zeros(0, np.float32)
+        self._listened = 0
+        self._speaking = False
+        self._speech_frames = self._silent_frames = 0
+        self._started_at = datetime.now(UTC)
+        if self._live is not None:
+            self._live.started()
+            for block in self._blocks:
+                self._live.recorded(block)
+        for block in self._blocks:
+            # A word started before the tap counts as speech. An end found inside the
+            # pre-roll alone (pre_roll_s above end_silence_s) is ignored: what follows the
+            # tap decides.
+            self._score(block)
+
+    def key_up(self) -> Recording | None:
+        self._held = False
+        return None  # the voice ends the utterance, not the key
+
+    def audio(self, samples: AudioArray) -> Recording | None:
+        if self._state == "idle":
+            self._pre_roll.keep(samples)
+            return None
+        kept = samples[: self._max_samples - self._listened]
+        cut = self._score(kept)
+        if cut is not None:
+            self._record(kept[:cut])
+            self._pre_roll.keep(kept[cut:])
+            return self._finish(truncated=False, late_s=(len(kept) - cut) / CAPTURE_SAMPLE_RATE)
+        self._record(kept)
+        if self._listened >= self._max_samples:
+            log.warning("utterance cut at max_utterance_s")
+            return self._finish(truncated=True, late_s=0.0)
+        if not self._speaking and self._listened >= self._timeout_samples:
+            log.info("no speech after the tap: listening closed")
+            self._state = "idle"
+            self._blocks = []
+            if self._live is not None:
+                self._live.abandoned()
+        return None
+
+    def _record(self, samples: AudioArray) -> None:
+        self._blocks.append(samples)
+        self._listened += len(samples)
+        if self._live is not None:
+            self._live.recorded(samples)
+
+    def _score(self, samples: AudioArray) -> int | None:
+        """Score the frames `samples` completes; where in `samples` the utterance ended, if so."""
+        before = len(self._pending)
+        pending = np.concatenate([self._pending, samples])
+        frames = len(pending) // self._frame
+        for index in range(frames):
+            frame = pending[index * self._frame : (index + 1) * self._frame]
+            if self._ends(self._detector.probability(frame)):
+                self._pending = np.zeros(0, np.float32)
+                return (index + 1) * self._frame - before
+        self._pending = pending[frames * self._frame :]
+        return None
+
+    def _ends(self, probability: float) -> bool:
+        if not self._speaking:
+            if probability >= self._threshold:
+                self._speaking = True
+                self._speech_frames, self._silent_frames = 1, 0
+            return False
+        if probability >= self._low:
+            self._speech_frames += self._silent_frames + 1
+            self._silent_frames = 0
+            return False
+        self._silent_frames += 1
+        if self._silent_frames < self._silence_frames:
+            return False
+        self._speaking = False
+        if self._speech_frames < self._min_speech_frames:
+            log.debug("sound shorter than min_utterance_s ignored")
+            return False
+        return True
+
+    def _finish(self, *, truncated: bool, late_s: float) -> Recording:
+        self._state = "idle"
+        samples = np.concatenate(self._blocks) if self._blocks else np.zeros(0, np.float32)
+        self._blocks = []
+        if self._live is not None:
+            self._live.ended()
+        return Recording(
+            audio=AudioChunk(samples.astype(np.float32, copy=False), CAPTURE_SAMPLE_RATE),
+            started_at=self._started_at,
+            ended_at=datetime.now(UTC),
+            ended_monotonic=self._clock() - late_s,
+            truncated=truncated,
+        )
+
+
+def make_capture(
+    settings: AudioSettings,
+    detector: VoiceActivityDetector | None,
+    *,
+    clock: Callable[[], float],
+    live: LiveAudio | None = None,
+) -> Capture:
+    """The capture of `audio.mode`: the key ends utterances, or the voice does.
+
+    Raises `ValueError` in voice mode without a detector.
+    """
+    if settings.mode == "push_to_talk":
+        return PushToTalk(
+            min_utterance_s=settings.min_utterance_s,
+            max_utterance_s=settings.max_utterance_s,
+            pre_roll_s=settings.pre_roll_s,
+            clock=clock,
+            live=live,
+        )
+    if detector is None:
+        raise ValueError("audio.mode: voice needs a voice activity detector (audio.vad)")
+    return EndOfSpeech(
+        detector,
+        end_silence_s=settings.end_silence_s,
+        threshold=settings.vad_threshold,
+        listen_timeout_s=settings.listen_timeout_s,
+        min_utterance_s=settings.min_utterance_s,
+        max_utterance_s=settings.max_utterance_s,
+        pre_roll_s=settings.pre_roll_s,
+        clock=clock,
+        live=live,
+    )
+
+
+def how_to_speak(settings: AudioSettings, then: str) -> str:
+    """The operator's instructions for `audio.mode` (English, not for the family)."""
+    key = settings.push_to_talk_key
+    if settings.mode == "voice":
+        return f"Tap {key} and speak; {settings.end_silence_s:g} s of silence ends it, {then}"
+    return f"Hold {key}, speak, release; {then}"

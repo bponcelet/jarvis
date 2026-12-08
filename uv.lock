@@ -823,7 +823,7 @@ requires-dist = [
     { name = "alembic", marker = "extra == 'server'" },
     { name = "asyncpg", marker = "extra == 'server'" },
     { name = "fastapi", marker = "extra == 'server'" },
-    { name = "faster-whisper", marker = "extra == 'voice'" },
+    { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.2" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "httpx2", specifier = ">=2.12" },
     { name = "huggingface-hub", marker = "extra == 'voice'" },

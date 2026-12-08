@@ -22,7 +22,7 @@ dependencies = [
 voice = [
     "sounddevice",
     "pynput",
-    "faster-whisper",
+    "faster-whisper>=1.2",  # 1.2 ships Silero VAD v6 as silero_vad_v6.onnx (M1-06)
     # Kokoro speech synthesis (P-04, ADR 0011): the ONNX model run directly, files from
     # Hugging Face; phonemes come from the separate espeak-ng program, not a package.
     "onnxruntime",

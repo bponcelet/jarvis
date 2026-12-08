@@ -38,7 +38,9 @@ def lines(path: Path) -> list[dict[str, object]]:
 
 def test_each_turn_is_one_json_line_with_every_stage(tmp_path: Path) -> None:
     path = tmp_path / "data" / "turns.jsonl"  # the folder is created
-    log = TurnLog(path, model="mistral-small3.2:24b", voice="ff_siwis", clock=lambda: NOW)
+    log = TurnLog(
+        path, model="mistral-small3.2:24b", voice="ff_siwis", audio_mode="voice", clock=lambda: NOW
+    )
     first = log.append(record())
     log.append(record(question="Stop.", answer="", kind="stop", tools=()))
 
@@ -55,6 +57,7 @@ def test_each_turn_is_one_json_line_with_every_stage(tmp_path: Path) -> None:
         "ff_siwis",
         "answer",
     )
+    assert one["audio_mode"] == "voice"  # how the end of speech was found (M1-06)
     assert two["kind"] == "stop" and two["id"] != one["id"]
 
 

@@ -1,7 +1,7 @@
 """`jarvis listen` (tickets P-02, P-02b): hold the key, speak, release, read the transcript.
 
 The transcript is built while the key is held (ADR 0009); the time shown runs from the
-key release to the final transcript.
+end of speech to the final transcript.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ async def test_listen_prints_each_transcript_with_its_timing() -> None:
     assert languages == ["fr", "nl"]
     printed = out.getvalue()
     assert "Quelle heure est-il ?" in printed
-    assert "1.0 s" in printed and " ms after release" in printed and "[fr" in printed
+    assert "1.0 s" in printed and " ms after the end of speech" in printed and "[fr" in printed
     assert "median" in printed  # summary when the operator quits
     assert keys.stopped and fake_input.stream.closed
 
@@ -158,7 +158,7 @@ async def test_listen_streams_audio_to_a_session_and_shows_partial_text() -> Non
     assert transcriber.sessions[1].fed == pytest.approx(16_000, abs=100)
     printed = out.getvalue()
     assert "Quelle heure" in printed.split("Quelle heure est-il ?")[0]  # partial, before final
-    assert "ms after release" in printed
+    assert "ms after the end of speech" in printed
 
 
 async def test_each_recording_is_finished_with_its_own_session() -> None:
@@ -253,7 +253,7 @@ async def test_partial_text_fits_the_terminal_and_is_cleared_before_the_final(
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
-    live_part = out.getvalue().partition("ms after release")[0]
+    live_part = out.getvalue().partition("ms after the end of speech")[0]
     *rewrites, cleared, final = live_part.split("\r")[1:]  # each rewrite of the line
     assert rewrites and all(len(line) < 40 for line in rewrites)
     assert rewrites[-1].startswith("...") and rewrites[-1].rstrip().endswith("réécrite")

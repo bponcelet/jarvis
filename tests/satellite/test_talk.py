@@ -109,6 +109,7 @@ class Harness:
         personality: str = "",
         turn_log: TurnLog | None = None,
         trial_log: TrialLog | None = None,
+        settings: AudioSettings = SETTINGS,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -117,7 +118,7 @@ class Harness:
         self.transcriber = FakeTranscriber(text=heard)
         self.task = asyncio.ensure_future(
             run_talk(
-                SETTINGS,
+                settings,
                 device_table(),
                 keys=self.keys,
                 transcriber=self.transcriber,
@@ -381,6 +382,15 @@ def test_summary_reports_the_median_first_audio() -> None:
     assert "3 answers" in summary and "1100 ms" in summary and "met" in summary
 
 
+def test_in_voice_mode_the_verdict_counts_the_silence_that_ended_the_question() -> None:
+    # The budget of 1.8 s starts when the voice stops (technical spec, section 5); the
+    # timings start 500 ms later, at the end of the silence (M1-06).
+    timings = [TurnTimings(200, 500, 700, 1100), TurnTimings(200, 500, 700, 1500)]
+    summary = summarize(timings, detection_ms=500)
+    assert "1300 ms after the end of speech was detected" in summary
+    assert "1800 ms after the voice stopped" in summary and "not met" in summary
+
+
 def test_summary_without_answers() -> None:
     assert summarize([]) == "No answer played."
 
@@ -501,3 +511,29 @@ async def test_that_did_not_work_before_any_exchange(tmp_path: Path) -> None:
     await harness.quit()
     assert harness.synthesizer.spoken == [(t("trial.nothing_to_note", "fr"), "fr")]
     assert not trials.path.exists() and harness.llm.requests == []
+
+
+async def test_a_press_without_a_question_lets_a_timer_ring_again() -> None:
+    # A press that makes no question (too short here; in voice mode, nothing said before
+    # the timeout) must not leave Jarvis deaf to its own timers (review of M1-06).
+    settings = AudioSettings(host_api="wasapi", min_utterance_s=0.3, pre_roll_s=0.0)
+    harness = Harness(llm=timer_call(minutes=0.02), tools=True, settings=settings)
+    await asyncio.sleep(0)
+    harness.keys.press()
+    await asyncio.sleep(0.35)  # the question lasts more than min_utterance_s
+    for _ in range(25):
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+    await asyncio.sleep(0)
+    harness.keys.release()
+    for _ in range(100):  # until the timer of 1.2 s is confirmed
+        await harness.play(1, sleep=0.005)
+        if harness.synthesizer.spoken:
+            break
+    assert harness.synthesizer.spoken
+    harness.keys.press()
+    await asyncio.sleep(0)
+    harness.keys.release()  # at once: abandoned
+    await harness.play(400, sleep=0.005)
+    await harness.quit()
+
+    assert "(timer pâtes ringing)" in harness.printed

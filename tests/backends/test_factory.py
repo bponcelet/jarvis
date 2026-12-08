@@ -6,8 +6,13 @@ from typing import Any
 
 import pytest
 
-from jarvis.backends import factory, faster_whisper
-from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
+from jarvis.backends import factory, faster_whisper, silero
+from jarvis.backends.fake import (
+    FakeLLM,
+    FakeSynthesizer,
+    FakeTranscriber,
+    FakeVoiceActivityDetector,
+)
 from jarvis.backends.openai_compatible import OpenAICompatibleLLM
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import EngineUnavailableError
@@ -88,3 +93,15 @@ def test_openai_compatible_llm_uses_the_configured_model() -> None:
 def test_fake_synthesizer() -> None:
     cfg = JarvisConfig(llm={"model": "test"}, tts={"backend": "fake"})  # type: ignore[arg-type]
     assert isinstance(factory.make_synthesizer(cfg), FakeSynthesizer)
+
+
+def test_fake_voice_activity_detector() -> None:
+    cfg = JarvisConfig(llm={"model": "test"}, audio={"vad": "fake"})  # type: ignore[arg-type]
+    assert isinstance(factory.make_voice_activity_detector(cfg), FakeVoiceActivityDetector)
+
+
+def test_silero_voice_activity_detector(monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded = object()
+    monkeypatch.setattr(silero.SileroVoiceActivityDetector, "load", classmethod(lambda cls: loaded))
+    cfg = JarvisConfig(llm={"model": "test"})
+    assert factory.make_voice_activity_detector(cfg) is loaded

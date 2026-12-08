@@ -269,7 +269,7 @@ def _echo(config: JarvisConfig) -> int:
 
 def _listen(config: JarvisConfig) -> int:
     from jarvis.backends import BackendMissingError
-    from jarvis.backends.factory import make_transcriber
+    from jarvis.backends.factory import make_transcriber, make_voice_activity_detector
     from jarvis.satellite.keys import PynputKeyListener
     from jarvis.satellite.listen import run_listen
     from jarvis.shared.engines import EngineUnavailableError
@@ -286,6 +286,8 @@ def _listen(config: JarvisConfig) -> int:
             flush=True,
         )
         transcriber = make_transcriber(config)
+        voice = config.audio.mode == "voice"
+        detector = make_voice_activity_detector(config) if voice else None
         keys = PynputKeyListener(config.audio.push_to_talk_key)
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(
@@ -295,6 +297,7 @@ def _listen(config: JarvisConfig) -> int:
                     keys=keys,
                     transcriber=transcriber,
                     languages=config.languages,
+                    detector=detector,
                 )
             )
     except (EngineUnavailableError, ValueError) as exc:
@@ -340,7 +343,12 @@ def _ask(config: JarvisConfig, question: str) -> int:
 
 def _talk(config: JarvisConfig) -> int:
     from jarvis.backends import BackendMissingError
-    from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
+    from jarvis.backends.factory import (
+        make_llm,
+        make_synthesizer,
+        make_transcriber,
+        make_voice_activity_detector,
+    )
     from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
     from jarvis.satellite.keys import PynputKeyListener
     from jarvis.shared.engines import EngineUnavailableError
@@ -360,6 +368,9 @@ def _talk(config: JarvisConfig) -> int:
                 transcriber=make_transcriber(config),
                 synthesizer=make_synthesizer(config),
                 llm=make_llm(config),
+                detector=(
+                    make_voice_activity_detector(config) if config.audio.mode == "voice" else None
+                ),
             )
             audio = AudioIO(table, PynputKeyListener(config.audio.push_to_talk_key))
             with contextlib.suppress(KeyboardInterrupt):

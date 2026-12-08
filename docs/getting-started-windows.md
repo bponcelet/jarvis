@@ -140,7 +140,7 @@ Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espe
 
 `uv run jarvis` (or `uv run jarvis talk`) starts Jarvis. The first run downloads the Kokoro model and the French voice `ff_siwis` (about 100 MB) to the Hugging Face cache.
 
-Hold right Ctrl, ask a question, release: Jarvis answers aloud, sentence by sentence, while the model is still writing. Press the key while it speaks to interrupt it and ask something else. Each turn prints the time from the release to the transcript, to the first token, to the first sentence and to the first audio; Ctrl+C prints the median time to the first audio (target: under 1.8 s). Measure in the laptop's "Performance" profile. Ollama must be running with the model of `llm.model` (section 4).
+Hold right Ctrl, ask a question, release: Jarvis answers aloud, sentence by sentence, while the model is still writing. Press the key while it speaks to interrupt it and ask something else. With `audio.mode: voice` (the laptop configuration), a tap on right Ctrl is enough: ask your question and Jarvis answers half a second after you stop speaking (`audio.end_silence_s`); if you say nothing within 5 seconds, listening closes (`audio.listen_timeout_s`). The tap stands in for the wake word until it exists. `audio.mode: push_to_talk` brings back holding the key. Each turn prints the time from the end of speech (the release, or the detected silence) to the transcript, to the first token, to the first sentence and to the first audio; Ctrl+C prints the median time to the first audio (target: under 1.8 s). Measure in the laptop's "Performance" profile. Ollama must be running with the model of `llm.model` (section 4).
 
 Jarvis has its first tools (ticket P-05):
 

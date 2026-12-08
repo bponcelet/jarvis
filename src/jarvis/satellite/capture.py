@@ -1,6 +1,7 @@
 """Microphone capture with push-to-talk (ticket P-01).
 
-Holding the key records; releasing it ends the utterance. The microphone stream
+Holding the key records; releasing it ends the utterance. With `audio.mode: voice`, the
+voice ends it instead (`end_of_speech`, M1-06). The microphone stream
 stays open so recording starts without delay and a short pre-roll catches a word
 started together with the press. Audio only lives in memory (AGENTS rule 4):
 what is not part of a recording is dropped as soon as it leaves the pre-roll.
@@ -36,6 +37,20 @@ from jarvis.shared.resample import Resampler
 log = logging.getLogger(__name__)
 
 
+class Capture(Protocol):
+    """Turns key events and 16 kHz audio blocks into recordings. Called on the event loop.
+
+    `PushToTalk` ends an utterance when the key is released; `EndOfSpeech`
+    (`audio.mode: voice`, M1-06) when the voice stops.
+    """
+
+    def key_down(self) -> None: ...
+
+    def key_up(self) -> Recording | None: ...
+
+    def audio(self, samples: AudioArray) -> Recording | None: ...
+
+
 class LiveAudio(Protocol):
     """Follows a recording while the key is held. Called on the event loop."""
 
@@ -46,13 +61,13 @@ class LiveAudio(Protocol):
         """16 kHz mono audio added to the recording, pre-roll included, in order."""
 
     def ended(self) -> None:
-        """The recording is complete (key released or `max_utterance_s` reached).
+        """The recording is complete (key released, voice stopped or `max_utterance_s`).
 
         Its `Recording` follows through `utterances`, in the same order.
         """
 
     def abandoned(self) -> None:
-        """The press was shorter than `min_utterance_s`: no recording will come."""
+        """No recording will come: the press was too short, or nobody spoke after a tap."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +86,34 @@ class Recording:
     truncated: bool = False
 
 
+class PreRoll:
+    """The last `seconds` of audio before a recording starts; older audio is dropped."""
+
+    def __init__(self, seconds: float) -> None:
+        self._samples = round(seconds * CAPTURE_SAMPLE_RATE)
+        self._blocks: deque[AudioArray] = deque()
+        self._length = 0
+
+    def keep(self, samples: AudioArray) -> None:
+        if self._samples == 0:
+            return
+        self._blocks.append(samples)
+        self._length += len(samples)
+        while self._length - len(self._blocks[0]) >= self._samples:
+            self._length -= len(self._blocks.popleft())
+        excess = self._length - self._samples
+        if excess > 0:
+            self._blocks[0] = self._blocks[0][excess:]
+            self._length -= excess
+
+    def take(self) -> list[AudioArray]:
+        """The kept audio, oldest first; the pre-roll is then empty."""
+        blocks = list(self._blocks)
+        self._blocks.clear()
+        self._length = 0
+        return blocks
+
+
 class PushToTalk:
     """Turns key presses and 16 kHz audio blocks into recordings. Runs on the event loop."""
 
@@ -87,12 +130,10 @@ class PushToTalk:
             raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
         self._min_s = min_utterance_s
         self._max_samples = round(max_utterance_s * CAPTURE_SAMPLE_RATE)
-        self._pre_roll_samples = round(pre_roll_s * CAPTURE_SAMPLE_RATE)
+        self._pre_roll = PreRoll(pre_roll_s)
         self._clock = clock
         self._live = live
         self._state: Literal["idle", "recording", "capped"] = "idle"
-        self._pre_roll: deque[AudioArray] = deque()
-        self._pre_roll_length = 0
         self._blocks: list[AudioArray] = []
         self._held = 0  # samples recorded since the press
         self._started_at = datetime.now(UTC)
@@ -102,10 +143,8 @@ class PushToTalk:
         if self._state != "idle":
             return  # auto-repeat while the key is held
         self._state = "recording"
-        self._blocks = list(self._pre_roll)
+        self._blocks = self._pre_roll.take()
         self._held = 0
-        self._pre_roll.clear()
-        self._pre_roll_length = 0
         self._started_at = datetime.now(UTC)
         self._started_monotonic = self._clock()
         if self._live is not None:
@@ -127,7 +166,7 @@ class PushToTalk:
 
     def audio(self, samples: AudioArray) -> Recording | None:
         if self._state == "idle":
-            self._keep_pre_roll(samples)
+            self._pre_roll.keep(samples)
         elif self._state == "recording":
             room = self._max_samples - self._held
             self._blocks.append(samples[:room])
@@ -139,18 +178,6 @@ class PushToTalk:
                 log.warning("push-to-talk recording cut at max_utterance_s")
                 return self._finish(truncated=True)
         return None
-
-    def _keep_pre_roll(self, samples: AudioArray) -> None:
-        if self._pre_roll_samples == 0:
-            return
-        self._pre_roll.append(samples)
-        self._pre_roll_length += len(samples)
-        while self._pre_roll_length - len(self._pre_roll[0]) >= self._pre_roll_samples:
-            self._pre_roll_length -= len(self._pre_roll.popleft())
-        excess = self._pre_roll_length - self._pre_roll_samples
-        if excess > 0:
-            self._pre_roll[0] = self._pre_roll[0][excess:]
-            self._pre_roll_length -= excess
 
     def _finish(self, *, truncated: bool) -> Recording:
         samples = np.concatenate(self._blocks) if self._blocks else np.zeros(0, np.float32)
@@ -198,22 +225,22 @@ class Microphone:
 
 
 async def utterances(
-    microphone: Microphone, keys: KeyListener, push_to_talk: PushToTalk
+    microphone: Microphone, keys: KeyListener, capture: Capture
 ) -> AsyncIterator[Recording]:
-    """Yield a recording each time the push-to-talk key is held then released."""
+    """Yield a recording each time `capture` ends an utterance (key released, voice stopped)."""
     loop = asyncio.get_running_loop()
     ready: asyncio.Queue[Recording] = asyncio.Queue()
 
     def release() -> None:
-        if (recording := push_to_talk.key_up()) is not None:
+        if (recording := capture.key_up()) is not None:
             ready.put_nowait(recording)
 
     def audio(samples: AudioArray) -> None:
-        if (recording := push_to_talk.audio(samples)) is not None:
+        if (recording := capture.audio(samples)) is not None:
             ready.put_nowait(recording)
 
     keys.start(
-        on_down=lambda: _call_soon(loop, push_to_talk.key_down),
+        on_down=lambda: _call_soon(loop, capture.key_down),
         on_up=lambda: _call_soon(loop, release),
     )
     try:
