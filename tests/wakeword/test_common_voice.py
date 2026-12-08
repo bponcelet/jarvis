@@ -104,6 +104,55 @@ def test_a_share_of_the_clips_is_read_the_same_way_every_time() -> None:
     assert len(whole.starts) == 400
 
 
+class _Stopped(BaseException):
+    """The process being killed: not an error a damaged clip would raise."""
+
+
+def test_a_stopped_read_resumes_where_it_was_saved(tmp_path: Path) -> None:
+    many = {f"{i}.mp3": b"2" for i in range(400)}
+    table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
+    data = archive(many, table)
+    parts = tmp_path / "common-voice-full.parts"
+    decoded: list[int] = []
+
+    def stops_after_120(clip: bytes) -> np.ndarray:
+        if len(decoded) == 120:
+            raise _Stopped
+        decoded.append(1)
+        return fake_decode(clip)
+
+    with pytest.raises(_Stopped):
+        common_voice.read_archive(
+            io.BytesIO(data), fake_embed, stops_after_120, parts=parts, part_clips=50
+        )
+    decoded.clear()
+
+    def counts(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    resumed = common_voice.read_archive(
+        io.BytesIO(data), fake_embed, counts, parts=parts, part_clips=50
+    )
+    whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+
+    assert len(decoded) == 300  # the 100 saved clips are not decoded again
+    assert np.array_equal(resumed.embeddings, whole.embeddings)
+    assert np.array_equal(resumed.starts, whole.starts)
+    assert np.array_equal(resumed.folds, whole.folds)
+    assert np.array_equal(resumed.roughened, whole.roughened)  # each clip's own draws
+
+
+def test_a_part_cut_while_written_is_ignored(tmp_path: Path) -> None:
+    parts = tmp_path / "x.parts"
+    parts.mkdir()
+    (parts / "part-00000.tmp.npz").write_bytes(b"cut")
+    negatives = common_voice.read_archive(
+        io.BytesIO(archive(CLIPS, TABLE)), fake_embed, fake_decode, parts=parts
+    )
+    assert len(negatives.starts) == 3
+
+
 @pytest.mark.parametrize("share", [0.0, -0.1, 1.5])
 def test_a_share_outside_zero_to_one_is_refused(share: float) -> None:
     with pytest.raises(ValueError, match="share"):

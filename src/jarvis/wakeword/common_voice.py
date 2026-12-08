@@ -10,9 +10,12 @@ Speakers are split into 10 folds by a hash of their Common Voice id, which is th
 dropped: the false-wake test runs on speakers the model never heard. A clip whose
 speaker is not in the archive's tables is dropped, so no speaker can end up in two
 folds. A clip whose sentence holds the wake word is dropped too: it is not a negative.
-Half of the clips (`ROUGHENED_SHARE`, drawn with a fixed seed) go through the same
-room, loudness and coloured noise as the positives before they are embedded: only
-embeddings are kept, so this cannot be added later.
+Half of the clips (`ROUGHENED_SHARE`, drawn from each clip's name and a fixed seed) go
+through the same room, loudness and coloured noise as the positives before they are
+embedded: only embeddings are kept, so this cannot be added later.
+A long read saves its embeddings in parts as it goes (`parts`): stopped, it starts again
+without decoding the clips already saved; the whole archive is still downloaded and
+hashed.
 The platform's terms forbid re-identifying speakers; nothing here tries to.
 """
 
@@ -22,6 +25,7 @@ import csv
 import hashlib
 import io
 import logging
+import os
 import re
 import tarfile
 import time
@@ -249,20 +253,26 @@ def read_archive(
     limit: int | None = None,
     seed: int = 0,
     share: float = 1.0,
+    parts: Path | None = None,
+    part_clips: int = 10_000,
 ) -> Negatives:
     """Embeddings of the MP3 clips of a Common Voice archive, read as a stream.
 
     With `limit` (a trial), reading stops after that many clips; the tables that come
     after them may not be seen, so clips without a speaker are kept, all in one fold.
     With `share` below 1, only that share of the clips is decoded, chosen from a hash of
-    each clip's name: the same clips on every run.
+    each clip's name: the same clips on every run. With `parts`, a folder, the
+    embeddings are saved there every `part_clips` clips, and the clips already saved are
+    not decoded again; the caller removes the folder once the result is kept.
     """
     if not 0 < share <= 1:
         raise ValueError(f"share must be in (0, 1], not {share}")
-    per_clip: dict[str, npt.NDArray[np.float16]] = {}
-    roughened: set[str] = set()
+    saved = _Parts(parts, part_clips) if parts is not None else None
+    per_clip: dict[str, npt.NDArray[np.float16]] = saved.load() if saved else {}
+    roughened: set[str] = saved.roughened if saved else set()
+    if per_clip:
+        log.info("%d clips read before: not decoded again", len(per_clip))
     tables = _Tables({}, {})
-    rng = np.random.default_rng(seed)
     started = time.perf_counter()
     with tarfile.open(fileobj=archive, mode="r|gz") as tar:
         for member in tar:
@@ -279,6 +289,8 @@ def read_archive(
                     break  # a trial run: the rest is not downloaded
                 if share < 1 and _draw(name) >= share:
                     continue
+                if name in per_clip:  # saved by an earlier, stopped read
+                    continue
                 if member.size > MAX_MEMBER_BYTES:
                     log.warning("skipped a %d-byte member: not a clip", member.size)
                     continue
@@ -287,14 +299,84 @@ def read_archive(
                 except Exception as exc:  # one damaged clip does not stop the rest
                     log.warning("skipped a clip that does not decode: %s", type(exc).__name__)
                     continue
+                rng = _clip_rng(name, seed)  # the same draws, whatever was read before
                 padded = _padded(audio, rng)
                 if rng.random() < ROUGHENED_SHARE:  # the whole stream, quiet included
                     padded = clips.roughen(padded, rng)
                     roughened.add(name)
                 per_clip[name] = embed(padded).astype(np.float16)
+                if saved:
+                    saved.add(name, per_clip[name], name in roughened)
                 if len(per_clip) % 1000 == 0:
                     log.info("%d clips, %.0f s", len(per_clip), time.perf_counter() - started)
+    if saved:
+        saved.flush()
     return _assemble(per_clip, roughened, tables, trial=limit is not None)
+
+
+def _clip_rng(name: str, seed: int) -> np.random.Generator:
+    digest = hashlib.sha256(name.encode("utf-8")).digest()
+    return np.random.default_rng([seed, int.from_bytes(digest[8:16], "big")])
+
+
+class _Parts:
+    """Embeddings saved as they are made, one file per `size` clips, to resume a read.
+
+    Each file is written under a temporary name, then renamed: a file cut while written
+    is never taken for a part.
+    """
+
+    def __init__(self, folder: Path, size: int) -> None:
+        self._folder = folder
+        self._size = size
+        self._names: list[str] = []
+        self._embeddings: list[npt.NDArray[np.float16]] = []
+        self._roughened: list[bool] = []
+        self.roughened: set[str] = set()
+        self._count = 0
+
+    def load(self) -> dict[str, npt.NDArray[np.float16]]:
+        per_clip: dict[str, npt.NDArray[np.float16]] = {}
+        if not self._folder.is_dir():
+            return per_clip
+        for path in sorted(self._folder.glob("part-*.npz")):
+            if path.name.endswith(".tmp.npz"):
+                continue
+            with np.load(path) as data:  # each data[...] reads the file again
+                names, lengths = data["names"], data["lengths"]
+                embeddings, roughened = data["embeddings"], data["roughened"]
+            starts = np.cumsum(lengths) - lengths
+            for name, start, length, rough in zip(names, starts, lengths, roughened, strict=True):
+                per_clip[str(name)] = embeddings[start : start + length]
+                if rough:
+                    self.roughened.add(str(name))
+            self._count += 1
+        return per_clip
+
+    def add(self, name: str, embeddings: npt.NDArray[np.float16], roughened: bool) -> None:
+        self._names.append(name)
+        self._embeddings.append(embeddings)
+        self._roughened.append(roughened)
+        if len(self._names) >= self._size:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self._names:
+            return
+        self._folder.mkdir(parents=True, exist_ok=True)
+        target = self._folder / f"part-{self._count:05d}.npz"
+        temporary = self._folder / f"part-{self._count:05d}.tmp.npz"
+        with temporary.open("wb") as file:
+            np.savez(
+                file,
+                names=np.array(self._names),
+                lengths=np.array([len(e) for e in self._embeddings], np.int64),
+                embeddings=np.concatenate(self._embeddings),
+                roughened=np.array(self._roughened, np.bool_),
+            )
+        os.replace(temporary, target)
+        self._count += 1
+        self._names, self._embeddings, self._roughened = [], [], []
 
 
 def _draw(name: str) -> float:
@@ -375,8 +457,12 @@ def download(
     client: httpx.Client | None = None,
     limit: int | None = None,
     share: float = 1.0,
+    parts: Path | None = None,
 ) -> Negatives:
-    """Download, check and read one dataset. Raises `CommonVoiceError`."""
+    """Download, check and read one dataset. Raises `CommonVoiceError`.
+
+    With `parts`, embeddings are saved there as the read goes (`read_archive`).
+    """
     own = client is None
     client = client or httpx.Client(timeout=httpx.Timeout(60.0), follow_redirects=True)
     try:
@@ -390,7 +476,12 @@ def download(
             # The bytes as published, whatever HTTP encoding: they are what is hashed.
             reader = _Reader(response.iter_raw(1 << 20))
             negatives = read_archive(
-                io.BufferedReader(reader, 1 << 20), embed, decode, limit=limit, share=share
+                io.BufferedReader(reader, 1 << 20),
+                embed,
+                decode,
+                limit=limit,
+                share=share,
+                parts=parts,
             )
             if limit is None:
                 reader.drain()

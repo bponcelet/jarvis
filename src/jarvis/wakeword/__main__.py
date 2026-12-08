@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -102,16 +103,26 @@ def _common_voice(
     key = os.environ.get("MDC_API_KEY", "")
     for name in names:
         dataset_id = common_voice.DATASETS.get(name, name)
+        suffix = "-trial" if limit else ""
+        target = DATA / f"common-voice-{name}{suffix}.npz"
+        # Saved as the read goes, so that a stopped read starts again where it was.
+        parts = None if limit else target.with_suffix(".parts")
         try:
             negatives = common_voice.download(
-                dataset_id, key, embedder.embed, common_voice.decode_mp3, limit=limit, share=share
+                dataset_id,
+                key,
+                embedder.embed,
+                common_voice.decode_mp3,
+                limit=limit,
+                share=share,
+                parts=parts,
             )
         except common_voice.CommonVoiceError as exc:
             print(f"wakeword: {exc}", file=sys.stderr)
             return 1
-        suffix = "-trial" if limit else ""
-        target = DATA / f"common-voice-{name}{suffix}.npz"
         negatives.save(target)
+        if parts is not None:
+            shutil.rmtree(parts, ignore_errors=True)
         print(f"{target}: {negatives.hours:.1f} h of speech, {len(negatives.starts)} clips")
     return 0
 
