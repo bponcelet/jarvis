@@ -171,3 +171,25 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **Acceptance criteria**
 - [x] A follow-up question within 8 s is answered without the wake word; after 8 s, it is ignored (tests: the window with generated audio, 7.9 s open and 8.1 s closed; `jarvis talk` with fakes, a question without a tap is answered in the window and ignored after it).
 - [x] The conversation context is kept across the follow-up (the follow-up request carries the first exchange).
+
+---
+
+## M1-10 — Numbers written as digits in answers
+
+**Label**: `personality`. Found in Ben's M1-08 session (2026-12-08); independent of part B.
+
+**Goal**: the model writes numbers as digits, with their sign and unit, so that the spoken form (P-04b) reads them; it never phrases them in words itself.
+
+**What happened**: asked for the weather, Jarvis answered "La température est de zéro et demi degré, avec un ressenti de moins de quatre degrés." The feels-like temperature was negative, but "moins de quatre" means "less than four". The model wrote the numbers in words, so the spoken form, which turns "-4 °C" into "moins 4 degrés", had nothing to work on. "Zéro et demi degré" is also clumsy for 0.5 °C. The exact value is lost: the turn log does not keep tool results.
+
+**Scope**
+- One instruction in the personality core: numbers, measurements and times as digits, with their sign and unit. No example sentence (the core's own rule).
+- Tool-suite cases (`evals/tool_calling/fr/cases.jsonl`): the current weather, whose fixed world has a feels-like temperature of -1.8 °C, and a day with a negative minimum. The answer holds the value in digits and never "moins de" before it.
+
+**Acceptance criteria**
+- [ ] In the tool suite, weather answers write negative and decimal temperatures as digits with their sign; the overall score does not drop.
+- [ ] Ben hears a negative temperature read correctly in a session.
+
+**Open questions**
+- Round temperatures to the degree when spoken? The core asks for exact numbers; Ben decides.
+- Keep the tool results' values in the local turn log, so that such a case can be checked afterwards?
