@@ -57,3 +57,13 @@ Services Jarvis calls over the network, and the data they return. Same rule as p
 | --- | --- | --- | --- |
 | Open-Meteo forecast API (`api.open-meteo.com`) | Free API: non-commercial use only; data CC BY 4.0 (attribution: "Weather data by Open-Meteo.com") | Weather plugin (P-05). Family use of the prototype is non-commercial. Before any commercial use: Open-Meteo's commercial API plan, or another provider. The console will show the attribution (M1). | Ben, 2026-12-06 |
 | SearXNG (local, `compose.yaml`) | AGPL-3.0, separate unmodified service | Web search plugin (P-05); Jarvis only calls its HTTP API. | Ben, 2026-12-03 |
+
+## Models and datasets
+
+Models and datasets used to build Jarvis's own models (AGENTS rule 2). Not read by the check.
+
+| Item | License | Use and reason | Approved |
+| --- | --- | --- | --- |
+| Google speech_embedding (Kaggle `google/speech-embedding`, version 1) | Apache-2.0 | Wake-word feature extractor (M1-07, ADR 0012 note), converted to ONNX by our script. Not openWakeWord's copies, whose license is unconfirmed | Ben, 2026-12-08 |
+| Common Voice French, Mozilla Data Collective ("Scripted Speech 26.0 – French of France", "Spontaneous Speech 5.0 – French") | CC0-1.0; platform terms forbid re-identifying speakers and re-hosting the data | Negative examples for the wake word (M1-07). Decoded in memory, only embeddings kept, never re-hosted | Ben, 2026-12-08 |
+| TensorFlow, TensorFlow Hub, tf2onnx | Apache-2.0 | Only in the one-off conversion script's own environment, never a dependency of Jarvis | Ben, 2026-12-08 |

@@ -351,3 +351,37 @@ class VoiceActivityDetector(Protocol):
     def reset(self) -> None:
         """Forget the previous frames: the next one starts a new stream."""
         ...
+
+
+@runtime_checkable
+class WakeWordDetector(Protocol):
+    """Whether the assistant's name was just said, frame by frame (ticket M1-07).
+
+    Our own model, trained on synthetic voices (ADR 0012). It keeps the last seconds
+    of audio between frames, so frames must be given in order; `reset` starts a new
+    stream. Runs on the satellite, on the CPU. A detector whose model cannot be loaded
+    raises `EngineUnavailableError` when it is created.
+    """
+
+    @property
+    def frame_samples(self) -> int:
+        """Length of a frame at `CAPTURE_SAMPLE_RATE` (1280, 80 ms)."""
+        ...
+
+    @property
+    def word(self) -> str:
+        """The name the model was trained on ("Jarvis")."""
+        ...
+
+    def score(self, frame: AudioArray) -> float:
+        """Confidence in [0, 1] that the name ends in the audio heard up to this frame.
+
+        Input: exactly `frame_samples` mono float32 samples at 16 kHz, following the
+        previous frame. Raises `ValueError` for another length. The caller compares it
+        with a threshold from the configuration.
+        """
+        ...
+
+    def reset(self) -> None:
+        """Forget the previous frames: the next one starts a new stream."""
+        ...

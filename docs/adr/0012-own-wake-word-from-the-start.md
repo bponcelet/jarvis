@@ -21,3 +21,13 @@ Training needs many spoken examples of the name. Recording the family is not pos
 - M1-07 builds the training pipeline before Jarvis can be woken by voice; the push-to-talk key and the voice end-of-speech (M1-06) are used until then.
 - Kokoro has one French voice; most positive examples come from its other voices. Whether synthetic voices generalise to the family's voices is measured in M1-07 with Ben's voice, live, without recording.
 - The same pipeline later trains the name a family chooses (M12).
+
+## Note (2026-12-08): one pre-trained feature extractor
+
+Ben allowed one pre-trained component under our own classifier, for M1-07:
+- **Google's speech_embedding** (Kaggle `google/speech-embedding`, TensorFlow 1 module, license Apache 2.0 on its Kaggle record). It turns 16 kHz audio into 96-value embeddings, one every 80 ms. It is a generic speech feature extractor, trained by Google on its own data, not a wake-word model. Synthetic positives generalise much better on top of it (the reason openWakeWord uses it).
+- **We convert it to ONNX ourselves**, from Google's module, with a one-off script whose dependencies (TensorFlow, tf2onnx) are not the project's.
+- **openWakeWord's ready ONNX files are not used.** Their README puts "all of the included pre-trained models" under CC BY-NC-SA 4.0, and five issues asking whether that covers the two feature models (#313, #338, #346, #348, #357) had no answer from the author on this date.
+- **Negative examples:** Common Voice French (CC0-1.0), from Mozilla Data Collective, read and decoded in memory; only the embeddings are stored.
+
+The decision above otherwise stands: no pre-trained wake-word model, and the classifier is ours.
