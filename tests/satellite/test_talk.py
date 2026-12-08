@@ -709,3 +709,38 @@ async def test_in_push_to_talk_speech_over_jarvis_does_not_interrupt() -> None:
         await harness.play(1)
     await harness.quit()
     assert harness.printed.count("you:") == 1
+
+
+async def test_jarvis_is_watched_from_its_first_sound_not_while_it_thinks() -> None:
+    # The level of Jarvis's voice is learnt from its voice, not from the silence while the
+    # model writes the first sentence (review of M1-08).
+    from jarvis.satellite.talk import WatchedPlayback
+
+    events: list[str] = []
+
+    class Sink:
+        async def play(self, chunks: AsyncIterator[AudioChunk]) -> bool:
+            async for _ in chunks:
+                events.append("chunk")
+            return True
+
+        def stop(self) -> None: ...
+
+    async def slow() -> AsyncIterator[AudioChunk]:
+        events.append("thinking")
+        await asyncio.sleep(0)
+        yield AudioChunk(np.zeros(10, np.float32), 24_000)
+
+    playback = WatchedPlayback(Sink())
+    playback.on_speaking = lambda on: events.append(f"speaking {on}")
+    assert await playback.play(slow())
+    assert events == ["thinking", "speaking True", "chunk", "speaking False"]
+
+    events.clear()
+
+    async def nothing() -> AsyncIterator[AudioChunk]:
+        return
+        yield
+
+    await playback.play(nothing())
+    assert events == []  # nothing played, nothing watched

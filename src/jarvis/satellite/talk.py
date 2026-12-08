@@ -85,12 +85,26 @@ class WatchedPlayback:
         self.on_speaking: Callable[[bool], None] | None = None
 
     async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
-        if self.on_speaking is not None:
-            self.on_speaking(True)
+        """Jarvis speaks from its first chunk, not while the model writes its first sentence."""
+        started = False
+
+        async def watched() -> AsyncIterator[AudioChunk]:
+            nonlocal started
+            try:
+                async for chunk in chunks:
+                    if not started and self.on_speaking is not None:
+                        started = True
+                        self.on_speaking(True)
+                    yield chunk
+            finally:  # closing this generator closes the answer's, which stops the model
+                close = getattr(chunks, "aclose", None)
+                if close is not None:
+                    await close()
+
         try:
-            return await self._playback.play(chunks)
+            return await self._playback.play(watched())
         finally:
-            if self.on_speaking is not None:
+            if started and self.on_speaking is not None:
                 self.on_speaking(False)
 
     def stop(self) -> None:

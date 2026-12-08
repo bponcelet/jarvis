@@ -158,6 +158,9 @@ async def test_a_person_over_jarvis_interrupts_it_and_jarvis_alone_does_not(
         return float("inf")
 
     assert barge_in(echo) == float("inf")  # Jarvis alone, for the whole answer
+    half = len(echo) // 2
+    paused = np.concatenate([echo[:half], np.zeros(2 * RATE, np.float32), echo[half:]])
+    assert barge_in(paused) == float("inf")  # a 2 s pause inside it (a tool call)
     first_word = int(np.flatnonzero(np.abs(speech) > 0.01)[0]) / RATE
     delay = barge_in(mixed) - start / RATE - first_word
     print(f"barge-in {delay * 1000:.0f} ms after the person's first word")

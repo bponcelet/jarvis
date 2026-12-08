@@ -25,11 +25,12 @@ While Jarvis speaks (`speaking(True)`), speech over it starts a question, as a t
 (barge-in, M1-08). Silero hears Jarvis's own voice too when it comes out of speakers, so
 a frame only counts as the person's when Silero hears speech and the frame is
 `barge_in_margin` times louder than Jarvis's voice at the microphone. That level is the
-70th percentile of the frames since this playback started, the person's excepted, learnt
-during its first `ECHO_LEARN_S`: no barge-in before. `barge_in_s` of such frames (10 of
-the last 13 for 300 ms) interrupt Jarvis; the question keeps them, with the pre-roll
-before them. With a headset, Jarvis's voice barely reaches the microphone and any voice
-interrupts it.
+70th percentile of the last `ECHO_HISTORY_S` of frames kept: every frame during the first
+`ECHO_LEARN_S` after Jarvis's first sound (no barge-in then), afterwards only the frames
+where Silero hears Jarvis, so that pauses in an answer do not lower it and the person does
+not raise it. `barge_in_s` of such frames (10 of the last 13 for 300 ms) interrupt Jarvis;
+the question keeps them from the first one, with the pre-roll before them. With a
+headset, Jarvis's voice barely reaches the microphone and any voice interrupts it.
 
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
 """
@@ -105,6 +106,8 @@ class EndOfSpeech:
         self._watching = False
         self._watch_pending = np.zeros(0, np.float32)
         self._over: deque[bool] = deque(maxlen=self._barge_frames + BARGE_IN_SLACK)
+        self._watched = 0  # frames scored since Jarvis's first sound
+        self._barged_s = 0.0  # how long the speech that interrupted had lasted
         self._echo: deque[float] = deque(maxlen=round(ECHO_HISTORY_S * CAPTURE_SAMPLE_RATE / frame))
         self._learn_frames = round(ECHO_LEARN_S * CAPTURE_SAMPLE_RATE / frame)
         self._clock = clock
@@ -128,9 +131,13 @@ class EndOfSpeech:
 
     @property
     def buffered_s(self) -> float:
-        """Audio held right now, recording and pre-roll: none beyond the pre-roll when idle."""
-        held = sum(len(block) for block in self._blocks) / CAPTURE_SAMPLE_RATE
-        return held + self._pre_roll.seconds
+        """Audio held right now, recording, frames not scored yet and pre-roll.
+
+        Idle and Jarvis silent: the pre-roll only.
+        """
+        blocks = sum(len(block) for block in self._blocks)
+        unscored = len(self._pending) + len(self._watch_pending)
+        return (blocks + unscored) / CAPTURE_SAMPLE_RATE + self._pre_roll.seconds
 
     def speaking(self, on: bool) -> None:
         """Jarvis starts or stops playing: watch for a person speaking over it (M1-08)."""
@@ -141,11 +148,16 @@ class EndOfSpeech:
             self._watch_pending = np.zeros(0, np.float32)
             self._over.clear()
             self._echo.clear()
+            self._watched = 0
             if self._state == "idle":
                 self._detector.reset()
             # Room for the speech that interrupts, and the pre-roll before it.
-            self._pre_roll.resize(self._pre_roll_s + self._barge_in_s + 0.1)
+            # Room for the speech that interrupts (its window may hold gaps), the frame not
+            # scored yet, and the pre-roll before them.
+            window = (self._barge_frames + BARGE_IN_SLACK + 1) * self._frame
+            self._pre_roll.resize(self._pre_roll_s + window / CAPTURE_SAMPLE_RATE)
         else:
+            self._watch_pending = np.zeros(0, np.float32)
             self._pre_roll.resize(self._pre_roll_s)
 
     def open(self, timeout_s: float) -> bool:
@@ -175,7 +187,7 @@ class EndOfSpeech:
         self._started_at = datetime.now(UTC)
         if barged:
             # Already in speech, already scored: the detector goes on where the watch was.
-            self._pending = self._watch_pending
+            self._pending, self._watch_pending = self._watch_pending, np.zeros(0, np.float32)
             self._speaking = True
             self._speech_frames, self._silent_frames = self._barge_frames, 0
         else:
@@ -204,7 +216,8 @@ class EndOfSpeech:
             self._pre_roll.keep(samples)
             if self._watching and self._someone_speaks(samples):
                 log.info("barge-in: speech over Jarvis")
-                blocks = self._pre_roll.take(self._pre_roll_s + self._barge_in_s)
+                unscored = len(self._watch_pending) / CAPTURE_SAMPLE_RATE
+                blocks = self._pre_roll.take(self._pre_roll_s + self._barged_s + unscored)
                 self._listen(blocks, self._tap_timeout_samples, barged=True)
             return None
         if self._skip:
@@ -238,13 +251,18 @@ class EndOfSpeech:
             frame = pending[index * self._frame : (index + 1) * self._frame]
             loudness = float(np.sqrt(np.mean(np.square(frame))))
             speech = self._detector.probability(frame) >= self._threshold
-            learnt = len(self._echo) >= self._learn_frames
-            jarvis = float(np.percentile(self._echo, ECHO_PERCENTILE)) if learnt else 0.0
+            learnt = self._watched >= self._learn_frames
+            jarvis = float(np.percentile(self._echo, ECHO_PERCENTILE)) if self._echo else 0.0
             over = learnt and speech and loudness > self._barge_margin * jarvis
             self._over.append(over)
-            if not over:  # the person's frames would raise Jarvis's level and hide them
+            self._watched += 1
+            # Learn from every frame at first, then from Jarvis's speech only: a pause in an
+            # answer must not lower its level, and the person's frames must not raise it.
+            if not learnt or (speech and not over):
                 self._echo.append(loudness)
             if sum(self._over) >= self._barge_frames:
+                first = self._over.index(True)
+                self._barged_s = (len(self._over) - first) * self._frame / CAPTURE_SAMPLE_RATE
                 self._watch_pending = pending[(index + 1) * self._frame :]
                 self._over.clear()
                 return True

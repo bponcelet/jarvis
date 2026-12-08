@@ -359,12 +359,46 @@ def test_speaking_over_jarvis_for_300_ms_starts_a_question() -> None:
 def test_jarvis_s_own_voice_does_not_interrupt_it() -> None:
     clock, live = FakeClock(), Live()
     capture = barge(clock, live)
-    for level in (0.05, 0.2, 0.02):  # three answers, louder and quieter
+    for level in (0.05, 0.2, 0.03):  # three answers, louder and quieter, all heard as speech
         capture.speaking(True)
         varying = np.concatenate([jarvis(1.0, level), silence(0.2), jarvis(2.0, level * 1.4)])
         assert started_after(capture, clock, live, varying) == float("inf")
         capture.speaking(False)
     assert live.events == []
+
+
+@pytest.mark.parametrize("pause_s", [1.5, 3.0])
+def test_a_pause_inside_an_answer_does_not_lower_jarvis_s_level(pause_s: float) -> None:
+    # A tool call or slow synthesis: silence must not become Jarvis's level (review of M1-08).
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    answer = np.concatenate([jarvis(1.0, 0.05), silence(pause_s), jarvis(2.0, 0.05)])
+    assert started_after(capture, clock, live, answer) == float("inf")
+
+
+def test_a_person_still_interrupts_after_a_pause() -> None:
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    answer = np.concatenate([jarvis(1.0, 0.05), silence(2.0), jarvis(1.0, 0.05)])
+    after = started_after(capture, clock, live, np.concatenate([answer, person(1.0)]))
+    assert after - 4.0 == pytest.approx(0.3, abs=0.05)
+
+
+def test_the_question_keeps_the_start_of_the_speech_that_interrupted() -> None:
+    clock, live = FakeClock(), Live()
+    capture = barge(clock, live)
+    capture.speaking(True)
+    # Speech with gaps: the barge-in fires later than 300 ms after its first frame.
+    gappy = np.concatenate([person(0.1), jarvis(0.064, 0.05), person(0.4)])
+    started_after(capture, clock, live, np.concatenate([jarvis(1.0, 0.05), gappy]))
+    capture.speaking(False)
+    done = feed(capture, clock, np.concatenate([person(0.3), silence(1.0)]))
+    recording = done[0][1].audio.samples
+    # Before the speech, at least the 0.2 s pre-roll of Jarvis's voice alone.
+    first_loud = int(np.flatnonzero(np.abs(recording) > 0.15)[0]) / RATE
+    assert first_loud >= 0.19
 
 
 @pytest.mark.parametrize("before_s", [0.6, 1.0])
@@ -410,8 +444,13 @@ def test_no_audio_is_kept_after_the_turn() -> None:
     capture.speaking(False)
     feed(capture, clock, np.concatenate([person(0.3), silence(1.0), jarvis(3.0, 0.05)]))
 
-    # Only the pre-roll remains, for the next tap: 0.2 s, not the barge-in's longer one.
+    # Only the pre-roll remains, for the next tap: 0.2 s, not the barge-in's longer one,
+    # and no frame left half scored.
     assert capture.buffered_s == pytest.approx(0.2, abs=0.01)
+    capture.speaking(True)
+    feed(capture, clock, jarvis(0.51, 0.05), block=333)  # ends mid-frame
+    capture.speaking(False)
+    assert capture.buffered_s == pytest.approx(0.2, abs=0.001)
 
 
 def test_live_audio_follows_the_utterance() -> None:
