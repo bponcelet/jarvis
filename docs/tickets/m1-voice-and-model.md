@@ -144,10 +144,25 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - Voice detection stays on during playback; 300 ms of speech stops playback and starts a new turn.
 - Jarvis's own voice through the laptop speakers must not stop it: try Windows' echo cancellation (communications mode) first, then subtracting the played signal; a headset always works.
 
+**Outcome (2026-12-08)**
+- **Windows' echo cancellation was not tried.** PortAudio's WASAPI host API has a "communications" stream category, but `sounddevice` does not expose it (`WasapiSettings` only takes `exclusive`, `auto_convert` and `explicit_sample_format`). Even with it, echo cancellation depends on the sound driver's processing. Of the echo cancellers that subtract the played signal, speexdsp and the standalone WebRTC wrappers ship no Windows wheels. LiveKit's Python SDK (`livekit`, Apache-2.0, Windows wheels) bundles WebRTC's audio processing module with echo cancellation; it was not tried here.
+- **What was built instead: a level gate.**
+  - While Jarvis speaks, a frame counts as the person's only when Silero hears speech and the frame is twice as loud (`audio.barge_in_margin`) as Jarvis's own voice at the microphone.
+  - That level is learnt from the first 0.5 s after Jarvis's first sound (not while the model writes its first sentence), so there is no barge-in during that time. After that, only frames where Silero hears speech and that do not count as the person's update it, over the last 2 s: a pause inside an answer does not lower it.
+  - 10 such frames out of the last 13 (300 ms, `audio.barge_in_s`) stop Jarvis and start a question that keeps them, with the pre-roll before them.
+  - A timer ring plays its chime and its words apart, so the level is learnt from the words. Watched as one playback, the chime (which Silero does not hear as speech) set the level, and the louder words interrupted the ring in about 8 of 60 simulated rooms.
+  - This needs voice mode. Push-to-talk keeps the key.
+- **Limits** (the key always works):
+  - With laptop speakers, the person must be about 3 to 4 times (9.5 to 12 dB) louder than Jarvis at the microphone, over a sentence. The margin of 2 applies frame by frame against Jarvis's usual level, and 10 of 13 of the person's frames must clear it; their quieter frames are learnt as Jarvis's. With reverberation, 2 times never interrupted in simulation, 3 times did 3 of 5, 4 times did 5 of 5. Ben's session interrupted at normal speaking distance.
+  - Someone who starts speaking in the first 0.5 s of an answer is learnt as Jarvis: on speakers they cannot interrupt by voice for about 2 s, with a headset for the rest of the answer.
+  - A ring can be stopped by voice only once the first half-second of its words has passed: the chime and that half-second are learning time. Speaking when the chime sounds is learnt as Jarvis's level.
+  - If Jarvis's sound reaches the microphone more than about 0.35 s after its first chunk (a Bluetooth speaker), the learning window holds no voice and Jarvis interrupts itself. The laptop's own speakers are well under that (Kokoro trims leading silence to about 20 ms).
+  - If these limits show up in use, a real echo canceller is the next step, LiveKit's first.
+
 **Acceptance criteria**
-- [ ] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session.
-- [ ] Ben interrupts Jarvis by voice within 500 ms of starting to speak.
-- [ ] No audio is kept after the turn (tests with generated arrays).
+- [x] Jarvis is not interrupted by its own voice on the laptop speakers during a 20-answer session. Ben's session on the laptop speakers, without a headset (2026-12-08): 13 answers. The 12 heard to the end lasted 1.6 to 7.6 s, including a weather answer with a tool call and three answers of three sentences; none was interrupted by Jarvis's own voice. The only interruption was Ben's. Ben accepted the session as sufficient (13 answers, not 20). Synthesized: Jarvis's voice alone, at three levels and with a 1.4× rise inside an answer (generated arrays), pauses of 1.5 and 3 s inside an answer, and a whole Kokoro answer through Silero, with and without a 2 s pause: never interrupted.
+- [x] Ben interrupts Jarvis by voice within 500 ms of starting to speak. In the same session, Ben spoke over an 11.6 s answer, during its second sentence: Jarvis stopped, and the speech that interrupted it became the next question, transcribed in full. The delay is not in the logs; Ben judged it fine. Synthesized: 300 to 350 ms on generated arrays; 348 ms after the first word with Silero, for a Kokoro question over a Kokoro answer five times quieter.
+- [x] No audio is kept after the turn (tests with generated arrays): once Jarvis stops speaking, only the 0.2 s pre-roll remains, not the longer one kept while watching.
 
 ---
 

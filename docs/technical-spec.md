@@ -161,7 +161,7 @@ Target: under 2 s from end of speech to start of reply for a simple question, un
 5. **Fast path**: `fast-intents` tries a per-language grammar (timers, alarms, stop, volume, lists). On a match, it acts immediately and confirms briefly by voice, without the LLM.
 6. **LLM**: otherwise the orchestrator assembles the context (profile, relevant memory, allowed tools, personality) and streams the model.
 7. **Streamed voice**: as soon as the first full sentence is ready, Kokoro synthesizes and sends it; the rest is generated during playback.
-8. **Barge-in**: during playback the satellite keeps voice detection on; after 300 ms of speech, playback stops and a new turn begins.
+8. **Barge-in**: during playback the satellite keeps voice detection on; after 300 ms of speech, playback stops and a new turn begins. Without echo cancellation on the development laptop, a frame only counts when it is twice as loud as Jarvis's own voice at the microphone, a level learnt during the first 0.5 s after Jarvis's first sound, then from Jarvis's speech only (`audio.barge_in_s`, `audio.barge_in_margin`, M1-08).
 
 | Stage | Target (ms) | Measured on |
 | --- | --- | --- |
@@ -517,6 +517,8 @@ audio:
   mode: voice                # tap, speak; push_to_talk: hold the key, release it at the end
   end_silence_s: 0.5         # silence that ends an utterance (Silero VAD)
   follow_up_s: 8             # after a reply, listening stays open without the key or wake word
+  barge_in_s: 0.3            # speech over Jarvis for this long interrupts it
+  barge_in_margin: 2         # ...when that much louder than Jarvis's voice at the microphone
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75

@@ -9,12 +9,13 @@ import asyncio
 import io
 import json
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from jarvis.backends.fake import (
     FakeLLM,
@@ -667,3 +668,190 @@ async def test_a_timer_ending_in_the_window_rings_once_it_closes() -> None:
             break
     await harness.quit()
     assert "(timer pâtes ringing)" in harness.printed
+
+
+# --- Barge-in by voice (M1-08) -------------------------------------------------------------------
+
+
+async def test_speaking_over_jarvis_interrupts_it_and_asks_again() -> None:
+    harness = Harness(llm=EndlessLLM(), settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    for _ in range(200):  # until Jarvis speaks
+        await harness.play(1, sleep=0.002)
+        if "jarvis:" in harness.printed:
+            break
+    for _ in range(30):  # 0.6 s of Jarvis speaking, a headset: the microphone hears nothing
+        harness.input.feed(np.zeros((960, 4), np.float32))
+        await harness.play(1)
+    for _ in range(20):  # then 0.4 s of speech over it: no key
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+        await harness.play(1)
+    for _ in range(35):  # and the end of the question
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    for _ in range(200):
+        await harness.play(1, sleep=0.002)
+        if harness.printed.count("you:") >= 2:
+            break
+    await harness.quit()
+
+    assert "(interrupted)" in harness.printed
+    assert harness.printed.count("you:") == 2  # the speech over Jarvis was a new question
+
+
+async def test_in_push_to_talk_speech_over_jarvis_does_not_interrupt() -> None:
+    harness = Harness(llm=EndlessLLM())
+    await harness.ask()
+    for _ in range(200):
+        await harness.play(1, sleep=0.002)
+        if "jarvis:" in harness.printed:
+            break
+    for _ in range(60):
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+        await harness.play(1)
+    await harness.quit()
+    assert harness.printed.count("you:") == 1
+
+
+async def test_jarvis_is_watched_from_its_first_sound_not_while_it_thinks() -> None:
+    # The level of Jarvis's voice is learnt from its voice, not from the silence while the
+    # model writes the first sentence (review of M1-08).
+    from jarvis.satellite.talk import WatchedPlayback
+
+    events: list[str] = []
+
+    class Sink:
+        async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
+            async for _ in chunks:
+                events.append("chunk")
+            return True
+
+        def stop(self) -> None: ...
+
+    async def slow() -> AsyncIterator[AudioChunk]:
+        events.append("thinking")
+        await asyncio.sleep(0)
+        yield AudioChunk(np.zeros(10, np.float32), 24_000)
+
+    playback = WatchedPlayback(Sink())
+    playback.on_speaking = lambda on: events.append(f"speaking {on}")
+    assert await playback.play(slow())
+    assert events == ["thinking", "speaking True", "chunk", "speaking False"]
+
+    events.clear()
+
+    async def nothing() -> AsyncIterator[AudioChunk]:
+        return
+        yield
+
+    await playback.play(nothing())
+    assert events == []  # nothing played, nothing watched
+
+    class Broken(Sink):
+        async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
+            async for _ in chunks:
+                raise RuntimeError("sound card gone")
+            return True
+
+    broken = WatchedPlayback(Broken())
+    broken.on_speaking = lambda on: events.append(f"speaking {on}")
+    with pytest.raises(RuntimeError):
+        await broken.play(slow())
+    assert events == ["thinking", "speaking True", "speaking False"]  # the watch ends anyway
+
+
+def spy_on_plays(monkeypatch: pytest.MonkeyPatch) -> list[list[AudioChunk]]:
+    """The chunks of each `play()` on the watched speaker, one list per call."""
+    from jarvis.satellite.talk import WatchedPlayback
+
+    plays: list[list[AudioChunk]] = []
+    original = WatchedPlayback.play
+
+    async def spy(self: WatchedPlayback, chunks: AsyncIterable[AudioChunk]) -> bool:
+        seen: list[AudioChunk] = []
+        plays.append(seen)
+
+        async def tap() -> AsyncIterator[AudioChunk]:
+            async for chunk in chunks:
+                seen.append(chunk)
+                yield chunk
+
+        return await original(self, tap())
+
+    monkeypatch.setattr(WatchedPlayback, "play", spy)
+    return plays
+
+
+def chimes(plays: list[list[AudioChunk]]) -> list[list[AudioChunk]]:
+    from jarvis.satellite.chime import chime
+
+    bell = chime().samples
+    return [p for p in plays if p and np.array_equal(p[0].samples, bell)]
+
+
+async def test_a_ring_s_chime_and_words_are_played_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Barge-in learns Jarvis's level from its first sound: from its words, not from the
+    # chime, which Silero does not hear as speech (review of M1-08).
+    plays = spy_on_plays(monkeypatch)
+    harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(350, sleep=0.005)
+    await harness.quit()
+
+    rang = chimes(plays)
+    assert len(rang) >= 2
+    assert all(len(p) == 1 for p in rang)  # the chime alone
+    assert len([p for p in plays if p]) - len(rang) >= 3  # the confirmation, each ring's words
+
+
+async def test_without_speech_synthesis_a_timer_still_chimes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plays = spy_on_plays(monkeypatch)
+    harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(100)  # the confirmation is spoken
+    harness.synthesizer.available = False
+    await harness.play(350, sleep=0.005)
+    await harness.quit()
+
+    assert len(chimes(plays)) >= 2
+    assert harness.printed.count("(timer pâtes ringing)") >= 2
+
+
+async def test_a_tap_while_the_ring_is_synthesized_silences_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Gated(RecordingSynthesizer):
+        """Holds the ring's words until the gate opens."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.gate, self.waiting = asyncio.Event(), False
+
+        async def synthesize(
+            self, text: str, lang: str, voice: str | None = None
+        ) -> AsyncIterator[AudioChunk]:
+            if "terminé" in text:
+                self.waiting = True
+                await self.gate.wait()
+            async for chunk in super().synthesize(text, lang, voice):
+                yield chunk
+
+    plays = spy_on_plays(monkeypatch)
+    synthesizer = Gated()
+    harness = Harness(
+        llm=timer_call(), synthesizer=synthesizer, heard="Mets un minuteur.", tools=True
+    )
+    await harness.ask()
+    for _ in range(300):
+        await harness.play(1, sleep=0.005)
+        if synthesizer.waiting:
+            break
+    assert synthesizer.waiting
+    harness.keys.press()  # the person starts a question while the ring is being prepared
+    await harness.play(5, sleep=0.005)
+    synthesizer.gate.set()
+    await harness.play(30, sleep=0.005)
+    assert chimes(plays) == []  # neither the chime nor the words over the question
+    harness.keys.release()
+    await harness.quit()

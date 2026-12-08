@@ -224,6 +224,10 @@ class AudioSettings(_Section):
     listen_timeout_s: float = Field(default=5.0, gt=0.0)
     # voice: after an answer, listening stays open this long without the key (M1-09); 0: off.
     follow_up_s: float = Field(default=8.0, ge=0.0)
+    # voice: speech over Jarvis for this long interrupts it (M1-08); 0: only the key does.
+    barge_in_s: float = Field(default=0.3, ge=0.0, le=2.0)
+    # How much louder than Jarvis's own voice at the microphone the person must be.
+    barge_in_margin: float = Field(default=2.0, gt=1.0)
 
     @model_validator(mode="after")
     def _durations(self) -> AudioSettings:

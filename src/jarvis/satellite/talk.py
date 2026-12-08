@@ -77,6 +77,45 @@ class Playback(Protocol):
     def stop(self) -> None: ...
 
 
+async def _chunks(chunks: list[AudioChunk]) -> AsyncIterator[AudioChunk]:
+    for chunk in chunks:
+        yield chunk
+
+
+class WatchedPlayback:
+    """A `Playback` that says when Jarvis is speaking, for barge-in by voice (M1-08)."""
+
+    def __init__(self, playback: Playback) -> None:
+        self._playback = playback
+        self.on_speaking: Callable[[bool], None] | None = None
+
+    async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
+        """Jarvis speaks from its first chunk, not while the model writes its first sentence."""
+        started = False
+
+        async def watched() -> AsyncIterator[AudioChunk]:
+            nonlocal started
+            try:
+                async for chunk in chunks:
+                    if not started and self.on_speaking is not None:
+                        started = True
+                        self.on_speaking(True)
+                    yield chunk
+            finally:  # closing this generator closes the answer's, which stops the model
+                close = getattr(chunks, "aclose", None)
+                if close is not None:
+                    await close()
+
+        try:
+            return await self._playback.play(watched())
+        finally:
+            if started and self.on_speaking is not None:
+                self.on_speaking(False)
+
+    def stop(self) -> None:
+        self._playback.stop()
+
+
 @dataclass
 class TurnTimings:
     """Milliseconds from the key release; None when the stage was not reached."""
@@ -354,15 +393,18 @@ class Talk:
             if self._listening:
                 return
             self._print(f"(timer {timer.label} ringing)")
-
-            async def ring() -> AsyncIterator[AudioChunk]:
-                yield chime()
+            # The words are synthesized first, then played apart from the chime: barge-in
+            # learns how loud Jarvis is from its first sound, and the chime is not speech.
+            words: list[AudioChunk] = []
+            with contextlib.suppress(EngineUnavailableError):  # the chime alone still rings
                 speech = self._synthesize(timer_speech("done", timer.label, timer.lang), timer.lang)
                 async with _closing(speech):
-                    async for chunk in speech:
-                        yield chunk
-
-            await self._speaker.play(ring())
+                    words = [chunk async for chunk in speech]
+            if self._listening:
+                return
+            played = await self._speaker.play(_chunks([chime()]))
+            if played and words and not self._listening:
+                await self._speaker.play(_chunks(words))
 
     async def _apologize(self, lang: str) -> bool:
         return await self._say(t("error.engine_unavailable", lang), lang)
@@ -440,7 +482,8 @@ async def run_talk(
     if warm_up:
         print("Warming up the language model...", file=out, flush=True)
         await _warm_up(llm, conversation, out)
-    with Speaker(output_device, open_output=open_output) as speaker:
+    with Speaker(output_device, open_output=open_output) as device:
+        speaker = WatchedPlayback(device)
         talk = Talk(
             llm=llm,
             synthesizer=synthesizer,
@@ -471,6 +514,8 @@ async def run_talk(
                     print(f"(follow-up: listening for {settings.follow_up_s:g} s)", file=out)
 
             talk.on_finished = follow_up
+        if isinstance(capture, EndOfSpeech):
+            speaker.on_speaking = capture.speaking  # barge-in by voice (M1-08)
         try:
             microphone = Microphone(input_device, open_input=open_input)
             async for recording in utterances(microphone, keys, capture):
