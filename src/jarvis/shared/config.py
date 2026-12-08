@@ -222,6 +222,8 @@ class AudioSettings(_Section):
     vad_threshold: float = Field(default=0.5, gt=0.0, lt=1.0)  # speech probability
     # After the tap, listening closes if no speech starts within this time.
     listen_timeout_s: float = Field(default=5.0, gt=0.0)
+    # voice: after an answer, listening stays open this long without the key (M1-09); 0: off.
+    follow_up_s: float = Field(default=8.0, ge=0.0)
 
     @model_validator(mode="after")
     def _durations(self) -> AudioSettings:
@@ -229,6 +231,8 @@ class AudioSettings(_Section):
             raise ValueError("min_utterance_s must be lower than max_utterance_s")
         if self.mode == "voice" and self.listen_timeout_s >= self.max_utterance_s:
             raise ValueError("listen_timeout_s must be lower than max_utterance_s")
+        if self.mode == "voice" and self.follow_up_s >= self.max_utterance_s:
+            raise ValueError("follow_up_s must be lower than max_utterance_s")
         return self
 
 

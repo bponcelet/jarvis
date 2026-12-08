@@ -16,6 +16,10 @@ The end of the utterance is the frame that decided it: the recording stops there
 `ended_monotonic`, where the latency budget starts, is when that frame was captured. The
 turn log keeps measuring from the end of speech, as with the key.
 
+After an answer, `open` listens again without the key for `audio.follow_up_s`, so the
+person can go on without tapping (follow-up window, M1-09). It keeps no pre-roll: what
+came just before is Jarvis's own voice.
+
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
 """
 
@@ -68,7 +72,8 @@ class EndOfSpeech:
         self._frame = frame
         self._silence_frames = math.ceil(end_silence_s * CAPTURE_SAMPLE_RATE / frame)
         self._min_speech_frames = math.ceil(min_utterance_s * CAPTURE_SAMPLE_RATE / frame)
-        self._timeout_samples = round(listen_timeout_s * CAPTURE_SAMPLE_RATE)
+        self._tap_timeout_samples = round(listen_timeout_s * CAPTURE_SAMPLE_RATE)
+        self._timeout_samples = self._tap_timeout_samples
         self._max_samples = round(max_utterance_s * CAPTURE_SAMPLE_RATE)
         self._threshold = threshold
         self._low = max(threshold - HYSTERESIS, 0.01)
@@ -86,12 +91,31 @@ class EndOfSpeech:
         self._started_at = datetime.now(UTC)
 
     def key_down(self) -> None:
-        if self._held or self._state != "idle":
+        was_held, self._held = self._held, True
+        if was_held or self._state != "idle":
             return  # auto-repeat (even after the end), or a tap while listening
-        self._held = True
+        self._listen(self._pre_roll.take(), self._tap_timeout_samples)
+
+    def open(self, timeout_s: float) -> bool:
+        """Listen without the key until speech ends, or `timeout_s` without speech (M1-09).
+
+        Returns False, doing nothing, while already listening. Raises `ValueError` unless
+        `timeout_s` is shorter than `max_utterance_s`.
+        """
+        timeout = round(timeout_s * CAPTURE_SAMPLE_RATE)
+        if not 0 < timeout < self._max_samples:
+            raise ValueError("expected 0 < timeout_s < max_utterance_s")
+        if self._state != "idle":
+            return False
+        self._pre_roll.take()  # Jarvis's own voice, not the person's
+        self._listen([], timeout)
+        return True
+
+    def _listen(self, pre_roll: list[AudioArray], timeout_samples: int) -> None:
         self._state = "listening"
+        self._timeout_samples = timeout_samples
         self._detector.reset()
-        self._blocks = self._pre_roll.take()
+        self._blocks = pre_roll
         self._pending = np.zeros(0, np.float32)
         self._listened = 0
         self._speaking = False
@@ -126,7 +150,7 @@ class EndOfSpeech:
             log.warning("utterance cut at max_utterance_s")
             return self._finish(truncated=True, late_s=0.0)
         if not self._speaking and self._listened >= self._timeout_samples:
-            log.info("no speech after the tap: listening closed")
+            log.info("no speech: listening closed")
             self._state = "idle"
             self._blocks = []
             if self._live is not None:

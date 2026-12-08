@@ -240,6 +240,56 @@ def test_a_key_still_held_after_the_end_does_not_listen_again() -> None:
     assert live.events.count("started") == 2
 
 
+# --- Follow-up window (M1-09) -------------------------------------------------------------------
+
+
+def test_the_follow_up_window_listens_without_the_key() -> None:
+    clock, live = FakeClock(), Live()
+    capture = make(clock, live=live, pre_roll_s=0.2)
+    feed(capture, clock, voice(0.3))  # the end of Jarvis's own voice: no pre-roll is kept
+
+    capture.open(timeout_s=8.0)
+    done = feed(capture, clock, np.concatenate([silence(2.0), voice(0.7), silence(1.0)]))
+
+    assert len(done) == 1
+    assert done[0][1].audio.duration_s == pytest.approx(2.0 + 0.7 + 0.5, abs=0.05)
+    assert live.events[0] == "started" and live.events[-1] == "ended"
+
+
+def test_the_follow_up_window_closes_after_its_own_timeout() -> None:
+    clock, live = FakeClock(), Live()
+    capture = make(clock, live=live, listen_timeout_s=5.0)
+    capture.open(timeout_s=8.0)
+
+    assert feed(capture, clock, silence(7.9)) == []  # longer than a tap's 5 s
+    assert "abandoned" not in live.events
+    assert feed(capture, clock, silence(0.2)) == []
+    assert live.events[-1] == "abandoned"
+    assert feed(capture, clock, np.concatenate([voice(0.7), silence(1.0)])) == []  # ignored
+
+    capture.key_down()  # a tap still works, with the tap's timeout
+    capture.key_up()
+    assert feed(capture, clock, silence(5.1)) == []
+    assert live.events.count("abandoned") == 2
+
+
+def test_opening_while_listening_changes_nothing() -> None:
+    clock, live = FakeClock(), Live()
+    capture = make(clock, live=live)
+    capture.key_down()
+    feed(capture, clock, voice(0.4))
+    capture.open(timeout_s=8.0)
+
+    assert len(feed(capture, clock, np.concatenate([voice(0.3), silence(1.0)]))) == 1
+    assert live.events.count("started") == 1
+
+
+def test_a_window_longer_than_the_maximum_is_refused() -> None:
+    capture = make(FakeClock(), max_utterance_s=10.0)
+    with pytest.raises(ValueError):
+        capture.open(timeout_s=10.0)
+
+
 def test_live_audio_follows_the_utterance() -> None:
     clock, live = FakeClock(), Live()
     capture = make(clock, live=live, pre_roll_s=0.1)

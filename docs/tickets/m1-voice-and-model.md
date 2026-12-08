@@ -159,6 +159,11 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - After Jarvis finishes speaking, listening stays open for `audio.follow_up_s` (default 8 s); silence closes it.
 - A short sound or log line shows the window is open.
 
+**Outcome (2026-12-08)**
+- Done before M1-07, at Ben's request after his M1-06 session: tapping before each question was the main friction. Until the wake word exists, the window replaces the tap, not the wake word.
+- Voice mode only (`audio.mode: voice`): the window needs voice detection. It opens once a reply was heard to the end (answer, stop confirmation, trial note, apology), never after an interrupted reply or "(nothing heard)", so room noise cannot keep listening open. It keeps no pre-roll (Jarvis's own voice), and timers do not ring while it is open.
+- The operator sees `(follow-up: listening for 8 s)`; no sound for now.
+
 **Acceptance criteria**
-- [ ] A follow-up question within 8 s is answered without the wake word; after 8 s, it is ignored.
-- [ ] The conversation context is kept across the follow-up.
+- [x] A follow-up question within 8 s is answered without the wake word; after 8 s, it is ignored (tests: the window with generated audio, 7.9 s open and 8.1 s closed; `jarvis talk` with fakes, a question without a tap is answered in the window and ignored after it).
+- [x] The conversation context is kept across the follow-up (the follow-up request carries the first exchange).

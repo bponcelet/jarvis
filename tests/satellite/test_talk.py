@@ -16,7 +16,12 @@ from typing import Any
 
 import numpy as np
 
-from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
+from jarvis.backends.fake import (
+    FakeLLM,
+    FakeSynthesizer,
+    FakeTranscriber,
+    FakeVoiceActivityDetector,
+)
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
@@ -110,6 +115,7 @@ class Harness:
         turn_log: TurnLog | None = None,
         trial_log: TrialLog | None = None,
         settings: AudioSettings = SETTINGS,
+        detector: FakeVoiceActivityDetector | None = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -136,6 +142,7 @@ class Harness:
                 personality=personality,
                 turn_log=turn_log,
                 trial_log=trial_log,
+                detector=detector,
             )
         )
         self.played: list[np.ndarray] = []
@@ -537,3 +544,88 @@ async def test_a_press_without_a_question_lets_a_timer_ring_again() -> None:
     await harness.quit()
 
     assert "(timer pâtes ringing)" in harness.printed
+
+
+# --- Follow-up window (M1-09) -------------------------------------------------------------------
+
+VOICE = AudioSettings(
+    host_api="wasapi", mode="voice", min_utterance_s=0.0, pre_roll_s=0.0, follow_up_s=1.0
+)
+
+
+async def say(harness: Harness, *, tap: bool) -> None:
+    """0.5 s of speech then 0.7 s of silence at 48 kHz, 4 channels; a tap first if `tap`."""
+    await asyncio.sleep(0)
+    if tap:
+        harness.keys.press()
+        harness.keys.release()
+        await asyncio.sleep(0)
+    for _ in range(25):
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+    for _ in range(35):
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    await asyncio.sleep(0)
+
+
+async def answered(harness: Harness, llm: FakeLLM, count: int) -> None:
+    """Play until the model was asked `count` times and the answer finished."""
+    for _ in range(1000):
+        await harness.play(1, sleep=0.002)
+        if len(llm.requests) >= count and harness.printed.count("first audio") >= count:
+            await harness.play(2, sleep=0.002)  # the reply's task completes
+            return
+    raise AssertionError("Jarvis did not answer")
+
+
+async def test_after_an_answer_a_question_needs_no_tap_within_the_window() -> None:
+    llm = FakeLLM("Il est dix heures.")
+    harness = Harness(llm=llm, settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    await answered(harness, llm, 1)
+    assert "(follow-up: listening for 1 s)" in harness.printed
+
+    harness.transcriber.text = "Et demain ?"
+    await say(harness, tap=False)  # no tap: the window is open
+    await answered(harness, llm, 2)
+    await harness.quit()
+
+    # The conversation goes on: the follow-up sees the first exchange.
+    contents = [message.content for message in llm.requests[1]]
+    assert "Quelle heure est-il ?" in contents and "Il est dix heures." in contents
+    assert contents[-1] == "Et demain ?"
+
+
+async def test_after_the_window_speech_is_ignored_until_a_tap() -> None:
+    llm = FakeLLM("Il est dix heures.")
+    harness = Harness(llm=llm, settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    await answered(harness, llm, 1)
+    for _ in range(60):  # 1.2 s of silence: the window of 1 s closes
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    await say(harness, tap=False)
+    await harness.play(200, sleep=0.002)
+    assert len(llm.requests) == 1
+
+    await say(harness, tap=True)
+    await answered(harness, llm, 2)
+    await harness.quit()
+
+
+async def test_an_interrupted_answer_opens_no_window() -> None:
+    harness = Harness(llm=EndlessLLM(), settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    await harness.play(20, sleep=0.005)
+    harness.keys.press()  # barge-in by the key: a new question, not a follow-up
+    harness.keys.release()
+    await harness.play(5, sleep=0.005)
+    await harness.quit()
+    assert "follow-up" not in harness.printed
+
+
+async def test_push_to_talk_has_no_window() -> None:
+    llm = FakeLLM("Il est dix heures.")
+    harness = Harness(llm=llm)
+    await harness.ask()
+    await answered(harness, llm, 1)
+    await harness.quit()
+    assert "follow-up" not in harness.printed

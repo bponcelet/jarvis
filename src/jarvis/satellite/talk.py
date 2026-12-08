@@ -33,7 +33,7 @@ from jarvis.satellite import streams
 from jarvis.satellite.capture import Microphone, Recording, utterances
 from jarvis.satellite.chime import chime
 from jarvis.satellite.devices import DeviceTable, select_device
-from jarvis.satellite.end_of_speech import how_to_speak, make_capture
+from jarvis.satellite.end_of_speech import EndOfSpeech, how_to_speak, make_capture
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
@@ -138,6 +138,9 @@ class Talk:
         self._reply: asyncio.Task[TurnTimings | None] | None = None
         self._speaking = asyncio.Lock()
         self._listening = False
+        self._played_all = False  # the last reply was heard to the end
+        # Called when a reply was heard to the end: the follow-up window opens (M1-09).
+        self.on_finished: Callable[[], None] | None = None
         self._conversation_id = f"conv_{uuid.uuid4().hex}"
         rings = timer_settings or TimerSettings()
         self.timers = Timers(
@@ -165,12 +168,20 @@ class Talk:
     def answer(self, recording: Recording, session: TranscriptionSession) -> None:
         self._listening = False
         self.interrupt()
+        self._played_all = False
         self._reply = asyncio.ensure_future(self._answer(recording, session))
         self._reply.add_done_callback(self._record)
+        self._reply.add_done_callback(self._finished)
 
     async def wait(self) -> None:
         if self._reply is not None:
             await asyncio.gather(self._reply, return_exceptions=True)
+
+    def _finished(self, task: asyncio.Task[TurnTimings | None]) -> None:
+        if task.cancelled() or task.exception() is not None or not self._played_all:
+            return  # interrupted, failed, or nothing said
+        if self.on_finished is not None:
+            self.on_finished()
 
     def _record(self, task: asyncio.Task[TurnTimings | None]) -> None:
         if not task.cancelled() and task.exception() is None and (timing := task.result()):
@@ -219,13 +230,13 @@ class Talk:
 
             with contextlib.suppress(EngineUnavailableError):
                 async with self._speaking:
-                    await self._speaker.play(confirmations())
+                    self._played_all = await self._speaker.play(confirmations())
             self._print(timings.line())
             return timings
         if self._trial_log is not None and is_trial(question, lang, self._name):
             reply = self._note_trial(lang)
             self._log(heard.model_copy(update={"kind": "trial", "answer": reply}))
-            await self._say(reply, lang)
+            self._played_all = await self._say(reply, lang)
             return None
         turn = Turn(
             self._llm,
@@ -262,13 +273,14 @@ class Talk:
         try:
             async with self._speaking:
                 timings.interrupted = not await self._speaker.play(speech())
+                self._played_all = not timings.interrupted
         except asyncio.CancelledError:
             timings.interrupted = True
             self._print(timings.line())
             raise
         except EngineUnavailableError as exc:
             self._print(f"jarvis: {exc}")
-            await self._apologize(lang)
+            self._played_all = await self._apologize(lang)
         finally:
             self._conversation.add(question, turn.answer, turn.trace)
             tools = tuple(
@@ -351,13 +363,15 @@ class Talk:
 
             await self._speaker.play(ring())
 
-    async def _apologize(self, lang: str) -> None:
-        await self._say(t("error.engine_unavailable", lang), lang)
+    async def _apologize(self, lang: str) -> bool:
+        return await self._say(t("error.engine_unavailable", lang), lang)
 
-    async def _say(self, text: str, lang: str) -> None:
+    async def _say(self, text: str, lang: str) -> bool:
+        """Say `text`; True when it was heard to the end."""
         with contextlib.suppress(EngineUnavailableError):
             async with self._speaking:
-                await self._speaker.play(self._synthesize(text, lang))
+                return await self._speaker.play(self._synthesize(text, lang))
+        return False
 
     def _synthesize(self, text: str, lang: str) -> AsyncIterator[AudioChunk]:
         """Speech for `text`, read in its spoken form ("moins 0 virgule 3 degré", P-04b)."""
@@ -449,6 +463,13 @@ async def run_talk(
             on_abandoned=talk.not_listening,
         )
         capture = make_capture(settings, detector, clock=time.perf_counter, live=live)
+        if isinstance(capture, EndOfSpeech) and settings.follow_up_s > 0:
+
+            def follow_up() -> None:
+                if capture.open(settings.follow_up_s):
+                    print(f"(follow-up: listening for {settings.follow_up_s:g} s)", file=out)
+
+            talk.on_finished = follow_up
         try:
             microphone = Microphone(input_device, open_input=open_input)
             async for recording in utterances(microphone, keys, capture):
