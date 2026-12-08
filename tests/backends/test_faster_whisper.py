@@ -93,11 +93,17 @@ class Loader:
 
 
 def load(
-    loader: Loader, hardware: str = "nvidia-cuda", **settings: Any
+    loader: Loader,
+    hardware: str = "nvidia-cuda",
+    prompts: dict[str, str] | None = None,
+    **settings: Any,
 ) -> FasterWhisperTranscriber:
     return FasterWhisperTranscriber.load(
-        STTSettings(**settings), hardware=hardware, load_model=loader
-    )  # type: ignore[arg-type]
+        STTSettings(**settings),
+        hardware=hardware,  # type: ignore[arg-type]
+        load_model=loader,
+        prompts=prompts,
+    )
 
 
 # --- Contract --------------------------------------------------------------------------------
@@ -341,3 +347,32 @@ async def test_latency_is_logged_but_never_the_text(caplog: pytest.LogCaptureFix
     assert record.device == "cuda" and record.lang == "fr"  # type: ignore[attr-defined]
     for r in caplog.records:
         assert "4321" not in r.getMessage() and "4321" not in str(vars(r))
+
+
+# --- Vocabulary (M1-05) -------------------------------------------------------------------
+
+
+async def test_the_language_prompt_starts_every_decoding() -> None:
+    # Without it Whisper heard "Bonjour Jarvie" 9 times out of 10 (M1-05).
+    model = FakeWhisperModel(language_probs=[("nl", 0.7), ("fr", 0.3)])
+    prompts = {"fr": "Bonjour Jarvis.", "nl": "Hallo Jarvis."}
+    transcriber = load(Loader(model), prompts=prompts)
+    assert model.calls[0].get("initial_prompt") is None  # the warm-up
+    model.calls.clear()
+
+    await transcriber.transcribe(speech(), ["fr"])
+    await transcriber.transcribe(speech(), ["fr", "nl"])  # detected: Dutch
+
+    assert [call["initial_prompt"] for call in model.calls] == ["Bonjour Jarvis.", "Hallo Jarvis."]
+    assert all("hotwords" not in call for call in model.calls)  # they broke "Efface…"
+
+
+@pytest.mark.parametrize("prompts", [{"nl": "Hallo Jarvis."}, {"fr": "  "}])
+async def test_no_prompt_for_a_language_without_one(prompts: dict[str, str]) -> None:
+    model = FakeWhisperModel()
+    transcriber = load(Loader(model), prompts=prompts)
+    model.calls.clear()
+
+    await transcriber.transcribe(speech(), ["fr"])
+
+    assert model.calls[0]["initial_prompt"] is None

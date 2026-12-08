@@ -91,9 +91,9 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - Check with M1-03's synthesized requests and with Ben's voice that the name is recognised and the rest of the transcript is not worse.
 
 **Acceptance criteria**
-- [ ] The name is transcribed correctly in at least 9 of 10 synthesized greetings ("Bonjour Jarvis", "Jarvis, …").
-- [ ] Final-pass time unchanged within 20 ms (M1-03).
-- [ ] Another `assistant_name` works without code change (test with a fake transcriber that checks what it is given).
+- [x] The name is transcribed correctly in at least 9 of 10 synthesized greetings ("Bonjour Jarvis", "Jarvis, …"): 10 of 10 for "Jarvis" (1 of 10 before) and for "Nestor".
+- [x] Final-pass time unchanged within 20 ms (M1-03): transcript median 161 ms, against 155 to 157 ms before.
+- [x] Another `assistant_name` works without code change (test with a fake transcriber that checks what it is given).
 
 ---
 

@@ -23,6 +23,7 @@ import pytest
 
 from jarvis.shared.config import STTSettings
 from jarvis.shared.engines import AudioChunk
+from jarvis.shared.i18n import t
 
 pytestmark = pytest.mark.model
 pytest.importorskip("faster_whisper", reason="needs the voice extra")
@@ -72,7 +73,12 @@ def french_speech(text: str) -> AudioChunk:
 
 @pytest.fixture(scope="module")
 def gpu() -> FasterWhisperTranscriber:
-    transcriber = FasterWhisperTranscriber.load(STTSettings(), hardware="nvidia-cuda")
+    # As Jarvis loads it, with the name sentence (M1-05): Whisper tends to repeat its prompt
+    # on silence and noise, which the test below would catch.
+    prompts = {lang: t("stt.prompt", lang, name="Jarvis") for lang in ("fr", "en")}
+    transcriber = FasterWhisperTranscriber.load(
+        STTSettings(), hardware="nvidia-cuda", prompts=prompts
+    )
     if transcriber.device != "cuda":
         pytest.skip("CUDA unavailable: see the warning above")
     return transcriber
