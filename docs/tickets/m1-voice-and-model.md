@@ -246,7 +246,8 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 The rejected options were a separate transcription process (more latency) and an exception in the allowlist.
 
 **Acceptance criteria**
-- [ ] `av` is absent from `uv.lock` and from an environment synced with every extra.
-- [ ] Transcription and Silero VAD load and work as before (model tests).
-- [ ] A test fails if a lock brings PyAV back.
+- [x] No install of Jarvis gets PyAV: `uv.lock` keeps it only behind the never-true marker, with no wheel, and an environment synced with every extra (`voice`, `cuda`, `training`, `dev`) has no `av`.
+- [x] Transcription and Silero VAD load and work as before: in that environment, the model tests of Silero, faster-whisper (on the GPU) and Kokoro pass (18), and the unit suite too (1,038).
+- [x] A test fails if a lock brings PyAV back (`tests/backends/test_no_pyav.py`).
 
+**After merging**: `uv sync --extra voice --extra cuda --extra training` removes PyAV from an existing environment.
