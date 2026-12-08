@@ -226,7 +226,7 @@ A third pull request fixes what Ben's first session with tools showed:
   - the end of speech, as a UTC time;
   - the milliseconds from it to the transcript, the first token, the first sentence and the first audio;
   - the question and the answer, and the language;
-  - each tool call with its arguments and status;
+  - each tool call with its arguments and status, and since M1-10 what the tool answered (`summary`, `data`);
   - whether the answer was interrupted;
   - the model and the voice;
   - the kind of turn: `answer`, `stop` or `trial`.

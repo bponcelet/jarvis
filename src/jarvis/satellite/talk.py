@@ -328,6 +328,8 @@ class Talk:
                     name=request.name,
                     arguments=dict(request.arguments),
                     status=str(outcome.status),
+                    summary=outcome.summary,
+                    data=dict(outcome.data),
                 )
                 for request, outcome in turn.calls
             )

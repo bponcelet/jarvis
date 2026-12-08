@@ -20,7 +20,11 @@ def record(ended_at: datetime = NOW, **fields: object) -> TurnRecord:
         "answer": "C'est parti pour 10 minutes, minuteur pâtes.",
         "tools": (
             ToolCallRecord(
-                name="timer_start", arguments={"label": "pâtes", "seconds": 600}, status="done"
+                name="timer_start",
+                arguments={"label": "pâtes", "seconds": 600},
+                status="done",
+                summary="timer pâtes started",
+                data={"seconds": 600},
             ),
         ),
         "stt_ms": 180.0,
@@ -50,7 +54,13 @@ def test_each_turn_is_one_json_line_with_every_stage(tmp_path: Path) -> None:
     assert (one["stt_ms"], one["first_token_ms"], one["first_sentence_ms"]) == (180, 1200, 1210)
     assert one["first_audio_ms"] == 1350 and one["interrupted"] is False
     assert one["tools"] == [
-        {"name": "timer_start", "arguments": {"label": "pâtes", "seconds": 600}, "status": "done"}
+        {
+            "name": "timer_start",
+            "arguments": {"label": "pâtes", "seconds": 600},
+            "status": "done",
+            "summary": "timer pâtes started",  # what the tool answered (M1-10)
+            "data": {"seconds": 600},
+        }
     ]
     assert (one["model"], one["voice"], one["kind"]) == (
         "mistral-small3.2:24b",

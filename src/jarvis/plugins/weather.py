@@ -2,7 +2,8 @@
 
 Only the household's coordinates, rounded to 2 decimals (about 1 km), and its time zone
 leave the house. The forecast goes back to the model as data (it phrases the answer in
-the family's language); a missing location or an unreachable service is said from the
+the family's language). Temperatures are rounded to the degree, as Jarvis says them (Ben's
+choice, M1-10); a missing location or an unreachable service is said from the
 locales, never invented.
 
 Open-Meteo's free API is for non-commercial use and its data is CC BY 4.0: see
@@ -12,6 +13,7 @@ Open-Meteo's free API is for non-commercial use and its data is CC BY 4.0: see
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Mapping
 from datetime import date
 from typing import Any, Literal
@@ -108,8 +110,8 @@ def _days(daily: dict[str, list[Any]]) -> list[dict[str, Any]]:
             "date": day,
             "weekday": date.fromisoformat(day).strftime("%A"),
             "condition": CONDITIONS.get(daily["weather_code"][index], "unknown"),
-            "min_c": daily["temperature_2m_min"][index],
-            "max_c": daily["temperature_2m_max"][index],
+            "min_c": _degrees(daily["temperature_2m_min"][index]),
+            "max_c": _degrees(daily["temperature_2m_max"][index]),
             "rain_chance_pct": daily["precipitation_probability_max"][index],
             "rain_mm": daily["precipitation_sum"][index],
             "wind_max_kmh": daily["wind_speed_10m_max"][index],
@@ -118,11 +120,17 @@ def _days(daily: dict[str, list[Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _degrees(celsius: float) -> int:
+    """To the nearest degree, halves away from zero (-2.5 gives -3); never -0."""
+    degrees = math.floor(abs(celsius) + 0.5)
+    return -degrees if celsius < 0 and degrees else degrees
+
+
 def _now(current: dict[str, Any]) -> dict[str, Any]:
     return {
         "time": current["time"],
-        "temperature_c": current["temperature_2m"],
-        "feels_like_c": current["apparent_temperature"],
+        "temperature_c": _degrees(current["temperature_2m"]),
+        "feels_like_c": _degrees(current["apparent_temperature"]),
         "condition": CONDITIONS.get(current["weather_code"], "unknown"),
         "wind_kmh": current["wind_speed_10m"],
     }

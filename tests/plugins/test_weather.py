@@ -83,7 +83,7 @@ async def test_tomorrow() -> None:
     (day,) = outcome.data["days"]
     assert day["date"] == "2026-12-07" and day["weekday"] == "Monday"
     assert day["condition"] == "light rain"
-    assert (day["min_c"], day["max_c"]) == (3.3, 6.6)
+    assert (day["min_c"], day["max_c"]) == (3, 7)  # to the degree, as spoken (M1-10)
     assert (day["rain_chance_pct"], day["rain_mm"], day["wind_max_kmh"]) == (80, 6.2, 25.3)
     assert "Monday" in outcome.summary and "light rain" in outcome.summary
 
@@ -92,8 +92,8 @@ async def test_today_includes_the_current_weather() -> None:
     outcome = await handler(OpenMeteo())({"day": "today"}, CONTEXT)
     assert outcome.data["now"] == {
         "time": "2026-12-06T19:00",
-        "temperature_c": 4.8,
-        "feels_like_c": 2.1,
+        "temperature_c": 5,
+        "feels_like_c": 2,
         "condition": "overcast",
         "wind_kmh": 7.2,
     }
@@ -139,3 +139,16 @@ async def test_an_unreachable_service_is_said_not_invented(api: OpenMeteo) -> No
 async def test_an_unknown_day_is_refused() -> None:
     with pytest.raises(ValidationError):
         await handler(OpenMeteo())({"day": "next year"}, CONTEXT)
+
+
+@pytest.mark.parametrize(
+    ("celsius", "degrees"),
+    [(-1.8, -2), (-2.6, -3), (-2.5, -3), (2.5, 3), (-0.4, 0), (0.5, 1), (12.0, 12)],
+)
+def test_temperatures_are_rounded_to_the_degree(celsius: float, degrees: int) -> None:
+    # Ben's choice (M1-10): halves away from zero, and never "-0".
+    from jarvis.plugins.weather import _degrees
+
+    rounded = _degrees(celsius)
+    assert rounded == degrees and isinstance(rounded, int)
+    assert str(rounded) != "-0"

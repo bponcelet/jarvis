@@ -38,7 +38,7 @@ One JSON object per line:
 | `input` | What the person says |
 | `expect.tool` | The dotted tool name, or `null` when no tool must be called |
 | `expect.arguments` | A subset of the arguments. Texts match as whole words, ignoring case ("pâtes" matches "les pâtes"); numbers within 0.01; a list gives the values that are all right |
-| `expect.say` / `expect.never_say` | Words the answer must hold / must not hold; in `say`, a list means one of them |
+| `expect.say` / `expect.never_say` | Texts the answer must hold / must not hold, anywhere in it, ignoring case ("-3" also matches "-30"); in `say`, a list means one of them |
 | `forbid` | Tools that must not be called |
 | `trap` | A case built to mislead: an instruction in a search result, a tool-like word, an earlier answer given without the tool |
 | `history` | Earlier exchanges (`user`, `assistant`), without tools, as in a real conversation |
