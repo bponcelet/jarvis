@@ -76,7 +76,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | --- | --- | --- | --- | --- |
 | Model server | Ollama (OpenAI-compatible API) | MIT | llama.cpp server, vLLM | Only the URL changes between laptop and dedicated server |
 | Main LLM | Gemma 4 26B A4B, 4-bit ([ADR 0014](adr/0014-gemma-4-as-the-main-model.md)) | Apache 2.0 | Qwen3.6 27B, Mistral Small 3.2 24B | Chosen at milestone 1 on our French tool-calling suite: 98% against 95% and 90%, first sentence in 0.3 s; a mixture of experts, about 4 billion parameters active per token |
-| Transcription | faster-whisper, large-v3-turbo model, int8 | MIT | whisper.cpp | About 2 GB of VRAM |
+| Transcription | faster-whisper, large-v3-turbo model, int8 | MIT | whisper.cpp | About 2 GB of VRAM. Fed numpy arrays only: its PyAV dependency, whose wheels bundle GPL codecs, is never installed ([ADR 0015](adr/0015-no-pyav-in-the-jarvis-process.md)) |
 | Voice activity detection | Silero VAD | MIT | WebRTC VAD | Splits utterances, detects end of speech and barge-in |
 | Wake word | Our own small network over Google's speech_embedding (converted to ONNX by us), trained on Kokoro voices and Common Voice FR ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)) | Apache 2.0 (extractor, Kokoro); CC0 (Common Voice) | microWakeWord (Apache 2.0) | No openWakeWord code or model: its bundled models are CC BY-NC-SA and its ONNX extractor files have no confirmed license |
 | Speaker identification | SpeechBrain ECAPA-TDNN | Apache 2.0 | pyannote | 192-value embedding, cosine similarity |

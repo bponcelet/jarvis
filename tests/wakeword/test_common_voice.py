@@ -245,28 +245,21 @@ def test_odd_descriptions_are_refused_before_downloading(
     assert all("download" not in r.url.path for r in client.seen)  # type: ignore[attr-defined]
 
 
+# One MPEG-1 Layer III frame, 48 kHz, mono, 32 kbit/s, no CRC, every field zero: a
+# valid frame of silence, 1,152 samples, 144 * 32,000 / 48,000 = 96 bytes. Built here
+# because no MP3 encoder is part of Jarvis (PyAV is not installed, ADR 0015).
+SILENT_MP3_FRAME = bytes([0xFF, 0xFB, 0x14, 0xC0]) + bytes(96 - 4)
+
+
 def test_decode_mp3_gives_16_khz_mono_in_memory() -> None:
     pytest.importorskip("miniaudio", reason="needs the training extra")
-    av = pytest.importorskip("av", reason="encodes the test MP3; PyAV is not installed (M1-11)")
-    from jarvis.backends import no_pyav
-
-    if no_pyav.is_stub(av):
-        pytest.skip("encodes the test MP3; PyAV is not installed (M1-11)")
     common_voice.check_decoder()
-    buffer = io.BytesIO()
-    t = np.arange(48_000) / 48_000
-    tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)[None]
-    with av.open(buffer, "w", format="mp3") as container:
-        stream = container.add_stream("libmp3lame", rate=48_000, layout="mono")
-        frame = av.AudioFrame.from_ndarray(tone, format="fltp", layout="mono")
-        frame.rate = 48_000
-        for packet in [*stream.encode(frame), *stream.encode(None)]:
-            container.mux(packet)
 
-    audio = common_voice.decode_mp3(buffer.getvalue())
+    audio = common_voice.decode_mp3(SILENT_MP3_FRAME * 42)  # 42 x 1,152 samples at 48 kHz
 
-    assert audio.dtype == np.float32 and len(audio) == pytest.approx(16_000, abs=100)
-    assert float(np.sqrt(np.mean(audio**2))) == pytest.approx(0.3 / np.sqrt(2), rel=0.1)
+    assert audio.dtype == np.float32 and audio.ndim == 1
+    assert len(audio) == 42 * 1_152 // 3  # resampled to 16 kHz
+    assert not np.any(audio)
 
 
 def test_a_failed_download_never_shows_the_signed_url() -> None:
