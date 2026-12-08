@@ -1,4 +1,4 @@
-"""`uv run python -m jarvis.wakeword <step>`: prepare the wake word's training data (M1-07).
+"""`uv run python -m jarvis.wakeword <step>`: train and measure the wake word (M1-07).
 
 Messages are for the operator (English). Steps write embeddings to `data/wakeword/`.
 """
@@ -19,6 +19,10 @@ from jarvis.shared.engines import EngineUnavailableError
 
 DATA = Path("data") / "wakeword"
 EMBEDDING_MODEL = Path("models") / "speech_embedding.onnx"
+MODEL = Path("models") / "wakeword-jarvis.npz"
+TRAIN_FOLDS = set(range(7))
+VALIDATION_FOLDS = {7}
+TEST_FOLDS = {8, 9}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -34,11 +38,17 @@ def main(argv: list[str] | None = None) -> int:
     voice.add_argument("--limit", type=int, help="read only this many clips (a trial)")
     for step in (synth, voice):
         step.add_argument("--threads", type=int, default=4, help="CPU threads for embeddings")
+    fit = steps.add_parser("train", help="train the model, choose its threshold, measure it")
+    fit.add_argument("--steps", type=int, default=8000)
+    fit.add_argument("--seed", type=int, default=7)
+    fit.add_argument("--out", type=Path, default=MODEL)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     for name in ("httpx", "httpcore", "huggingface_hub"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
+    if args.step == "train":
+        return _train(steps=args.steps, seed=args.seed, out=args.out)
     try:
         embedder = SpeechEmbedder.load(str(EMBEDDING_MODEL), threads=max(1, args.threads))
     except EngineUnavailableError as exc:
@@ -94,6 +104,57 @@ def _common_voice(embedder: SpeechEmbedder, names: list[str], *, limit: int | No
         negatives.save(target)
         print(f"{target}: {negatives.hours:.1f} h of speech, {len(negatives.starts)} clips")
     return 0
+
+
+def _train(*, steps: int, seed: int, out: Path) -> int:
+    from jarvis.wakeword import evaluate
+    from jarvis.wakeword.common_voice import Negatives
+    from jarvis.wakeword.model import Training, train
+    from jarvis.wakeword.synthetic import TEST_VOICES, Examples
+
+    try:
+        positives = Examples.load(DATA / "synthetic-positives.npz")
+        negatives = Examples.load(DATA / "synthetic-negatives.npz")
+    except OSError:
+        print("wakeword: run the synthesize step first", file=sys.stderr)
+        return 2
+    unseen = np.isin(positives.speakers, TEST_VOICES)
+    trained_negatives = ~np.isin(negatives.speakers, TEST_VOICES)
+    voices = [Negatives.load(path) for path in sorted(DATA.glob("common-voice-*.npz"))]
+    rng = np.random.default_rng(seed)
+    draws = [negatives_.sampler(TRAIN_FOLDS, rng) for negatives_ in voices]
+
+    def more_negatives(count: int) -> np.ndarray:
+        share = -(-count // len(draws))
+        return np.concatenate([draw(share) for draw in draws])[:count]
+
+    model = train(
+        "Jarvis",
+        positives.windows[~unseen],
+        negatives.windows[trained_negatives],
+        rng,
+        more_negatives=more_negatives if draws else None,
+        settings=Training(steps=steps),
+    )
+    validation = [c for n in voices for c in n.fold(VALIDATION_FOLDS)]
+    test = [c for n in voices for c in n.fold(TEST_FOLDS)]
+    if validation:
+        streams = [model.score(evaluate.sliding(clip)) for clip in validation]
+        model.threshold = evaluate.choose_threshold(streams)
+    else:
+        print("no Common Voice data: threshold 0.5, false wakes not measured")
+    result = evaluate.measure(model.score, positives.windows[unseen], test, model.threshold)
+    near_misses = negatives.windows[~trained_negatives]
+    false_near = float(np.mean(model.score(near_misses) > model.threshold))
+    model.save(out)
+    print(
+        f"threshold {result.threshold}: {result.detected:.1%} of {int(unseen.sum())} "
+        f"unseen-voice examples detected; {result.false_wakes_per_hour:.2f} false wakes per "
+        f"hour over {result.hours:.1f} h of unheard Common Voice speakers; "
+        f"{false_near:.1%} of the unseen voices' near misses and sentences accepted"
+    )
+    print(f"acceptance: {'pass' if result.passes() else 'FAIL'}; model written to {out}")
+    return 0 if result.passes() else 1
 
 
 if __name__ == "__main__":

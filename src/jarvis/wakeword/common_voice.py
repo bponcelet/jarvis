@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from jarvis.backends.speech_embedding import STEP_SAMPLES
 from jarvis.wakeword import clips
+from jarvis.wakeword.clips import WINDOW_EMBEDDINGS
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +189,27 @@ class Negatives:
             for start, end, fold in zip(self.starts, ends, self.folds, strict=True)
             if int(fold) in folds
         ]
+
+    def sampler(
+        self, folds: set[int], rng: np.random.Generator
+    ) -> Callable[[int], npt.NDArray[np.float16]]:
+        """Draws random 16-embedding windows lying inside one clip of `folds`."""
+        ends = np.array([*self.starts[1:], len(self.embeddings)])
+        keep = np.isin(self.folds, list(folds)) & (ends - self.starts >= WINDOW_EMBEDDINGS)
+        starts = np.concatenate(
+            [
+                np.arange(s, e - WINDOW_EMBEDDINGS + 1)
+                for s, e in zip(self.starts[keep], ends[keep], strict=True)
+            ]
+            or [np.zeros(0, np.int64)]
+        )
+        view = np.lib.stride_tricks.sliding_window_view(self.embeddings, WINDOW_EMBEDDINGS, axis=0)
+
+        def draw(count: int) -> npt.NDArray[np.float16]:
+            chosen = starts[rng.integers(len(starts), size=count)]
+            return np.ascontiguousarray(view[chosen].transpose(0, 2, 1))
+
+        return draw
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
