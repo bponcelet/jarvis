@@ -94,7 +94,7 @@ Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.co
 
 ### Hardware independence
 
-Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, and `VoiceActivityDetector` since M1-06); only the adapters in `backends/` know which hardware they run on.
+Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, `VoiceActivityDetector` since M1-06, and `WakeWordDetector` since M1-07); only the adapters in `backends/` know which hardware they run on.
 
 | Hardware | LLM | Transcription | Voice and speaker embeddings |
 | --- | --- | --- | --- |

@@ -2,13 +2,15 @@
 
 The archives come from Mozilla Data Collective: an API key (`MDC_API_KEY`, in `.env`)
 and, once per dataset, the terms accepted on its web page. Each archive is read as it
-downloads: the MP3 clips are decoded in memory and only their embeddings are kept (no
-audio on disk, AGENTS.md rule 4). Its SHA-256 is checked against the published one;
-if it differs, nothing is kept.
+downloads: the MP3 clips are decoded in memory (miniaudio, `training` extra) and only
+their embeddings are kept (no audio on disk, AGENTS.md rule 4). The archive's size and
+SHA-256 are checked against the published ones; if they differ, nothing is kept.
 
 Speakers are split into 10 folds by a hash of their Common Voice id, which is then
-dropped: the false-wake test runs on speakers the model never heard. The platform's
-terms forbid re-identifying speakers; nothing here tries to.
+dropped: the false-wake test runs on speakers the model never heard. A clip whose
+speaker is not in the archive's tables is dropped, so no speaker can end up in two
+folds. A clip whose sentence holds the wake word is dropped too: it is not a negative.
+The platform's terms forbid re-identifying speakers; nothing here tries to.
 """
 
 from __future__ import annotations
@@ -17,8 +19,10 @@ import csv
 import hashlib
 import io
 import logging
+import re
 import tarfile
 import time
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -27,7 +31,7 @@ from typing import IO, Any
 import httpx
 import numpy as np
 import numpy.typing as npt
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from jarvis.backends.speech_embedding import STEP_SAMPLES
 from jarvis.wakeword import clips
@@ -42,11 +46,16 @@ DATASETS = {
     "spontaneous": "cmu5z135s00ginq072mliz1as",  # Spontaneous Speech 5.0, French
 }
 LICENSE = "CC0-1.0"
+MAX_BYTES = 2_000_000_000  # the full 30 GB French set would hold far more than needed
 FOLDS = 10
-LEAD_S = 0.5  # silence before each clip, so that its first words are seen whole
+LEAD_S = 0.5  # quiet before each clip, so that its first words are seen whole
 TRAIL_S = 0.3
+MAX_UNMATCHED = 0.05  # clips without a speaker: above this share, the tables were not read
+WAKE_WORD = re.compile(r"jarvis", re.IGNORECASE)
+INSTALL_HINT = "uv sync --extra voice --extra training"
 _SPEAKER_COLUMNS = ("client_id",)
 _FILE_COLUMNS = ("path", "audio_file", "file", "filename")
+_TEXT_COLUMNS = ("sentence", "transcription", "text")
 
 
 class CommonVoiceError(Exception):
@@ -60,19 +69,32 @@ class Dataset(BaseModel):
     name: str
     license: str = Field(alias="licenseAbbreviation")
     checksum: str
-    size_bytes: int = Field(alias="sizeBytes")
+    size_bytes: int = Field(alias="sizeBytes", gt=0)
     filename: str
     url: str = Field(default="", alias="datasetUrl")
 
+    @field_validator("checksum")
+    @classmethod
+    def _sha256(cls, value: str) -> str:
+        digest = value.strip().lower().removeprefix("sha256:")
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("the published checksum is not a SHA-256")
+        return digest
+
 
 def dataset(client: httpx.Client, dataset_id: str) -> Dataset:
-    """The dataset's description; refuses one whose license is not CC0."""
+    """The dataset's description; refuses one that is not CC0 or is too large."""
     response = client.get(f"{API}/datasets/{dataset_id}")
     response.raise_for_status()
     body = response.json()
-    info = Dataset.model_validate(body.get("data", body))
+    try:
+        info = Dataset.model_validate(body.get("data", body))
+    except ValidationError as exc:
+        raise CommonVoiceError(f"unexpected description of {dataset_id}: {exc}") from exc
     if info.license != LICENSE:
         raise CommonVoiceError(f"{info.name} is under {info.license}, not {LICENSE}")
+    if info.size_bytes > MAX_BYTES:
+        raise CommonVoiceError(f"{info.name} is {info.size_bytes / 1e9:.1f} GB: too large")
     return info
 
 
@@ -116,8 +138,7 @@ class _Reader(io.RawIOBase):
             chunk = next(self._chunks, None)
             if chunk is None:
                 return 0
-            self.sha256.update(chunk)
-            self.size += len(chunk)
+            self._take(chunk)
             self._buffer = chunk
         count = min(len(target), len(self._buffer))
         target[:count] = self._buffer[:count]
@@ -127,8 +148,11 @@ class _Reader(io.RawIOBase):
     def drain(self) -> None:
         """Hash what is left after the archive's end (padding)."""
         for chunk in self._chunks:
-            self.sha256.update(chunk)
-            self.size += len(chunk)
+            self._take(chunk)
+
+    def _take(self, chunk: bytes) -> None:
+        self.sha256.update(chunk)
+        self.size += len(chunk)
 
 
 @dataclass
@@ -154,7 +178,7 @@ class Negatives:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(path, embeddings=self.embeddings, starts=self.starts, folds=self.folds)
+        np.savez_compressed(path, embeddings=self.embeddings, starts=self.starts, folds=self.folds)
 
     @classmethod
     def load(cls, path: Path) -> Negatives:
@@ -162,8 +186,15 @@ class Negatives:
             return cls(data["embeddings"], data["starts"], data["folds"])
 
 
-def fold_of(name: str) -> int:
-    return hashlib.sha256(name.encode("utf-8")).digest()[0] % FOLDS
+def fold_of(speaker: str) -> int:
+    digest = hashlib.sha256(speaker.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") % FOLDS
+
+
+@dataclass
+class _Tables:
+    speakers: dict[str, str]
+    sentences: dict[str, str]
 
 
 def read_archive(
@@ -172,12 +203,16 @@ def read_archive(
     decode: Callable[[bytes], Floats],
     *,
     limit: int | None = None,
+    seed: int = 0,
 ) -> Negatives:
-    """Embeddings of every MP3 clip of a Common Voice archive, read as a stream."""
+    """Embeddings of every MP3 clip of a Common Voice archive, read as a stream.
+
+    With `limit` (a trial), reading stops after that many clips; the tables that come
+    after them may not be seen, so clips without a speaker are kept, all in one fold.
+    """
     per_clip: dict[str, npt.NDArray[np.float16]] = {}
-    speakers: dict[str, str] = {}
-    lead = np.zeros(int(LEAD_S * clips.RATE), np.float32)
-    trail = np.zeros(int(TRAIL_S * clips.RATE), np.float32)
+    tables = _Tables({}, {})
+    rng = np.random.default_rng(seed)
     started = time.perf_counter()
     with tarfile.open(fileobj=archive, mode="r|gz") as tar:
         for member in tar:
@@ -188,48 +223,77 @@ def read_archive(
             if file is None:
                 continue
             if name.endswith(".tsv"):
-                speakers.update(_speakers(file.read().decode("utf-8", errors="replace")))
+                _read_table(file.read().decode("utf-8", errors="replace"), tables)
             elif name.endswith(".mp3"):
                 if limit is not None and len(per_clip) >= limit:
                     break  # a trial run: the rest is not downloaded
                 try:
                     audio = decode(file.read())
                 except Exception as exc:  # one damaged clip does not stop the rest
-                    log.warning("skipped a clip that does not decode: %s", exc)
+                    log.warning("skipped a clip that does not decode: %s", type(exc).__name__)
                     continue
-                padded = np.concatenate([lead, audio, trail])
-                per_clip[name] = embed(padded).astype(np.float16)
+                per_clip[name] = embed(_padded(audio, rng)).astype(np.float16)
                 if len(per_clip) % 1000 == 0:
                     log.info("%d clips, %.0f s", len(per_clip), time.perf_counter() - started)
-    names = sorted(per_clip)
-    folds = [fold_of(speakers.get(name, name)) for name in names]
-    unmatched = sum(name not in speakers for name in names)
-    if unmatched:
-        log.warning("%d clips have no speaker in the archive's tables", unmatched)
+    return _assemble(per_clip, tables, trial=limit is not None)
+
+
+def _padded(audio: Floats, rng: np.random.Generator) -> Floats:
+    """The clip with quiet before and after, at a microphone's noise floor, as live."""
+    lead, trail = int(LEAD_S * clips.RATE), int(TRAIL_S * clips.RATE)
+    floor = rng.standard_normal(lead + len(audio) + trail).astype(np.float32) * clips.FLOOR
+    floor[lead : lead + len(audio)] += audio
+    return floor
+
+
+def _assemble(
+    per_clip: dict[str, npt.NDArray[np.float16]], tables: _Tables, *, trial: bool
+) -> Negatives:
+    if not per_clip:
+        raise CommonVoiceError("the archive held no clip that could be read")
+    said = [name for name in per_clip if WAKE_WORD.search(tables.sentences.get(name, ""))]
+    unmatched = [name for name in per_clip if name not in tables.speakers]
+    if said:
+        log.info("dropped %d clips whose sentence holds the wake word", len(said))
+    if trial:
+        folds = {name: fold_of(tables.speakers.get(name, "")) for name in per_clip}
+    else:
+        if len(unmatched) > MAX_UNMATCHED * len(per_clip):
+            raise CommonVoiceError(
+                f"{len(unmatched)} of {len(per_clip)} clips have no speaker in the "
+                "archive's tables: folds by speaker are impossible"
+            )
+        if unmatched:
+            log.warning("dropped %d clips without a speaker", len(unmatched))
+        folds = {name: fold_of(tables.speakers[name]) for name in per_clip if name not in unmatched}
+    names = sorted(name for name in folds if name not in said)
     lengths = [len(per_clip[name]) for name in names]
-    starts = np.cumsum([0, *lengths[:-1]]).astype(np.int64) if names else np.zeros(0, np.int64)
-    embeddings = (
+    return Negatives(
         np.concatenate([per_clip[name] for name in names])
         if names
-        else np.zeros((0, 96), np.float16)
+        else np.zeros((0, 96), np.float16),
+        np.cumsum([0, *lengths[:-1]]).astype(np.int64)[: len(names)],
+        np.array([folds[name] for name in names], np.int8),
     )
-    return Negatives(embeddings, starts, np.array(folds, np.int8))
 
 
-def _speakers(table: str) -> dict[str, str]:
-    """Clip file name to speaker id, from one of the archive's TSV tables."""
+def _read_table(table: str, tables: _Tables) -> None:
+    """Speaker and sentence of each clip, from one of the archive's TSV tables."""
     rows = csv.DictReader(io.StringIO(table), delimiter="\t", quoting=csv.QUOTE_NONE)
     columns = rows.fieldnames or []
-    speaker = next((c for c in _SPEAKER_COLUMNS if c in columns), None)
     file = next((c for c in _FILE_COLUMNS if c in columns), None)
-    if speaker is None or file is None:
-        return {}
-    found: dict[str, str] = {}
+    if file is None:
+        return
+    speaker = next((c for c in _SPEAKER_COLUMNS if c in columns), None)
+    text = next((c for c in _TEXT_COLUMNS if c in columns), None)
     for row in rows:
-        path, client = row.get(file) or "", row.get(speaker) or ""
-        if path and client:
-            found[PurePosixPath(path).name] = client
-    return found
+        name = PurePosixPath(row.get(file) or "").name
+        if not name:
+            continue
+        if speaker and row.get(speaker):
+            tables.speakers[name] = row[speaker]
+        if text and row.get(text):
+            tables.sentences[name] = tables.sentences.get(name, "") + " " + row[text]
 
 
 def download(
@@ -248,36 +312,48 @@ def download(
         info = dataset(client, dataset_id)
         url = download_url(client, info, key)
         log.info("reading %s (%.0f MB)", info.name, info.size_bytes / 1e6)
+        if limit is not None:
+            log.warning("a trial of %d clips: the archive's SHA-256 is not checked", limit)
         with client.stream("GET", url) as response:
             response.raise_for_status()
             reader = _Reader(response.iter_bytes(1 << 20))
             negatives = read_archive(io.BufferedReader(reader, 1 << 20), embed, decode, limit=limit)
             if limit is None:
                 reader.drain()
-    except httpx.HTTPError as exc:
-        raise CommonVoiceError(f"download failed: {exc}") from exc
+    except httpx.HTTPError as exc:  # the message may hold the signed download URL
+        raise CommonVoiceError(f"download failed: {type(exc).__name__}") from exc
+    except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
+        raise CommonVoiceError(f"the archive is damaged or cut: {exc}") from exc
     finally:
         if own:
             client.close()
-    if limit is None and reader.sha256.hexdigest() != info.checksum:
-        raise CommonVoiceError(f"{info.name}: the archive's SHA-256 differs; nothing kept")
+    if limit is None:
+        if reader.size != info.size_bytes:
+            raise CommonVoiceError(
+                f"{info.name}: {reader.size} bytes received, {info.size_bytes} published; "
+                "nothing kept"
+            )
+        if reader.sha256.hexdigest() != info.checksum:
+            raise CommonVoiceError(f"{info.name}: the archive's SHA-256 differs; nothing kept")
     return negatives
 
 
+def check_decoder() -> None:
+    """Raises `CommonVoiceError` if the MP3 decoder is missing (before any download)."""
+    try:
+        import miniaudio  # noqa: F401
+    except ImportError as exc:
+        raise CommonVoiceError(f"miniaudio is missing: run `{INSTALL_HINT}`") from exc
+
+
 def decode_mp3(data: bytes) -> Floats:
-    """An MP3 clip as 16 kHz mono floats, decoded in memory with PyAV."""
-    import av
+    """An MP3 clip as 16 kHz mono floats, decoded in memory with miniaudio."""
+    import miniaudio
 
-    parts: list[Floats] = []
-    with av.open(io.BytesIO(data), mode="r") as container:
-        resampler = av.AudioResampler(format="flt", layout="mono", rate=clips.RATE)
-        for frame in container.decode(audio=0):
-            parts.extend(_floats(out.to_ndarray()) for out in resampler.resample(frame))
-        parts.extend(_floats(out.to_ndarray()) for out in resampler.resample(None))
-    if not parts:
-        return np.zeros(0, np.float32)
-    return np.concatenate(parts).astype(np.float32)
-
-
-def _floats(array: npt.NDArray[Any]) -> Floats:
-    return np.asarray(array, np.float32).reshape(-1)
+    sound = miniaudio.decode(
+        data,
+        output_format=miniaudio.SampleFormat.FLOAT32,
+        nchannels=1,
+        sample_rate=clips.RATE,
+    )
+    return np.frombuffer(sound.samples, dtype=np.float32).copy()

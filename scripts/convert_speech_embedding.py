@@ -36,10 +36,12 @@ sys.path.insert(0, str(ROOT / "src"))
 from jarvis.backends.speech_embedding import (  # noqa: E402
     EMBEDDING_SIZE,
     MEL_BANDS,
+    STEP_SAMPLES,
     WINDOW_FRAMES,
     WINDOW_SAMPLES,
     log_mel,
     mel_matrix,
+    windows,
 )
 
 GOOGLE_MODEL = "https://tfhub.dev/google/speech_embedding/1"
@@ -53,6 +55,15 @@ def check_signals() -> np.ndarray:
     t = np.arange(WINDOW_SAMPLES) / 16_000
     tone = 0.3 * np.sin(2 * np.pi * 220 * t) * np.sin(2 * np.pi * 3 * t)
     return np.stack([*noise, tone]).astype(np.float32)
+
+
+def long_signal() -> np.ndarray:
+    """1.975 s of a gliding tone over noise: 16 embeddings, to check the framing."""
+    rng = np.random.default_rng(1)
+    samples = WINDOW_SAMPLES + 15 * STEP_SAMPLES
+    t = np.arange(samples) / 16_000
+    glide = 0.2 * np.sin(2 * np.pi * (150 + 400 * t) * t)
+    return (glide + 0.02 * rng.standard_normal(samples)).astype(np.float32)
 
 
 def build(tf: object) -> object:
@@ -103,7 +114,10 @@ def main() -> int:
     model.set_weights(google.get_weights())  # type: ignore[attr-defined]
     first = model.layers[2]  # type: ignore[attr-defined]
     weights = first.get_weights()[0]
-    first.set_weights([weights - weights.mean(axis=(0, 1), keepdims=True)])  # zero-mean conv
+    # Google's first layer is a "ZeroMeanConv2d" (MudpuppyLite/ZeroMeanConv2d in its graph):
+    # the kernel minus its mean over the 3x3 window, per output channel. The hub layer gives
+    # the raw kernel; subtract the mean here, as that layer does when it runs.
+    first.set_weights([weights - weights.mean(axis=(0, 1), keepdims=True)])
 
     signals = check_signals()
     expected = np.stack([google(s[None]).numpy().reshape(EMBEDDING_SIZE) for s in signals])
@@ -111,6 +125,15 @@ def main() -> int:
     rebuilt = model(mels).numpy().reshape(len(signals), EMBEDDING_SIZE)  # type: ignore[operator]
     if not report("rebuilt network", rebuilt, expected):
         return fail("the rebuilt network differs from Google's module")
+    long = long_signal()
+    expected_long = google(long[None]).numpy().reshape(-1, EMBEDDING_SIZE)
+    long_mels = windows(log_mel(long))[..., None]
+    rebuilt_long = model(long_mels).numpy().reshape(-1, EMBEDDING_SIZE)  # type: ignore[operator]
+    print(f"long signal: {len(expected_long)} embeddings from Google, {len(rebuilt_long)} ours")
+    if rebuilt_long.shape != expected_long.shape or not report(
+        "framing over 1.975 s", rebuilt_long, expected_long
+    ):
+        return fail("the framing differs from Google's module over a long signal")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     spec = tf.TensorSpec((None, WINDOW_FRAMES, MEL_BANDS, 1), tf.float32, name="log_mel")
@@ -121,7 +144,7 @@ def main() -> int:
         args.out.unlink()
         return fail("the ONNX model differs from Google's module")
     check = args.out.with_suffix(".check.npz")
-    np.savez(check, embeddings=expected)
+    np.savez(check, embeddings=expected, long=expected_long)
     print(f"wrote {args.out} ({args.out.stat().st_size // 1024} KB) and {check.name}")
     return 0
 

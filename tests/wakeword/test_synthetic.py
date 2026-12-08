@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from jarvis.wakeword import clips, synthetic
 from jarvis.wakeword.synthetic import Examples, Phrases
@@ -92,3 +93,15 @@ def test_the_french_phrases_load() -> None:
     assert "ʒaʁvˈis" in phrases.wake_word
     assert len(phrases.confusables) >= 10 and len(phrases.sentences) >= 10
     assert not any("jarvis" in text.lower() for text in phrases.confusables + phrases.sentences)
+
+
+def test_silence_from_kokoro_is_never_a_positive() -> None:
+    class Mute(FakeKokoro):
+        def render(
+            self, phonemes: str, style_table: np.ndarray, *, speed: float = 1.0
+        ) -> np.ndarray:
+            return np.zeros(0, np.float32)
+
+    synthesis = synthetic.Synthesis(Mute())
+    with pytest.raises(ValueError, match="said nothing"):
+        synthesis.say("ʒaʁvˈis", np.zeros((4, 256), np.float32), 1.0)

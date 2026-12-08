@@ -155,16 +155,6 @@ class FakeSpeakerEncoder:
         return (vector / np.linalg.norm(vector)).astype(np.float32)
 
 
-if TYPE_CHECKING:
-    # mypy checks full signatures here; `isinstance` on the protocols only checks names.
-    from jarvis.shared.engines import LLMClient, SpeakerEncoder, Synthesizer, Transcriber
-
-    _llm: LLMClient = FakeLLM()
-    _transcriber: Transcriber = FakeTranscriber()
-    _synthesizer: Synthesizer = FakeSynthesizer()
-    _speaker_encoder: SpeakerEncoder = FakeSpeakerEncoder()
-
-
 class FakeWakeWordDetector:
     """Hears a loud frame as the name: 1.0 when a frame's RMS is above `level`.
 
@@ -210,3 +200,22 @@ class FakeVoiceActivityDetector:
 
     def reset(self) -> None:
         self.resets += 1
+
+
+if TYPE_CHECKING:
+    # mypy checks full signatures here; `isinstance` on the protocols only checks names.
+    from jarvis.shared.engines import (
+        LLMClient,
+        SpeakerEncoder,
+        Synthesizer,
+        Transcriber,
+        VoiceActivityDetector,
+        WakeWordDetector,
+    )
+
+    _llm: LLMClient = FakeLLM()
+    _transcriber: Transcriber = FakeTranscriber()
+    _synthesizer: Synthesizer = FakeSynthesizer()
+    _speaker_encoder: SpeakerEncoder = FakeSpeakerEncoder()
+    _wake_word: WakeWordDetector = FakeWakeWordDetector()
+    _vad: VoiceActivityDetector = FakeVoiceActivityDetector()

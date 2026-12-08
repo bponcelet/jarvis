@@ -29,6 +29,7 @@ ROOM_RT60_S = (0.15, 0.7)
 ROOM_PROBABILITY = 0.6
 BABBLE_PROBABILITY = 0.3
 FLOOR = 1e-4  # a microphone's own noise, always there
+NOISE_FLOOR_HZ = 60.0
 
 
 def rms(audio: Floats) -> float:
@@ -47,10 +48,14 @@ def room(audio: Floats, rng: np.random.Generator, rt60_s: float) -> Floats:
 
 
 def coloured_noise(samples: int, rng: np.random.Generator, exponent: float) -> Floats:
-    """Noise whose power falls as 1/f**exponent (0 white, 1 pink, 2 brown), RMS 1."""
+    """Noise whose power falls as 1/f**exponent (0 white, 1 pink, 2 brown), RMS 1.
+
+    The slope stops at `NOISE_FLOOR_HZ`: below it, brown noise would put almost all its
+    power where the speech embedding does not listen (it starts at 60 Hz), and the
+    signal-to-noise ratios asked for would not be the ones the model hears.
+    """
     spectrum = np.fft.rfft(rng.standard_normal(samples))
-    frequencies = np.fft.rfftfreq(samples)
-    frequencies[0] = frequencies[1] if samples > 1 else 1.0
+    frequencies = np.maximum(np.fft.rfftfreq(samples, 1 / RATE), NOISE_FLOOR_HZ)
     noise = np.fft.irfft(spectrum / frequencies ** (exponent / 2), samples)
     level = rms(noise.astype(np.float32))
     return (noise / level if level else noise).astype(np.float32)

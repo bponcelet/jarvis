@@ -22,7 +22,7 @@ from jarvis.backends.speech_embedding import SpeechEmbedder  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "models" / "speech_embedding.onnx"
 sys.path.insert(0, str(ROOT / "scripts"))
-from convert_speech_embedding import check_signals  # noqa: E402
+from convert_speech_embedding import check_signals, long_signal  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -35,6 +35,13 @@ def embedder() -> SpeechEmbedder:
 def test_the_embeddings_are_google_s(embedder: SpeechEmbedder) -> None:
     expected = np.load(MODEL.with_suffix(".check.npz"))["embeddings"]
     got = np.concatenate([embedder.embed(signal) for signal in check_signals()])
+    assert np.abs(got - expected).max() / np.abs(expected).max() < 1e-3
+
+
+def test_one_embedding_every_80_ms_as_google_frames_it(embedder: SpeechEmbedder) -> None:
+    expected = np.load(MODEL.with_suffix(".check.npz"))["long"]
+    got = embedder.embed(long_signal())
+    assert got.shape == expected.shape == (16, 96)
     assert np.abs(got - expected).max() / np.abs(expected).max() < 1e-3
 
 

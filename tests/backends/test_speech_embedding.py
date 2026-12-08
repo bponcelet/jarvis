@@ -79,3 +79,14 @@ def test_live_audio_gives_the_same_embeddings_as_the_whole_clip() -> None:
 def test_a_missing_model_says_how_to_make_it(tmp_path: Any) -> None:
     with pytest.raises(EngineUnavailableError, match="convert_speech_embedding"):
         SpeechEmbedder.load(str(tmp_path / "speech_embedding.onnx"))
+
+
+def test_uneven_blocks_give_the_same_embeddings() -> None:
+    embedder = SpeechEmbedder(FakeSession())
+    clip = speech_like(2.5)
+    stream = EmbeddingStream(embedder)
+    sizes = np.random.default_rng(3).integers(1, 3_000, size=200)
+    cuts = np.cumsum(sizes)
+    blocks = np.split(clip, cuts[cuts < len(clip)])
+    live = np.concatenate([stream.push(block) for block in blocks])
+    np.testing.assert_allclose(live, embedder.embed(clip), rtol=1e-6)

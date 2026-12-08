@@ -304,3 +304,23 @@ async def test_fake_pipeline_round_trip() -> None:
 
     embedding = await FakeSpeakerEncoder().embed(audio)
     assert embedding.shape == (192,)
+
+
+# --- Wake word (M1-07) ----------------------------------------------------------------
+
+
+def test_the_fake_wake_word_detector_keeps_the_contract() -> None:
+    from jarvis.backends.fake import FakeWakeWordDetector
+    from jarvis.shared.engines import WakeWordDetector
+
+    detector = FakeWakeWordDetector(level=0.1)  # the tone's RMS is 0.21
+    assert isinstance(detector, WakeWordDetector)
+    assert detector.frame_samples == 1280 and detector.word == "Jarvis"
+    assert detector.score(_tone(0.08).samples) == 1.0
+    assert detector.score(_silence(0.08).samples) == 0.0
+    with pytest.raises(ValueError, match="1280"):
+        detector.score(_silence(0.1).samples)
+    detector.reset()
+    assert (detector.frames, detector.resets) == (2, 1)
+    doc = WakeWordDetector.score.__doc__ or ""
+    assert "float32" in doc and "kHz" in doc and "ValueError" in doc

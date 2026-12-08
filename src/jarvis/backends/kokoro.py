@@ -257,6 +257,8 @@ class KokoroSynthesizer:
 
     def style_table(self, voice: str) -> npt.NDArray[np.float32]:
         """A voice's style vectors, shape (n, 256), whatever its language (training data)."""
+        if not re.fullmatch(r"[a-z]{2}_[a-z0-9]+", voice):
+            raise ValueError(f"unknown Kokoro voice {voice!r}")
         return self._voice(voice)
 
     def phonemes(self, text: str, lang: str) -> str:
@@ -326,7 +328,7 @@ class KokoroSynthesizer:
         feed = {
             "input_ids": np.array([[0, *tokens, 0]], dtype=np.int64),
             "style": style.astype(np.float32),
-            "speed": np.array([speed or self._settings.speed], dtype=np.float32),
+            "speed": np.array([self._settings.speed if speed is None else speed], dtype=np.float32),
         }
         with self._lock:
             try:

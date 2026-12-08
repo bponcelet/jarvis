@@ -40,11 +40,14 @@ VOICES = (
     "pm_alex", "pm_santa", "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi", "zm_yunjian",
     "zm_yunxi", "zm_yunxia", "zm_yunyang",
 )  # fmt: skip
-# Never trained on: the "unseen voices" of the acceptance criterion. Spread over the
-# accents and both sexes, like the training voices.
+# Never trained on: the "unseen voices" of the acceptance criterion, five women and five
+# men of several accents. Some Kokoro voices are one speaker in two languages (em_alex
+# and pm_alex, ef_dora and pf_dora: style vectors correlated at 0.97, against 0.41 for
+# a typical pair); none of these is here, and no test voice correlates above 0.85 with
+# a training voice (tests/wakeword/test_voices_model.py).
 TEST_VOICES = (
-    "af_nova", "am_onyx", "bf_isabella", "bm_george", "em_alex", "hf_beta", "if_sara",
-    "jm_kumo", "pm_alex", "zf_xiaoni",
+    "af_nova", "am_michael", "am_onyx", "bf_isabella", "bm_george", "hf_beta", "if_sara",
+    "im_nicola", "jm_kumo", "zf_xiaoni",
 )  # fmt: skip
 TRAIN_VOICES = tuple(voice for voice in VOICES if voice not in TEST_VOICES)
 SPEEDS = (0.8, 1.25)
@@ -129,6 +132,8 @@ class Synthesis:
 
     def say(self, phonemes: str, style: Floats, speed: float) -> Floats:
         audio = self._renderer.render(phonemes, style, speed=speed)
+        if not len(audio):  # a noise-only window labelled positive would teach nonsense
+            raise ValueError(f"Kokoro said nothing for {phonemes!r}: unknown phonemes?")
         return resample(AudioChunk(audio, KOKORO_RATE), clips.RATE).samples
 
     def text(self, text: str) -> str:
@@ -180,7 +185,7 @@ def _positive_windows(
     rng: np.random.Generator,
     augmentations: int,
 ) -> Iterator[Floats]:
-    follow_ups = [synthesis.say(synthesis.text(t), style, 1.0) for t in phrases.follow_ups[:2]]
+    follow_ups = [synthesis.say(synthesis.text(t), style, 1.0) for t in phrases.follow_ups]
     for word in phrases.wake_word:
         for speed in (rng.uniform(*SPEEDS) for _ in range(3)):
             prefix = phrases.prefixes[int(rng.integers(len(phrases.prefixes)))]
@@ -197,7 +202,8 @@ def _negative_windows(
     synthesis: Synthesis, style: Floats, phrases: Phrases, rng: np.random.Generator
 ) -> Iterator[Floats]:
     """Near-miss words ending where the word would, and ordinary sentences anywhere."""
-    sentences = rng.choice(len(phrases.sentences), size=min(6, len(phrases.sentences)))
+    count = min(6, len(phrases.sentences))
+    sentences = rng.choice(len(phrases.sentences), size=count, replace=False)
     spoken = [phrases.sentences[int(i)] for i in sentences]
     babble: list[Floats] = []
     for text in phrases.confusables:

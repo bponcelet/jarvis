@@ -66,4 +66,5 @@ Models and datasets used to build Jarvis's own models (AGENTS rule 2). Not read 
 | --- | --- | --- | --- |
 | Google speech_embedding (Kaggle `google/speech-embedding`, version 1) | Apache-2.0 | Wake-word feature extractor (M1-07, ADR 0012 note), converted to ONNX by our script. Not openWakeWord's copies, whose license is unconfirmed | Ben, 2026-12-08 |
 | Common Voice French, Mozilla Data Collective ("Scripted Speech 26.0 – French of France", "Spontaneous Speech 5.0 – French") | CC0-1.0; platform terms forbid re-identifying speakers and re-hosting the data | Negative examples for the wake word (M1-07). Decoded in memory, only embeddings kept, never re-hosted | Ben, 2026-12-08 |
+| Kokoro-82M and its 54 voices (`onnx-community/Kokoro-82M-v1.0-ONNX`) | Apache-2.0 | Already Jarvis's speech synthesis (ADR 0011); also says the wake word and near-miss phrases for training (M1-07) | Ben, 2026-12-03 (P-04) |
 | TensorFlow, TensorFlow Hub, tf2onnx | Apache-2.0 | Only in the one-off conversion script's own environment, never a dependency of Jarvis | Ben, 2026-12-08 |

@@ -71,6 +71,11 @@ def _common_voice(embedder: SpeechEmbedder, names: list[str], *, limit: int | No
 
     from jarvis.wakeword import common_voice
 
+    try:
+        common_voice.check_decoder()
+    except common_voice.CommonVoiceError as exc:
+        print(f"wakeword: {exc}", file=sys.stderr)
+        return 2
     load_dotenv()  # MDC_API_KEY, set by the operator; never printed
     key = os.environ.get("MDC_API_KEY", "")
     for name in names:

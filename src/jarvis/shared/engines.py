@@ -361,6 +361,10 @@ class WakeWordDetector(Protocol):
     of audio between frames, so frames must be given in order; `reset` starts a new
     stream. Runs on the satellite, on the CPU. A detector whose model cannot be loaded
     raises `EngineUnavailableError` when it is created.
+
+    The model reads about 2 s of audio. Right after creation or `reset`, the detector
+    counts the missing past as quiet: it can fire from the first frame, but a name said
+    in that first instant is heard with less context.
     """
 
     @property

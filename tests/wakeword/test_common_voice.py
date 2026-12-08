@@ -69,11 +69,46 @@ def test_clips_become_embeddings_grouped_by_speaker(table_first: bool) -> None:
     assert folds[2] == common_voice.fold_of("speaker-2")
 
 
-def test_without_a_table_each_clip_is_its_own_speaker() -> None:
+def test_without_speakers_no_fold_can_be_trusted() -> None:
+    data = archive({"a.mp3": b"2", "b.mp3": b"2"}, None)
+    with pytest.raises(CommonVoiceError, match="no speaker"):
+        common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+    trial = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode, limit=5)
+    assert len(set(trial.folds.tolist())) == 1  # a trial keeps them, all in one fold
+
+
+def test_a_few_clips_without_a_speaker_are_dropped() -> None:
+    many = {f"{i}.mp3": b"2" for i in range(40)}
+    table = "client_id\tpath\n" + "".join(f"s{i % 7}\t{i}.mp3\n" for i in range(39))
+    negatives = common_voice.read_archive(io.BytesIO(archive(many, table)), fake_embed, fake_decode)
+    assert len(negatives.starts) == 39
+
+
+def test_clips_that_say_the_wake_word_are_not_negatives() -> None:
+    table = TABLE.replace("speaker-1\tb.mp3\ty", "speaker-1\tb.mp3\tMerci JARVIS, à demain")
     negatives = common_voice.read_archive(
-        io.BytesIO(archive({"a.mp3": b"2"}, None)), fake_embed, fake_decode
+        io.BytesIO(archive(CLIPS, table)), fake_embed, fake_decode
     )
-    assert negatives.folds.tolist() == [common_voice.fold_of("a.mp3")]
+    assert len(negatives.starts) == 2
+
+
+def test_an_archive_without_clips_is_an_error() -> None:
+    with pytest.raises(CommonVoiceError, match="no clip"):
+        common_voice.read_archive(
+            io.BytesIO(archive({"c.mp3": b"broken"}, TABLE)), fake_embed, fake_decode
+        )
+
+
+def test_padding_is_a_noise_floor_not_digital_silence() -> None:
+    seen: list[np.ndarray] = []
+
+    def embed(audio: np.ndarray) -> np.ndarray:
+        seen.append(audio)
+        return fake_embed(audio)
+
+    common_voice.read_archive(io.BytesIO(archive(CLIPS, TABLE)), embed, fake_decode)
+    lead = seen[0][: int(common_voice.LEAD_S * 16_000)]
+    assert lead.any() and np.abs(lead).max() < 1e-3
 
 
 def test_negatives_round_trip_and_count_hours(tmp_path: Path) -> None:
@@ -86,25 +121,27 @@ def test_negatives_round_trip_and_count_hours(tmp_path: Path) -> None:
     assert [len(c) for c in loaded.fold({2})] == [25_000]
 
 
-def description(license: str = "CC0-1.0", checksum: str = "") -> dict[str, object]:
+def description(
+    license: str = "CC0-1.0", checksum: str = "0" * 64, size: int = 1000
+) -> dict[str, object]:
     return {
         "id": DATASET_ID,
         "name": "Common Voice Scripted Speech 26.0 - French of France",
         "licenseAbbreviation": license,
         "checksum": checksum,
-        "sizeBytes": 1000,
+        "sizeBytes": size,
         "filename": "cv.tar.gz",
         "datasetUrl": f"https://mozilladatacollective.com/datasets/{DATASET_ID}",
     }
 
 
-def server(data: bytes, *, status: int = 200, **info: str) -> httpx.Client:
+def server(data: bytes, *, status: int = 200, **info: object) -> httpx.Client:
     seen: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         if request.url.path == f"/api/datasets/{DATASET_ID}":
-            return httpx.Response(200, json={"data": description(**info)})
+            return httpx.Response(200, json={"data": description(**info)})  # type: ignore[arg-type]
         if request.url.path == f"/api/datasets/{DATASET_ID}/download":
             assert request.headers["authorization"] == "Bearer test-key"
             if status != 200:
@@ -121,19 +158,51 @@ def server(data: bytes, *, status: int = 200, **info: str) -> httpx.Client:
 
 def test_a_download_is_read_and_checked() -> None:
     data = archive(CLIPS, TABLE)
-    checksum = hashlib.sha256(data).hexdigest()
+    checksum = "SHA256:" + hashlib.sha256(data).hexdigest().upper()  # normalised
+    client = server(data, checksum=checksum, size=len(data))
     negatives = common_voice.download(
-        DATASET_ID, "test-key", fake_embed, fake_decode, client=server(data, checksum=checksum)
+        DATASET_ID, "test-key", fake_embed, fake_decode, client=client
     )
     assert len(negatives.starts) == 3
 
 
+def test_a_cut_archive_is_refused_with_a_message() -> None:
+    data = archive(CLIPS, TABLE)
+    client = server(data[: len(data) // 2], size=len(data))
+    with pytest.raises(CommonVoiceError, match="damaged or cut"):
+        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+
+
+def test_a_short_download_is_refused() -> None:
+    data = archive(CLIPS, TABLE)
+    client = server(data, checksum=hashlib.sha256(data).hexdigest(), size=len(data) + 1)
+    with pytest.raises(CommonVoiceError, match="bytes received"):
+        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+
+
+def test_a_trial_stops_early_and_skips_the_checksum() -> None:
+    many = {f"{i}.mp3": b"2" for i in range(10)}
+    client = server(archive(many, None), size=10)
+    negatives = common_voice.download(
+        DATASET_ID, "test-key", fake_embed, fake_decode, client=client, limit=3
+    )
+    assert len(negatives.starts) == 3
+
+
+def test_the_reader_hashes_what_follows_the_archive() -> None:
+    chunks = [b"abc", b"def", b"ghi"]
+    reader = common_voice._Reader(iter(chunks))
+    assert reader.read(4) == b"abc"  # one chunk at a time
+    reader.drain()
+    assert reader.size == 9
+    assert reader.sha256.hexdigest() == hashlib.sha256(b"abcdefghi").hexdigest()
+
+
 def test_a_changed_archive_is_refused() -> None:
     data = archive(CLIPS, TABLE)
+    client = server(data, checksum="0" * 64, size=len(data))
     with pytest.raises(CommonVoiceError, match="SHA-256"):
-        common_voice.download(
-            DATASET_ID, "test-key", fake_embed, fake_decode, client=server(data, checksum="0" * 64)
-        )
+        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
 
 
 @pytest.mark.parametrize(
@@ -156,8 +225,23 @@ def test_no_key_and_other_licenses_are_refused_before_downloading() -> None:
     assert all("download" not in r.url.path for r in client.seen)  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize(
+    ("info", "message"),
+    [({"checksum": "md5:abc"}, "not a SHA-256"), ({"size": 30_000_000_000}, "too large")],
+)
+def test_odd_descriptions_are_refused_before_downloading(
+    info: dict[str, object], message: str
+) -> None:
+    client = server(b"", **info)
+    with pytest.raises(CommonVoiceError, match=message):
+        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+    assert all("download" not in r.url.path for r in client.seen)  # type: ignore[attr-defined]
+
+
 def test_decode_mp3_gives_16_khz_mono_in_memory() -> None:
-    av = pytest.importorskip("av", reason="needs the voice extra")
+    pytest.importorskip("miniaudio", reason="needs the training extra")
+    av = pytest.importorskip("av", reason="encodes the test MP3; installed by faster-whisper")
+    common_voice.check_decoder()
     buffer = io.BytesIO()
     t = np.arange(48_000) / 48_000
     tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)[None]
