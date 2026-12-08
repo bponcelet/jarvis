@@ -274,6 +274,7 @@ def test_devices_by_index_or_name(isolated: Path, monkeypatch: pytest.MonkeyPatc
         ("audio: {mode: voice, listen_timeout_s: 40}\n", "listen_timeout_s"),
         ("audio: {mode: voice, follow_up_s: 30}\n", "follow_up_s"),
         ("audio: {follow_up_s: -1}\n", "audio.follow_up_s"),
+        ("audio: {follow_up_s: 0.5}\n", "follow_up_s"),
     ],
 )
 def test_invalid_audio_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:

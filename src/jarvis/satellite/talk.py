@@ -230,7 +230,8 @@ class Talk:
 
             with contextlib.suppress(EngineUnavailableError):
                 async with self._speaking:
-                    self._played_all = await self._speaker.play(confirmations())
+                    # Nothing to confirm (no timer was ringing): nothing to follow up.
+                    self._played_all = bool(said) and await self._speaker.play(confirmations())
             self._print(timings.line())
             return timings
         if self._trial_log is not None and is_trial(question, lang, self._name):

@@ -233,6 +233,8 @@ class AudioSettings(_Section):
             raise ValueError("listen_timeout_s must be lower than max_utterance_s")
         if self.mode == "voice" and self.follow_up_s >= self.max_utterance_s:
             raise ValueError("follow_up_s must be lower than max_utterance_s")
+        if 0 < self.follow_up_s < 1:
+            raise ValueError("follow_up_s must be 0 (off) or at least 1 s")
         return self
 
 

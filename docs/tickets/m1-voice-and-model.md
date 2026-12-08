@@ -161,7 +161,11 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 
 **Outcome (2026-12-08)**
 - Done before M1-07, at Ben's request after his M1-06 session: tapping before each question was the main friction. Until the wake word exists, the window replaces the tap, not the wake word.
-- Voice mode only (`audio.mode: voice`): the window needs voice detection. It opens once a reply was heard to the end (answer, stop confirmation, trial note, apology), never after an interrupted reply or "(nothing heard)", so room noise cannot keep listening open. It keeps no pre-roll (Jarvis's own voice), and timers do not ring while it is open.
+- Voice mode only (`audio.mode: voice`): the window needs voice detection.
+  - **When it opens:** once a reply was heard to the end (answer, stop confirmation, trial note, apology). Never after an interrupted reply, a "stop" with nothing to confirm, or "(nothing heard)".
+  - **Jarvis's own voice:** the window keeps no pre-roll and drops its first 300 ms. Those still hold Jarvis's last words, from the sound card's buffer, the room and microphone blocks already on their way.
+  - **Timers:** they do not ring while it is open, and ring once it closes.
+- **Open risk:** speech that goes on in the room (a TV, another conversation) gets answered, and each answer opens a new window, with no limit on turns without a tap. The wake word (M1-07) changes nothing here; a cap on follow-up turns, or speaker identification, would. To watch in Ben's sessions.
 - The operator sees `(follow-up: listening for 8 s)`; no sound for now.
 
 **Acceptance criteria**

@@ -619,6 +619,7 @@ async def test_an_interrupted_answer_opens_no_window() -> None:
     harness.keys.release()
     await harness.play(5, sleep=0.005)
     await harness.quit()
+    assert "(interrupted)" in harness.printed
     assert "follow-up" not in harness.printed
 
 
@@ -629,3 +630,40 @@ async def test_push_to_talk_has_no_window() -> None:
     await answered(harness, llm, 1)
     await harness.quit()
     assert "follow-up" not in harness.printed
+
+
+async def test_a_stop_with_nothing_to_say_opens_no_window() -> None:
+    harness = Harness(
+        heard="Stop.", tools=True, settings=VOICE, detector=FakeVoiceActivityDetector()
+    )
+    await say(harness, tap=True)
+    await harness.play(100, sleep=0.002)
+    await harness.quit()
+    assert "(stop)" in harness.printed and "follow-up" not in harness.printed
+
+
+async def test_nothing_heard_opens_no_window() -> None:
+    # The guard against listening in a loop on noise that Whisper hears as nothing.
+    harness = Harness(heard="", settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    await harness.play(100, sleep=0.002)
+    await harness.quit()
+    assert "(nothing heard)" in harness.printed and "follow-up" not in harness.printed
+
+
+async def test_a_timer_ending_in_the_window_rings_once_it_closes() -> None:
+    llm = timer_call(minutes=0.01)  # 0.6 s
+    harness = Harness(llm=llm, tools=True, settings=VOICE, detector=FakeVoiceActivityDetector())
+    await say(harness, tap=True)
+    await answered(harness, llm, 1)
+    assert "(follow-up" in harness.printed
+    await harness.play(100, sleep=0.01)  # the timer ends while the window listens
+    assert "ringing" not in harness.printed
+    for _ in range(60):  # 1.2 s of silence: the window of 1 s closes
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    for _ in range(300):
+        await harness.play(1, sleep=0.005)
+        if "ringing" in harness.printed:
+            break
+    await harness.quit()
+    assert "(timer pâtes ringing)" in harness.printed

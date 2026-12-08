@@ -17,8 +17,9 @@ The end of the utterance is the frame that decided it: the recording stops there
 turn log keeps measuring from the end of speech, as with the key.
 
 After an answer, `open` listens again without the key for `audio.follow_up_s`, so the
-person can go on without tapping (follow-up window, M1-09). It keeps no pre-roll: what
-came just before is Jarvis's own voice.
+person can go on without tapping (follow-up window, M1-09). It keeps no pre-roll, and it
+drops its first `ECHO_GUARD_S`: what comes then is still Jarvis's own voice, from the
+sound card's buffer, the room, and microphone blocks already on their way.
 
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
 """
@@ -41,6 +42,7 @@ from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioArray, AudioChunk, V
 log = logging.getLogger(__name__)
 
 HYSTERESIS = 0.15  # speech goes on until the probability drops this far below the threshold
+ECHO_GUARD_S = 0.3  # dropped when the follow-up window opens: the end of Jarvis's voice
 
 
 class EndOfSpeech:
@@ -85,6 +87,7 @@ class EndOfSpeech:
         self._blocks: list[AudioArray] = []
         self._pending = np.zeros(0, np.float32)  # audio not scored yet (less than a frame)
         self._listened = 0  # samples since the tap
+        self._skip = 0  # samples still to drop before scoring (follow-up window)
         self._speaking = False
         self._speech_frames = 0  # from the first speech frame to the last one
         self._silent_frames = 0  # since the last speech frame
@@ -109,10 +112,12 @@ class EndOfSpeech:
             return False
         self._pre_roll.take()  # Jarvis's own voice, not the person's
         self._listen([], timeout)
+        self._skip = round(ECHO_GUARD_S * CAPTURE_SAMPLE_RATE)
         return True
 
     def _listen(self, pre_roll: list[AudioArray], timeout_samples: int) -> None:
         self._state = "listening"
+        self._skip = 0
         self._timeout_samples = timeout_samples
         self._detector.reset()
         self._blocks = pre_roll
@@ -139,6 +144,11 @@ class EndOfSpeech:
         if self._state == "idle":
             self._pre_roll.keep(samples)
             return None
+        if self._skip:
+            dropped = min(self._skip, len(samples))
+            self._skip -= dropped
+            self._listened += dropped  # the window's time runs from `open`
+            samples = samples[dropped:]
         kept = samples[: self._max_samples - self._listened]
         cut = self._score(kept)
         if cut is not None:

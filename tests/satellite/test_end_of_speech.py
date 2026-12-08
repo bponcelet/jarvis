@@ -10,7 +10,7 @@ import pytest
 
 from jarvis.backends.fake import FakeVoiceActivityDetector
 from jarvis.satellite.capture import Microphone, Recording, utterances
-from jarvis.satellite.end_of_speech import EndOfSpeech
+from jarvis.satellite.end_of_speech import ECHO_GUARD_S, EndOfSpeech
 from jarvis.shared.engines import CAPTURE_SAMPLE_RATE
 
 from .fakes import FakeClock, FakeInput, FakeKeys, device_table
@@ -252,8 +252,33 @@ def test_the_follow_up_window_listens_without_the_key() -> None:
     done = feed(capture, clock, np.concatenate([silence(2.0), voice(0.7), silence(1.0)]))
 
     assert len(done) == 1
-    assert done[0][1].audio.duration_s == pytest.approx(2.0 + 0.7 + 0.5, abs=0.05)
+    # The first ECHO_GUARD_S are dropped: the tail of Jarvis's voice in the room.
+    expected = 2.0 - ECHO_GUARD_S + 0.7 + 0.5
+    assert done[0][1].audio.duration_s == pytest.approx(expected, abs=0.05)
     assert live.events[0] == "started" and live.events[-1] == "ended"
+
+
+def test_the_end_of_jarvis_s_voice_does_not_open_a_question() -> None:
+    clock = FakeClock()
+    capture = make(clock)
+    capture.open(timeout_s=8.0)
+    echo = voice(ECHO_GUARD_S - 0.05)  # still heard as the window opens
+    done = feed(capture, clock, np.concatenate([echo, silence(1.0), voice(0.7), silence(1.0)]))
+
+    assert len(done) == 1  # only the person's question
+    # The echo and the rest of the guard dropped: 0.95 s of the silence remain.
+    assert done[0][1].audio.duration_s == pytest.approx(0.95 + 0.7 + 0.5, abs=0.05)
+
+
+def test_a_key_pressed_in_the_window_and_held_does_not_listen_again() -> None:
+    clock, live = FakeClock(), Live()
+    capture = make(clock, live=live)
+    capture.open(timeout_s=8.0)
+    capture.key_down()  # pressed during the window, then held
+    assert len(feed(capture, clock, np.concatenate([voice(0.7), silence(1.0)]))) == 1
+    capture.key_down()  # auto-repeat after the end
+    assert feed(capture, clock, np.concatenate([voice(0.7), silence(1.0)])) == []
+    assert live.events.count("started") == 1
 
 
 def test_the_follow_up_window_closes_after_its_own_timeout() -> None:
