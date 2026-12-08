@@ -84,6 +84,39 @@ def test_a_few_clips_without_a_speaker_are_dropped() -> None:
     assert len(negatives.starts) == 39
 
 
+def test_a_share_of_the_clips_is_read_the_same_way_every_time() -> None:
+    many = {f"{i}.mp3": b"2" for i in range(400)}
+    table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
+    data = archive(many, table)
+    decoded: list[int] = []
+
+    def decode(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    first = common_voice.read_archive(io.BytesIO(data), fake_embed, decode, share=0.25)
+    again = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode, share=0.25)
+    whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+
+    assert 70 <= len(first.starts) <= 130 and len(decoded) == len(first.starts)
+    assert np.array_equal(first.starts, again.starts)
+    assert np.array_equal(first.folds, again.folds)
+    assert len(whole.starts) == 400
+
+
+@pytest.mark.parametrize("share", [0.0, -0.1, 1.5])
+def test_a_share_outside_zero_to_one_is_refused(share: float) -> None:
+    with pytest.raises(ValueError, match="share"):
+        common_voice.read_archive(
+            io.BytesIO(archive(CLIPS, TABLE)), fake_embed, fake_decode, share=share
+        )
+
+
+def test_the_full_french_corpus_is_not_too_large() -> None:
+    assert common_voice.DATASETS["full"] == "cmu5kub4600pkmh078n7n5ogl"
+    assert common_voice.MAX_BYTES > 30.65e9
+
+
 def test_clips_that_say_the_wake_word_are_not_negatives() -> None:
     table = TABLE.replace("speaker-1\tb.mp3\ty", "speaker-1\tb.mp3\tMerci JARVIS, à demain")
     negatives = common_voice.read_archive(
@@ -234,7 +267,7 @@ def test_no_key_and_other_licenses_are_refused_before_downloading() -> None:
 
 @pytest.mark.parametrize(
     ("info", "message"),
-    [({"checksum": "md5:abc"}, "not a SHA-256"), ({"size": 30_000_000_000}, "too large")],
+    [({"checksum": "md5:abc"}, "not a SHA-256"), ({"size": 50_000_000_000}, "too large")],
 )
 def test_odd_descriptions_are_refused_before_downloading(
     info: dict[str, object], message: str

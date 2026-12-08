@@ -48,9 +48,12 @@ API = "https://mozilladatacollective.com/api"
 DATASETS = {
     "scripted": "cmrumhinj0001md07y3huuhs5",  # Scripted Speech 26.0, French of France
     "spontaneous": "cmu5z135s00ginq072mliz1as",  # Spontaneous Speech 5.0, French
+    # Scripted Speech 27.0, French: the whole corpus (30.7 GB, about 1,400 hours). Read
+    # with a `share`: every byte is downloaded and hashed, a share of the clips decoded.
+    "full": "cmu5kub4600pkmh078n7n5ogl",
 }
 LICENSE = "CC0-1.0"
-MAX_BYTES = 2_000_000_000  # the full 30 GB French set would hold far more than needed
+MAX_BYTES = 40_000_000_000  # room for the whole French corpus, streamed, never stored
 FOLDS = 10
 LEAD_S = 0.5  # quiet before each clip, so that its first words are seen whole
 TRAIL_S = 0.3
@@ -245,12 +248,17 @@ def read_archive(
     *,
     limit: int | None = None,
     seed: int = 0,
+    share: float = 1.0,
 ) -> Negatives:
-    """Embeddings of every MP3 clip of a Common Voice archive, read as a stream.
+    """Embeddings of the MP3 clips of a Common Voice archive, read as a stream.
 
     With `limit` (a trial), reading stops after that many clips; the tables that come
     after them may not be seen, so clips without a speaker are kept, all in one fold.
+    With `share` below 1, only that share of the clips is decoded, chosen from a hash of
+    each clip's name: the same clips on every run.
     """
+    if not 0 < share <= 1:
+        raise ValueError(f"share must be in (0, 1], not {share}")
     per_clip: dict[str, npt.NDArray[np.float16]] = {}
     roughened: set[str] = set()
     tables = _Tables({}, {})
@@ -269,6 +277,8 @@ def read_archive(
             elif name.endswith(".mp3"):
                 if limit is not None and len(per_clip) >= limit:
                     break  # a trial run: the rest is not downloaded
+                if share < 1 and _draw(name) >= share:
+                    continue
                 if member.size > MAX_MEMBER_BYTES:
                     log.warning("skipped a %d-byte member: not a clip", member.size)
                     continue
@@ -285,6 +295,12 @@ def read_archive(
                 if len(per_clip) % 1000 == 0:
                     log.info("%d clips, %.0f s", len(per_clip), time.perf_counter() - started)
     return _assemble(per_clip, roughened, tables, trial=limit is not None)
+
+
+def _draw(name: str) -> float:
+    """A number in [0, 1) fixed by the clip's name."""
+    digest = hashlib.sha256(name.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
 
 
 def _padded(audio: Floats, rng: np.random.Generator) -> Floats:
@@ -358,6 +374,7 @@ def download(
     *,
     client: httpx.Client | None = None,
     limit: int | None = None,
+    share: float = 1.0,
 ) -> Negatives:
     """Download, check and read one dataset. Raises `CommonVoiceError`."""
     own = client is None
@@ -372,7 +389,9 @@ def download(
             response.raise_for_status()
             # The bytes as published, whatever HTTP encoding: they are what is hashed.
             reader = _Reader(response.iter_raw(1 << 20))
-            negatives = read_archive(io.BufferedReader(reader, 1 << 20), embed, decode, limit=limit)
+            negatives = read_archive(
+                io.BufferedReader(reader, 1 << 20), embed, decode, limit=limit, share=share
+            )
             if limit is None:
                 reader.drain()
     except httpx.HTTPStatusError as exc:  # the message would hold the signed URL

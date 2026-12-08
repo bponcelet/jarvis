@@ -33,9 +33,15 @@ def main(argv: list[str] | None = None) -> int:
     synth.add_argument("--seed", type=int, default=7)
     voice = steps.add_parser("common-voice", help="real speech from Common Voice FR (CC0)")
     voice.add_argument(
-        "dataset", nargs="*", default=["scripted", "spontaneous"], help="scripted, spontaneous"
+        "dataset",
+        nargs="*",
+        default=["scripted", "spontaneous"],
+        help="scripted, spontaneous, full",
     )
     voice.add_argument("--limit", type=int, help="read only this many clips (a trial)")
+    voice.add_argument(
+        "--share", type=float, default=1.0, help="decode this share of the clips (full: 0.1)"
+    )
     for step in (synth, voice):
         step.add_argument("--threads", type=int, default=4, help="CPU threads for embeddings")
     fit = steps.add_parser("train", help="train the model, choose its threshold, measure it")
@@ -56,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.step == "synthesize":
         return _synthesize(embedder, blends=args.blends, seed=args.seed)
-    return _common_voice(embedder, args.dataset, limit=args.limit)
+    return _common_voice(embedder, args.dataset, limit=args.limit, share=args.share)
 
 
 def _synthesize(embedder: SpeechEmbedder, *, blends: int, seed: int) -> int:
@@ -78,7 +84,9 @@ def _synthesize(embedder: SpeechEmbedder, *, blends: int, seed: int) -> int:
     return 0
 
 
-def _common_voice(embedder: SpeechEmbedder, names: list[str], *, limit: int | None) -> int:
+def _common_voice(
+    embedder: SpeechEmbedder, names: list[str], *, limit: int | None, share: float
+) -> int:
     from dotenv import load_dotenv
 
     from jarvis.wakeword import common_voice
@@ -94,7 +102,7 @@ def _common_voice(embedder: SpeechEmbedder, names: list[str], *, limit: int | No
         dataset_id = common_voice.DATASETS.get(name, name)
         try:
             negatives = common_voice.download(
-                dataset_id, key, embedder.embed, common_voice.decode_mp3, limit=limit
+                dataset_id, key, embedder.embed, common_voice.decode_mp3, limit=limit, share=share
             )
         except common_voice.CommonVoiceError as exc:
             print(f"wakeword: {exc}", file=sys.stderr)
