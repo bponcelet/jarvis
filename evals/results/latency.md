@@ -9,3 +9,4 @@ lowest power limit the GPU enforced during the run: under 60 W, the timings are 
 
 | Started (UTC) | Model | STT | Transcript | Question, first audio | Fast, first audio | Tool, first audio | Question, first sentence | Duration | Scheme | GPU | Requests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-08T05:14 | gemma4:26b | large-v3-turbo | 157 / 180 | 764 / 950 | 498 / 612 | 843 / 1185 | 431 / 499 | 224 s | Turbo | 68 W P4, limit 90 W | 5cbf2d5b125c |

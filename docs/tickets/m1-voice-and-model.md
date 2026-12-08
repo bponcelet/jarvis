@@ -53,12 +53,12 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **Scope**
 - 50 requests in `evals/latency/fr.jsonl`: simple questions, fast path (stop, forget), tool calls (time, timer, weather).
 - `uv run jarvis eval latency` synthesizes each request with Kokoro in memory, feeds it to the transcriber as if spoken, then runs the turn and synthesis as `jarvis talk` does; it reports the median and 90th percentile of each stage (transcript, first token, first sentence, first audio) per kind of request.
-- Before measuring, it prints the GPU's power state (read in `backends/`, as every vendor-specific call) and warns when the laptop is not in its Performance profile: the Silent profile skews every timing (getting-started, section 7).
+- Before measuring, it prints the GPU's power state (read in `backends/`, as every vendor-specific call) and warns when the laptop is not in its Performance profile: the Silent profile skews every timing (getting-started, section 7). It also watches the power limit the GPU enforces during the whole run, since the laptop lowered it to 33 W in "Turbo", on mains, in the middle of the first run.
 
 **Acceptance criteria**
-- [ ] Median and 90th percentile per stage and per kind of request, written to `evals/results/`.
-- [ ] Results are comparable between runs (same requests, same order, warm-up excluded).
-- [ ] The suite runs in under 5 minutes on the dev laptop.
+- [x] Median and 90th percentile per stage and per kind of request, written to `evals/results/` (`latency.md`, one line per run, and a JSON file per run).
+- [x] Results are comparable between runs (same requests, same order, warm-up excluded; the requests file's hash is recorded).
+- [x] The suite runs in under 5 minutes on the dev laptop (224 s for the requests, 247 s with model loading).
 
 ---
 
