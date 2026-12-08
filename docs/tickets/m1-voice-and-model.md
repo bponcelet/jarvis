@@ -7,7 +7,7 @@ Decisions taken when the milestone was planned (2026-12-07):
 - the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
 - latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
 
-Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. Each ticket: tests first, small PR, CI green, Ben merges.
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10 came from a session (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
 
 ---
 
@@ -183,13 +183,15 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **What happened**: asked for the weather, Jarvis answered "La température est de zéro et demi degré, avec un ressenti de moins de quatre degrés." The feels-like temperature was negative, but "moins de quatre" means "less than four". The model wrote the numbers in words, so the spoken form, which turns "-4 °C" into "moins 4 degrés", had nothing to work on. "Zéro et demi degré" is also clumsy for 0.5 °C. The exact value is lost: the turn log does not keep tool results.
 
 **Scope**
-- One instruction in the personality core: numbers, measurements and times as digits, with their sign and unit. No example sentence (the core's own rule).
-- Tool-suite cases (`evals/tool_calling/fr/cases.jsonl`): the current weather, whose fixed world has a feels-like temperature of -1.8 °C, and a day with a negative minimum. The answer holds the value in digits and never "moins de" before it.
+- One instruction in the personality core: measurements (temperatures, percentages, speeds, amounts) as digits, with their sign and unit. Times stay as they are: P-04b leaves them to espeak until a session shows otherwise. No example sentence (the core's own rule).
+- Tool-suite cases (`evals/tool_calling/fr/cases.jsonl`), in the fixed world (Tuesday 8 December 2026): the current weather, whose feels-like temperature is -1.8 °C, and Friday, whose minimum is -2.6 °C. `expect.say` lists the digit forms that are accepted, for example `[["-1,8", "−1,8", "-1.8", "-2"]]` (the last one if Ben chooses rounding). `say` and `never_say` match substrings of the whole answer, so "moins de" cannot be forbidden only before the value: the digit forms are what is checked.
+- The tool suite's last Gemma run already shows the problem: 20 of its 129 weather answers wrote numbers in words ("moins deux degrés", "moins deux et demi degrés"). The new cases must fail for that reason before the change.
 
 **Acceptance criteria**
-- [ ] In the tool suite, weather answers write negative and decimal temperatures as digits with their sign; the overall score does not drop.
+- [ ] In the tool suite, the new weather cases pass: negative and decimal temperatures written as digits with their sign. The overall score does not drop.
 - [ ] Ben hears a negative temperature read correctly in a session.
 
 **Open questions**
-- Round temperatures to the degree when spoken? The core asks for exact numbers; Ben decides.
+- Round temperatures to the degree when spoken? The core asks for exact numbers; Ben decides, and the accepted forms in the cases follow (both are accepted until then).
+- Belgian numerals: the core welcomes "septante" and "nonante", but digits are read by espeak's French voice, probably "soixante-dix" (not checked). Keep digits and lose them, or teach the spoken form (P-04b) to write them?
 - Keep the tool results' values in the local turn log, so that such a case can be checked afterwards?
