@@ -11,7 +11,9 @@ is committed at pauses, so the end of the utterance only leaves a short final pa
 A short text per language that contains the assistant's name ("Bonjour Jarvis.") starts
 the prompt of every decoding (ticket M1-05): without it "Bonjour Jarvis" came out "Bonjour
 Jarvie" 9 times out of 10 on synthesized greetings. `hotwords` fixed the name too but
-turned "Efface…" into "et fasse…"; a whole sentence did not.
+turned "Efface…" into "et fasse…"; a whole sentence did not. faster-whisper keeps only the
+end of a long prompt and drops it after the first 30 s of audio, so a long utterance may lose
+the sentence: rare for a voice turn.
 
 Transcription runs in worker threads (CTranslate2 releases the GIL), one call at a time.
 The transcript text is personal data: it is returned, never logged (AGENTS rule 4 and

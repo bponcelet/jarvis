@@ -92,7 +92,10 @@ class FakeTranscriber:
         prompts: Mapping[str, str] | None = None,
     ) -> None:
         self.text, self.lang, self.available = text, lang, available
-        self.prompts = dict(prompts or {})  # what a real engine would be told, per language
+        # What a real engine would be told, per language; blank ones dropped as it does.
+        self.prompts = {
+            lang: text.strip() for lang, text in (prompts or {}).items() if text.strip()
+        }
 
     def open_session(self, languages: Sequence[str]) -> BufferedSession:
         return BufferedSession(self, languages)

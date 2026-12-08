@@ -39,6 +39,20 @@ def test_the_transcriber_is_given_the_assistant_name(name: str) -> None:
     assert transcriber.prompts == {"fr": f"Bonjour {name}."}
 
 
+def test_each_language_gets_its_own_sentence_and_only_its_own() -> None:
+    # No German sentence yet: a French one would push Whisper towards French.
+    cfg = JarvisConfig(llm={"model": "test"}, stt={"backend": "fake"}, languages=["fr", "en", "de"])  # type: ignore[arg-type]
+    transcriber = factory.make_transcriber(cfg)
+    assert isinstance(transcriber, FakeTranscriber)
+    assert transcriber.prompts == {"fr": "Bonjour Jarvis.", "en": "Hello Jarvis."}
+
+
+def test_a_blank_name_gives_no_sentence() -> None:
+    transcriber = factory.make_transcriber(config(backend="fake", assistant_name="  "))
+    assert isinstance(transcriber, FakeTranscriber)
+    assert transcriber.prompts == {}
+
+
 def test_faster_whisper_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     attempts: list[str] = []
 

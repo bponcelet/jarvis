@@ -367,9 +367,10 @@ async def test_the_language_prompt_starts_every_decoding() -> None:
     assert all("hotwords" not in call for call in model.calls)  # they broke "Efface…"
 
 
-async def test_no_prompt_for_a_language_without_one() -> None:
+@pytest.mark.parametrize("prompts", [{"nl": "Hallo Jarvis."}, {"fr": "  "}])
+async def test_no_prompt_for_a_language_without_one(prompts: dict[str, str]) -> None:
     model = FakeWhisperModel()
-    transcriber = load(Loader(model), prompts={"nl": "Hallo Jarvis."})
+    transcriber = load(Loader(model), prompts=prompts)
     model.calls.clear()
 
     await transcriber.transcribe(speech(), ["fr"])

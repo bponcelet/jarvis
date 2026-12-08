@@ -224,6 +224,18 @@ async def test_every_pass_starts_with_the_language_prompt() -> None:
     assert model.calls[-1]["initial_prompt"] == "Bonjour Jarvis. un deux."
 
 
+async def test_a_detected_language_gets_its_own_sentence() -> None:
+    model = WordModel(language_probs=[("nl", 0.8), ("fr", 0.2)])
+    transcriber, model = make(model, prompts={"fr": "Bonjour Jarvis.", "nl": "Hallo Jarvis."})
+    session = transcriber.open_session(["fr", "nl"])
+
+    await speak(session, utterance("un", "deux", PAUSE, "trois"))
+    await session.finish()
+
+    assert model.detections >= 1
+    assert {call["initial_prompt"].split(" un")[0] for call in model.calls} == {"Hallo Jarvis."}
+
+
 async def test_passes_are_paced_and_never_overlap() -> None:
     transcriber, model = make(pass_interval_s=1.0)
     session = transcriber.open_session(["fr"])

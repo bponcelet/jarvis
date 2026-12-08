@@ -10,7 +10,7 @@ from __future__ import annotations
 from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import EngineUnavailableError, LLMClient, Synthesizer, Transcriber
-from jarvis.shared.i18n import t
+from jarvis.shared.i18n import load_catalog, t
 
 
 def make_synthesizer(config: JarvisConfig) -> Synthesizer:
@@ -38,7 +38,7 @@ def make_transcriber(config: JarvisConfig) -> Transcriber:
     writes the name as configured (M1-05).
     """
     stt = config.stt
-    prompts = {lang: t("stt.prompt", lang, name=config.assistant_name) for lang in config.languages}
+    prompts = _name_prompts(config)
     if stt.backend == "fake":
         return FakeTranscriber(prompts=prompts)
     if stt.backend == "faster-whisper":
@@ -55,3 +55,19 @@ def make_transcriber(config: JarvisConfig) -> Transcriber:
         f"stt.backend {stt.backend!r} is not implemented yet (whisper.cpp comes with AMD, "
         "Mac and Vulkan support); use faster-whisper"
     )
+
+
+def _name_prompts(config: JarvisConfig) -> dict[str, str]:
+    """Per enabled language, its sentence with the assistant's name (M1-05).
+
+    A language without its own sentence gets none: another language's sentence would push
+    Whisper towards that language.
+    """
+    name = config.assistant_name.strip()
+    if not name:
+        return {}
+    return {
+        lang: t("stt.prompt", lang, name=name)
+        for lang in config.languages
+        if "stt.prompt" in load_catalog(lang)
+    }
