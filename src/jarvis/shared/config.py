@@ -212,6 +212,15 @@ class AudioSettings(_Section):
     max_utterance_s: float = Field(default=30.0, gt=0.0)  # longer recordings are cut
     # Audio kept from just before the press, so a word started with the press is not clipped.
     pre_roll_s: float = Field(default=0.2, ge=0.0, le=2.0)
+    # How an utterance ends (M1-06). push_to_talk: hold the key, release it at the end.
+    # voice: a tap opens listening (until the wake word, M1-07), and the utterance ends
+    # after end_silence_s without speech. min_ and max_utterance_s then count the speech.
+    mode: Literal["push_to_talk", "voice"] = "push_to_talk"
+    vad: Literal["silero", "fake"] = "silero"  # voice activity detection, on the CPU
+    end_silence_s: float = Field(default=0.5, gt=0.0, le=5.0)
+    vad_threshold: float = Field(default=0.5, gt=0.0, lt=1.0)  # speech probability
+    # After the tap, listening closes if no speech starts within this time.
+    listen_timeout_s: float = Field(default=5.0, gt=0.0)
 
     @model_validator(mode="after")
     def _durations(self) -> AudioSettings:

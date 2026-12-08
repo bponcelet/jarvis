@@ -7,9 +7,20 @@ configuration.
 
 from __future__ import annotations
 
-from jarvis.backends.fake import FakeLLM, FakeSynthesizer, FakeTranscriber
+from jarvis.backends.fake import (
+    FakeLLM,
+    FakeSynthesizer,
+    FakeTranscriber,
+    FakeVoiceActivityDetector,
+)
 from jarvis.shared.config import JarvisConfig
-from jarvis.shared.engines import EngineUnavailableError, LLMClient, Synthesizer, Transcriber
+from jarvis.shared.engines import (
+    EngineUnavailableError,
+    LLMClient,
+    Synthesizer,
+    Transcriber,
+    VoiceActivityDetector,
+)
 from jarvis.shared.i18n import load_catalog, t
 
 
@@ -55,6 +66,15 @@ def make_transcriber(config: JarvisConfig) -> Transcriber:
         f"stt.backend {stt.backend!r} is not implemented yet (whisper.cpp comes with AMD, "
         "Mac and Vulkan support); use faster-whisper"
     )
+
+
+def make_voice_activity_detector(config: JarvisConfig) -> VoiceActivityDetector:
+    """Load the voice activity detector that ends utterances in `audio.mode: voice` (M1-06)."""
+    if config.audio.vad == "fake":
+        return FakeVoiceActivityDetector()
+    from jarvis.backends.silero import SileroVoiceActivityDetector
+
+    return SileroVoiceActivityDetector.load()
 
 
 def _name_prompts(config: JarvisConfig) -> dict[str, str]:

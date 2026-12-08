@@ -4,12 +4,14 @@ The first voice loop of the prototype: push-to-talk, incremental transcription
 (ADR 0009), the LLM streamed sentence by sentence into speech synthesis, and the
 speaker. Each sentence plays as soon as it is synthesized while the model writes the
 next ones. Pressing the key while Jarvis speaks stops the answer at once (barge-in):
-playback, synthesis and generation.
+playback, synthesis and generation. With `audio.mode: voice`, a tap starts the question
+and the end of the voice ends it (M1-06); a tap while Jarvis speaks still interrupts.
 
-Each turn prints its timings from the key release: transcript, first token, first
-sentence and first audio (target: first audio under 1.8 s). With a turn log, each turn
-is also written to `data/turns.jsonl` (conversation data, kept 30 days), and "Jarvis,
-note que ça n'a pas marché" copies the previous exchange to the trial log (ticket P-08).
+Each turn prints its timings from the end of speech (key release or detected silence):
+transcript, first token, first sentence and first audio (target: first audio under 1.8 s).
+With a turn log, each turn is also written to `data/turns.jsonl` (conversation data, kept
+30 days), and "Jarvis, note que ça n'a pas marché" copies the previous exchange to the
+trial log (ticket P-08).
 Audio stays in memory (AGENTS rule 4).
 """
 
@@ -28,9 +30,10 @@ from datetime import datetime, timedelta
 from typing import Protocol, TextIO
 
 from jarvis.satellite import streams
-from jarvis.satellite.capture import Microphone, PushToTalk, Recording, utterances
+from jarvis.satellite.capture import Microphone, Recording, utterances
 from jarvis.satellite.chime import chime
 from jarvis.satellite.devices import DeviceTable, select_device
+from jarvis.satellite.end_of_speech import how_to_speak, make_capture
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
@@ -57,6 +60,7 @@ from jarvis.shared.engines import (
     Synthesizer,
     Transcriber,
     TranscriptionSession,
+    VoiceActivityDetector,
 )
 from jarvis.shared.i18n import t
 from jarvis.shared.sentences import sentences
@@ -380,8 +384,11 @@ async def run_talk(
     personality: str = "",
     turn_log: TurnLog | None = None,
     trial_log: TrialLog | None = None,
+    detector: VoiceActivityDetector | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
+
+    `detector`: ends questions in `audio.mode: voice` (M1-06).
 
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
     `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
@@ -399,8 +406,7 @@ async def run_talk(
     print(f"Microphone: {input_device.label()} ({input_device.host_api})", file=out)
     print(f"Speaker:    {output_device.label()} ({output_device.host_api})", file=out)
     print(
-        f"Hold {settings.push_to_talk_key}, ask, release to hear the answer; press again to "
-        "interrupt. Ctrl+C to quit.",
+        how_to_speak(settings, "then Jarvis answers; press again to interrupt. Ctrl+C to quit."),
         file=out,
         flush=True,
     )
@@ -432,21 +438,15 @@ async def run_talk(
         if tools is not None:
             talk.registry = tools(talk.timers)
         live = LiveTranscription(transcriber, languages, show_partial, on_started=talk.listening)
-        push_to_talk = PushToTalk(
-            min_utterance_s=settings.min_utterance_s,
-            max_utterance_s=settings.max_utterance_s,
-            pre_roll_s=settings.pre_roll_s,
-            clock=time.perf_counter,
-            live=live,
-        )
+        capture = make_capture(settings, detector, clock=time.perf_counter, live=live)
         try:
             microphone = Microphone(input_device, open_input=open_input)
-            async for recording in utterances(microphone, keys, push_to_talk):
+            async for recording in utterances(microphone, keys, capture):
                 if live.shown:
                     out.write("\r" + " " * _line_width() + "\r")
                     live.shown = ""
                 session = live.take()
-                if session is None:  # not expected: PushToTalk always starts one first
+                if session is None:  # not expected: the capture always starts one first
                     session = transcriber.open_session(languages)
                     session.feed(recording.audio)
                 talk.answer(recording, session)
@@ -491,6 +491,6 @@ def summarize(timings: Sequence[TurnTimings]) -> str:
     median = statistics.median(heard)
     verdict = "met" if median < TARGET_FIRST_AUDIO_MS else "not met"
     return (
-        f"{len(heard)} answers: first audio median {median:.0f} ms after release, "
+        f"{len(heard)} answers: first audio median {median:.0f} ms after the end of speech, "
         f"max {max(heard):.0f} ms (target < {TARGET_FIRST_AUDIO_MS} ms: {verdict})."
     )

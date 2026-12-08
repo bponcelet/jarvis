@@ -58,6 +58,8 @@ class TurnRecord(BaseModel):
     # What produced the answer, to compare configurations (improvement loop).
     model: str | None = None
     voice: str | None = None
+    # How the end of speech was found: key release or detected silence (M1-06).
+    audio_mode: Literal["push_to_talk", "voice"] | None = None
 
 
 class TurnLog:
@@ -67,18 +69,21 @@ class TurnLog:
         *,
         model: str | None = None,
         voice: str | None = None,
+        audio_mode: Literal["push_to_talk", "voice"] | None = None,
         retention_days: int = 30,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self.path = Path(path)
         self._model = model
         self._voice = voice
+        self._audio_mode = audio_mode
         self._retention = timedelta(days=retention_days)
         self._clock = clock
 
     def append(self, record: TurnRecord) -> TurnRecord:
-        """Write the turn, stamped with the model and voice; returns what was written."""
-        record = record.model_copy(update={"model": self._model, "voice": self._voice})
+        """Write the turn, stamped with the model, voice and audio mode; returns it."""
+        stamps = {"model": self._model, "voice": self._voice, "audio_mode": self._audio_mode}
+        record = record.model_copy(update=stamps)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8", newline="\n") as file:
             file.write(record.model_dump_json() + "\n")

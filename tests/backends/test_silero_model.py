@@ -1,0 +1,107 @@
+"""End of speech with the real Silero model, on speech synthesized by Kokoro (M1-06).
+
+`uv run pytest -m model tests/backends/test_silero_model.py -s`. Needs the voice extra
+and espeak-ng (ADR 0011). Not run in CI. The speech is generated in memory, never recorded
+(AGENTS rule 4, ADR 0013).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from jarvis.shared.config import AudioSettings, TTSSettings
+from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioChunk, EngineUnavailableError
+from jarvis.shared.resample import resample
+
+pytestmark = pytest.mark.model
+pytest.importorskip("onnxruntime", reason="needs the voice extra")
+
+from jarvis.backends.kokoro import EspeakPhonemizer, KokoroSynthesizer, find_espeak  # noqa: E402
+from jarvis.backends.silero import SileroVoiceActivityDetector  # noqa: E402
+from jarvis.satellite.capture import Recording  # noqa: E402
+from jarvis.satellite.end_of_speech import EndOfSpeech, make_capture  # noqa: E402
+
+RATE = CAPTURE_SAMPLE_RATE
+BLOCK = 160  # 10 ms, as the sound card delivers it
+QUESTIONS = [
+    "Quelle heure est-il ?",
+    "Mets un minuteur de dix minutes pour les pâtes.",
+    "Demain, à Bruxelles, il va pleuvoir ou pas ?",
+    "Retiens que Moustache mange à sept heures.",
+    "Stop.",
+]
+
+
+@pytest.fixture(scope="module")
+def synthesizer() -> KokoroSynthesizer:
+    try:
+        phonemizer = EspeakPhonemizer(find_espeak())
+    except EngineUnavailableError as exc:
+        pytest.skip(str(exc))
+    return KokoroSynthesizer.load(TTSSettings(voice="ff_siwis"), phonemizer=phonemizer)
+
+
+async def say(synthesizer: KokoroSynthesizer, text: str) -> np.ndarray:
+    chunks = [chunk async for chunk in synthesizer.synthesize(text, "fr")]
+    audio = AudioChunk(np.concatenate([c.samples for c in chunks]), chunks[0].sample_rate)
+    return resample(audio, RATE).samples
+
+
+def voice_end(audio: np.ndarray, level: float = 0.003) -> int:
+    """The last sample of the voice: where it fades to -50 dB (Kokoro pads with near silence).
+
+    A syllable's end fades over 20 to 50 ms; Silero hears it down to about this level.
+    """
+    return int(np.flatnonzero(np.abs(audio) > level)[-1]) + 1
+
+
+def capture() -> EndOfSpeech:
+    settings = AudioSettings(mode="voice", pre_roll_s=0.0)
+    made = make_capture(settings, SileroVoiceActivityDetector.load(), clock=lambda: 0.0)
+    assert isinstance(made, EndOfSpeech)
+    return made
+
+
+def listen(audio: np.ndarray) -> list[Recording]:
+    """Tap, then feed `audio` in 10 ms blocks, as the microphone would."""
+    end = capture()
+    end.key_down()
+    done = []
+    for start in range(0, len(audio), BLOCK):
+        if (recording := end.audio(audio[start : start + BLOCK])) is not None:
+            done.append(recording)
+    return done
+
+
+async def test_each_question_ends_500_ms_after_the_voice(synthesizer: KokoroSynthesizer) -> None:
+    delays = []
+    for text in QUESTIONS:
+        speech = await say(synthesizer, text)
+        lead = np.zeros(RATE // 2, np.float32)
+        (recording,) = listen(np.concatenate([lead, speech, np.zeros(2 * RATE, np.float32)]))
+        delay = recording.audio.duration_s - (len(lead) + voice_end(speech)) / RATE
+        delays.append(delay)
+        louder = recording.audio.duration_s - (len(lead) + voice_end(speech, 0.01)) / RATE
+        print(f"{delay * 1000:4.0f} ms ({louder * 1000:.0f} ms after -40 dB)  {text}")
+    assert all(0.45 <= delay <= 0.55 for delay in delays), delays
+
+
+@pytest.mark.parametrize(("pause_s", "parts"), [(0.3, 1), (0.45, 1), (0.8, 2)])
+async def test_only_a_pause_of_half_a_second_ends_the_question(
+    synthesizer: KokoroSynthesizer, pause_s: float, parts: int
+) -> None:
+    first = await say(synthesizer, "Mets un minuteur")
+    second = await say(synthesizer, "de dix minutes pour les pâtes.")
+    first = first[: voice_end(first)]  # the pause is exactly pause_s of silence
+    gap = np.zeros(round(pause_s * RATE), np.float32)
+    audio = np.concatenate([first, gap, second, np.zeros(2 * RATE, np.float32)])
+
+    recordings = listen(audio)
+
+    assert len(recordings) == 1  # listening closes after the first utterance
+    ended = recordings[0].audio.duration_s
+    if parts == 1:
+        assert ended > (len(first) + len(gap)) / RATE + 0.5  # the whole question
+    else:
+        assert ended == pytest.approx(len(first) / RATE + 0.5, abs=0.05)

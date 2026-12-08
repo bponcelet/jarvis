@@ -322,3 +322,31 @@ class SpeakerEncoder(Protocol):
         `EngineUnavailableError` if the model cannot be loaded or run.
         """
         ...
+
+
+@runtime_checkable
+class VoiceActivityDetector(Protocol):
+    """Probability of speech in consecutive frames of captured audio (Silero VAD...).
+
+    Used to find the end of an utterance (technical spec, section 5, step 3; M1-06).
+    The detector keeps state from one frame to the next, so frames must be given in
+    order; `reset` starts a new stream. Runs on the satellite, on the CPU: about
+    0.1 ms per frame.
+    """
+
+    @property
+    def frame_samples(self) -> int:
+        """Length of a frame at `CAPTURE_SAMPLE_RATE` (512, 32 ms, for Silero)."""
+        ...
+
+    def probability(self, frame: AudioArray) -> float:
+        """Probability in [0, 1] that the frame holds speech.
+
+        Input: exactly `frame_samples` mono float32 samples at 16 kHz, following the
+        previous frame. Raises `ValueError` for another length.
+        """
+        ...
+
+    def reset(self) -> None:
+        """Forget the previous frames: the next one starts a new stream."""
+        ...

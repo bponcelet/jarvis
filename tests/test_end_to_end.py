@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from jarvis.backends.fake import FakeSynthesizer, FakeTranscriber
+from jarvis.backends.fake import FakeSynthesizer, FakeTranscriber, FakeVoiceActivityDetector
 from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.config import (
@@ -98,10 +98,10 @@ class Model:
         yield LLMDelta(finish_reason="stop")
 
 
-def configuration(folder: Path) -> JarvisConfig:
+def configuration(folder: Path, mode: str = "push_to_talk") -> JarvisConfig:
     return JarvisConfig(
         llm=LLMSettings(model="m"),
-        audio=AudioSettings(host_api="wasapi", min_utterance_s=0.0, pre_roll_s=0.0),
+        audio=AudioSettings(host_api="wasapi", min_utterance_s=0.0, pre_roll_s=0.0, mode=mode),  # type: ignore[arg-type]
         personality=PersonalitySettings(core_path=str(ROOT / "personality" / "core.md")),
         memory=MemorySettings(db_path=str(folder / "memory.sqlite3")),
         turn_log=TurnLogSettings(path=str(folder / "turns.jsonl")),
@@ -110,10 +110,19 @@ def configuration(folder: Path) -> JarvisConfig:
 
 
 async def session(config: JarvisConfig, said: Sequence[str], model: Model) -> tuple[list[str], str]:
-    """Start Jarvis, say each sentence and wait for its answer, then quit (Ctrl+C)."""
+    """Start Jarvis, say each sentence and wait for its answer, then quit (Ctrl+C).
+
+    With `audio.mode: voice`, each question is a tap, speech, then silence (M1-06).
+    """
+    voice = config.audio.mode == "voice"
     keys, microphone, speaker = FakeKeys(), FakeInput(), FakeOutput()
     synthesizer, out = Synthesizer(), io.StringIO()
-    engines = Engines(transcriber=Transcriber(said), synthesizer=synthesizer, llm=model)
+    engines = Engines(
+        transcriber=Transcriber(said),
+        synthesizer=synthesizer,
+        llm=model,
+        detector=FakeVoiceActivityDetector() if voice else None,
+    )
     audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
     with prepared(config, out=out) as ready:
         task = asyncio.ensure_future(
@@ -123,11 +132,16 @@ async def session(config: JarvisConfig, said: Sequence[str], model: Model) -> tu
             heard = len(synthesizer.spoken)
             await asyncio.sleep(0)
             keys.press()
+            if voice:
+                keys.release()  # a tap
             await asyncio.sleep(0)
             for _ in range(25):  # 0.5 s of speech at 48 kHz, 4 channels
                 microphone.feed(np.full((960, 4), 0.2, np.float32))
+            for _ in range(40 if voice else 0):  # then 0.8 s of silence
+                microphone.feed(np.zeros((960, 4), np.float32))
             await asyncio.sleep(0)
-            keys.release()
+            if not voice:
+                keys.release()
             await until(lambda heard=heard: len(synthesizer.spoken) > heard, speaker)
             await until(lambda: "first audio" in out.getvalue().split("you:")[-1], speaker)
         task.cancel()
@@ -174,4 +188,19 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
         ["time_now"],
         ["memory_remember"],
         [],
+    ]
+
+
+async def test_in_voice_mode_a_tap_and_silence_make_a_question(tmp_path: Path) -> None:
+    config = configuration(tmp_path, mode="voice")
+
+    spoken, printed = await session(config, ["Quelle heure est-il ?"], Model())
+
+    assert "Il est l'heure du test." in " ".join(spoken)
+    assert "Tap ctrl_r and speak; 0.5 s of silence ends it" in printed
+    turns = [
+        json.loads(line) for line in Path(config.turn_log.path).read_text("utf-8").splitlines()
+    ]
+    assert [(turn["question"], turn["audio_mode"]) for turn in turns] == [
+        ("Quelle heure est-il ?", "voice")
     ]

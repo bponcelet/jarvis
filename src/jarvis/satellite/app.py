@@ -28,7 +28,7 @@ from jarvis.services.scheduler.timers import Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
-from jarvis.shared.engines import LLMClient, Synthesizer, Transcriber
+from jarvis.shared.engines import LLMClient, Synthesizer, Transcriber, VoiceActivityDetector
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,7 @@ class Engines:
     transcriber: Transcriber
     synthesizer: Synthesizer
     llm: LLMClient
+    detector: VoiceActivityDetector | None = None  # ends questions in audio.mode: voice
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
             config.turn_log.path,
             model=config.llm.model,
             voice=config.tts.voice,
+            audio_mode=config.audio.mode,
             retention_days=config.turn_log.retention_days,
         )
         removed = turn_log.prune()
@@ -123,4 +125,5 @@ async def run_jarvis(
         personality=ready.personality,
         turn_log=ready.turn_log,
         trial_log=ready.trial_log,
+        detector=engines.detector,
     )

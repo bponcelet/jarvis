@@ -1,9 +1,12 @@
 """`jarvis listen`: hold the push-to-talk key, speak, release, read the transcript.
 
+With `audio.mode: voice`, a tap on the key and the end of the voice replace holding it
+(M1-06).
+
 A manual check of speech-to-text before the voice loop exists (ticket P-02), and the
 way to measure transcription latency on real speech. Speech is transcribed while the
 key is held (ticket P-02b, ADR 0009): the partial text is shown as it comes, and the
-time printed runs from the key release to the final transcript (target: under 300 ms
+time printed runs from the end of speech to the final transcript (target: under 300 ms
 for 5 s of French on the RTX 5090). Audio stays in memory and is dropped after
 transcription (AGENTS rule 4). The text is shown to the operator only, never logged.
 """
@@ -20,8 +23,9 @@ from collections.abc import Callable, Sequence
 from typing import TextIO
 
 from jarvis.satellite import streams
-from jarvis.satellite.capture import Microphone, PushToTalk, utterances
+from jarvis.satellite.capture import Microphone, utterances
 from jarvis.satellite.devices import DeviceTable, select_device
+from jarvis.satellite.end_of_speech import how_to_speak, make_capture
 from jarvis.satellite.keys import KeyListener
 from jarvis.shared.config import AudioSettings
 from jarvis.shared.engines import (
@@ -30,6 +34,7 @@ from jarvis.shared.engines import (
     AudioChunk,
     Transcriber,
     TranscriptionSession,
+    VoiceActivityDetector,
 )
 
 TARGET_MS = 300
@@ -45,14 +50,16 @@ async def run_listen(
     languages: Sequence[str],
     open_input: streams.InputOpener = streams.open_input,
     out: TextIO = sys.stdout,
+    detector: VoiceActivityDetector | None = None,
 ) -> None:
-    """Run until cancelled (Ctrl+C), then print the latency summary."""
+    """Run until cancelled (Ctrl+C), then print the latency summary.
+
+    `detector` ends utterances in `audio.mode: voice` (M1-06).
+    """
     device = select_device(table, settings.input_device, "input", host_api=settings.host_api)
     print(f"Microphone: {device.label()} ({device.host_api})", file=out)
     print(
-        f"Hold {settings.push_to_talk_key}, speak, release to see the transcript. Ctrl+C to quit.",
-        file=out,
-        flush=True,
+        how_to_speak(settings, "then the transcript shows. Ctrl+C to quit."), file=out, flush=True
     )
 
     def show_partial(text: str) -> None:
@@ -63,31 +70,26 @@ async def run_listen(
         out.flush()
 
     live = LiveTranscription(transcriber, languages, show_partial)
-    push_to_talk = PushToTalk(
-        min_utterance_s=settings.min_utterance_s,
-        max_utterance_s=settings.max_utterance_s,
-        pre_roll_s=settings.pre_roll_s,
-        clock=time.perf_counter,  # time.monotonic ticks every ~16 ms on Windows
-        live=live,
-    )
+    # time.monotonic ticks every ~16 ms on Windows.
+    capture = make_capture(settings, detector, clock=time.perf_counter, live=live)
     timings: list[tuple[float, float]] = []
     try:
         microphone = Microphone(device, open_input=open_input)
-        async for recording in utterances(microphone, keys, push_to_talk):
+        async for recording in utterances(microphone, keys, capture):
             if live.shown:  # clear the partial line before logs and the final transcript
                 out.write("\r" + " " * _line_width() + "\r")
                 live.shown = ""
             session = live.take()
-            if session is None:  # not expected: PushToTalk always starts one first
+            if session is None:  # not expected: the capture always starts one first
                 session = transcriber.open_session(languages)
                 session.feed(recording.audio)
             transcript = await session.finish()
-            # From the key release (end of speech) to the final transcript.
+            # From the end of speech (key released, or silence detected) to the transcript.
             elapsed_ms = (time.perf_counter() - recording.ended_monotonic) * 1000
             timings.append((recording.audio.duration_s, elapsed_ms))
             print(
-                f"{recording.audio.duration_s:.1f} s -> {elapsed_ms:.0f} ms after release "
-                f"[{transcript.lang}, confidence {transcript.confidence:.2f}] "
+                f"{recording.audio.duration_s:.1f} s -> {elapsed_ms:.0f} ms after the end of "
+                f"speech [{transcript.lang}, confidence {transcript.confidence:.2f}] "
                 f"{transcript.text or '(nothing heard)'}",
                 file=out,
                 flush=True,
