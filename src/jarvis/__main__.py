@@ -21,6 +21,11 @@ from jarvis.shared.config import ConfigError, JarvisConfig, load_config
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A console or pipe in a legacy code page cannot print every character a model
+    # writes (the Unicode minus, emoji): replace them rather than crash a report.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(
         prog="jarvis", description="Local-first family voice assistant"
     )

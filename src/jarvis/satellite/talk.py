@@ -349,12 +349,13 @@ class Talk:
         return timings
 
     def _log(self, record: TurnRecord) -> TurnRecord:
-        """Write the turn to the turn log; a full disk never stops the conversation."""
+        """Write the turn to the turn log; a full disk, or tool data that cannot be written
+        as JSON, never stops the conversation."""
         if self._turn_log is None:
             return record
         try:
             return self._turn_log.append(record)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._print(f"jarvis: turn log not written: {exc}")
             return record
 

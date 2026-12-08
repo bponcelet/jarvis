@@ -152,3 +152,9 @@ def test_temperatures_are_rounded_to_the_degree(celsius: float, degrees: int) ->
     rounded = _degrees(celsius)
     assert rounded == degrees and isinstance(rounded, int)
     assert str(rounded) != "-0"
+
+
+def test_a_missing_temperature_stays_missing() -> None:
+    from jarvis.plugins.weather import _degrees
+
+    assert _degrees(None) is None  # Open-Meteo may send null: not a failed forecast

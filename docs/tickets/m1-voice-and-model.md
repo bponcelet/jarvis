@@ -204,14 +204,20 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 
 **Outcome (2026-12-08)**
 - **Ben's decisions:** temperatures are rounded to the degree, and the turn log keeps what tools answered.
-- **Rounding** is done by the weather tool, not the model: every temperature it returns is a whole number, halves away from zero (-2.5 gives -3), never "-0". The model cannot get it wrong, and the summary it reads has the same values.
+- **Rounding** is done by the weather tool, not the model: every temperature it returns is a whole number, halves away from zero (-2.5 gives -3), never "-0"; a missing value stays missing. The model cannot get it wrong, and the summary it reads has the same values.
 - **Digits:** one line in the personality core's Tone section asks for measurements in digits with their sign and unit, as a tool gives them. Times are not in it (P-04b leaves them to espeak).
 - **Turn log:** each tool call now also holds the tool's `summary` and `data`, the values the model received (`ToolCallRecord`). Local like the rest of the file, removed after 30 days.
-- **Tool-suite cases:** "Tu peux me donner la météo ?" must hold -1 or -2 (today's minimum, or the feels-like temperature, rounded), and "Il fera combien vendredi au plus froid ?" must hold -3 (Friday's minimum, -2.6 °C). The Unicode minus is not listed: the report crashed printing it to a cp1252 console.
-- **Measured** (gemma4:26b, weather cases × 3, GPU at 102 W):
-  - Without the line: weather 96% (129/135). The Friday case failed all three times ("Il fera moins trois degrés vendredi"). The "météo" case failed because the answer did not mention the feels-like temperature, which is why it now accepts today's minimum too. 77 of the 135 answers had numbers in words.
-  - With it: weather 100% (135/135), and no answer with numbers in words.
-  - Whole suite with it: 98% (298/303), traps 95%, against 99% and 95% in the previous run (three repeats). The one case that went from passing to failing, "Annule mon minuteur", passed three times out of three when the timer cases were rerun. Timer cases × 3: 98% with and without the line, failing the same case ("Combien de temps pour le gâteau ?").
+- **Tool-suite cases**, each accepting the hyphen or the Unicode minus:
+  - "Quel est le ressenti dehors ?" must hold -2 (the feels-like temperature, -1.8 °C);
+  - "Il fera combien vendredi au plus froid ?" must hold -3 (Friday's minimum, -2.6 °C);
+  - "Tu peux me donner la météo ?" (Ben's words) must hold -1 or -2 (today's minimum or the feels-like temperature). The answer often gives the range without the feels-like temperature, so this case rarely catches the problem: it failed once in three runs without the line.
+- **The eval report** printed to a console or pipe in a legacy code page crashed on the Unicode minus; `jarvis` now replaces characters it cannot print.
+- **Measured** (gemma4:26b, the final cases: 46 weather cases × 3):
+  - Without the line: weather 95% (131/138). The feels-like and Friday cases failed 3 times out of 3 ("le ressenti est de moins deux degrés", "il fera moins trois degrés"), the "météo" case once. 84 of the 138 answers had numbers in words.
+  - With it: weather 100% (138/138), and no answer with numbers in words.
+  - An earlier pair of runs, on a first version of the cases, gave 96% and 100%, and 77 then 0 answers in words out of 135.
+  - The GPU was capped at 33 W during the final runs: the scores hold, not the timings.
+  - Whole suite with it, once (before the feels-like case was added): 98% (298/303), traps 95%, against 99% and 95% in the previous run (three repeats). The one case that went from passing to failing, "Annule mon minuteur", passed three times out of three when the timer cases were rerun. Timer cases × 3: 98% with and without the line, failing the same case ("Combien de temps pour le gâteau ?").
 - **Not done:** Belgian numerals with digits (open question below).
 
 **Acceptance criteria**

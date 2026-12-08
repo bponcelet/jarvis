@@ -120,8 +120,10 @@ def _days(daily: dict[str, list[Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _degrees(celsius: float) -> int:
+def _degrees(celsius: float | None) -> int | None:
     """To the nearest degree, halves away from zero (-2.5 gives -3); never -0."""
+    if celsius is None:
+        return None
     degrees = math.floor(abs(celsius) + 0.5)
     return -degrees if celsius < 0 and degrees else degrees
 
