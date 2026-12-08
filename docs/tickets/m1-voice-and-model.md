@@ -218,13 +218,13 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
   - An earlier pair of runs, on a first version of the cases, gave 96% and 100%, and 77 then 0 answers in words out of 135.
   - The GPU was capped at 33 W during the final runs: the scores hold, not the timings.
   - Whole suite with it, once (before the feels-like case was added): 98% (298/303), traps 95%, against 99% and 95% in the previous run (three repeats). The one case that went from passing to failing, "Annule mon minuteur", passed three times out of three when the timer cases were rerun. Timer cases × 3: 98% with and without the line, failing the same case ("Combien de temps pour le gâteau ?").
-- **Not done:** Belgian numerals with digits (open question below).
+- **Belgian numerals:** with digits, espeak reads 70 and 90 the French way. Ben accepts that for now (2026-12-08).
 
 **Acceptance criteria**
 - [x] In the tool suite, the new weather cases pass: negative and decimal temperatures written as digits with their sign. The overall score does not drop.
-- [ ] Ben hears a negative temperature read correctly in a session.
+- [x] Ben hears a negative temperature read correctly in a session. Ben's session (2026-12-08): "des températures comprises entre -2 °C et 1 °C" and "Le ressenti actuel est de -4 °C", written in digits and read through the spoken form; Ben reported no problem.
 
 **Open questions**
 - ~~Round temperatures to the degree when spoken?~~ Yes (Ben, 2026-12-08).
 - ~~Keep the tool results' values in the local turn log?~~ Yes (Ben, 2026-12-08).
-- Belgian numerals: the core welcomes "septante" and "nonante", but digits are read by espeak's French voice, probably "soixante-dix" (not checked). Keep digits and lose them, or teach the spoken form (P-04b) to write them?
+- ~~Belgian numerals with digits?~~ Read the French way for now (Ben, 2026-12-08); revisit if the family notices.
