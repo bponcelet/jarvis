@@ -272,12 +272,19 @@ def _dotted(registry: ToolRegistry, model_name: str) -> str:
 
 def _world(case: Case) -> Callable[[httpx.Request], httpx.Response]:
     """Open-Meteo and SearXNG as the case sees them."""
+    return fixed_world(case.web_results)
+
+
+def fixed_world(
+    web_results: Sequence[WebResult] | None = None,
+) -> Callable[[httpx.Request], httpx.Response]:
+    """Open-Meteo and SearXNG answering at once, the same way every time (also M1-03)."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.open-meteo.com":
             return httpx.Response(200, json=_forecast())
         if request.url.path.endswith("/search"):
-            results = case.web_results if case.web_results is not None else _default_results()
+            results = web_results if web_results is not None else _default_results()
             return httpx.Response(200, json={"results": [r.model_dump() for r in results]})
         return httpx.Response(404)
 

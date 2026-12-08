@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -340,7 +341,23 @@ async def test_stop_with_nothing_ringing_does_not_reach_the_model() -> None:
     await harness.play(30)
     await harness.quit()
     assert harness.llm.requests == [] and harness.synthesizer.spoken == []
-    assert "(stop)" in harness.printed
+    # Its timings are printed too (M1-03): heard and decided, nothing to say.
+    after_stop = harness.printed.split("(stop)")[1]
+    assert re.search(
+        r"transcript \d+ ms \| first token - \| first sentence - \| first audio -", after_stop
+    )
+
+
+async def test_stop_while_a_timer_rings_times_its_confirmation() -> None:
+    harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(350, sleep=0.005)  # the timer rings after 1 s
+    harness.transcriber.text = "Stop."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    after_stop = harness.printed.split("(stop)")[1]
+    assert re.search(r"first token - \| first sentence - \| first audio \d+ ms", after_stop)
 
 
 async def test_the_model_is_offered_the_tools() -> None:

@@ -1,7 +1,8 @@
 """Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk|eval]`.
 
 `uv run jarvis` talks with Jarvis by voice; `uv run jarvis check` tests every prerequisite
-(ticket P-09); `uv run jarvis eval tools` runs the tool-calling suite (ticket M1-01).
+(ticket P-09); `uv run jarvis eval tools` runs the tool-calling suite (ticket M1-01) and
+`uv run jarvis eval latency` the latency suite (ticket M1-03).
 
 Messages printed here are for the operator (English), not for the family.
 """
@@ -33,21 +34,24 @@ def main(argv: list[str] | None = None) -> int:
         "test the microphone, push-to-talk key and speaker (echo), "
         "transcribe what you say and time it (listen), "
         "send a question to the LLM and time the answer (ask), "
-        "run the tool-calling suite (eval tools) or compare two runs (eval compare a b); "
+        "run the tool-calling suite (eval tools), the latency suite (eval latency) "
+        "or compare two runs (eval compare a b); "
         "talk is the same as run",
     )
     parser.add_argument(
         "question",
         nargs="*",
-        help="ask: the question to send to the LLM; eval: tools, or compare and two files",
+        help="ask: the question to send to the LLM; eval: tools, latency, or compare and two files",
     )
     parser.add_argument("--model", help="eval tools: the model to evaluate (default: llm.model)")
     parser.add_argument(
         "--repeat", type=int, default=1, help="eval tools: how many times to run each case"
     )
-    parser.add_argument("--only", help="eval tools: run one category of cases only")
     parser.add_argument(
-        "--cases", help="eval tools: the cases file (default: the French tool-calling suite)"
+        "--only", help="eval: run one category of cases (tools) or kind of requests (latency)"
+    )
+    parser.add_argument(
+        "--cases", help="eval: the cases or requests file (default: the French suite)"
     )
     parser.add_argument(
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
@@ -96,10 +100,79 @@ def _eval(config: JarvisConfig, args: argparse.Namespace) -> int:
         before, after = (json.loads(Path(name).read_text(encoding="utf-8")) for name in words[1:])
         print(tools.compare(before, after))
         return 0
+    if words == ["latency"]:
+        return asyncio.run(_eval_latency(config, args))
     if words != ["tools"]:
-        print("jarvis: use `eval tools` or `eval compare a.json b.json`", file=sys.stderr)
+        print(
+            "jarvis: use `eval tools`, `eval latency` or `eval compare a.json b.json`",
+            file=sys.stderr,
+        )
         return 2
     return asyncio.run(_eval_tools(config, args))
+
+
+async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from jarvis.backends import power
+    from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
+    from jarvis.evals import latency
+    from jarvis.services.memory.personality import load_core
+    from jarvis.shared.engines import EngineUnavailableError
+
+    if args.model:
+        config = config.model_copy(
+            update={"llm": config.llm.model_copy(update={"model": args.model})}
+        )
+    path = Path(args.cases) if args.cases else latency.REQUESTS
+    try:
+        requests = latency.load_requests(path)
+        core = load_core(config.personality.core_path)
+    except (OSError, latency.RequestError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    if args.only:
+        requests = [r for r in requests if r.kind in ("warm_up", args.only)]
+    # Engine loads and warnings; the per-request lines of the voice loop are not printed.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    scheme = power.power_scheme()
+    now = power.gpu_state(config.hardware)
+    limit = f", GPU power limit {now.power_limit_w:.0f} W" if now and now.power_limit_w else ""
+    print(f"Power scheme: {scheme or 'unknown'}{limit}", flush=True)
+    for warning in latency.machine_warnings(scheme, None, now.power_limit_w if now else None):
+        print(f"WARNING: {warning}", flush=True)
+    print(
+        f"Loading speech-to-text ({config.stt.model}) and speech synthesis "
+        f"({config.tts.backend}); {len(requests)} requests on {config.llm.model}.",
+        flush=True,
+    )
+    try:
+        suite = latency.Suite(
+            config,
+            make_llm(config),
+            make_transcriber(config),
+            make_synthesizer(config),
+            core,
+        )
+
+        def progress(measure: latency.Measure) -> None:
+            print("." if measure.transcript_ms is not None else "x", end="", flush=True)
+
+        run = await latency.run_suite(
+            suite,
+            requests,
+            requests_text=path.read_text(encoding="utf-8"),
+            sample_gpu=lambda: power.gpu_state(config.hardware),
+            scheme=scheme,
+            progress=progress,
+        )
+    except EngineUnavailableError as exc:  # BackendMissingError too: a missing extra
+        print(f"\njarvis: {exc}", file=sys.stderr)
+        return 1
+    print()
+    print(latency.report(run))
+    print(f"Results: {latency.save(run)}")
+    return 0
 
 
 async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
