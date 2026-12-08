@@ -64,7 +64,9 @@ def server(**overrides: Any) -> dict[str, Any]:
     model = "mistral-small3.2:24b"
     return {
         f"{OLLAMA}/v1/models": {"data": [{"id": model}, {"id": "qwen3.6:27b"}]},
-        f"{OLLAMA}/api/ps": {"models": [{"name": model, "size": 100, "size_vram": 100}]},
+        f"{OLLAMA}/api/ps": {
+            "models": [{"name": model, "size": 100, "size_vram": 100, "context_length": 16384}]
+        },
         f"{SEARXNG}/search?q=jarvis&format=json": {"results": [{"url": "https://example.org"}]},
     } | overrides
 
@@ -112,6 +114,7 @@ async def test_everything_ok(tmp_path: Path) -> None:
         "language model server",
         "language model answer",
         "model in GPU memory",
+        "model context",
         "speech-to-text",
         "espeak-ng",
         "speech synthesis",
@@ -153,6 +156,28 @@ async def test_a_model_that_cannot_answer_fails(tmp_path: Path) -> None:
     fakes = probes(make_llm=lambda config: FakeLLM(available=False))
     code, printed = await check(configuration(tmp_path), fakes)
     assert code == 1 and line(printed, "language model answer").startswith("FAIL")
+
+
+async def test_a_context_other_than_configured_gives_the_ollama_setting(tmp_path: Path) -> None:
+    # Ollama's OpenAI-compatible API ignores `num_ctx`: its own setting decides (M1-04).
+    loaded = {"name": "mistral-small3.2:24b", "size": 100, "size_vram": 100}
+    loaded["context_length"] = 32768
+    answers = server(**{f"{OLLAMA}/api/ps": {"models": [loaded]}})
+    code, printed = await check(configuration(tmp_path), probes(answers))
+    assert code == 0
+    found = line(printed, "model context")
+    assert found.startswith("WARN")
+    assert "32768 tokens, llm.context_tokens is 16384" in found
+    command = "[Environment]::SetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', '16384', 'User')"
+    assert command in printed
+
+
+async def test_an_unknown_context_is_not_reported(tmp_path: Path) -> None:
+    older = {"name": "mistral-small3.2:24b", "size": 100, "size_vram": 100}
+    answers = server(**{f"{OLLAMA}/api/ps": {"models": [older]}})
+    code, printed = await check(configuration(tmp_path), probes(answers))
+    assert code == 0
+    assert "model context" not in printed
 
 
 async def test_transcription_on_the_cpu_with_an_nvidia_gpu_fails(tmp_path: Path) -> None:

@@ -176,6 +176,23 @@ async def test_sampling_and_thinking_come_from_the_configuration() -> None:
     assert "reasoning_effort" not in server.body  # the model's own default
 
 
+@pytest.mark.parametrize("keep_alive", [-1, "30m"])
+async def test_keep_alive_goes_with_every_request(keep_alive: int | str) -> None:
+    # Ollama unloads the model after 5 idle minutes by default; reloading costs 25 s (M1-04).
+    settings = LLMSettings(base_url=BASE_URL, model="gemma4:26b", keep_alive=keep_alive)
+    server = Server.streaming(text_chunks("Oui."))
+    await collect(server.client(settings))
+    assert server.body["keep_alive"] == keep_alive
+
+
+async def test_no_keep_alive_is_sent_when_unset() -> None:
+    # Servers other than Ollama may refuse a field they do not know.
+    settings = LLMSettings(base_url=BASE_URL, model="gemma4:26b", keep_alive=None)
+    server = Server.streaming(text_chunks("Oui."))
+    await collect(server.client(settings))
+    assert "keep_alive" not in server.body
+
+
 async def test_switching_model_is_configuration_only() -> None:
     server = Server.streaming(text_chunks("Oui."))
     await collect(server.client(LLMSettings(base_url=BASE_URL, model="qwen3.6:27b")))

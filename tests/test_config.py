@@ -175,6 +175,8 @@ def test_llm_defaults(isolated: Path) -> None:
     assert llm.backend == "openai-compatible"
     assert llm.base_url == "http://localhost:11434/v1"  # Ollama
     assert llm.request_timeout_s == 120.0
+    # The home server keeps the model loaded: reloading it costs 25 s (M1-04).
+    assert llm.keep_alive == -1
 
 
 def test_dev_laptop_uses_gemma_4_on_ollama() -> None:
@@ -182,6 +184,28 @@ def test_dev_laptop_uses_gemma_4_on_ollama() -> None:
     llm = load_config(DEV_LAPTOP).llm
     assert (llm.backend, llm.model) == ("openai-compatible", "gemma4:26b")
     assert (llm.temperature, llm.top_p, llm.reasoning) == (1.0, 0.95, "off")
+    assert llm.keep_alive == "30m"  # frees the GPU when Ben is not working on Jarvis
+    assert llm.context_tokens == 32768  # what Ollama loads there; `jarvis check` compares
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("-1", -1),
+        ("0", 0),
+        ("1800", 1800),
+        ("30m", "30m"),
+        ("1h30m", "1h30m"),
+        ("-1m", "-1m"),
+        ("90s", "90s"),
+        ("null", None),
+        # Ollama refuses a duration without its unit: a number in text is sent as a number.
+        ("'-1'", -1),
+    ],
+)
+def test_keep_alive_is_seconds_or_a_duration(isolated: Path, value: str, expected: object) -> None:
+    llm = load_config(_write(isolated, f"llm: {{model: x, keep_alive: {value}}}\n")).llm
+    assert llm.keep_alive == expected
 
 
 @pytest.mark.parametrize(
@@ -189,6 +213,9 @@ def test_dev_laptop_uses_gemma_4_on_ollama() -> None:
     [
         ("llm: {model: x, backend: anthropic}\n", "llm.backend"),
         ("llm: {model: x, request_timeout_s: 0}\n", "llm.request_timeout_s"),
+        ("llm: {model: x, keep_alive: true}\n", "llm.keep_alive"),
+        ("llm: {model: x, keep_alive: 30 minutes}\n", "llm.keep_alive"),
+        ("llm: {model: x, keep_alive: ''}\n", "llm.keep_alive"),
     ],
 )
 def test_invalid_llm_settings_are_rejected(isolated: Path, yaml_text: str, expected: str) -> None:

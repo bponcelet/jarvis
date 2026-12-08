@@ -5,7 +5,8 @@ assistant_name: Jarvis
 llm:
   base_url: http://localhost:11434/v1
   model: gemma4:26b          # Gemma 4 26B A4B, Apache-2.0; chosen at milestone 1 (ADR 0014)
-  context_tokens: 16384
+  context_tokens: 32768      # what Ollama loads on this GPU; 16384 saved neither memory nor time (M1-04)
+  keep_alive: 30m            # model kept loaded 30 min after a request; -1: always (home server)
   temperature: 1.0           # Google's recommendation for Gemma 4 (with top_p 0.95, top_k 64)
   top_p: 0.95
   reasoning: "off"           # no hidden reasoning before the answer

@@ -1,4 +1,5 @@
-"""What only an Ollama server tells: where the model sits in memory (tickets P-09, M1-02).
+"""What only an Ollama server tells: where the model sits in memory, and with which context
+(tickets P-09, M1-02, M1-04).
 
 Ollama serves the OpenAI-compatible API under `/v1`, and its own API next to it.
 """
@@ -28,6 +29,17 @@ async def gpu_memory(base_url: str, model: str, get_json: GetJson) -> int | None
     entry = await _loaded(base_url, model, get_json)
     in_gpu = entry.get("size_vram") if entry is not None else None
     return in_gpu if isinstance(in_gpu, int) else None
+
+
+async def context_length(base_url: str, model: str, get_json: GetJson) -> int | None:
+    """Tokens of context `model` was loaded with; None when unknown.
+
+    Ollama's OpenAI-compatible API ignores `num_ctx`: the server's OLLAMA_CONTEXT_LENGTH
+    (by default sized from the GPU memory) decides, so this is the only way to know.
+    """
+    entry = await _loaded(base_url, model, get_json)
+    tokens = entry.get("context_length") if entry is not None else None
+    return tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else None
 
 
 async def _loaded(base_url: str, model: str, get_json: GetJson) -> dict[str, Any] | None:

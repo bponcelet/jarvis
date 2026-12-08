@@ -65,5 +65,6 @@ It has the best score, and its first sentence comes in half Mistral's time: with
   - "Efface le tableau…" made the model call `memory.forget` on the only fact (Mistral too). The forget tool should check that the request designates the fact (to be ticketed).
 - **Mistral Small 3.2 stays the fallback.** Its weakness is calling tools: time 69%, timers 79%, and answers imitated from the history (P-05).
 - **The configured context is not applied.** `llm.context_tokens` (16,384) does not reach Ollama through the OpenAI-compatible API: every model loads 32,768 tokens. With speech-to-text (about 1.5 GB), the GPU holds about 21 GB of 24, close to the 2 GB headroom of section 12. Fixing it, and measuring what a smaller context saves in memory and time, belongs to M1-04.
+  - *M1-04 (2026-12-08):* with Gemma 4, 16,384 tokens (set through Ollama's `OLLAMA_CONTEXT_LENGTH`) saved neither GPU memory (19.5 GB in both cases) nor time. The laptop configuration now says 32,768, what Ollama loads there, and `jarvis check` warns when the two differ.
 - **The latency suite (M1-03) measures the voice path with Gemma 4.** End of speech to first audio is not measured here.
 - **Re-run the suite on any change of Ollama version**, since the runtime changes behaviour: this one needed Ollama above 0.21 for both new models.

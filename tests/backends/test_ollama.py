@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jarvis.backends.ollama import gpu_memory, gpu_share
+from jarvis.backends.ollama import context_length, gpu_memory, gpu_share
 
 
 def answering(answer: Any, asked: list[str]) -> Any:
@@ -39,3 +39,12 @@ async def test_unknown_when_not_loaded_or_not_ollama() -> None:
     assert await gpu_share("http://h/v1", "m", answering({"models": []}, [])) is None
     assert await gpu_share("http://h/v1", "m", answering(ConnectionError("no"), [])) is None
     assert await gpu_share("http://h/v1", "m", answering(["not", "a", "dict"], [])) is None
+
+
+async def test_context_the_model_was_loaded_with() -> None:
+    # Ollama ignores `num_ctx` on its OpenAI-compatible API: only this tells (M1-04).
+    loaded = {"models": [{"name": "m:24b", "size": 20, "size_vram": 15, "context_length": 32768}]}
+    assert await context_length("http://h:11434/v1", "m:24b", answering(loaded, [])) == 32768
+    assert await context_length("http://h/v1", "m:24b", answering({"models": []}, [])) is None
+    older = {"models": [{"name": "m:24b", "size": 20, "size_vram": 15}]}
+    assert await context_length("http://h/v1", "m:24b", answering(older, [])) is None

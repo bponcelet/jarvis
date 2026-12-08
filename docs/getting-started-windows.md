@@ -63,7 +63,14 @@ Jarvis uses `gemma4:26b` (Apache-2.0, `llm.model` in `config/dev-laptop.yaml`). 
 uv run jarvis ask "Quelle est la capitale de la Belgique ?"
 ```
 
-The first question after a while loads the model into GPU memory (several seconds); Ollama unloads it after 5 minutes without use (`OLLAMA_KEEP_ALIVE`). `uv run pytest -m model tests/backends/test_openai_compatible_model.py` measures the first-token time and checks a French tool call.
+The first question after a while loads the model into GPU memory (about 25 s for Gemma 4). By default Ollama unloads it after 5 minutes without use; Jarvis asks it to keep the model longer with every request (`llm.keep_alive`: `30m` on the laptop, `-1` for always, the default for the home server). `uv run pytest -m model tests/backends/test_openai_compatible_model.py` measures the first-token time and checks a French tool call.
+
+Ollama ignores `llm.context_tokens` on its OpenAI-compatible API: the context comes from its own `OLLAMA_CONTEXT_LENGTH` (by default sized from the GPU memory: 32768 tokens on the RTX 5090 laptop, which is what `config/dev-laptop.yaml` says). With Gemma 4, 16384 tokens saved neither GPU memory nor time (M1-04). `jarvis check` warns when the two differ and gives the command; to change it:
+
+```powershell
+[Environment]::SetEnvironmentVariable('OLLAMA_CONTEXT_LENGTH', '16384', 'User')
+# then quit Ollama from the tray icon and start it again
+```
 
 ## 5. Optional: infrastructure services
 
@@ -129,7 +136,7 @@ uv run jarvis check
 uv run jarvis
 ```
 
-Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espeak_path` points elsewhere. `jarvis check` tests every prerequisite for real, one line each (`OK`, `WARN` or `FAIL`, with what to do): the personality core, the memory, the household location, Ollama and the model (it answers one word), the share of the model in GPU memory, speech-to-text on CUDA, eSpeak NG, speech synthesis, a sentence synthesized then transcribed back (in memory only), the microphone and speaker, and SearXNG. A missing location or SearXNG is only a warning. It takes about 15 seconds; the first run downloads the models.
+Jarvis finds eSpeak NG on the PATH or in `C:\Program Files\eSpeak NG`; `tts.espeak_path` points elsewhere. `jarvis check` tests every prerequisite for real, one line each (`OK`, `WARN` or `FAIL`, with what to do): the personality core, the memory, the household location, Ollama and the model (it answers one word), the share of the model in GPU memory, the context Ollama loaded it with, speech-to-text on CUDA, eSpeak NG, speech synthesis, a sentence synthesized then transcribed back (in memory only), the microphone and speaker, and SearXNG. A missing location or SearXNG is only a warning. It takes about 15 seconds; the first run downloads the models.
 
 `uv run jarvis` (or `uv run jarvis talk`) starts Jarvis. The first run downloads the Kokoro model and the French voice `ff_siwis` (about 100 MB) to the Hugging Face cache.
 

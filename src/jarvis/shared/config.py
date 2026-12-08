@@ -95,6 +95,26 @@ DeviceSpec = Annotated[int | str | None, BeforeValidator(_device)]
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
 
 
+_DURATION = re.compile(r"-?(\d+(\.\d+)?(ns|us|ms|s|m|h))+")
+_SECONDS = re.compile(r"-?\d+")
+
+
+def _keep_alive(value: Any) -> int | str | None:
+    """Seconds as a number, or a duration with its unit, as Ollama reads `keep_alive`."""
+    if value is None or (isinstance(value, int) and not isinstance(value, bool)):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if _SECONDS.fullmatch(text):
+            return int(text)
+        if _DURATION.fullmatch(text):
+            return text
+    raise ValueError('seconds (-1: always) or a duration with its unit, such as "30m" or "2h"')
+
+
+KeepAlive = Annotated[int | str | None, BeforeValidator(_keep_alive)]
+
+
 class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -106,7 +126,15 @@ class LLMSettings(_Section):
     backend: Literal["openai-compatible", "fake"] = "openai-compatible"
     base_url: HttpUrl = "http://localhost:11434/v1"
     model: str
+    # Ollama's OpenAI-compatible API ignores it: Ollama's own OLLAMA_CONTEXT_LENGTH decides,
+    # and `jarvis check` says when the two differ (M1-04).
     context_tokens: int = Field(default=16384, gt=0)
+    # How long Ollama keeps the model loaded after a request: seconds (negative: always) or
+    # a duration with its unit ("30m", "1h30m"). Ollama's default, 5 minutes, makes the
+    # first question after a pause wait 25 s for the model to load again (M1-04). None:
+    # not sent, for servers other than Ollama. A number given as text ("-1" from an
+    # environment variable) is sent as a number: Ollama refuses a duration without unit.
+    keep_alive: KeepAlive = -1
     # Longest wait for the server, per read: the first request after a while may have to
     # load the model into memory (about 15 GB from disk).
     request_timeout_s: float = Field(default=120.0, gt=0)
