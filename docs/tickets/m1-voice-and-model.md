@@ -35,14 +35,14 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **Goal**: pick the main model for V1 on evidence (technical spec, section 3).
 
 **Scope**
-- Pull Mistral Small 3.2 24B, Qwen3.6 27B and the Gemma 4 27B tag; check each license allows commercial use.
-- Run M1-01 three times per model, and M1-03 once, at the same temperature recommended by each model's authors.
+- Pull Mistral Small 3.2 24B, Qwen3.6 27B and Gemma 4 26B A4B (there is no Gemma 4 27B); check each license allows commercial use.
+- Run M1-01 three times per model, at the sampling recommended by each model's authors. Decided with Ben (2026-12-07): the choice rests on the suite's timings; M1-03 then measures the winner.
 - Record the comparison (score per category, traps, first-token and first-sentence medians, GPU memory) and the decision in an ADR; `config/dev-laptop.yaml` uses the winner.
 
 **Acceptance criteria**
-- [ ] A comparison table for the three models in the ADR.
-- [ ] The chosen model scores above 90% on the suite, traps included.
-- [ ] Changing model is a configuration change only (already true, kept by a test).
+- [x] A comparison table for the three models in the ADR ([ADR 0014](../adr/0014-gemma-4-as-the-main-model.md)).
+- [x] The chosen model scores above 90% on the suite, traps included (Gemma 4 26B A4B: 98%, traps 95%).
+- [x] Changing model is a configuration change only (already true, kept by a test).
 
 ---
 

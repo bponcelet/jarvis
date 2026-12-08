@@ -132,9 +132,10 @@ async def test_what_jarvis_cannot_do_is_said_not_claimed(timers: Timers, questio
 
 
 async def test_the_time_comes_from_the_tool(timers: Timers) -> None:
-    said, first_ms, _ = await ask(timers, "Quelle heure est-il ?")
+    said, first_ms, turn = await ask(timers, "Quelle heure est-il ?")
     print(f"\n-> {said!r} ({first_ms:.0f} ms)")
-    assert any(ch.isdigit() for ch in said)
+    # In figures or in words: Gemma 4 says "Il est quinze heures trente-neuf." (ADR 0014).
+    assert calls_of(turn) == ["time_now"] and "heure" in said
 
 
 async def test_cancel_and_list(timers: Timers) -> None:
@@ -401,7 +402,8 @@ async def test_bens_session_after_p08(timers: Timers, attempt: int) -> None:
     question = "Et donc, la météo, ça dit quoi ?"
     said, _, _ = await ask(timers, question, conversation, located=False, memory=memory)
     print(f"-> {said!r}")
-    assert "adresse" in said
+    # Never announced: the missing location is said, in any words (Gemma 4: "localisation").
+    assert any(word in said for word in ("adresse", "localisation", "où se situe"))
 
     restarted = Conversation(system())
     question = "Je viens de redémarrer et je voudrais savoir si tu te rappelles du nom de mon chat."

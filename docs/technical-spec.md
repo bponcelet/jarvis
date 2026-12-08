@@ -75,7 +75,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | Component | V1 choice | License | Alternative | Note |
 | --- | --- | --- | --- | --- |
 | Model server | Ollama (OpenAI-compatible API) | MIT | llama.cpp server, vLLM | Only the URL changes between laptop and dedicated server |
-| Main LLM | Decided at milestone 1 between Gemma 4 27B, Qwen3.6 27B and Mistral Small 3.2 24B, 4-bit | Per model | GLM-4.7 32B | About 15 to 17 GB; Mistral is reputed strong in French; decided on our French tool-calling suite |
+| Main LLM | Gemma 4 26B A4B, 4-bit ([ADR 0014](adr/0014-gemma-4-as-the-main-model.md)) | Apache 2.0 | Qwen3.6 27B, Mistral Small 3.2 24B | Chosen at milestone 1 on our French tool-calling suite: 98% against 95% and 90%, first sentence in 0.3 s; a mixture of experts, about 4 billion parameters active per token |
 | Transcription | faster-whisper, large-v3-turbo model, int8 | MIT | whisper.cpp | About 2 GB of VRAM |
 | Voice activity detection | Silero VAD | MIT | WebRTC VAD | Splits utterances, detects end of speech and barge-in |
 | Wake word | openWakeWord, our own trained model | Code open source; bundled models CC BY-NC-SA | microWakeWord (Apache 2.0) | Never ship the pre-trained models in the product |
@@ -500,7 +500,7 @@ languages: [fr]
 assistant_name: Jarvis
 llm:
   base_url: http://localhost:11434/v1
-  model: mistral-small3.2:24b # prototype choice; decided at milestone 1
+  model: gemma4:26b          # chosen at milestone 1 (ADR 0014)
   context_tokens: 16384
 stt:
   backend: faster-whisper    # whisper.cpp on AMD, Mac or Vulkan

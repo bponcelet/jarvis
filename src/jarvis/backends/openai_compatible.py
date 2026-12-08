@@ -74,6 +74,11 @@ class OpenAICompatibleLLM:
             "max_tokens": max_tokens,
             "stream": True,
         }
+        if self._settings.top_p is not None:
+            request["top_p"] = self._settings.top_p
+        if self._settings.reasoning == "off":
+            # Ollama maps it to `think: false`; models that never think ignore it (M1-02).
+            request["extra_body"] = {"reasoning_effort": "none"}
         if tools:
             request["tools"] = [_tool(t) for t in tools]
         try:

@@ -26,6 +26,7 @@ class ScriptedLLM:
     def __init__(self, *rounds: list[LLMDelta]) -> None:
         self.rounds = list(rounds)
         self.requests: list[tuple[list[ChatMessage], list[str]]] = []
+        self.temperatures: list[float] = []
 
     async def stream_chat(
         self,
@@ -36,6 +37,7 @@ class ScriptedLLM:
         max_tokens: int = 512,
     ) -> AsyncIterator[LLMDelta]:
         self.requests.append((list(messages), [tool.name for tool in tools]))
+        self.temperatures.append(temperature)
         for delta in self.rounds.pop(0):
             yield delta
 
@@ -258,6 +260,25 @@ async def test_the_summary_scores_each_category_and_the_traps() -> None:
     assert summary["score"] == 1.0 and summary["scored"] == 4 and summary["skipped"] == 2
     assert summary["categories"] == {"chat": 1.0, "timers": 1.0}
     assert summary["traps"] == 1.0 and summary["forbidden_called"] == 0
+
+
+async def test_the_model_runs_at_the_configured_temperature() -> None:
+    # Each candidate runs at its authors' recommendation (M1-02): configuration only.
+    llm_settings = CONFIG.llm.model_copy(update={"temperature": 0.7})
+    config = CONFIG.model_copy(update={"llm": llm_settings})
+    llm = ScriptedLLM(say("Bonjour."))
+    run_ = await tools.run_suite(
+        Suite(config, llm, CORE), [case(category="chat", input="Bonjour", expect={"tool": None})]
+    )
+    assert llm.temperatures == [0.7] and run_.temperature == 0.7
+
+
+async def test_the_gpu_memory_is_reported(tmp_path: Path) -> None:
+    run_ = await suite_run()
+    run_.gpu_memory_gb = 15.24
+    assert "GPU 15.2 GB" in tools.report(run_)
+    tools.save(run_, tmp_path)
+    assert "| 15.2 GB |" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
 async def test_saving_writes_the_results_and_a_summary_line(tmp_path: Path) -> None:

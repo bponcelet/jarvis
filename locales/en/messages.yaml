@@ -78,7 +78,7 @@ memory.other_objects: "timer|timers|alarm|alarms|list|lists|appointment|appointm
 # An offer from Jarvis to remember ("I can note that if you like."): a "yes" answers it.
 memory.offer_words: "note|remember|keep in mind|memorize|write it down"
 # For the model to word the fact to remember; NONE when there is none.
-memory.extract_prompt: "You extract a fact to remember for a family voice assistant. Rewrite the fact in the person's own words, without the words of the request (remember that, note that, yes), and only change the person to say it back: my brother is called Tom becomes your brother is called Tom, I am becomes you are. Nothing else changes. Write only that short sentence, without quotes. If the request gives no fact to remember, answer only: NONE"
+memory.extract_prompt: "You extract a fact to remember for a family voice assistant. Rewrite the fact in the person's own words, without the words of the request (remember that, note that, yes), and only change the person to say it back: my brother is called Tom becomes your brother is called Tom, I am becomes you are. Nothing else changes. Write only that short sentence, without quotes. When the request accepts an offer to note (yes, go ahead), the fact is in the previous question. If the person does not ask to remember something (I never remember dates), or gives no fact, answer only: NONE"
 memory.extract_input: "Previous question: {question}\nPrevious answer: {answer}\nRequest: {request}"
 memory.extract_none: "NONE"
 # Model sentences that claim to remember (P-06): without a fact stored in the turn, they are not said.

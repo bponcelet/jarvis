@@ -17,6 +17,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0011](0011-espeak-as-a-separate-program.md) | Kokoro's phonemes from espeak-ng run as a separate program (resolves 0005's open question) | Accepted |
 | [0012](0012-own-wake-word-from-the-start.md) | Our own wake word from the start, trained on synthetic voices (narrows 0005) | Accepted |
 | [0013](0013-synthetic-voice-suite.md) | A voice suite of synthetic voices, generated in memory | Accepted |
+| [0014](0014-gemma-4-as-the-main-model.md) | Gemma 4 26B A4B as the main model | Accepted |
 
 Template for a new ADR:
 

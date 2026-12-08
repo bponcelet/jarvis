@@ -177,9 +177,11 @@ def test_llm_defaults(isolated: Path) -> None:
     assert llm.request_timeout_s == 120.0
 
 
-def test_dev_laptop_uses_mistral_small_on_ollama() -> None:
+def test_dev_laptop_uses_gemma_4_on_ollama() -> None:
+    # ADR 0014: chosen on the tool-calling suite, at Google's recommended sampling.
     llm = load_config(DEV_LAPTOP).llm
-    assert (llm.backend, llm.model) == ("openai-compatible", "mistral-small3.2:24b")
+    assert (llm.backend, llm.model) == ("openai-compatible", "gemma4:26b")
+    assert (llm.temperature, llm.top_p, llm.reasoning) == (1.0, 0.95, "off")
 
 
 @pytest.mark.parametrize(

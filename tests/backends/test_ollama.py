@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jarvis.backends.ollama import gpu_share
+from jarvis.backends.ollama import gpu_memory, gpu_share
 
 
 def answering(answer: Any, asked: list[str]) -> Any:
@@ -27,6 +27,12 @@ async def test_share_of_the_model_in_gpu_memory() -> None:
     }
     assert await gpu_share("http://localhost:11434/v1/", "m:24b", answering(loaded, asked)) == 0.75
     assert asked == ["http://localhost:11434/api/ps"]
+
+
+async def test_gpu_memory_of_the_model_in_bytes() -> None:
+    loaded = {"models": [{"name": "m:24b", "size": 20, "size_vram": 15}]}
+    assert await gpu_memory("http://h:11434/v1", "m:24b", answering(loaded, [])) == 15
+    assert await gpu_memory("http://h/v1", "m", answering({"models": []}, [])) is None
 
 
 async def test_unknown_when_not_loaded_or_not_ollama() -> None:

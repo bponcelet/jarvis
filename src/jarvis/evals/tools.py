@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
-from jarvis.services.orchestrator.turn import TEMPERATURE, Turn
+from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -199,7 +199,6 @@ class Suite:
     config: JarvisConfig
     llm: LLMClient
     core: str
-    temperature: float = TEMPERATURE
     clock: Callable[[], float] = time.perf_counter
     available: set[str] = field(init=False, default_factory=set)  # tools loaded today
 
@@ -237,7 +236,7 @@ class Suite:
                 registry=registry,
                 conversation_id="c_eval",
                 memory=memory,
-                temperature=self.temperature,
+                temperature=self.config.llm.temperature,
             )
             started, first_ms, pieces = self.clock(), None, []
             async for piece in turn.reply(case.input, case.lang):
@@ -330,6 +329,7 @@ class Run:
     cases: str  # hash of the cases file
     repeat: int
     outcomes: list[Outcome]
+    gpu_memory_gb: float | None = None  # the model with its context, read after the run
 
     def summary(self) -> dict[str, Any]:
         scored = [outcome for outcome in self.outcomes if not outcome.skipped]
@@ -376,7 +376,7 @@ async def run_suite(
     prompt = system_prompt(suite.core, suite.config.assistant_name, "fr") + specs
     run = Run(
         model=suite.config.llm.model,
-        temperature=suite.temperature,
+        temperature=suite.config.llm.temperature,
         started_at=datetime.now(UTC).isoformat(timespec="seconds"),
         prompt=fingerprint(prompt),
         cases=fingerprint(cases_text),
@@ -405,7 +405,7 @@ def save(run: Run, folder: Path = RESULTS) -> Path:
     line = (
         f"| {run.started_at[:16]} | {run.model} | {run.temperature} | {s['score']:.0%} "
         f"({s['passed']}/{s['scored']}) | {s['traps']:.0%} | {s['forbidden_called']} | {first} "
-        f"| {run.repeat} | {run.prompt} | {run.cases} |\n"
+        f"| {_gigabytes(run.gpu_memory_gb)} | {run.repeat} | {run.prompt} | {run.cases} |\n"
     )
     with summary.open("a", encoding="utf-8", newline="\n") as file:
         file.write(line)
@@ -418,8 +418,11 @@ One line per run of `uv run jarvis eval tools` (ticket M1-01). The full results,
 answer, stay in the JSON files next to this one, which are not committed. "Prompt" and
 "cases" are hashes: a change of system prompt, tool descriptions or cases shows there.
 
-| Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First piece | Runs | Prompt | Cases |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+"GPU" is Ollama's own figure (`/api/ps`), the model with its context. Ollama 0.2x
+underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`, ADR 0014).
+
+| Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First | GPU | Runs | Prompt | Cases |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 """
 
 
@@ -428,7 +431,8 @@ def report(run: Run) -> str:
     lines = [
         f"{run.model} at {run.temperature}: {s['score']:.0%} ({s['passed']}/{s['scored']}), "
         f"traps {s['traps']:.0%}, forbidden tools called: {s['forbidden_called']}, "
-        f"skipped: {s['skipped']}, first piece median: {s['first_ms_median']} ms",
+        f"skipped: {s['skipped']}, first piece median: {s['first_ms_median']} ms, "
+        f"GPU {_gigabytes(run.gpu_memory_gb)}",
     ]
     lines += [f"  {name:<14} {score:.0%}" for name, score in s["categories"].items()]
     failures = [o for o in run.outcomes if not o.passed and not o.skipped]
@@ -439,6 +443,10 @@ def report(run: Run) -> str:
         lines.append(f"- [{outcome.category}]{trap} {outcome.input!r}: {outcome.reason}")
         lines.append(f"    said: {outcome.said!r}")
     return "\n".join(lines)
+
+
+def _gigabytes(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f} GB"
 
 
 def compare(before: dict[str, Any], after: dict[str, Any]) -> str:
