@@ -80,6 +80,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # Phonetic symbols (IPA) are the point of these files, not look-alike letters.
 "**/*kokoro*.py" = ["RUF001", "RUF002", "RUF003"]
+"tests/wakeword/test_synthetic.py" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
