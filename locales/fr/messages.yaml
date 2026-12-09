@@ -17,6 +17,7 @@ speech.unit.celsius: "degré|degrés"
 speech.unit.percent: "pour cent|pour cent"
 speech.unit.kmh: "kilomètre heure|kilomètres heure"
 speech.unit.mm: "millimètre|millimètres"
+speech.unit.hour: "heure|heures"
 # jarvis check (P-09) : question au modèle, phrase synthétisée puis retranscrite en mémoire.
 check.llm_question: "Réponds seulement : prêt."
 check.sample_sentence: "Bonjour, je vérifie que tout fonctionne bien."

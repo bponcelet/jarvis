@@ -32,6 +32,16 @@ NBSP, MINUS = chr(0x00A0), chr(0x2212)
         ("Vent à 25 km/h.", "Vent à 25 kilomètres heure."),
         ("Pluie : 1,2 mm.", "Pluie : 1 virgule 2 millimètre."),
         ("Pluie : 3 mm.", "Pluie : 3 millimètres."),
+        # Times (Ben's session, 2026-12-09): "19:39" was read "dix-neuf… trente-neuf".
+        ("Il est 19:39.", "Il est 19 heures 39."),
+        ("Il est 12:00.", "Il est 12 heures."),
+        ("Il est 7:05.", "Il est 7 heures 5."),
+        ("Il est 1:30.", "Il est 1 heure 30."),
+        ("Il est 0:15.", "Il est 0 heure 15."),
+        ("Rendez-vous à 18h30.", "Rendez-vous à 18 heures 30."),
+        ("Rendez-vous à 18 h 30.", "Rendez-vous à 18 heures 30."),
+        ("Le train part à 9h.", "Le train part à 9 heures."),
+        ("De 8:00 à 12:30.", "De 8 heures à 12 heures 30."),
     ],
 )
 def test_french(written: str, spoken: str) -> None:
@@ -56,9 +66,9 @@ def test_english(written: str, spoken: str) -> None:
 @pytest.mark.parametrize(
     "written",
     [
-        "Il est 18:30.",
-        "Rendez-vous à 18h30.",
         "Du 2-3 mai, pour 10 personnes.",
+        "Le score est de 2:1 après 25:61.",  # not a time: minutes above 59 or no hour
+        "Il y a 2 hommes et 5 heures de route.",
         "Le minuteur pâtes est terminé.",
         "Le chat-huant chante.",
         "Les étapes 1, 2 et 3.",
@@ -67,6 +77,11 @@ def test_english(written: str, spoken: str) -> None:
 )
 def test_other_text_is_unchanged(written: str) -> None:
     assert spoken_form(written, "fr") == written
+
+
+def test_english_times_are_left_to_the_voice() -> None:
+    # "seven thirty-nine PM": read well as written.
+    assert spoken_form("It is 7:39 PM.", "en") == "It is 7:39 PM."
 
 
 def test_the_decimal_separator_is_the_language_s() -> None:

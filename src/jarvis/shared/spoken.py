@@ -5,8 +5,13 @@ The voice reads digits well, but not what surrounds them: in Ben's session, "ent
 unit was read letter by letter. So, just before synthesis, the sign, the decimal separator
 and the units are written as words from the locales: "moins 0 virgule 3 degré".
 
+In French, times are written with the hour as a word too: in Ben's session of 2026-12-09,
+"19:39" was read "dix-neuf… trente-neuf", "12:00" "douze zéro zéro" and "19h39"
+"dix-neuf ache trente-neuf", while "19 heures 39" is read right. English times are left to
+the voice ("7:39 PM" is read "seven thirty-nine PM").
+
 Only what is spoken changes; what is shown and logged keeps the written form. Digits stay
-digits, and times, dates and ranges ("2-3 mai") are left to the voice.
+digits, and dates and ranges ("2-3 mai") are left to the voice.
 """
 
 from __future__ import annotations
@@ -26,6 +31,14 @@ _VALUE = r"(?<![\w.,])(?P<whole>\d+)(?:(?P<sep>[.,])(?P<fraction>\d+))?(?!\w)"
 _UNIT = rf"(?:[ {_NO_BREAK_SPACES}]?(?P<unit>{'|'.join(map(re.escape, _UNITS))})(?![\w/]))?"
 _NUMBER = re.compile(_SIGN + _VALUE + _UNIT)
 
+# "19:39", "19h39", "19 h 39", "9h": an hour of the day, then minutes (none after "h").
+_TIME = re.compile(
+    r"(?<![\w:.,/])(?P<hours>[01]?\d|2[0-3])"
+    r"(?:\s?[:h]\s?(?P<minutes>[0-5]\d)|\s?h)(?![\w:])"
+)
+# Languages whose times are written as words; the others leave them to the voice.
+_SPOKEN_TIMES = {"fr"}
+
 # Whether a quantity takes the singular (CLDR plural category "one").
 _SINGULAR: dict[str, Callable[[float, bool], bool]] = {
     "fr": lambda value, _whole: abs(value) < 2,
@@ -37,6 +50,17 @@ def spoken_form(text: str, lang: str) -> str:
     """`text` with signs, decimal separators and units of numbers written as words."""
     separator = t("speech.decimal_separator", lang)
     singular = _SINGULAR.get(lang, _SINGULAR["en"])
+
+    def time(match: re.Match[str]) -> str:
+        hours, minutes = int(match["hours"]), match["minutes"]
+        one, many = t("speech.unit.hour", lang).split("|")
+        words = [str(hours), one if singular(hours, True) else many]
+        if minutes is not None and int(minutes):
+            words.append(str(int(minutes)))
+        return " ".join(words)
+
+    if lang in _SPOKEN_TIMES:
+        text = _TIME.sub(time, text)
 
     def spoken(match: re.Match[str]) -> str:
         whole, sep, fraction = match["whole"], match["sep"], match["fraction"]
