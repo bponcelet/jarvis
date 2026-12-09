@@ -129,9 +129,22 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - Detection on the laptop through the `WakeWordDetector` interface (to add to `shared/engines.py`), with a configurable threshold.
 - A false-wake test: one hour of negative audio, generated or from an allowed dataset, without a wake.
 
+**Training outcome (2026-12-09)**
+- Data:
+  - Positives and near misses: Kokoro's voices; ten voices are never trained on.
+  - Real speech: Common Voice Scripted Speech 27.0 French, 25% of its clips (308 h), plus Spontaneous Speech 5.0 (2.5 h), split into folds by speaker.
+  - The false-wake rate is measured on 51.8 h of speakers the model never heard.
+- Results, each with the threshold chosen on the validation speakers (at most 0.5 false wakes per hour there):
+  - 60 voice blends: 79.7% of the unseen voices' "Jarvis" detected, 1.49 false wakes per hour.
+  - 400 voice blends: 75.7% detected, 0.77 false wakes per hour.
+- Larger networks (128 and 256 units, up to 60,000 steps) and a lower weight on negatives reach 72 to 79% detection at 0.5 false wakes per hour on validation.
+- The gap is between voices: at threshold 0.99, 94 to 98% of the training voices' examples are detected, against 78 to 83% for unseen voices. A deep voice (am_onyx) and a Chinese voice reading French (zf_xiaoni) do worst.
+- **Ben's decision (2026-12-09):** stop tuning on synthetic voices. Build live detection with a configurable threshold, and judge it by a session with his voice (third criterion). The second criterion is not met and stays unticked.
+- Not tried yet: waking only when several consecutive 80 ms frames pass the threshold.
+
 **Acceptance criteria**
 - [ ] Every dataset and model used has a license that allows commercial use, recorded in the PR.
-- [ ] At least 90% of synthesized "Jarvis" (unseen voices) detected; fewer than one false wake per hour on the negative set.
+- [ ] At least 90% of synthesized "Jarvis" (unseen voices) detected; fewer than one false wake per hour on the negative set. Not met: see the training outcome above.
 - [ ] Ben wakes Jarvis by voice in a session; misses and false wakes go to the trial log.
 
 ---
