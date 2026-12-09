@@ -157,7 +157,13 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - That audio is not scored for speech: the name alone is not a question, and listening closes after `audio.listen_timeout_s`.
 - Not heard while Jarvis speaks, nor during the 300 ms after; the detector starts afresh after each gap (Jarvis's voice, a question).
 - Check on synthesized speech (60-blend model, threshold 0.9998): "Jarvis" alone and "Jarvis, quelle heure est-il ?" from four unseen voices (af_nova, am_michael, bm_george, if_sara) pass the threshold on 5 to 10 consecutive frames. Clean speech only; this is not the acceptance measure.
+- The name said right after an answer: the question starts after the 300 ms guard, never in Jarvis's voice (the pre-roll never reaches further back than the detector heard). The guard assumes the laptop's speakers; a Bluetooth speaker's delay could let Jarvis's last words through.
+- Short commands, with Kokoro, four unseen voices, Silero and the real detector: "stop", "pause" and "quelle heure est-il ?", each said after the name with and without a comma. 22 of 24 give a question. The two misses are "Jarvis stop" with no pause, from the two fastest voices: the part of "stop" after the frame that heard the name is shorter than `audio.min_utterance_s` (0.3 s), so listening times out. With a comma, every case works.
 - Not done: the name as barge-in while Jarvis speaks (the level gate of M1-08 still decides), and a sound when the name is heard.
+- To watch in Ben's session:
+  - false wakes right after a reset (the primer is quieter than a room);
+  - false wakes while Jarvis prepares an answer (a wake interrupts it, like a tap);
+  - other people's speech in the 1.2 s pre-roll, which can stop "Jarvis, stop" from matching.
 
 **Acceptance criteria**
 - [ ] Every dataset and model used has a license that allows commercial use, recorded in the PR.

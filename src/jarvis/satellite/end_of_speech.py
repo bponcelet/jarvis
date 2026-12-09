@@ -35,10 +35,13 @@ headset, Jarvis's voice barely reaches the microphone and any voice interrupts i
 With a `WakeWordDetector` (M1-07), the name opens listening as a tap does. It is scored
 on every 80 ms frame while nothing is recorded and Jarvis is silent: never over Jarvis's
 own voice, nor during the `ECHO_GUARD_S` after it, and the detector starts afresh after
-each of these gaps. The question keeps `wake_pre_roll_s` from before the frame that heard
-the name, so the name itself and what follows it in the same breath are transcribed (the
-fast intents already ignore the name). That audio is not scored for speech: the name
-alone is not a question, and listening closes after `listen_timeout_s` if none follows.
+each of these gaps. The guard assumes Jarvis's sound reaches the microphone within 300 ms
+of its last chunk being played: true of the laptop's speakers, not of a Bluetooth speaker
+(as for barge-in). The question keeps `wake_pre_roll_s` from before the frame that heard
+the name, never further back than the detector heard, so the name itself and what
+follows it in the same breath are transcribed (the fast intents already ignore the name).
+That audio is not scored for speech: the name alone is not a question, and listening
+closes after `listen_timeout_s` if none follows.
 
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
 """
@@ -125,6 +128,7 @@ class EndOfSpeech:
         self._wake_pending = np.zeros(0, np.float32)
         self._wake_fresh = True  # reset the detector before its next frame
         self._wake_skip = 0  # samples still to drop: the end of Jarvis's voice
+        self._wake_heard = 0  # samples the detector heard since its reset: the pre-roll's limit
         self._jarvis_speaking = False
         self._pre_roll = PreRoll(self._idle_pre_roll_s)
         # Barge-in (M1-08): 0 frames when off.
@@ -160,10 +164,10 @@ class EndOfSpeech:
     def buffered_s(self) -> float:
         """Audio held right now, recording, frames not scored yet and pre-roll.
 
-        Idle and Jarvis silent: the pre-roll only.
+        Idle and Jarvis silent: the pre-roll, and the wake word's frame not scored yet.
         """
         blocks = sum(len(block) for block in self._blocks)
-        unscored = len(self._pending) + len(self._watch_pending)
+        unscored = len(self._pending) + len(self._watch_pending) + len(self._wake_pending)
         return (blocks + unscored) / CAPTURE_SAMPLE_RATE + self._pre_roll.seconds
 
     def speaking(self, on: bool) -> None:
@@ -219,6 +223,7 @@ class EndOfSpeech:
     ) -> None:
         self._state = "listening"
         self._wake_fresh = True  # what it hears next follows a gap
+        self._wake_skip = 0  # the echo guard is spent listening (follow-up window, barge-in)
         self._skip = 0
         self._timeout_samples = timeout_samples
         self._blocks = pre_roll
@@ -259,7 +264,10 @@ class EndOfSpeech:
                 blocks = self._pre_roll.take(self._pre_roll_s + self._barged_s + unscored)
                 self._listen(blocks, self._tap_timeout_samples, barged=True)
             elif self._heard_the_name(samples):
-                blocks = self._pre_roll.take(self._wake_pre_roll_s)
+                # Never further back than the detector heard: not Jarvis's voice, nor the
+                # echo guard after it.
+                heard_s = self._wake_heard / CAPTURE_SAMPLE_RATE
+                blocks = self._pre_roll.take(min(self._wake_pre_roll_s, heard_s))
                 self._listen(blocks, self._tap_timeout_samples, woken=True)
             return None
         if self._skip:
@@ -323,13 +331,15 @@ class EndOfSpeech:
             self._wake.reset()
             self._wake_pending = np.zeros(0, np.float32)
             self._wake_fresh = False
+            self._wake_heard = 0
+        self._wake_heard += len(samples)
         frame = self._wake.frame_samples
         pending = np.concatenate([self._wake_pending, samples])
         frames = len(pending) // frame
         for index in range(frames):
             score = self._wake.score(pending[index * frame : (index + 1) * frame])
             if score >= self._wake_threshold:
-                log.info("wake word heard (score %.2f)", score)
+                log.info("wake word heard (score %.4f)", score)
                 self._wake_pending = np.zeros(0, np.float32)
                 if self._on_wake is not None:
                     self._on_wake(score)

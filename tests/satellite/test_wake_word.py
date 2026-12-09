@@ -181,3 +181,81 @@ def test_without_a_wake_word_nothing_is_scored() -> None:
 
     assert feed(capture, clock, np.concatenate([silence(1.0), name(), silence(1.0)])) == []
     assert capture.buffered_s <= 0.2 + 1e-9
+
+
+def test_the_question_keeps_none_of_jarvis_s_voice() -> None:
+    clock = FakeClock()
+    capture = make(clock, FakeWakeWordDetector())
+    capture.speaking(True)
+    feed(capture, clock, voice(2.0))  # Jarvis, through the speakers
+    capture.speaking(False)  # no follow-up window: a timer ring, or follow_up_s 0
+
+    done = feed(capture, clock, np.concatenate([name(0.6), voice(1.0), silence(1.0)]))
+
+    assert len(done) == 1
+    audio = done[0].audio.samples
+    # Only what the detector heard, after the echo guard: the rest of the name and the
+    # question, never Jarvis's voice before them.
+    assert np.max(np.abs(audio[: round(0.05 * RATE)])) > 0.8  # starts in the name
+
+
+def test_with_barge_in_on_the_name_still_wakes_after_jarvis_spoke() -> None:
+    clock, heard = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), heard=heard, barge_in_s=0.3)
+    capture.speaking(True)
+    feed(capture, clock, silence(1.0))
+    capture.speaking(False)
+
+    done = feed(capture, clock, np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)]))
+
+    assert heard == [1.0] and len(done) == 1
+    assert done[0].audio.duration_s < 2.9  # the idle pre-roll is back to 1 s
+
+
+def test_no_wake_word_in_the_follow_up_window_but_after_it() -> None:
+    clock, heard = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), heard=heard)
+    capture.speaking(True)
+    capture.speaking(False)
+    assert capture.open(1.0)
+
+    feed(capture, clock, silence(1.5))  # the window closes after 1 s without speech
+    assert heard == []
+    feed(capture, clock, np.concatenate([silence(0.5), name()]))
+
+    assert heard == [1.0]  # no echo guard left over: it was spent in the window
+
+
+def test_blocks_of_any_size_find_the_name_on_the_same_frame() -> None:
+    audio = np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)])
+    lengths = []
+    for block in (320, 441, 1000):
+        clock = FakeClock()
+        capture = make(clock, FakeWakeWordDetector())
+        done = []
+        for start in range(0, len(audio), block):
+            if (recording := capture.audio(audio[start : start + block])) is not None:
+                done.append(recording)
+        assert len(done) == 1
+        lengths.append(len(done[0].audio.samples))
+    # The pre-roll ends at the block that completed the frame: within one block.
+    assert max(lengths) - min(lengths) <= 1000
+
+
+def test_the_configured_threshold_overrides_the_model_s() -> None:
+    from jarvis.satellite.end_of_speech import make_capture
+    from jarvis.shared.config import AudioSettings, WakeWordSettings
+
+    wake = FakeWakeWordDetector()  # scores 1.0 or 0.0; its own threshold is 0.5
+    settings = AudioSettings(mode="voice", pre_roll_s=0.2)
+    clock = FakeClock()
+    strict = make_capture(
+        settings,
+        FakeVoiceActivityDetector(),
+        clock=clock,
+        wake_word=wake,
+        wake=WakeWordSettings(enabled=True, threshold=0.999999),
+    )
+    assert isinstance(strict, EndOfSpeech)
+
+    assert feed(strict, clock, np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)]))
