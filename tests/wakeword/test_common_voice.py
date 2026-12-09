@@ -84,6 +84,172 @@ def test_a_few_clips_without_a_speaker_are_dropped() -> None:
     assert len(negatives.starts) == 39
 
 
+def test_a_share_of_the_clips_is_read_the_same_way_every_time() -> None:
+    many = {f"{i}.mp3": b"2" for i in range(400)}
+    table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
+    data = archive(many, table)
+    decoded: list[int] = []
+
+    def decode(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    first = common_voice.read_archive(io.BytesIO(data), fake_embed, decode, share=0.25)
+    again = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode, share=0.25)
+    whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+
+    assert 70 <= len(first.starts) <= 130 and len(decoded) == len(first.starts)
+    assert np.array_equal(first.starts, again.starts)
+    assert np.array_equal(first.folds, again.folds)
+    assert len(whole.starts) == 400
+
+
+class _Stopped(BaseException):
+    """The process being killed: not an error a damaged clip would raise."""
+
+
+def test_a_stopped_read_resumes_where_it_was_saved(tmp_path: Path) -> None:
+    many = {f"{i}.mp3": b"23"[i % 2 : i % 2 + 1] for i in range(400)}  # 2 s and 3 s clips
+    table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
+    data = archive(many, table)
+    parts = tmp_path / "common-voice-full.parts"
+    decoded: list[int] = []
+
+    def stops_after_120(clip: bytes) -> np.ndarray:
+        if len(decoded) == 120:
+            raise _Stopped
+        decoded.append(1)
+        return fake_decode(clip)
+
+    with pytest.raises(_Stopped):
+        common_voice.read_archive(
+            io.BytesIO(data), fake_embed, stops_after_120, parts=parts, part_clips=50
+        )
+    decoded.clear()
+
+    def counts(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    resumed = common_voice.read_archive(
+        io.BytesIO(data), fake_embed, counts, parts=parts, part_clips=50
+    )
+    whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+
+    assert len(decoded) == 300  # the 100 saved clips are not decoded again
+    assert np.array_equal(resumed.embeddings, whole.embeddings)
+    assert np.array_equal(resumed.starts, whole.starts)
+    assert np.array_equal(resumed.folds, whole.folds)
+    assert np.array_equal(resumed.roughened, whole.roughened)  # each clip's own draws
+
+
+def _stopped_read(data: bytes, parts: Path, *, key: str = "a", share: float = 1.0) -> None:
+    decoded: list[int] = []
+
+    def stops_after_120(clip: bytes) -> np.ndarray:
+        if len(decoded) == 120:
+            raise _Stopped
+        decoded.append(1)
+        return fake_decode(clip)
+
+    with pytest.raises(_Stopped):
+        common_voice.read_archive(
+            io.BytesIO(data),
+            fake_embed,
+            stops_after_120,
+            parts=parts,
+            part_clips=50,
+            parts_key=key,
+            share=share,
+        )
+
+
+def _many() -> bytes:
+    many = {f"{i}.mp3": b"23"[i % 2 : i % 2 + 1] for i in range(400)}  # 2 s and 3 s clips
+    table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
+    return archive(many, table)
+
+
+@pytest.mark.parametrize(("key", "share", "seed"), [("b", 1.0, 0), ("a", 0.5, 0), ("a", 1.0, 1)])
+def test_parts_of_another_archive_share_or_seed_are_not_reused(
+    tmp_path: Path, key: str, share: float, seed: int
+) -> None:
+    data, parts = _many(), tmp_path / "x.parts"
+    _stopped_read(data, parts)
+    decoded: list[int] = []
+
+    def counts(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    again = common_voice.read_archive(
+        io.BytesIO(data), fake_embed, counts, parts=parts, parts_key=key, share=share, seed=seed
+    )
+
+    assert len(decoded) == len(again.starts)  # every clip decoded again
+
+
+@pytest.mark.parametrize("damage", [bytes(1000), b""])  # zeroed by a power cut, or emptied
+def test_a_damaged_part_is_skipped_and_never_overwritten(tmp_path: Path, damage: bytes) -> None:
+    data, parts = _many(), tmp_path / "x.parts"
+    _stopped_read(data, parts)  # parts 00000 and 00001, 50 clips each
+    (parts / "part-00000.npz").write_bytes(damage)
+    kept = (parts / "part-00001.npz").read_bytes()
+    decoded: list[int] = []
+
+    def counts(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    resumed = common_voice.read_archive(
+        io.BytesIO(data), fake_embed, counts, parts=parts, part_clips=50, parts_key="a"
+    )
+    whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+
+    assert len(decoded) == 350
+    # The same clips; those of the damaged part, read again, come after the part loaded.
+    lengths = np.diff([*resumed.starts, len(resumed.embeddings)])
+    whole_lengths = np.diff([*whole.starts, len(whole.embeddings)])
+    assert sorted(lengths) == sorted(whole_lengths)
+    assert sorted(resumed.folds) == sorted(whole.folds)
+    assert (parts / "part-00001.npz").read_bytes() == kept
+
+
+def test_assembly_moves_the_clips_in_archive_order() -> None:
+    per_clip = {name: np.full((2, 96), i, np.float16) for i, name in enumerate(["b", "a", "c"])}
+    tables = common_voice._Tables({"a": "s1", "b": "s2", "c": "s3"}, {"c": "Jarvis, viens"})
+
+    negatives = common_voice._assemble(per_clip, {"a"}, tables, trial=False)
+
+    assert per_clip == {}  # moved, not held twice
+    assert negatives.embeddings[:, 0].tolist() == [0, 0, 1, 1]  # b then a; c says the word
+    assert negatives.starts.tolist() == [0, 2]
+    assert negatives.roughened.tolist() == [False, True]
+
+
+def test_a_part_cut_while_written_is_ignored(tmp_path: Path) -> None:
+    parts = tmp_path / "x.parts"
+    parts.mkdir()
+    (parts / "part-00000.tmp.npz").write_bytes(b"cut")
+    negatives = common_voice.read_archive(
+        io.BytesIO(archive(CLIPS, TABLE)), fake_embed, fake_decode, parts=parts
+    )
+    assert len(negatives.starts) == 3
+
+
+@pytest.mark.parametrize("share", [0.0, -0.1, 1.5])
+def test_a_share_outside_zero_to_one_is_refused(share: float) -> None:
+    with pytest.raises(ValueError, match="share"):
+        common_voice.read_archive(
+            io.BytesIO(archive(CLIPS, TABLE)), fake_embed, fake_decode, share=share
+        )
+
+
+def test_the_full_french_corpus_is_not_too_large() -> None:
+    assert common_voice.DATASETS["full"] == "cmu5kub4600pkmh078n7n5ogl"
+    assert common_voice.MAX_BYTES > 30.65e9
+
+
 def test_clips_that_say_the_wake_word_are_not_negatives() -> None:
     table = TABLE.replace("speaker-1\tb.mp3\ty", "speaker-1\tb.mp3\tMerci JARVIS, à demain")
     negatives = common_voice.read_archive(
@@ -205,11 +371,15 @@ def test_the_reader_hashes_what_follows_the_archive() -> None:
     assert reader.sha256.hexdigest() == hashlib.sha256(b"abcdefghi").hexdigest()
 
 
-def test_a_changed_archive_is_refused() -> None:
+def test_a_changed_archive_is_refused(tmp_path: Path) -> None:
     data = archive(CLIPS, TABLE)
     client = server(data, checksum="0" * 64, size=len(data))
+    parts = tmp_path / "x.parts"
     with pytest.raises(CommonVoiceError, match="SHA-256"):
-        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+        common_voice.download(
+            DATASET_ID, "test-key", fake_embed, fake_decode, client=client, parts=parts
+        )
+    assert not parts.exists()  # embeddings of bytes that failed the check are not kept
 
 
 @pytest.mark.parametrize(
@@ -234,7 +404,7 @@ def test_no_key_and_other_licenses_are_refused_before_downloading() -> None:
 
 @pytest.mark.parametrize(
     ("info", "message"),
-    [({"checksum": "md5:abc"}, "not a SHA-256"), ({"size": 30_000_000_000}, "too large")],
+    [({"checksum": "md5:abc"}, "not a SHA-256"), ({"size": 50_000_000_000}, "too large")],
 )
 def test_odd_descriptions_are_refused_before_downloading(
     info: dict[str, object], message: str
