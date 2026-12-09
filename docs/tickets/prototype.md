@@ -93,10 +93,17 @@ First listening session (Ben, 6 answers with the microphone): first audio median
 
 **Delivered (2026-12-07)**:
 - **Why it was read badly.** The Kokoro backend splits the text at punctuation to put it back between espeak runs (`_PUNCTUATION` in `backends/kokoro.py`), including the comma between "0" and "3": a pause. espeak dropped the minus sign before a number and read "°C" as "degré C" and "km/h" as "kilomètre ache".
-- **The spoken form** (`shared/spoken.py`). Just before synthesis, `jarvis talk` writes the sign, the decimal separator and the units as words from the locales (`speech.*`): "moins 0 virgule 3", "2 virgule 5 degrés", "40 pour cent", "25 kilomètres heure", "3 millimètres". Units agree in number (French: singular below 2). Digits stay digits: espeak reads them well. Times ("18:30", "18h30"), ranges ("2-3 mai") and lists ("1, 2 et 3") are unchanged; in English, "1,000" is left to the voice.
+- **The spoken form** (`shared/spoken.py`). Just before synthesis, `jarvis talk` writes the sign, the decimal separator and the units as words from the locales (`speech.*`): "moins 0 virgule 3", "2 virgule 5 degrés", "40 pour cent", "25 kilomètres heure", "3 millimètres". Units agree in number (French: singular below 2). Digits stay digits: espeak reads them well. Ranges ("2-3 mai") and lists ("1, 2 et 3") are unchanged; in English, "1,000" is left to the voice.
 - **Cost.** About 7 µs per sentence.
 - **Tests and the household's location.** `.env` and `JARVIS*` variables take precedence over the values a test passes. Once Ben's `.env` held the household's location under the right names, the weather tests got it instead of their own. `tests/conftest.py` now turns both off for every test; the configuration tests turn `.env` back on in their empty folder.
-- **Not yet.** Times, dates and large numbers are left to espeak until a session shows they need it.
+- **Not yet.** Dates and large numbers are left to espeak until a session shows they need it.
+- **Times (2026-12-09).**
+  - In Ben's session, "Il est 19:39." was read "dix-neuf… trente-neuf". Kokoro also reads "12:00" as "douze zéro zéro" and "19h39" as "dix-neuf ache trente-neuf".
+  - French times are now spoken "19 heures 39", "12 heures", "7 heures 5", from `speech.unit.hour`. Hours alone are spoken too: "9h", "24h/24", "48 h".
+  - Never converted: a typographic colon ("Étape 2 : 15 minutes"), or a signed number ("-3:00").
+  - Any other "h:mm" is read as a time ("Jean 3:16" too), the likeliest reading in an assistant's answers.
+  - English times are left to the voice.
+  - Limits of the phonemizer: "1 heure" is read "un heure", and liaisons are missing ("sept‿heures").
 
 ## P-05 — Prototype tools
 
