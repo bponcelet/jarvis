@@ -5,6 +5,7 @@ No model, microphone or GPU.
 """
 
 import numpy as np
+import pytest
 
 from jarvis.backends.fake import FakeVoiceActivityDetector, FakeWakeWordDetector
 from jarvis.satellite.capture import Recording
@@ -209,7 +210,7 @@ def test_with_barge_in_on_the_name_still_wakes_after_jarvis_spoke() -> None:
     done = feed(capture, clock, np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)]))
 
     assert heard == [1.0] and len(done) == 1
-    assert done[0].audio.duration_s < 2.9  # the idle pre-roll is back to 1 s
+    assert done[0].audio.duration_s < 2.9  # 1 s of the name's pre-roll at most
 
 
 def test_no_wake_word_in_the_follow_up_window_but_after_it() -> None:
@@ -219,9 +220,9 @@ def test_no_wake_word_in_the_follow_up_window_but_after_it() -> None:
     capture.speaking(False)
     assert capture.open(1.0)
 
-    feed(capture, clock, silence(1.5))  # the window closes after 1 s without speech
+    feed(capture, clock, silence(1.0))  # the window closes on its last block
     assert heard == []
-    feed(capture, clock, np.concatenate([silence(0.5), name()]))
+    feed(capture, clock, name(0.25))  # at once: a guard left over would swallow it all
 
     assert heard == [1.0]  # no echo guard left over: it was spent in the window
 
@@ -242,20 +243,31 @@ def test_blocks_of_any_size_find_the_name_on_the_same_frame() -> None:
     assert max(lengths) - min(lengths) <= 1000
 
 
-def test_the_configured_threshold_overrides_the_model_s() -> None:
+class Hesitant(FakeWakeWordDetector):
+    """Scores the name 0.7: above its own threshold (0.5), below a stricter one."""
+
+    def score(self, frame: np.ndarray) -> float:
+        return 0.7 * super().score(frame)
+
+
+@pytest.mark.parametrize(("threshold", "wakes"), [(None, True), (0.8, False), (0.6, True)])
+def test_the_configured_threshold_overrides_the_model_s(
+    threshold: float | None, wakes: bool
+) -> None:
     from jarvis.satellite.end_of_speech import make_capture
     from jarvis.shared.config import AudioSettings, WakeWordSettings
 
-    wake = FakeWakeWordDetector()  # scores 1.0 or 0.0; its own threshold is 0.5
-    settings = AudioSettings(mode="voice", pre_roll_s=0.2)
-    clock = FakeClock()
-    strict = make_capture(
-        settings,
+    clock, heard = FakeClock(), []
+    capture = make_capture(
+        AudioSettings(mode="voice", pre_roll_s=0.2),
         FakeVoiceActivityDetector(),
         clock=clock,
-        wake_word=wake,
-        wake=WakeWordSettings(enabled=True, threshold=0.999999),
+        wake_word=Hesitant(),
+        wake=WakeWordSettings(enabled=True, threshold=threshold),
+        on_wake=heard.append,
     )
-    assert isinstance(strict, EndOfSpeech)
+    assert isinstance(capture, EndOfSpeech)
 
-    assert feed(strict, clock, np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)]))
+    feed(capture, clock, np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)]))
+
+    assert bool(heard) is wakes

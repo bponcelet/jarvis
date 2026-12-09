@@ -38,7 +38,8 @@ own voice, nor during the `ECHO_GUARD_S` after it, and the detector starts afres
 each of these gaps. The guard assumes Jarvis's sound reaches the microphone within 300 ms
 of its last chunk being played: true of the laptop's speakers, not of a Bluetooth speaker
 (as for barge-in). The question keeps `wake_pre_roll_s` from before the frame that heard
-the name, never further back than the detector heard, so the name itself and what
+the name (within one microphone block), never further back than the detector heard, so
+the name itself and what
 follows it in the same breath are transcribed (the fast intents already ignore the name).
 That audio is not scored for speech: the name alone is not a question, and listening
 closes after `listen_timeout_s` if none follows.
@@ -178,7 +179,9 @@ class EndOfSpeech:
         if on != self._jarvis_speaking:
             self._jarvis_speaking = on
             self._wake_fresh = True
-            self._wake_skip = 0 if on else round(ECHO_GUARD_S * CAPTURE_SAMPLE_RATE)
+            # A barge-in or a tap stops Jarvis while listening: its scoring skips the guard.
+            idle = not on and self._state == "idle"
+            self._wake_skip = round(ECHO_GUARD_S * CAPTURE_SAMPLE_RATE) if idle else 0
         if not self._barge_frames or on == self._watching:
             return
         self._watching = on
@@ -223,7 +226,7 @@ class EndOfSpeech:
     ) -> None:
         self._state = "listening"
         self._wake_fresh = True  # what it hears next follows a gap
-        self._wake_skip = 0  # the echo guard is spent listening (follow-up window, barge-in)
+        self._wake_skip = 0  # the echo guard is spent listening (the follow-up window)
         self._skip = 0
         self._timeout_samples = timeout_samples
         self._blocks = pre_roll
