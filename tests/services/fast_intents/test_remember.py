@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from jarvis.services.fast_intents.remember import asks_to_remember, remember_request
+from jarvis.shared.i18n import t
 
 OFFER = "D'accord. Je peux noter ça si tu veux."
 
@@ -15,8 +16,11 @@ OFFER = "D'accord. Je peux noter ça si tu veux."
         ("Souviens-toi que j'ai un chat qui s'appelle Moustache.", "", True),
         ("Retiens que la voisine s'appelle Claire.", "", True),
         ("Oui, note-le.", OFFER, True),
+        ("Tu le retiendras ?", "", True),  # Ben's live session (M1-07)
+        ("Vous vous en souviendrez ?", "", True),
         ("Oui.", OFFER, True),  # a yes to Jarvis's offer
         ("Oui !", "Tu veux que je m'en souvienne ?", True),
+        ("Oui.", t("memory.not_saved", "fr"), True),  # after a refused call (M1-07)
         ("Oui.", "Il fait beau demain.", False),  # a yes to something else
         ("Non merci.", OFFER, False),
         ("Mon frère arrive demain soir.", "", False),

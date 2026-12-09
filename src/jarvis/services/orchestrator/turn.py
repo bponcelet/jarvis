@@ -30,13 +30,15 @@ It never stores the fact itself: the model words plain news as a fact too, and o
 the family asked to remember is kept. In Ben's session, "Peux-tu te rappeler que mon chat
 s'appelle…" got "Je m'en souviendrai." and nothing was stored; the model then imitated
 that answer and announced the weather without calling the tool.
+The same message answers a call to one of these actions that was not offered (copied from
+the history): given back to the model, that refusal got "C'est entendu, …" (M1-07 session).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.remember import (
@@ -105,6 +107,8 @@ _CLAIMS = (
         after_naming=("memory.done_words", "memory.forget_done_words"),
     ),
 )
+# What to say when the model calls one of these actions without it being offered.
+_REFUSED = {claim.tool: claim.instead for claim in _CLAIMS}
 
 
 class Turn:
@@ -216,10 +220,18 @@ class Turn:
             trace = [ChatMessage(role="assistant", content="", tool_calls=tuple(requests))]
             ran = []
             offered_names = {spec.name for spec in offered}
+            refused: set[str] = set()  # what Jarvis says instead of the refused actions
             for request in requests:
+                instead = None
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
                     tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                    # An action the model would claim anyway ("C'est entendu, …"): the
+                    # model does not get the word back; Jarvis says what it did not do.
+                    instead = _REFUSED.get(request.name)
+                    if instead is not None and instead not in refused:
+                        refused.add(instead)
+                        outcome = replace(outcome, speech=t(instead, lang))
                 else:
                     tool, outcome = await registry.run(
                         request,
@@ -227,7 +239,7 @@ class Turn:
                         profile_id=self._profile_id,
                         lang=lang,
                     )
-                ran.append((tool, outcome))
+                ran.append((tool, outcome, instead is not None))
                 self._calls.append((request, outcome))
                 source = registry.source(request.name)
                 for target, with_data in ((messages, True), (trace, False)):
@@ -242,9 +254,11 @@ class Turn:
             # Kept before speaking: an interruption now must not hide a timer that runs.
             self._trace += trace
             needs_model = False
-            for tool, outcome in ran:
+            for tool, outcome, answered in ran:
                 if outcome.speech:
                     yield self._say(self._apart(outcome.speech))
+                elif answered:
+                    continue  # a refused action said once already in this round
                 elif tool is None or tool.side_effect == "none":
                     needs_model = True
                 elif outcome.status is ToolStatus.DONE:

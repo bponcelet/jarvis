@@ -85,7 +85,7 @@ memory.extract_prompt: "You extract a fact to remember for a family voice assist
 memory.extract_input: "Previous question: {question}\nPrevious answer: {answer}\nRequest: {request}"
 memory.extract_none: "NONE"
 # Model sentences that claim to remember (P-06): without a fact stored in the turn, they are not said.
-memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered"
+memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered|has been saved|have been saved|has been noted|have been noted|has been recorded|have been recorded|it's saved|i've saved it|i've recorded"
 # When the model claimed to remember while no fact was stored.
 memory.not_saved: "I haven't saved that: for me to remember it, ask me to remember it."
 # Model sentences that claim to have forgotten (P-06): without a fact deleted in the turn, they are not said.

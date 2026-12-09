@@ -201,6 +201,17 @@ A third pull request fixes what Ben's first session with tools showed:
 - **Replay.** The session's request deletes the fact 3 times out of 3; "laisser tomber" and "ne garde plus rien" delete it without the model; an unrecognised phrasing ("Passe l'éponge…") gets the honest message instead of a claim.
 - **Limit.** "Le nom du chat" does not match "le chat s'appelle…": "nom" and "appelle" are different words. Semantic search comes in M5.
 
+**Ben's voice session (2026-12-09, during M1-07)** (branch `ticket/P-06-refused-remember`):
+
+- **What failed.**
+  - A birth date stated without asking to remember it ("Mon fils est né le…") made the model call `memory_remember`. It copied the call from earlier turns: the tool was not offered (`offered_when`).
+  - The call was refused (`failed`, "tool not offered"), but the refusal went back to the model, which answered "C'est entendu, …". Nothing was stored.
+  - "Tu le retiendras ?" was not a request to remember. The model answered "Les informations… ont été enregistrées." with no call, and the passive form was not in `memory.claim_words`.
+- **A refused action is never given back to the model.** When the model calls `memory_remember`, `memory_forget` or `timer_start` without it being offered, Jarvis says what it did not do (`memory.not_saved`, `memory.not_forgotten`, `timer.not_started`), once per round. The model is called again only if another tool of the round needs it. `memory.not_saved` holds "retenir", a phrase of `memory.offer_words`, so a plain "Oui." next stores the fact.
+- **More claims.** `memory.claim_words` adds the passive and plural forms: "a été enregistré", "ont bien été notées", "je les ai enregistrées", "c'est mémorisé"… A negation ("n'a été enregistrée", "je n'ai pas enregistré") stays a different phrase.
+- **More ways to ask.** `memory.remember_words` adds "tu le retiendras", "vous vous en souviendrez", "tu t'en rappelleras"…
+- **Real model.** With `gemma4:26b`, the wording of the fact after "Tu le retiendras ?", "Retiens-le." or "Vous vous en souviendrez ?" takes the fact from the previous question, 3 times out of 3 for each; "Tu retiens bien les dates ?" still finds no fact.
+
 ## P-07 — Personality core v0
 
 **Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.

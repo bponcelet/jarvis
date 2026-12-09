@@ -291,10 +291,12 @@ async def test_a_tool_that_was_not_offered_never_runs() -> None:
     assert tool_result.role == "tool" and '"status": "failed"' in tool_result.content
 
 
-def memory_turn(llm: ScriptedLLM, memory: FactStore) -> Turn:
+def memory_turn(llm: ScriptedLLM, memory: FactStore, *, home: bool = False) -> Turn:
+    """With `home`, the home tools are offered too, as in a real session."""
     services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
     manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
-    tools = ToolRegistry(Policy(), [(manifest, memory_plugin.create(services))])
+    plugins = [(manifest, memory_plugin.create(services))]
+    tools = ToolRegistry(Policy(), [*plugins, *([(PLUGIN, handlers())] if home else [])])
     return Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory)
 
 
@@ -481,6 +483,45 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     ]
 
 
+async def test_a_refused_call_to_remember_is_never_claimed() -> None:
+    # Ben's live session (M1-07): a birth date stated without "retiens" made the model copy
+    # a memory_remember call from the history. It was refused (not offered), went back to
+    # the model, which answered "C'est entendu, …" with nothing stored.
+    memory = FactStore(":memory:")
+    remember = ToolCallRequest(id="c0", name="memory_remember", arguments={"fact": "x"})
+    llm = ScriptedLLM([LLMDelta(tool_call=remember), LLMDelta(finish_reason="tool_calls")])
+    current = memory_turn(llm, memory, home=True)
+    assert await said(current, "Mon fils est né le 12 juin 2010.") == [
+        t("memory.not_saved", "fr") + "\n"
+    ]
+    assert memory.all() == [] and len(llm.requests) == 1  # the model does not word it
+    ((request, outcome),) = current.calls
+    assert request.name == "memory_remember" and outcome.status is ToolStatus.FAILED
+
+
+async def test_two_refused_calls_to_remember_are_answered_once() -> None:
+    first = ToolCallRequest(id="c0", name="memory_remember", arguments={"fact": "x"})
+    second = ToolCallRequest(id="c1", name="memory_remember", arguments={"fact": "y"})
+    llm = ScriptedLLM([LLMDelta(tool_call=first), LLMDelta(tool_call=second)])
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Ma fille est née en mai.") == [t("memory.not_saved", "fr") + "\n"]
+    assert len(llm.requests) == 1 and len(current.calls) == 2
+
+
+async def test_a_refused_call_with_another_tool_still_gets_its_answer() -> None:
+    remember = ToolCallRequest(id="c0", name="memory_remember", arguments={"fact": "x"})
+    clock = ToolCallRequest(id="c1", name="time_now", arguments={"q": "x"})
+    llm = ScriptedLLM(
+        [LLMDelta(tool_call=remember), LLMDelta(tool_call=clock)], text("Il est 18 heures.")
+    )
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    current = Turn(llm, Conversation(system="s"), registry=registry, conversation_id="c")
+    assert await said(current, "Quelle heure est-il ?") == [
+        t("memory.not_saved", "fr") + "\n",
+        "Il est 18 heures.",
+    ]
+
+
 async def test_recalling_a_fact_is_not_a_claim() -> None:
     memory = FactStore(":memory:")
     memory.add("votre chat s'appelle Moustache", "fr")
@@ -498,6 +539,12 @@ async def test_recalling_a_fact_is_not_a_claim() -> None:
         ("Noté, votre chat s'appelle Moustache.", True),
         ("D'accord, je note.", True),
         ("C'est noté.", True),
+        # Ben's live session (M1-07): said with nothing stored.
+        ("Les informations concernant votre famille ont été enregistrées.", True),
+        ("Votre date de naissance a bien été notée.", True),
+        ("Je les ai enregistrées.", True),
+        ("Aucune date n'a été enregistrée.", False),
+        ("Je n'ai pas enregistré cette date.", False),
         ("Je me souviens que votre chat s'appelle Moustache.", False),
         ("Je ne retiens rien de tel.", False),
         ("Je regarde.", False),
