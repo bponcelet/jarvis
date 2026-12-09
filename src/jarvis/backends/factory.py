@@ -20,6 +20,7 @@ from jarvis.shared.engines import (
     Synthesizer,
     Transcriber,
     VoiceActivityDetector,
+    WakeWordDetector,
 )
 from jarvis.shared.i18n import load_catalog, t
 
@@ -75,6 +76,29 @@ def make_voice_activity_detector(config: JarvisConfig) -> VoiceActivityDetector:
     from jarvis.backends.silero import SileroVoiceActivityDetector
 
     return SileroVoiceActivityDetector.load()
+
+
+def make_wake_word_detector(config: JarvisConfig) -> WakeWordDetector | None:
+    """Load our wake-word model and the speech embedding it reads (M1-07); None when off.
+
+    Raises `EngineUnavailableError` if either file is missing.
+    """
+    settings = config.wake_word
+    if not settings.enabled:
+        return None
+    from pathlib import Path
+
+    from jarvis.backends.speech_embedding import SpeechEmbedder
+    from jarvis.wakeword.detector import StreamingWakeWord
+    from jarvis.wakeword.model import WakeWordModel
+
+    if not Path(settings.model_path).is_file():
+        raise EngineUnavailableError(
+            f"no wake-word model at {settings.model_path}: train it with "
+            "`uv run python -m jarvis.wakeword train`, or set wake_word.enabled: false"
+        )
+    embedder = SpeechEmbedder.load(settings.embedding_path, threads=1)
+    return StreamingWakeWord(embedder, WakeWordModel.load(Path(settings.model_path)))
 
 
 def _name_prompts(config: JarvisConfig) -> dict[str, str]:

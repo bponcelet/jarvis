@@ -27,7 +27,7 @@ from jarvis.satellite.capture import Microphone, utterances
 from jarvis.satellite.devices import DeviceTable, select_device
 from jarvis.satellite.end_of_speech import how_to_speak, make_capture
 from jarvis.satellite.keys import KeyListener
-from jarvis.shared.config import AudioSettings
+from jarvis.shared.config import AudioSettings, WakeWordSettings
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
     AudioArray,
@@ -35,6 +35,7 @@ from jarvis.shared.engines import (
     Transcriber,
     TranscriptionSession,
     VoiceActivityDetector,
+    WakeWordDetector,
 )
 
 TARGET_MS = 300
@@ -51,15 +52,24 @@ async def run_listen(
     open_input: streams.InputOpener = streams.open_input,
     out: TextIO = sys.stdout,
     detector: VoiceActivityDetector | None = None,
+    wake_word: WakeWordDetector | None = None,
+    wake_settings: WakeWordSettings | None = None,
 ) -> None:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
-    `detector` ends utterances in `audio.mode: voice` (M1-06).
+    `detector` ends utterances in `audio.mode: voice` (M1-06); `wake_word` opens them
+    when the name is heard (M1-07), as a tap does.
     """
     device = select_device(table, settings.input_device, "input", host_api=settings.host_api)
     print(f"Microphone: {device.label()} ({device.host_api})", file=out)
     print(
-        how_to_speak(settings, "then the transcript shows. Ctrl+C to quit."), file=out, flush=True
+        how_to_speak(
+            settings,
+            "then the transcript shows. Ctrl+C to quit.",
+            wake_word=wake_word.word if wake_word is not None else None,
+        ),
+        file=out,
+        flush=True,
     )
 
     def show_partial(text: str) -> None:
@@ -70,8 +80,20 @@ async def run_listen(
         out.flush()
 
     live = LiveTranscription(transcriber, languages, show_partial)
+
     # time.monotonic ticks every ~16 ms on Windows.
-    capture = make_capture(settings, detector, clock=time.perf_counter, live=live)
+    def woken(score: float) -> None:
+        print(f"(wake word heard: score {score:.4f})", file=out, flush=True)
+
+    capture = make_capture(
+        settings,
+        detector,
+        clock=time.perf_counter,
+        live=live,
+        wake_word=wake_word,
+        wake=wake_settings,
+        on_wake=woken,
+    )
     timings: list[tuple[float, float]] = []
     try:
         microphone = Microphone(device, open_input=open_input)

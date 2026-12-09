@@ -154,9 +154,9 @@ Below a speaker confidence of 0.75, the request runs with "guest" permissions, a
 
 Target: under 2 s from end of speech to start of reply for a simple question, under 1 s on the fast path, under 4 s with a tool call.
 
-1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word (`audio.follow_up_s`, M1-09): it opens once the reply has been heard to the end, never after an interrupted one or a "stop" with nothing to confirm, drops its first 300 ms (still Jarvis's own voice), and closes after 8 s without speech.
+1. **Wake**: the satellite detects the wake word locally. Nothing reaches the server before that. Our model (M1-07) scores every 80 ms frame on the CPU (about 1.2 ms on one thread), while nothing is recorded and Jarvis is silent: never over its own voice, nor during the 300 ms after it (enough for the laptop's speakers, not for a Bluetooth speaker's delay). The question keeps `wake_word.pre_roll_s` (1.2 s) from before the frame that heard the name, never further back than the detector heard, so the name and what follows it in the same breath are transcribed; the name alone is not a question, and listening closes after `audio.listen_timeout_s` without speech. The threshold is the model's own, chosen in training for at most 0.5 false wakes per hour on validation speakers, unless `wake_word.threshold` sets one. After a reply, an 8 s follow-up window lets the person continue without repeating the wake word (`audio.follow_up_s`, M1-09): it opens once the reply has been heard to the end, never after an interrupted one or a "stop" with nothing to confirm, drops its first 300 ms (still Jarvis's own voice), and closes after 8 s without speech.
 2. **Capture**: 16 kHz mono PCM, streamed over Wyoming, with echo cancellation on the satellite. The sound card runs at its native rate (48 or 44.1 kHz); the satellite downmixes and resamples in Python (`jarvis.shared.resample`), and playback converts synthesized audio to the device rate the same way.
-3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace. It scores the audio in 32 ms frames on the CPU (the model faster-whisper ships, about 0.1 ms per frame); the silence is counted in whole frames, so a shorter pause never cuts a sentence. The turn log's timings start at the frame that ends the utterance; the silence before it is the first line of the budget below, so `jarvis talk` judges the 1,800 ms target on the timings plus `audio.end_silence_s`. Until the wake word exists, a tap on a key opens listening (`audio.mode: voice`, M1-06); holding the key remains available (`push_to_talk`).
+3. **End of speech**: Silero VAD, 500 ms of silence by default, adjusted to each person's pace. It scores the audio in 32 ms frames on the CPU (the model faster-whisper ships, about 0.1 ms per frame); the silence is counted in whole frames, so a shorter pause never cuts a sentence. The turn log's timings start at the frame that ends the utterance; the silence before it is the first line of the budget below, so `jarvis talk` judges the 1,800 ms target on the timings plus `audio.end_silence_s`. A tap on a key also opens listening (`audio.mode: voice`, M1-06), and is the only way when `wake_word.enabled` is false; holding the key remains available (`push_to_talk`).
 4. **Transcription and identification in parallel**: faster-whisper transcribes incrementally while the person speaks, committing text at pauses, so the end of speech only leaves a short final pass ([ADR 0009](adr/0009-incremental-transcription.md); committing on agreement was measured and rejected, [ADR 0010](adr/0010-commit-on-agreement.md)). Every decoding starts its prompt with a sentence in the utterance's language containing the assistant's name (`stt.prompt` in the locales, "Bonjour Jarvis."), so that Whisper writes the configured name instead of a near homophone (M1-05). ECAPA embedding on the whole utterance.
 5. **Fast path**: `fast-intents` tries a per-language grammar (timers, alarms, stop, volume, lists). On a match, it acts immediately and confirms briefly by voice, without the LLM.
 6. **LLM**: otherwise the orchestrator assembles the context (profile, relevant memory, allowed tools, personality) and streams the model.
@@ -520,6 +520,10 @@ audio:
   follow_up_s: 8             # after a reply, listening stays open without the key or wake word
   barge_in_s: 0.3            # speech over Jarvis for this long interrupts it
   barge_in_margin: 2         # ...when that much louder than Jarvis's voice at the microphone
+wake_word:
+  enabled: true              # the name opens listening (needs audio.mode: voice); the key still works
+  threshold: null            # null: the model's own, chosen in training
+  pre_roll_s: 1.2            # audio kept from before the name was heard
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75
@@ -566,7 +570,7 @@ Rather than building each component in isolation, a minimal Jarvis goes live ver
 **Prototype content** (targeted for around December 13):
 
 - A single command on Windows, `uv run jarvis`, with Ollama installed; no database or Docker required at first (SQLite).
-- Push-to-talk on a key, until the wake word is trained.
+- Push-to-talk on a key; the wake word came with M1-07.
 - Whisper transcription, LLM through Ollama, streamed Kokoro voice.
 - Three tools to start: time and timers, weather, web search.
 - A simple memory ("remember that…"), a single profile.

@@ -35,6 +35,11 @@ audio:                       # list devices with: uv run jarvis devices
   end_silence_s: 0.5
   follow_up_s: 8             # after an answer, go on without tapping (M1-09); 0: off
   barge_in_s: 0.3            # speak over Jarvis to interrupt it (M1-08); 0: only the key
+wake_word:                   # our own model (M1-07); train it with `uv run python -m jarvis.wakeword train`
+  enabled: true              # "Jarvis" opens listening, as a tap does; the key still works
+  model_path: models/wakeword-jarvis.npz
+  threshold: null            # null: the model's own (0.9998 for the current model); lower it if it misses you
+  pre_roll_s: 1.2            # audio kept from before the name: the name and what follows it
 memory:
   db_path: data/memory.sqlite3  # facts the family asked Jarvis to remember; never committed
 personality:

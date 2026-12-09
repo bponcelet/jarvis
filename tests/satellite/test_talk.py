@@ -22,6 +22,7 @@ from jarvis.backends.fake import (
     FakeSynthesizer,
     FakeTranscriber,
     FakeVoiceActivityDetector,
+    FakeWakeWordDetector,
 )
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
 from jarvis.services.memory.store import FactStore
@@ -30,7 +31,13 @@ from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.scheduler.timers import Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.shared.config import AudioSettings, JarvisConfig, LLMSettings, TimerSettings
+from jarvis.shared.config import (
+    AudioSettings,
+    JarvisConfig,
+    LLMSettings,
+    TimerSettings,
+    WakeWordSettings,
+)
 from jarvis.shared.engines import (
     AudioChunk,
     ChatMessage,
@@ -117,6 +124,7 @@ class Harness:
         trial_log: TrialLog | None = None,
         settings: AudioSettings = SETTINGS,
         detector: FakeVoiceActivityDetector | None = None,
+        wake_word: FakeWakeWordDetector | None = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -144,6 +152,8 @@ class Harness:
                 turn_log=turn_log,
                 trial_log=trial_log,
                 detector=detector,
+                wake_word=wake_word,
+                wake_settings=WakeWordSettings(enabled=True, pre_roll_s=0.5),
             )
         )
         self.played: list[np.ndarray] = []
@@ -600,6 +610,21 @@ async def test_after_an_answer_a_question_needs_no_tap_within_the_window() -> No
     contents = [message.content for message in llm.requests[1]]
     assert "Quelle heure est-il ?" in contents and "Il est dix heures." in contents
     assert contents[-1] == "Et demain ?"
+
+
+async def test_the_name_opens_a_question_without_a_tap() -> None:
+    llm = FakeLLM("Il est dix heures.")
+    wake = FakeWakeWordDetector()
+    harness = Harness(llm=llm, settings=VOICE, detector=FakeVoiceActivityDetector(), wake_word=wake)
+    await asyncio.sleep(0)
+    for _ in range(15):  # 0.3 s of the name: loud enough for the fake detector
+        harness.input.feed(np.full((960, 4), 0.9, np.float32))
+    await say(harness, tap=False)
+    await answered(harness, llm, 1)
+    await harness.quit()
+
+    assert "(wake word heard: score 1.0000)" in harness.printed
+    assert wake.frames > 0
 
 
 async def test_after_the_window_speech_is_ignored_until_a_tap() -> None:

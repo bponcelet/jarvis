@@ -163,6 +163,7 @@ class FakeWakeWordDetector:
 
     frame_samples = 1280
     word = "Jarvis"
+    threshold = 0.5
 
     def __init__(self, level: float = 0.5) -> None:
         self.level = level

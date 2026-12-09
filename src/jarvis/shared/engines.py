@@ -377,12 +377,17 @@ class WakeWordDetector(Protocol):
         """The name the model was trained on ("Jarvis")."""
         ...
 
+    @property
+    def threshold(self) -> float:
+        """The threshold chosen when the model was trained; the configuration may override it."""
+        ...
+
     def score(self, frame: AudioArray) -> float:
         """Confidence in [0, 1] that the name ends in the audio heard up to this frame.
 
         Input: exactly `frame_samples` mono float32 samples at 16 kHz, following the
         previous frame. Raises `ValueError` for another length. The caller compares it
-        with a threshold from the configuration.
+        with `threshold`, or the configuration's.
         """
         ...
 

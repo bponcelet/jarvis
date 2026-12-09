@@ -147,6 +147,24 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - **Ben's decision (2026-12-09):** stop tuning on synthetic voices. Build live detection with a configurable threshold, and judge it by a session with his voice (third criterion). The second criterion is not met and stays unticked.
 - Not tried yet: waking only when several consecutive 80 ms frames pass the threshold.
 
+**Live detection (2026-12-09)**
+- `wake_word.enabled` (needs `audio.mode: voice`): the name opens listening in `jarvis talk` and `jarvis listen`, as a tap does; the key still works. The operator sees `(wake word heard: score ...)`.
+- `jarvis.wakeword.detector.StreamingWakeWord` implements `WakeWordDetector`. Each 80 ms frame gives one speech embedding, and the model scores the last 16. The live scores equal the scores of the whole clip used in training (tested on generated audio with the real log-mel front end).
+  - After creation or a reset, the past is the training clips' noise floor.
+  - Cost: 1.17 ms per frame on one CPU thread (laptop).
+- Threshold: the model's own (0.9998 now), unless `wake_word.threshold` sets one.
+- The question keeps `wake_word.pre_roll_s` (1.2 s) from before the frame that heard the name, so the name and what follows it in the same breath are transcribed; the fast intents already ignore the name.
+- That audio is not scored for speech: the name alone is not a question, and listening closes after `audio.listen_timeout_s`.
+- Not heard while Jarvis speaks, nor during the 300 ms after; the detector starts afresh after each gap (Jarvis's voice, a question).
+- Check on synthesized speech (60-blend model, threshold 0.9998): "Jarvis" alone and "Jarvis, quelle heure est-il ?" from four unseen voices (af_nova, am_michael, bm_george, if_sara) pass the threshold on 5 to 10 consecutive frames. Clean speech only; this is not the acceptance measure.
+- The name said right after an answer: the question starts after the 300 ms guard, never in Jarvis's voice (the pre-roll never reaches further back than the detector heard). The guard assumes the laptop's speakers; a Bluetooth speaker's delay could let Jarvis's last words through.
+- Short commands, with Kokoro, four unseen voices, Silero and the real detector: "stop", "pause" and "quelle heure est-il ?", each said after the name with and without a comma. 22 of 24 give a question. The two misses are "Jarvis stop" with no pause, from the two fastest voices: the part of "stop" after the frame that heard the name is shorter than `audio.min_utterance_s` (0.3 s), so listening times out. With a comma, every case works.
+- Not done: the name as barge-in while Jarvis speaks (the level gate of M1-08 still decides), and a sound when the name is heard.
+- To watch in Ben's session:
+  - false wakes right after a reset (the primer is quieter than a room);
+  - false wakes while Jarvis prepares an answer (a wake interrupts it, like a tap);
+  - other people's speech in the 1.2 s pre-roll, which can stop "Jarvis, stop" from matching.
+
 **Acceptance criteria**
 - [ ] Every dataset and model used has a license that allows commercial use, recorded in the PR.
 - [ ] At least 90% of synthesized "Jarvis" (unseen voices) detected; fewer than one false wake per hour on the negative set. Not met: see the training outcome above.

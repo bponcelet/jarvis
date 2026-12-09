@@ -213,7 +213,7 @@ class AudioSettings(_Section):
     # Audio kept from just before the press, so a word started with the press is not clipped.
     pre_roll_s: float = Field(default=0.2, ge=0.0, le=2.0)
     # How an utterance ends (M1-06). push_to_talk: hold the key, release it at the end.
-    # voice: a tap opens listening (until the wake word, M1-07), and the utterance ends
+    # voice: a tap (or the wake word, M1-07) opens listening, and the utterance ends
     # after end_silence_s without speech. min_utterance_s then counts the speech, and
     # max_utterance_s the time since the tap.
     mode: Literal["push_to_talk", "voice"] = "push_to_talk"
@@ -240,6 +240,23 @@ class AudioSettings(_Section):
         if 0 < self.follow_up_s < 1:
             raise ValueError("follow_up_s must be 0 (off) or at least 1 s")
         return self
+
+
+class WakeWordSettings(_Section):
+    """Our own wake word (ticket M1-07): the name opens listening, as a tap does.
+
+    Needs `audio.mode: voice` (the voice ends the question). The key still works.
+    """
+
+    enabled: bool = False
+    # Written by `python -m jarvis.wakeword train`; models/ is never committed.
+    model_path: str = Field(default="models/wakeword-jarvis.npz", min_length=1)
+    # Written by scripts/convert_speech_embedding.py.
+    embedding_path: str = Field(default="models/speech_embedding.onnx", min_length=1)
+    # None: the threshold chosen in training (at most 0.5 false wakes per hour there).
+    threshold: float | None = Field(default=None, gt=0.0, lt=1.0)
+    # Audio kept from before the frame that heard the name: the name and what follows it.
+    pre_roll_s: float = Field(default=1.2, ge=0.0, le=2.0)
 
 
 class HouseholdSettings(_Section):
@@ -327,6 +344,7 @@ class JarvisConfig(BaseSettings):
     tts: TTSSettings = Field(default_factory=TTSSettings)
     speaker_id: SpeakerIdSettings = Field(default_factory=SpeakerIdSettings)
     audio: AudioSettings = Field(default_factory=AudioSettings)
+    wake_word: WakeWordSettings = Field(default_factory=WakeWordSettings)
     household: HouseholdSettings = Field(default_factory=HouseholdSettings)
     timers: TimerSettings = Field(default_factory=TimerSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
@@ -335,6 +353,14 @@ class JarvisConfig(BaseSettings):
     turn_log: TurnLogSettings = Field(default_factory=TurnLogSettings)
     trial_log: TrialLogSettings = Field(default_factory=TrialLogSettings)
     quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
+
+    @model_validator(mode="after")
+    def _wake_word_needs_the_voice(self) -> JarvisConfig:
+        if self.wake_word.enabled and self.audio.mode != "voice":
+            raise ValueError(
+                "wake_word.enabled needs audio.mode: voice (the voice ends the question)"
+            )
+        return self
 
     @classmethod
     def settings_customise_sources(
