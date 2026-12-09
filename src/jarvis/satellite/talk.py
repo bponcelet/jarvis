@@ -205,6 +205,21 @@ class Talk:
         """The press made no question (too short, or nothing said): timers may ring again."""
         self._listening = False
 
+    def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
+        """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
+        self._listening = False
+        self.interrupt()
+        self._played_all = False
+        text = t("wake.ack", lang)
+        self._print(f"jarvis: {text}")
+
+        async def reply() -> TurnTimings | None:
+            if await self._say(text, lang):
+                then()
+            return None
+
+        self._reply = asyncio.ensure_future(reply())
+
     def answer(self, recording: Recording, session: TranscriptionSession) -> None:
         self._listening = False
         self.interrupt()
@@ -521,6 +536,16 @@ async def run_talk(
         def woken(score: float) -> None:
             print(f"(wake word heard: score {score:.4f})", file=out, flush=True)
 
+        def name_alone() -> None:
+            # A window as after an answer; with none configured, as long as after a tap.
+            window = settings.follow_up_s or settings.listen_timeout_s
+
+            def listen() -> None:
+                if isinstance(capture, EndOfSpeech) and capture.open(window):
+                    print(f"(listening for {window:g} s)", file=out, flush=True)
+
+            talk.acknowledge(languages[0], then=listen)
+
         capture = make_capture(
             settings,
             detector,
@@ -529,6 +554,7 @@ async def run_talk(
             wake_word=wake_word,
             wake=wake_settings,
             on_wake=woken,
+            on_name_alone=name_alone,
         )
         if isinstance(capture, EndOfSpeech) and settings.follow_up_s > 0:
 
