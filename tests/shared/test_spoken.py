@@ -10,7 +10,7 @@ import pytest
 
 from jarvis.shared.spoken import spoken_form
 
-NBSP, MINUS = chr(0x00A0), chr(0x2212)
+NBSP, NNBSP, MINUS = chr(0x00A0), chr(0x202F), chr(0x2212)
 
 
 @pytest.mark.parametrize(
@@ -42,6 +42,14 @@ NBSP, MINUS = chr(0x00A0), chr(0x2212)
         ("Rendez-vous à 18 h 30.", "Rendez-vous à 18 heures 30."),
         ("Le train part à 9h.", "Le train part à 9 heures."),
         ("De 8:00 à 12:30.", "De 8 heures à 12 heures 30."),
+        ("Ouvert de 8h-12h.", "Ouvert de 8 heures-12 heures."),
+        ("Ouvert 24h/24.", "Ouvert 24 heures/24."),
+        ("Livré en 48 h.", "Livré en 48 heures."),
+        ("Il est 18H30.", "Il est 18 heures 30."),
+        ("Il est 19" + NNBSP + "h" + NNBSP + "39, je crois.", "Il est 19 heures 39, je crois."),
+        ("(vers 7:15)", "(vers 7 heures 15)"),
+        # Known: any "h:mm" is a time, the likeliest reading in an assistant's answers.
+        ("Jean 3:16.", "Jean 3 heures 16."),
     ],
 )
 def test_french(written: str, spoken: str) -> None:
@@ -67,7 +75,9 @@ def test_english(written: str, spoken: str) -> None:
     "written",
     [
         "Du 2-3 mai, pour 10 personnes.",
-        "Le score est de 2:1 après 25:61.",  # not a time: minutes above 59 or no hour
+        "Le score est de 2:1 après 25:61.",  # one digit of minutes; no hour 25, minute 61
+        "Étape 2 : 15 minutes de cuisson.",  # a typographic colon, not a time
+        "Pour 4" + NBSP + ": 25 minutes.",
         "Il y a 2 hommes et 5 heures de route.",
         "Le minuteur pâtes est terminé.",
         "Le chat-huant chante.",
@@ -77,6 +87,11 @@ def test_english(written: str, spoken: str) -> None:
 )
 def test_other_text_is_unchanged(written: str) -> None:
     assert spoken_form(written, "fr") == written
+
+
+@pytest.mark.parametrize("sign", ["-", MINUS, "+"])
+def test_a_signed_number_is_not_a_time(sign: str) -> None:
+    assert "heure" not in spoken_form(f"Décalage de {sign}3:00.", "fr")
 
 
 def test_english_times_are_left_to_the_voice() -> None:

@@ -31,10 +31,14 @@ _VALUE = r"(?<![\w.,])(?P<whole>\d+)(?:(?P<sep>[.,])(?P<fraction>\d+))?(?!\w)"
 _UNIT = rf"(?:[ {_NO_BREAK_SPACES}]?(?P<unit>{'|'.join(map(re.escape, _UNITS))})(?![\w/]))?"
 _NUMBER = re.compile(_SIGN + _VALUE + _UNIT)
 
-# "19:39", "19h39", "19 h 39", "9h": an hour of the day, then minutes (none after "h").
+# "19:39", "19h39", "19 h 39": an hour of the day and its minutes; never spaces around ":"
+# ("Étape 2 : 15 minutes" is no time). "9h", "24h/24", "48 h": hours alone. Not after a
+# sign ("-3:00"), but after a hyphen ("8h-12h"). Any "h:mm" is read as a time ("Jean
+# 3:16" too): in an assistant's answers, a time is by far the likeliest.
 _TIME = re.compile(
-    r"(?<![\w:.,/])(?P<hours>[01]?\d|2[0-3])"
-    r"(?:\s?[:h]\s?(?P<minutes>[0-5]\d)|\s?h)(?![\w:])"
+    rf"(?<![\w:.,/])(?<!(?<!\w)[-+{_MINUS_SIGN}])"
+    r"(?:(?P<hours>[01]?\d|2[0-3])(?::|\s?[hH]\s?)(?P<minutes>[0-5]\d)|(?P<bare>\d{1,3})\s?[hH])"
+    r"(?![\w:])"
 )
 # Languages whose times are written as words; the others leave them to the voice.
 _SPOKEN_TIMES = {"fr"}
@@ -47,14 +51,18 @@ _SINGULAR: dict[str, Callable[[float, bool], bool]] = {
 
 
 def spoken_form(text: str, lang: str) -> str:
-    """`text` with signs, decimal separators and units of numbers written as words."""
+    """`text` with signs, decimal separators, units of numbers and times written as words.
+
+    French "1 heure" and "21 heures" are read "un heure", "vingt et un heures": a limit of
+    the phonemizer, as are the missing liaisons ("sept‿heures").
+    """
     separator = t("speech.decimal_separator", lang)
     singular = _SINGULAR.get(lang, _SINGULAR["en"])
+    one_hour, hours_word = t("speech.unit.hour", lang).split("|")
 
     def time(match: re.Match[str]) -> str:
-        hours, minutes = int(match["hours"]), match["minutes"]
-        one, many = t("speech.unit.hour", lang).split("|")
-        words = [str(hours), one if singular(hours, True) else many]
+        hours, minutes = int(match["hours"] or match["bare"]), match["minutes"]
+        words = [str(hours), one_hour if singular(hours, True) else hours_word]
         if minutes is not None and int(minutes):
             words.append(str(int(minutes)))
         return " ".join(words)
