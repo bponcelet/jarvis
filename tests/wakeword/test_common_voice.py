@@ -109,7 +109,7 @@ class _Stopped(BaseException):
 
 
 def test_a_stopped_read_resumes_where_it_was_saved(tmp_path: Path) -> None:
-    many = {f"{i}.mp3": b"2" for i in range(400)}
+    many = {f"{i}.mp3": b"23"[i % 2 : i % 2 + 1] for i in range(400)}  # 2 s and 3 s clips
     table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
     data = archive(many, table)
     parts = tmp_path / "common-voice-full.parts"
@@ -165,14 +165,14 @@ def _stopped_read(data: bytes, parts: Path, *, key: str = "a", share: float = 1.
 
 
 def _many() -> bytes:
-    many = {f"{i}.mp3": b"2" for i in range(400)}
+    many = {f"{i}.mp3": b"23"[i % 2 : i % 2 + 1] for i in range(400)}  # 2 s and 3 s clips
     table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
     return archive(many, table)
 
 
-@pytest.mark.parametrize(("key", "share"), [("b", 1.0), ("a", 0.5)])
-def test_parts_of_another_archive_or_share_are_not_reused(
-    tmp_path: Path, key: str, share: float
+@pytest.mark.parametrize(("key", "share", "seed"), [("b", 1.0, 0), ("a", 0.5, 0), ("a", 1.0, 1)])
+def test_parts_of_another_archive_share_or_seed_are_not_reused(
+    tmp_path: Path, key: str, share: float, seed: int
 ) -> None:
     data, parts = _many(), tmp_path / "x.parts"
     _stopped_read(data, parts)
@@ -183,16 +183,17 @@ def test_parts_of_another_archive_or_share_are_not_reused(
         return fake_decode(clip)
 
     again = common_voice.read_archive(
-        io.BytesIO(data), fake_embed, counts, parts=parts, parts_key=key, share=share
+        io.BytesIO(data), fake_embed, counts, parts=parts, parts_key=key, share=share, seed=seed
     )
 
     assert len(decoded) == len(again.starts)  # every clip decoded again
 
 
-def test_a_damaged_part_is_skipped_and_never_overwritten(tmp_path: Path) -> None:
+@pytest.mark.parametrize("damage", [bytes(1000), b""])  # zeroed by a power cut, or emptied
+def test_a_damaged_part_is_skipped_and_never_overwritten(tmp_path: Path, damage: bytes) -> None:
     data, parts = _many(), tmp_path / "x.parts"
     _stopped_read(data, parts)  # parts 00000 and 00001, 50 clips each
-    (parts / "part-00000.npz").write_bytes(bytes(1000))  # zeroed by a power cut
+    (parts / "part-00000.npz").write_bytes(damage)
     kept = (parts / "part-00001.npz").read_bytes()
     decoded: list[int] = []
 
@@ -206,7 +207,11 @@ def test_a_damaged_part_is_skipped_and_never_overwritten(tmp_path: Path) -> None
     whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
 
     assert len(decoded) == 350
-    assert np.array_equal(resumed.embeddings, whole.embeddings)
+    # The same clips; those of the damaged part, read again, come after the part loaded.
+    lengths = np.diff([*resumed.starts, len(resumed.embeddings)])
+    whole_lengths = np.diff([*whole.starts, len(whole.embeddings)])
+    assert sorted(lengths) == sorted(whole_lengths)
+    assert sorted(resumed.folds) == sorted(whole.folds)
     assert (parts / "part-00001.npz").read_bytes() == kept
 
 

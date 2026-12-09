@@ -141,7 +141,7 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
   | 60 voice blends | 0.9998 | 0.41 | 68.0% | 0.46 |
   | 400 voice blends | 0.9998 | 0.26 | 65.3% | 0.23 |
 
-- A first report gave 79.7% and 75.7% detection at threshold 0.995. That threshold was the top of the grid, taken silently when none met the target (0.83 false wakes per hour on validation, 1.49 and 0.77 on test). The review found it; the train step now prints the validation rate and says when the target is not met.
+- A first report gave 79.7% and 75.7% detection at threshold 0.995. That threshold was the top of the grid, taken silently when none met the target; on test, 1.49 false wakes per hour with 60 blends and 0.77 with 400. The review found it; the train step now prints the validation rate and says when the target is not met.
 - Larger networks (128 and 256 units, up to 60,000 steps) and a lower weight on negatives were compared quickly on validation, with 60 blends. At the same false-wake rate they detect 3 to 4 points more than the default network at best: 75 to 76% against 72%. Those rates were counted per hour of clips, about 1.3 times lower than per scored hour.
 - The gap is between voices: at threshold 0.99, 94 to 98% of the training voices' examples are detected, against 78 to 83% for unseen voices. A deep voice (am_onyx) and a Chinese voice reading French (zf_xiaoni) do worst.
 - **Ben's decision (2026-12-09):** stop tuning on synthetic voices. Build live detection with a configurable threshold, and judge it by a session with his voice (third criterion). The second criterion is not met and stays unticked.

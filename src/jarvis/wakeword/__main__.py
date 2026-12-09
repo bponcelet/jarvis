@@ -162,7 +162,11 @@ def _train(*, steps: int, seed: int, out: Path, datasets: list[str]) -> int:
         return 2
     voices = [Negatives.load(path) for path in paths]
     rng = np.random.default_rng(seed)
-    draws = [negatives_.sampler(TRAIN_FOLDS, rng) for negatives_ in voices]
+    try:
+        draws = [negatives_.sampler(TRAIN_FOLDS, rng) for negatives_ in voices]
+    except ValueError as exc:
+        print(f"wakeword: {exc}", file=sys.stderr)
+        return 2
 
     def more_negatives(count: int) -> np.ndarray:
         share = -(-count // len(draws))
@@ -173,7 +177,7 @@ def _train(*, steps: int, seed: int, out: Path, datasets: list[str]) -> int:
         positives.windows[~unseen],
         negatives.windows[trained_negatives],
         rng,
-        more_negatives=more_negatives if draws else None,
+        more_negatives=more_negatives,
         settings=Training(steps=steps),
     )
     validation = [c for n in voices for c in n.fold(VALIDATION_FOLDS)]
@@ -189,7 +193,7 @@ def _train(*, steps: int, seed: int, out: Path, datasets: list[str]) -> int:
             f"{evaluate.TARGET_FALSE_WAKES_PER_HOUR:g} {verdict})"
         )
     else:
-        print("no Common Voice data: threshold 0.5, false wakes not measured")
+        print("no validation clip (fold 7): threshold 0.5, chosen on nothing")
     result = evaluate.measure(model.score, positives.windows[unseen], test, model.threshold)
     near_misses = negatives.windows[~trained_negatives]
     false_near = float(np.mean(model.score(near_misses) > model.threshold))

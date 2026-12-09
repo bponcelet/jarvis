@@ -4,7 +4,9 @@ The archives come from Mozilla Data Collective: an API key (`MDC_API_KEY`, in `.
 and, once per dataset, the terms accepted on its web page. Each archive is read as it
 downloads: the MP3 clips are decoded in memory (miniaudio, `training` extra) and only
 their embeddings are kept (no audio on disk, AGENTS.md rule 4). The archive's size and
-SHA-256 are checked against the published ones; if they differ, nothing is kept.
+SHA-256 are checked against the published ones; if they differ, nothing is kept. A
+resumed read checks only its own bytes: the parts saved by earlier runs were read from
+the same published archive (same checksum), over TLS.
 
 Speakers are split into 10 folds by a hash of their Common Voice id, which is then
 dropped: the false-wake test runs on speakers the model never heard. A clip whose
@@ -358,7 +360,12 @@ class _Parts:
             same = False
         if not same:
             log.warning("parts of another read (archive, share or seed) dropped")
-            shutil.rmtree(self._folder)
+            try:
+                shutil.rmtree(self._folder)
+            except OSError as exc:  # a file held open by another program (Windows)
+                raise CommonVoiceError(
+                    f"cannot remove {self._folder} (parts of another read): {exc}; remove it"
+                ) from exc
             return per_clip
         for path in sorted(self._folder.glob("part-*.npz")):
             if path.name.endswith(".tmp.npz"):
@@ -369,13 +376,16 @@ class _Parts:
                 with np.load(path) as data:  # each data[...] reads the file again
                     names, lengths = data["names"], data["lengths"]
                     embeddings, roughened = data["embeddings"], data["roughened"]
-            except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+                starts = np.cumsum(lengths) - lengths
+                clips_ = list(zip(names, starts, lengths, roughened, strict=True))
+                if int(lengths.sum()) != len(embeddings):
+                    raise ValueError("lengths do not add up")
+            except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile) as exc:
                 log.warning(
                     "skipped a damaged part (%s): its clips are read again", type(exc).__name__
                 )
                 continue
-            starts = np.cumsum(lengths) - lengths
-            for name, start, length, rough in zip(names, starts, lengths, roughened, strict=True):
+            for name, start, length, rough in clips_:
                 per_clip[str(name)] = embeddings[start : start + length]
                 if rough:
                     self.roughened.add(str(name))
@@ -433,7 +443,10 @@ def _assemble(
     *,
     trial: bool,
 ) -> Negatives:
-    """The clips in archive order, moved out of `per_clip` (emptied) one by one.
+    """The clips in the order read, moved out of `per_clip` (emptied) one by one.
+
+    The order read is the archive's, except after a damaged part: its clips, read again,
+    come after the parts loaded. Folds and sampling do not depend on the order.
 
     Moved, not copied: for the whole corpus the embeddings take gigabytes, and holding
     them twice made the system run short of memory.
