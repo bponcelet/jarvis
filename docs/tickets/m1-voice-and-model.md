@@ -164,7 +164,9 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - To watch in Ben's session:
   - false wakes right after a reset (the primer is quieter than a room);
   - false wakes while Jarvis prepares an answer (a wake interrupts it, like a tap);
-  - other people's speech in the 1.2 s pre-roll, which can stop "Jarvis, stop" from matching.
+  - other people's speech in the 1.2 s pre-roll, which can stop "Jarvis, stop" from matching;
+  - a question started over "Oui ?" (1 s to about 2 s after the name): its beginning is lost, as barge-in waits 0.5 s and the window drops its first 300 ms. Before "Oui ?", a pause of up to 5 s after the name was fine;
+  - a false wake is now heard ("Oui ?"), and during an answer's preparation it replaces the answer.
 
 **Acceptance criteria**
 - [ ] Every dataset and model used has a license that allows commercial use, recorded in the PR.

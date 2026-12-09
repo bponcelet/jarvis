@@ -112,6 +112,8 @@ class EndOfSpeech:
             raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
         if listen_timeout_s >= max_utterance_s:
             raise ValueError("expected listen_timeout_s < max_utterance_s")
+        if wake_reply_s <= 0:
+            raise ValueError("expected wake_reply_s > 0")
         self._detector = detector
         frame = detector.frame_samples
         self._frame = frame

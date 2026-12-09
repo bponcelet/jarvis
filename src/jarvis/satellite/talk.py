@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import statistics
 import sys
 import time
@@ -66,6 +67,8 @@ from jarvis.shared.engines import (
 from jarvis.shared.i18n import t
 from jarvis.shared.sentences import sentences
 from jarvis.shared.spoken import spoken_form
+
+log = logging.getLogger(__name__)
 
 TARGET_FIRST_AUDIO_MS = 1800
 
@@ -219,6 +222,7 @@ class Talk:
             return None
 
         self._reply = asyncio.ensure_future(reply())
+        self._reply.add_done_callback(_log_failure)
 
     def answer(self, recording: Recording, session: TranscriptionSession) -> None:
         self._listening = False
@@ -441,6 +445,11 @@ class Talk:
 
     def _print(self, line: str) -> None:
         print(line, file=self._out, flush=True)
+
+
+def _log_failure(task: asyncio.Task[TurnTimings | None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.error("reply to the name failed", exc_info=exc)
 
 
 async def run_talk(

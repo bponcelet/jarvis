@@ -308,3 +308,28 @@ def test_a_tap_with_nothing_said_is_not_a_call() -> None:
     assert feed(capture, clock, silence(6.0)) == []
 
     assert called == []
+
+
+def test_the_window_after_oui_closes_in_silence_without_another_oui() -> None:
+    clock, called = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), called=called)
+    feed(capture, clock, np.concatenate([silence(1.0), name(0.25), silence(1.5)]))
+    assert called == ["name"]
+
+    assert capture.open(1.0)  # after "Oui ?"
+    assert feed(capture, clock, silence(2.0)) == []
+
+    assert called == ["name"]  # not "Oui ?" again, and again
+
+
+def test_a_question_after_the_name_then_a_silent_tap_is_not_a_call() -> None:
+    clock, called = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), called=called)
+    audio = np.concatenate([silence(1.0), name(0.25), voice(1.0), silence(1.0)])
+    assert len(feed(capture, clock, audio)) == 1
+
+    capture.key_down()
+    capture.key_up()
+    assert feed(capture, clock, silence(6.0)) == []
+
+    assert called == []
