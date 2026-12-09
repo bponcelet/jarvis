@@ -24,11 +24,14 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import logging
 import os
 import re
+import shutil
 import tarfile
 import time
+import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -210,6 +213,8 @@ class Negatives:
             ]
             or [np.zeros(0, np.int64)]
         )
+        if not len(starts):
+            raise ValueError(f"no clip of {WINDOW_EMBEDDINGS} embeddings in folds {sorted(folds)}")
         view = np.lib.stride_tricks.sliding_window_view(self.embeddings, WINDOW_EMBEDDINGS, axis=0)
 
         def draw(count: int) -> npt.NDArray[np.float16]:
@@ -255,6 +260,7 @@ def read_archive(
     share: float = 1.0,
     parts: Path | None = None,
     part_clips: int = 10_000,
+    parts_key: str = "",
 ) -> Negatives:
     """Embeddings of the MP3 clips of a Common Voice archive, read as a stream.
 
@@ -263,11 +269,13 @@ def read_archive(
     With `share` below 1, only that share of the clips is decoded, chosen from a hash of
     each clip's name: the same clips on every run. With `parts`, a folder, the
     embeddings are saved there every `part_clips` clips, and the clips already saved are
-    not decoded again; the caller removes the folder once the result is kept.
+    not decoded again; the caller removes the folder once the result is kept. Parts saved
+    for another `parts_key` (the archive's checksum), `share` or `seed` are dropped.
     """
     if not 0 < share <= 1:
         raise ValueError(f"share must be in (0, 1], not {share}")
-    saved = _Parts(parts, part_clips) if parts is not None else None
+    identity = {"archive": parts_key, "share": share, "seed": seed}
+    saved = _Parts(parts, part_clips, identity) if parts is not None else None
     per_clip: dict[str, npt.NDArray[np.float16]] = saved.load() if saved else {}
     roughened: set[str] = saved.roughened if saved else set()
     if per_clip:
@@ -322,13 +330,17 @@ def _clip_rng(name: str, seed: int) -> np.random.Generator:
 class _Parts:
     """Embeddings saved as they are made, one file per `size` clips, to resume a read.
 
-    Each file is written under a temporary name, then renamed: a file cut while written
-    is never taken for a part.
+    Each file is written under a temporary name, flushed to the disk, then renamed: a file
+    cut while written is never taken for a part, and one damaged anyway is skipped. A
+    manifest records what the parts were read from; parts of another read are dropped.
     """
 
-    def __init__(self, folder: Path, size: int) -> None:
+    MANIFEST = "manifest.json"
+
+    def __init__(self, folder: Path, size: int, identity: dict[str, object]) -> None:
         self._folder = folder
         self._size = size
+        self._identity = identity
         self._names: list[str] = []
         self._embeddings: list[npt.NDArray[np.float16]] = []
         self._roughened: list[bool] = []
@@ -339,18 +351,34 @@ class _Parts:
         per_clip: dict[str, npt.NDArray[np.float16]] = {}
         if not self._folder.is_dir():
             return per_clip
+        manifest = self._folder / self.MANIFEST
+        try:
+            same = json.loads(manifest.read_text(encoding="utf-8")) == self._identity
+        except (OSError, ValueError):
+            same = False
+        if not same:
+            log.warning("parts of another read (archive, share or seed) dropped")
+            shutil.rmtree(self._folder)
+            return per_clip
         for path in sorted(self._folder.glob("part-*.npz")):
             if path.name.endswith(".tmp.npz"):
                 continue
-            with np.load(path) as data:  # each data[...] reads the file again
-                names, lengths = data["names"], data["lengths"]
-                embeddings, roughened = data["embeddings"], data["roughened"]
+            # Numbered from the highest, so a part skipped below is never overwritten.
+            self._count = max(self._count, int(path.name[5:10]) + 1)
+            try:
+                with np.load(path) as data:  # each data[...] reads the file again
+                    names, lengths = data["names"], data["lengths"]
+                    embeddings, roughened = data["embeddings"], data["roughened"]
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+                log.warning(
+                    "skipped a damaged part (%s): its clips are read again", type(exc).__name__
+                )
+                continue
             starts = np.cumsum(lengths) - lengths
             for name, start, length, rough in zip(names, starts, lengths, roughened, strict=True):
                 per_clip[str(name)] = embeddings[start : start + length]
                 if rough:
                     self.roughened.add(str(name))
-            self._count += 1
         return per_clip
 
     def add(self, name: str, embeddings: npt.NDArray[np.float16], roughened: bool) -> None:
@@ -364,6 +392,9 @@ class _Parts:
         if not self._names:
             return
         self._folder.mkdir(parents=True, exist_ok=True)
+        manifest = self._folder / self.MANIFEST
+        if not manifest.exists():
+            manifest.write_text(json.dumps(self._identity), encoding="utf-8")
         target = self._folder / f"part-{self._count:05d}.npz"
         temporary = self._folder / f"part-{self._count:05d}.tmp.npz"
         with temporary.open("wb") as file:
@@ -374,6 +405,8 @@ class _Parts:
                 embeddings=np.concatenate(self._embeddings),
                 roughened=np.array(self._roughened, np.bool_),
             )
+            file.flush()
+            os.fsync(file.fileno())  # whole on the disk before it is renamed into place
         os.replace(temporary, target)
         self._count += 1
         self._names, self._embeddings, self._roughened = [], [], []
@@ -422,7 +455,9 @@ def _assemble(
         if unmatched:
             log.warning("dropped %d clips without a speaker", len(unmatched))
         folds = {name: fold_of(tables.speakers[name]) for name in per_clip if name not in unmatched}
-    names = [name for name in per_clip if name in folds and name not in said]
+    for name in said | (set(per_clip) - set(folds)):
+        del per_clip[name]  # dropped first: a resumed read's parts are freed as they empty
+    names = list(per_clip)
     lengths = np.array([len(per_clip[name]) for name in names], np.int64)
     embeddings = np.empty((int(lengths.sum()), 96), np.float16)
     position = 0
@@ -491,6 +526,7 @@ def download(
                 limit=limit,
                 share=share,
                 parts=parts,
+                parts_key=info.checksum,
             )
             if limit is None:
                 reader.drain()
@@ -504,13 +540,15 @@ def download(
         if own:
             client.close()
     if limit is None:
+        problem = None
         if reader.size != info.size_bytes:
-            raise CommonVoiceError(
-                f"{info.name}: {reader.size} bytes received, {info.size_bytes} published; "
-                "nothing kept"
-            )
-        if reader.sha256.hexdigest() != info.checksum:
-            raise CommonVoiceError(f"{info.name}: the archive's SHA-256 differs; nothing kept")
+            problem = f"{reader.size} bytes received, {info.size_bytes} published"
+        elif reader.sha256.hexdigest() != info.checksum:
+            problem = "the archive's SHA-256 differs"
+        if problem is not None:
+            if parts is not None:  # read from bytes that failed the check
+                shutil.rmtree(parts, ignore_errors=True)
+            raise CommonVoiceError(f"{info.name}: {problem}; nothing kept")
     return negatives
 
 

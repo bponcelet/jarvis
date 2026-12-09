@@ -28,8 +28,32 @@ def test_the_threshold_is_the_lowest_that_meets_the_target() -> None:
     hour = round(3600 / evaluate.STEP_S)
     stream = np.zeros(hour, np.float32)
     stream[100] = 0.62
-    assert evaluate.choose_threshold([stream]) == 0.65
-    assert evaluate.choose_threshold([np.full(hour, 0.999, np.float32)]) == 0.995
+
+    choice = evaluate.choose_threshold([stream])
+
+    assert choice.threshold == 0.65
+    assert choice.met and choice.false_wakes_per_hour == 0.0
+
+
+def test_saturated_scores_get_thresholds_close_to_one() -> None:
+    hour = round(3600 / evaluate.STEP_S)
+    stream = np.zeros(hour, np.float32)
+    stream[100] = 0.9985  # one wake per hour up to 0.998
+
+    choice = evaluate.choose_threshold([stream])
+
+    assert choice.threshold == 0.999
+    assert choice.met
+
+
+def test_when_no_threshold_meets_the_target_the_choice_says_so() -> None:
+    hour = round(3600 / evaluate.STEP_S)
+
+    choice = evaluate.choose_threshold([np.full(hour, 1.0, np.float32)])
+
+    assert choice.threshold == evaluate.THRESHOLDS[-1]
+    assert not choice.met
+    assert choice.false_wakes_per_hour > evaluate.TARGET_FALSE_WAKES_PER_HOUR
 
 
 def test_sliding_gives_every_window_of_a_clip() -> None:
@@ -70,3 +94,14 @@ def test_the_sampler_draws_windows_inside_one_clip_of_the_chosen_folds() -> None
     clip_ids = windows[:, :, 0]
     assert (clip_ids == clip_ids[:, :1]).all()  # never across two clips
     assert set(np.unique(clip_ids).tolist()) == {0.0, 2.0}  # clip 1 is too short, 3 is fold 2
+
+
+def test_a_sampler_without_clips_says_so() -> None:
+    short = Negatives(
+        np.zeros((10, 96), np.float16),
+        np.array([0], np.int64),
+        np.array([0], np.int8),
+        np.array([False]),
+    )
+    with pytest.raises(ValueError, match="no clip of 16 embeddings"):
+        short.sampler({0}, np.random.default_rng(0))

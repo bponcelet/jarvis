@@ -41,11 +41,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     voice.add_argument("--limit", type=int, help="read only this many clips (a trial)")
     voice.add_argument(
-        "--share", type=float, default=1.0, help="decode this share of the clips (full: 0.1)"
+        "--share", type=float, default=1.0, help="decode this share of the clips (full: 0.25)"
     )
     for step in (synth, voice):
         step.add_argument("--threads", type=int, default=4, help="CPU threads for embeddings")
     fit = steps.add_parser("train", help="train the model, choose its threshold, measure it")
+    fit.add_argument(
+        "--datasets",
+        nargs="+",
+        default=["full", "spontaneous"],
+        help="Common Voice files to use (data/wakeword/common-voice-<name>.npz)",
+    )
     fit.add_argument("--steps", type=int, default=8000)
     fit.add_argument("--seed", type=int, default=7)
     fit.add_argument("--out", type=Path, default=MODEL)
@@ -55,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger(name).setLevel(logging.WARNING)
 
     if args.step == "train":
-        return _train(steps=args.steps, seed=args.seed, out=args.out)
+        return _train(steps=args.steps, seed=args.seed, out=args.out, datasets=args.datasets)
     try:
         embedder = SpeechEmbedder.load(str(EMBEDDING_MODEL), threads=max(1, args.threads))
     except EngineUnavailableError as exc:
@@ -97,8 +103,8 @@ def _common_voice(
     except common_voice.CommonVoiceError as exc:
         print(f"wakeword: {exc}", file=sys.stderr)
         return 2
-    # MDC_API_KEY, set by the operator; never printed. The .env of the folder the command
-    # runs in, not one next to the installed code.
+    # MDC_API_KEY, set by the operator; never printed. The first .env found from the folder
+    # the command runs in upwards, not one next to the installed code.
     load_dotenv(find_dotenv(usecwd=True))
     key = os.environ.get("MDC_API_KEY", "")
     for name in names:
@@ -123,11 +129,20 @@ def _common_voice(
         negatives.save(target)
         if parts is not None:
             shutil.rmtree(parts, ignore_errors=True)
-        print(f"{target}: {negatives.hours:.1f} h of speech, {len(negatives.starts)} clips")
+        print(
+            f"{target}: {negatives.hours:.1f} h of clips (quiet around each included), "
+            f"{len(negatives.starts)} clips"
+        )
     return 0
 
 
-def _train(*, steps: int, seed: int, out: Path) -> int:
+def _train(*, steps: int, seed: int, out: Path, datasets: list[str]) -> int:
+    """Train, choose the threshold on fold 7, measure on folds 8-9 and the test voices.
+
+    Each Common Voice dataset gives the same share of the negatives drawn, whatever its
+    size: 2.5 h of spontaneous speech weigh as much as 308 h of read sentences. Not
+    compared with weighting by hours.
+    """
     from jarvis.wakeword import evaluate
     from jarvis.wakeword.common_voice import Negatives
     from jarvis.wakeword.model import Training, train
@@ -141,7 +156,11 @@ def _train(*, steps: int, seed: int, out: Path) -> int:
         return 2
     unseen = np.isin(positives.speakers, TEST_VOICES)
     trained_negatives = ~np.isin(negatives.speakers, TEST_VOICES)
-    voices = [Negatives.load(path) for path in sorted(DATA.glob("common-voice-*.npz"))]
+    paths = [DATA / f"common-voice-{name}.npz" for name in datasets]
+    if missing := [str(path) for path in paths if not path.exists()]:
+        print(f"wakeword: missing {', '.join(missing)}: run common-voice", file=sys.stderr)
+        return 2
+    voices = [Negatives.load(path) for path in paths]
     rng = np.random.default_rng(seed)
     draws = [negatives_.sampler(TRAIN_FOLDS, rng) for negatives_ in voices]
 
@@ -161,7 +180,14 @@ def _train(*, steps: int, seed: int, out: Path) -> int:
     test = [c for n in voices for c in n.fold(TEST_FOLDS)]
     if validation:
         streams = [model.score(evaluate.sliding(clip)) for clip in validation]
-        model.threshold = evaluate.choose_threshold(streams)
+        choice = evaluate.choose_threshold(streams)
+        model.threshold = choice.threshold
+        verdict = "met" if choice.met else "NOT met: the highest threshold was taken"
+        print(
+            f"threshold {choice.threshold}: {choice.false_wakes_per_hour:.2f} false wakes per "
+            f"hour on validation over {evaluate.hours(streams):.1f} h (target "
+            f"{evaluate.TARGET_FALSE_WAKES_PER_HOUR:g} {verdict})"
+        )
     else:
         print("no Common Voice data: threshold 0.5, false wakes not measured")
     result = evaluate.measure(model.score, positives.windows[unseen], test, model.threshold)

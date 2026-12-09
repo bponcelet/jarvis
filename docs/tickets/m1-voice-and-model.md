@@ -132,12 +132,17 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 **Training outcome (2026-12-09)**
 - Data:
   - Positives and near misses: Kokoro's voices; ten voices are never trained on.
-  - Real speech: Common Voice Scripted Speech 27.0 French, 25% of its clips (308 h), plus Spontaneous Speech 5.0 (2.5 h), split into folds by speaker.
-  - The false-wake rate is measured on 51.8 h of speakers the model never heard.
-- Results, each with the threshold chosen on the validation speakers (at most 0.5 false wakes per hour there):
-  - 60 voice blends: 79.7% of the unseen voices' "Jarvis" detected, 1.49 false wakes per hour.
-  - 400 voice blends: 75.7% detected, 0.77 false wakes per hour.
-- Larger networks (128 and 256 units, up to 60,000 steps) and a lower weight on negatives reach 72 to 79% detection at 0.5 false wakes per hour on validation.
+  - Real speech: Common Voice Scripted Speech 27.0 French, 25% of its clips (217,334 clips, 308 h with the quiet around each), plus Spontaneous Speech 5.0 (2.5 h), split into folds by speaker. Each dataset gives half of the real-speech negatives drawn, whatever its size.
+  - The threshold is chosen on 19.3 h of validation speakers: the lowest with at most 0.5 false wakes per hour there. The false-wake rate is measured on 51.8 h of other speakers the model never heard.
+- Results:
+
+  | Positives | Threshold | Validation false wakes per hour | Unseen voices detected | Test false wakes per hour |
+  | --- | --- | --- | --- | --- |
+  | 60 voice blends | 0.9998 | 0.41 | 68.0% | 0.46 |
+  | 400 voice blends | 0.9998 | 0.26 | 65.3% | 0.23 |
+
+- A first report gave 79.7% and 75.7% detection at threshold 0.995. That threshold was the top of the grid, taken silently when none met the target (0.83 false wakes per hour on validation, 1.49 and 0.77 on test). The review found it; the train step now prints the validation rate and says when the target is not met.
+- Larger networks (128 and 256 units, up to 60,000 steps) and a lower weight on negatives were compared quickly on validation, with 60 blends. At the same false-wake rate they detect 3 to 4 points more than the default network at best: 75 to 76% against 72%. Those rates were counted per hour of clips, about 1.3 times lower than per scored hour.
 - The gap is between voices: at threshold 0.99, 94 to 98% of the training voices' examples are detected, against 78 to 83% for unseen voices. A deep voice (am_onyx) and a Chinese voice reading French (zf_xiaoni) do worst.
 - **Ben's decision (2026-12-09):** stop tuning on synthetic voices. Build live detection with a configurable threshold, and judge it by a session with his voice (third criterion). The second criterion is not met and stays unticked.
 - Not tried yet: waking only when several consecutive 80 ms frames pass the threshold.

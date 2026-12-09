@@ -22,7 +22,11 @@ Scores = npt.NDArray[np.float32]
 STEP_S = STEP_SAMPLES / RATE
 REFRACTORY_S = 2.0
 TARGET_FALSE_WAKES_PER_HOUR = 0.5  # the threshold is chosen for this, half the criterion
-THRESHOLDS = (*(float(t) for t in np.round(np.arange(0.05, 1.0, 0.05), 2)), 0.97, 0.98, 0.99, 0.995)
+# Up to 0.9999: the network's sigmoid saturates, so real speech can score above 0.995.
+THRESHOLDS = (
+    *(float(t) for t in np.round(np.arange(0.05, 1.0, 0.05), 2)),
+    *(0.97, 0.98, 0.99, 0.995, 0.998, 0.999, 0.9995, 0.9998, 0.9999),
+)
 
 
 def sliding(embeddings: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
@@ -64,12 +68,24 @@ def false_wakes_per_hour(streams: Sequence[Scores], threshold: float) -> float:
     return sum(wakes(s, threshold) for s in streams) / total if total else float("nan")
 
 
-def choose_threshold(validation: Sequence[Scores]) -> float:
-    """The lowest threshold with at most the target false wakes on the validation speakers."""
+@dataclass(frozen=True)
+class Choice:
+    threshold: float
+    false_wakes_per_hour: float  # on the validation speakers, at `threshold`
+    met: bool  # False: no threshold reached the target; the highest was taken
+
+
+def choose_threshold(validation: Sequence[Scores]) -> Choice:
+    """The lowest threshold with at most the target false wakes on the validation speakers.
+
+    If none reaches it, the highest, with `met` False: say so, never report it as chosen.
+    """
+    rate = float("nan")
     for threshold in THRESHOLDS:
-        if false_wakes_per_hour(validation, threshold) <= TARGET_FALSE_WAKES_PER_HOUR:
-            return threshold
-    return THRESHOLDS[-1]
+        rate = false_wakes_per_hour(validation, threshold)
+        if rate <= TARGET_FALSE_WAKES_PER_HOUR:
+            return Choice(threshold, rate, met=True)
+    return Choice(THRESHOLDS[-1], rate, met=False)
 
 
 def measure(

@@ -143,6 +143,73 @@ def test_a_stopped_read_resumes_where_it_was_saved(tmp_path: Path) -> None:
     assert np.array_equal(resumed.roughened, whole.roughened)  # each clip's own draws
 
 
+def _stopped_read(data: bytes, parts: Path, *, key: str = "a", share: float = 1.0) -> None:
+    decoded: list[int] = []
+
+    def stops_after_120(clip: bytes) -> np.ndarray:
+        if len(decoded) == 120:
+            raise _Stopped
+        decoded.append(1)
+        return fake_decode(clip)
+
+    with pytest.raises(_Stopped):
+        common_voice.read_archive(
+            io.BytesIO(data),
+            fake_embed,
+            stops_after_120,
+            parts=parts,
+            part_clips=50,
+            parts_key=key,
+            share=share,
+        )
+
+
+def _many() -> bytes:
+    many = {f"{i}.mp3": b"2" for i in range(400)}
+    table = "client_id\tpath\n" + "".join(f"s{i % 9}\t{i}.mp3\n" for i in range(400))
+    return archive(many, table)
+
+
+@pytest.mark.parametrize(("key", "share"), [("b", 1.0), ("a", 0.5)])
+def test_parts_of_another_archive_or_share_are_not_reused(
+    tmp_path: Path, key: str, share: float
+) -> None:
+    data, parts = _many(), tmp_path / "x.parts"
+    _stopped_read(data, parts)
+    decoded: list[int] = []
+
+    def counts(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    again = common_voice.read_archive(
+        io.BytesIO(data), fake_embed, counts, parts=parts, parts_key=key, share=share
+    )
+
+    assert len(decoded) == len(again.starts)  # every clip decoded again
+
+
+def test_a_damaged_part_is_skipped_and_never_overwritten(tmp_path: Path) -> None:
+    data, parts = _many(), tmp_path / "x.parts"
+    _stopped_read(data, parts)  # parts 00000 and 00001, 50 clips each
+    (parts / "part-00000.npz").write_bytes(bytes(1000))  # zeroed by a power cut
+    kept = (parts / "part-00001.npz").read_bytes()
+    decoded: list[int] = []
+
+    def counts(clip: bytes) -> np.ndarray:
+        decoded.append(1)
+        return fake_decode(clip)
+
+    resumed = common_voice.read_archive(
+        io.BytesIO(data), fake_embed, counts, parts=parts, part_clips=50, parts_key="a"
+    )
+    whole = common_voice.read_archive(io.BytesIO(data), fake_embed, fake_decode)
+
+    assert len(decoded) == 350
+    assert np.array_equal(resumed.embeddings, whole.embeddings)
+    assert (parts / "part-00001.npz").read_bytes() == kept
+
+
 def test_assembly_moves_the_clips_in_archive_order() -> None:
     per_clip = {name: np.full((2, 96), i, np.float16) for i, name in enumerate(["b", "a", "c"])}
     tables = common_voice._Tables({"a": "s1", "b": "s2", "c": "s3"}, {"c": "Jarvis, viens"})
@@ -299,11 +366,15 @@ def test_the_reader_hashes_what_follows_the_archive() -> None:
     assert reader.sha256.hexdigest() == hashlib.sha256(b"abcdefghi").hexdigest()
 
 
-def test_a_changed_archive_is_refused() -> None:
+def test_a_changed_archive_is_refused(tmp_path: Path) -> None:
     data = archive(CLIPS, TABLE)
     client = server(data, checksum="0" * 64, size=len(data))
+    parts = tmp_path / "x.parts"
     with pytest.raises(CommonVoiceError, match="SHA-256"):
-        common_voice.download(DATASET_ID, "test-key", fake_embed, fake_decode, client=client)
+        common_voice.download(
+            DATASET_ID, "test-key", fake_embed, fake_decode, client=client, parts=parts
+        )
+    assert not parts.exists()  # embeddings of bytes that failed the check are not kept
 
 
 @pytest.mark.parametrize(
