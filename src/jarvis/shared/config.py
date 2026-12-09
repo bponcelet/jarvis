@@ -257,6 +257,9 @@ class WakeWordSettings(_Section):
     threshold: float | None = Field(default=None, gt=0.0, lt=1.0)
     # Audio kept from before the frame that heard the name: the name and what follows it.
     pre_roll_s: float = Field(default=1.2, ge=0.0, le=2.0)
+    # The name alone: after this long without speech, Jarvis answers "Oui ?" (wake.ack)
+    # and listens for the question as in a follow-up window.
+    reply_after_s: float = Field(default=1.0, gt=0.0, le=5.0)
 
 
 class HouseholdSettings(_Section):

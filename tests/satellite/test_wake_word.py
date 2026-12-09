@@ -60,6 +60,7 @@ def make(
     live: Live | None = None,
     heard: list[float] | None = None,
     barge_in_s: float = 0.0,
+    called: list[str] | None = None,
 ) -> EndOfSpeech:
     return EndOfSpeech(
         FakeVoiceActivityDetector(),
@@ -76,6 +77,8 @@ def make(
         wake_threshold=0.9,
         wake_pre_roll_s=1.0,
         on_wake=heard.append if heard is not None else None,
+        wake_reply_s=1.0,
+        on_name_alone=(lambda: called.append("name")) if called is not None else None,
     )
 
 
@@ -271,3 +274,62 @@ def test_the_configured_threshold_overrides_the_model_s(
     feed(capture, clock, np.concatenate([silence(1.0), name(), voice(1.0), silence(1.0)]))
 
     assert bool(heard) is wakes
+
+
+def test_the_name_alone_is_answered_after_a_second_of_silence() -> None:
+    clock, live, called = FakeClock(), Live(), []
+    capture = make(clock, FakeWakeWordDetector(), live=live, called=called)
+
+    assert feed(capture, clock, np.concatenate([silence(1.0), name(0.25), silence(0.5)])) == []
+    assert called == []  # a pause after the name: the question may still come
+    assert feed(capture, clock, silence(1.0)) == []
+
+    assert called == ["name"]  # once, when listening closed
+    assert live.events == ["started", "abandoned"]
+    assert feed(capture, clock, silence(6.0)) == [] and called == ["name"]
+
+
+def test_speech_after_a_pause_is_a_question_not_a_call() -> None:
+    clock, called = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), called=called)
+
+    audio = np.concatenate([silence(1.0), name(0.25), silence(0.5), voice(1.0), silence(1.0)])
+    done = feed(capture, clock, audio)
+
+    assert len(done) == 1 and called == []
+
+
+def test_a_tap_with_nothing_said_is_not_a_call() -> None:
+    clock, called = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), called=called)
+
+    capture.key_down()
+    capture.key_up()
+    assert feed(capture, clock, silence(6.0)) == []
+
+    assert called == []
+
+
+def test_the_window_after_oui_closes_in_silence_without_another_oui() -> None:
+    clock, called = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), called=called)
+    feed(capture, clock, np.concatenate([silence(1.0), name(0.25), silence(1.5)]))
+    assert called == ["name"]
+
+    assert capture.open(1.0)  # after "Oui ?"
+    assert feed(capture, clock, silence(2.0)) == []
+
+    assert called == ["name"]  # not "Oui ?" again, and again
+
+
+def test_a_question_after_the_name_then_a_silent_tap_is_not_a_call() -> None:
+    clock, called = FakeClock(), []
+    capture = make(clock, FakeWakeWordDetector(), called=called)
+    audio = np.concatenate([silence(1.0), name(0.25), voice(1.0), silence(1.0)])
+    assert len(feed(capture, clock, audio)) == 1
+
+    capture.key_down()
+    capture.key_up()
+    assert feed(capture, clock, silence(6.0)) == []
+
+    assert called == []

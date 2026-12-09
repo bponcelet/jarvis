@@ -627,6 +627,66 @@ async def test_the_name_opens_a_question_without_a_tap() -> None:
     assert wake.frames > 0
 
 
+async def test_the_name_alone_gets_a_yes_then_a_question_needs_no_tap() -> None:
+    llm = FakeLLM("Il est dix heures.")
+    # The default shortest question (0.3 s): the end of the name after the frame that
+    # heard it is not one.
+    settings = VOICE.model_copy(update={"min_utterance_s": 0.3})
+    harness = Harness(
+        llm=llm,
+        settings=settings,
+        detector=FakeVoiceActivityDetector(),
+        wake_word=FakeWakeWordDetector(),
+    )
+    await asyncio.sleep(0)
+    for _ in range(15):  # 0.3 s of the name
+        harness.input.feed(np.full((960, 4), 0.9, np.float32))
+    for _ in range(75):  # 1.5 s of silence: the name was alone
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    for _ in range(500):
+        await harness.play(1, sleep=0.002)
+        if "(listening for" in harness.printed:
+            break
+    assert harness.synthesizer.spoken == [("Oui ?", "fr")]
+    assert "(listening for 1 s)" in harness.printed, harness.printed
+    assert llm.requests == []  # the name alone is not a question for the model
+
+    # The window listens: no tap, no name. 0.8 s, as its first 0.3 s are the echo guard.
+    for _ in range(40):
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+    for _ in range(35):
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    await answered(harness, llm, 1)
+    await harness.quit()
+
+
+async def test_a_tap_during_oui_opens_no_window_after_it() -> None:
+    llm = FakeLLM("Il est dix heures.")
+    settings = VOICE.model_copy(update={"min_utterance_s": 0.3})
+    harness = Harness(
+        llm=llm,
+        settings=settings,
+        detector=FakeVoiceActivityDetector(),
+        wake_word=FakeWakeWordDetector(),
+    )
+    await asyncio.sleep(0)
+    for _ in range(15):
+        harness.input.feed(np.full((960, 4), 0.9, np.float32))
+    for _ in range(75):
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    for _ in range(500):
+        await harness.play(1, sleep=0.002)
+        if harness.synthesizer.spoken:
+            break
+    harness.keys.press()  # "Oui ?" is cut: the tap's question, not the window, listens
+    harness.keys.release()
+    await harness.play(50, sleep=0.002)
+    await harness.quit()
+
+    assert harness.synthesizer.spoken == [("Oui ?", "fr")]
+    assert "(listening for" not in harness.printed
+
+
 async def test_after_the_window_speech_is_ignored_until_a_tap() -> None:
     llm = FakeLLM("Il est dix heures.")
     harness = Harness(llm=llm, settings=VOICE, detector=FakeVoiceActivityDetector())

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import statistics
 import sys
 import time
@@ -66,6 +67,8 @@ from jarvis.shared.engines import (
 from jarvis.shared.i18n import t
 from jarvis.shared.sentences import sentences
 from jarvis.shared.spoken import spoken_form
+
+log = logging.getLogger(__name__)
 
 TARGET_FIRST_AUDIO_MS = 1800
 
@@ -204,6 +207,22 @@ class Talk:
     def not_listening(self) -> None:
         """The press made no question (too short, or nothing said): timers may ring again."""
         self._listening = False
+
+    def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
+        """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
+        self._listening = False
+        self.interrupt()
+        self._played_all = False
+        text = t("wake.ack", lang)
+        self._print(f"jarvis: {text}")
+
+        async def reply() -> TurnTimings | None:
+            if await self._say(text, lang):
+                then()
+            return None
+
+        self._reply = asyncio.ensure_future(reply())
+        self._reply.add_done_callback(_log_failure)
 
     def answer(self, recording: Recording, session: TranscriptionSession) -> None:
         self._listening = False
@@ -428,6 +447,11 @@ class Talk:
         print(line, file=self._out, flush=True)
 
 
+def _log_failure(task: asyncio.Task[TurnTimings | None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.error("reply to the name failed", exc_info=exc)
+
+
 async def run_talk(
     settings: AudioSettings,
     table: DeviceTable,
@@ -521,6 +545,16 @@ async def run_talk(
         def woken(score: float) -> None:
             print(f"(wake word heard: score {score:.4f})", file=out, flush=True)
 
+        def name_alone() -> None:
+            # A window as after an answer; with none configured, as long as after a tap.
+            window = settings.follow_up_s or settings.listen_timeout_s
+
+            def listen() -> None:
+                if isinstance(capture, EndOfSpeech) and capture.open(window):
+                    print(f"(listening for {window:g} s)", file=out, flush=True)
+
+            talk.acknowledge(languages[0], then=listen)
+
         capture = make_capture(
             settings,
             detector,
@@ -529,6 +563,7 @@ async def run_talk(
             wake_word=wake_word,
             wake=wake_settings,
             on_wake=woken,
+            on_name_alone=name_alone,
         )
         if isinstance(capture, EndOfSpeech) and settings.follow_up_s > 0:
 

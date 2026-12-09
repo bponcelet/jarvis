@@ -154,16 +154,19 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
   - Cost: 1.17 ms per frame on one CPU thread (laptop).
 - Threshold: the model's own (0.9998 now), unless `wake_word.threshold` sets one.
 - The question keeps `wake_word.pre_roll_s` (1.2 s) from before the frame that heard the name, so the name and what follows it in the same breath are transcribed; the fast intents already ignore the name.
-- That audio is not scored for speech: the name alone is not a question, and listening closes after `audio.listen_timeout_s`.
+- That audio is not scored for speech: the name alone is not a question. After `wake_word.reply_after_s` (1 s) without speech, Jarvis answers "Oui ?" (`wake.ack`, Ben's choice on 2026-12-09, rather than a beep) and listens for the question as in a follow-up window.
 - Not heard while Jarvis speaks, nor during the 300 ms after; the detector starts afresh after each gap (Jarvis's voice, a question).
 - Check on synthesized speech (60-blend model, threshold 0.9998): "Jarvis" alone and "Jarvis, quelle heure est-il ?" from four unseen voices (af_nova, am_michael, bm_george, if_sara) pass the threshold on 5 to 10 consecutive frames. Clean speech only; this is not the acceptance measure.
 - The name said right after an answer: the question starts after the 300 ms guard, never in Jarvis's voice (the pre-roll never reaches further back than the detector heard). The guard assumes the laptop's speakers; a Bluetooth speaker's delay could let Jarvis's last words through.
 - Short commands, with Kokoro, four unseen voices, Silero and the real detector: "stop", "pause" and "quelle heure est-il ?", each said after the name with and without a comma. 22 of 24 give a question. The two misses are "Jarvis stop" with no pause, from the two fastest voices: the part of "stop" after the frame that heard the name is shorter than `audio.min_utterance_s` (0.3 s), so listening times out. With a comma, every case works.
-- Not done: the name as barge-in while Jarvis speaks (the level gate of M1-08 still decides), and a sound when the name is heard.
+- Not done: the name as barge-in while Jarvis speaks (the level gate of M1-08 still decides).
+- First sessions with Ben's voice (2026-12-09), `jarvis talk` on the laptop: the name was heard all 6 times it was said while Jarvis waited (scores 0.9998 to 1.0000), and never while Jarvis spoke. But the name alone gave no sign that Jarvis was listening: listening closed in silence, Ben said the name again, and that became a question ("Hey Jarvis ! Jarvis ?"). Hence the "Oui ?" above.
 - To watch in Ben's session:
   - false wakes right after a reset (the primer is quieter than a room);
   - false wakes while Jarvis prepares an answer (a wake interrupts it, like a tap);
-  - other people's speech in the 1.2 s pre-roll, which can stop "Jarvis, stop" from matching.
+  - other people's speech in the 1.2 s pre-roll, which can stop "Jarvis, stop" from matching;
+  - a question started over "Oui ?" (1 s to about 2 s after the name): its beginning is lost, as barge-in waits 0.5 s and the window drops its first 300 ms. Before "Oui ?", a pause of up to 5 s after the name was fine;
+  - a false wake is now heard ("Oui ?"), and during an answer's preparation it replaces the answer.
 
 **Acceptance criteria**
 - [ ] Every dataset and model used has a license that allows commercial use, recorded in the PR.

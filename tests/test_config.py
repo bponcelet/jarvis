@@ -380,6 +380,7 @@ def test_the_wake_word_is_off_unless_asked(isolated: Path) -> None:
     assert not config.wake_word.enabled
     assert config.wake_word.threshold is None  # the model's own
     assert config.wake_word.pre_roll_s == 1.2
+    assert config.wake_word.reply_after_s == 1.0  # the name alone: "Oui ?"
 
 
 def test_the_wake_word_needs_voice_mode(isolated: Path) -> None:
@@ -390,6 +391,11 @@ def test_the_wake_word_needs_voice_mode(isolated: Path) -> None:
 def test_the_wake_word_threshold_is_a_probability(isolated: Path) -> None:
     text = MINIMAL + "audio: {mode: voice}\nwake_word: {enabled: true, threshold: 1.0}\n"
     assert "threshold" in _error(isolated, text)
+
+
+def test_the_reply_to_the_name_alone_needs_a_delay(isolated: Path) -> None:
+    text = MINIMAL + "audio: {mode: voice}\nwake_word: {enabled: true, reply_after_s: 0}\n"
+    assert "reply_after_s" in _error(isolated, text)
 
 
 def test_the_wake_word_can_be_turned_on(isolated: Path) -> None:

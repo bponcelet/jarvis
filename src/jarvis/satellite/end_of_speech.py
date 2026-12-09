@@ -41,8 +41,9 @@ of its last chunk being played: true of the laptop's speakers, not of a Bluetoot
 the name (within one microphone block), never further back than the detector heard, so
 the name itself and what
 follows it in the same breath are transcribed (the fast intents already ignore the name).
-That audio is not scored for speech: the name alone is not a question, and listening
-closes after `listen_timeout_s` if none follows.
+That audio is not scored for speech: the name alone is not a question. When no speech
+follows within `wake_reply_s`, listening closes and `on_name_alone` is called: Jarvis
+answers "Oui ?" and listens again.
 
 Audio only lives in memory (AGENTS rule 4), as in `PushToTalk`.
 """
@@ -100,6 +101,8 @@ class EndOfSpeech:
         wake_threshold: float = 0.5,
         wake_pre_roll_s: float = 1.2,
         on_wake: Callable[[float], None] | None = None,
+        wake_reply_s: float = 1.0,
+        on_name_alone: Callable[[], None] | None = None,
     ) -> None:
         if end_silence_s <= 0 or listen_timeout_s <= 0:
             raise ValueError("expected end_silence_s > 0 and listen_timeout_s > 0")
@@ -109,6 +112,8 @@ class EndOfSpeech:
             raise ValueError("expected 0 <= min_utterance_s < max_utterance_s")
         if listen_timeout_s >= max_utterance_s:
             raise ValueError("expected listen_timeout_s < max_utterance_s")
+        if wake_reply_s <= 0:
+            raise ValueError("expected wake_reply_s > 0")
         self._detector = detector
         frame = detector.frame_samples
         self._frame = frame
@@ -126,6 +131,9 @@ class EndOfSpeech:
         self._wake_pre_roll_s = wake_pre_roll_s
         self._idle_pre_roll_s = max(pre_roll_s, wake_pre_roll_s) if wake_word else pre_roll_s
         self._on_wake = on_wake
+        self._wake_reply_samples = round(wake_reply_s * CAPTURE_SAMPLE_RATE)
+        self._on_name_alone = on_name_alone
+        self._woken = False  # this listening was opened by the name
         self._wake_pending = np.zeros(0, np.float32)
         self._wake_fresh = True  # reset the detector before its next frame
         self._wake_skip = 0  # samples still to drop: the end of Jarvis's voice
@@ -225,6 +233,7 @@ class EndOfSpeech:
         woken: bool = False,
     ) -> None:
         self._state = "listening"
+        self._woken = woken
         self._wake_fresh = True  # what it hears next follows a gap
         self._wake_skip = 0  # the echo guard is spent listening (the follow-up window)
         self._skip = 0
@@ -271,7 +280,7 @@ class EndOfSpeech:
                 # echo guard after it.
                 heard_s = self._wake_heard / CAPTURE_SAMPLE_RATE
                 blocks = self._pre_roll.take(min(self._wake_pre_roll_s, heard_s))
-                self._listen(blocks, self._tap_timeout_samples, woken=True)
+                self._listen(blocks, self._wake_reply_samples, woken=True)
             return None
         if self._skip:
             dropped = min(self._skip, len(samples))
@@ -294,6 +303,8 @@ class EndOfSpeech:
             self._blocks = []
             if self._live is not None:
                 self._live.abandoned()
+            if self._woken and self._on_name_alone is not None:
+                self._on_name_alone()
         return None
 
     def _someone_speaks(self, samples: AudioArray) -> bool:
@@ -412,11 +423,13 @@ def make_capture(
     wake_word: WakeWordDetector | None = None,
     wake: WakeWordSettings | None = None,
     on_wake: Callable[[float], None] | None = None,
+    on_name_alone: Callable[[], None] | None = None,
 ) -> Capture:
     """The capture of `audio.mode`: the key ends utterances, or the voice does.
 
-    In voice mode, `wake_word` also opens listening (M1-07), with the threshold and the
-    pre-roll of `wake`. Raises `ValueError` in voice mode without a detector.
+    In voice mode, `wake_word` also opens listening (M1-07), with the threshold, the
+    pre-roll and the reply delay of `wake`; `on_name_alone` is called when no speech
+    followed the name. Raises `ValueError` in voice mode without a detector.
     """
     if settings.mode == "push_to_talk":
         return PushToTalk(
@@ -442,8 +455,10 @@ def make_capture(
         barge_in_margin=settings.barge_in_margin,
         wake_word=wake_word,
         wake_threshold=_wake_threshold(wake_word, wake),
-        wake_pre_roll_s=wake.pre_roll_s if wake is not None else WakeWordSettings().pre_roll_s,
+        wake_pre_roll_s=(wake or WakeWordSettings()).pre_roll_s,
         on_wake=on_wake,
+        wake_reply_s=(wake or WakeWordSettings()).reply_after_s,
+        on_name_alone=on_name_alone,
     )
 
 
