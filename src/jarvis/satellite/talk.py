@@ -52,7 +52,7 @@ from jarvis.services.orchestrator.turn_log import (
 )
 from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.shared.config import AudioSettings, TimerSettings
+from jarvis.shared.config import AudioSettings, TimerSettings, WakeWordSettings
 from jarvis.shared.engines import (
     AudioChunk,
     EngineUnavailableError,
@@ -61,6 +61,7 @@ from jarvis.shared.engines import (
     Transcriber,
     TranscriptionSession,
     VoiceActivityDetector,
+    WakeWordDetector,
 )
 from jarvis.shared.i18n import t
 from jarvis.shared.sentences import sentences
@@ -449,10 +450,13 @@ async def run_talk(
     turn_log: TurnLog | None = None,
     trial_log: TrialLog | None = None,
     detector: VoiceActivityDetector | None = None,
+    wake_word: WakeWordDetector | None = None,
+    wake_settings: WakeWordSettings | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `detector`: ends questions in `audio.mode: voice` (M1-06).
+    `wake_word`: the name opens a question as a tap does (M1-07), with `wake_settings`.
 
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
     `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
@@ -470,7 +474,11 @@ async def run_talk(
     print(f"Microphone: {input_device.label()} ({input_device.host_api})", file=out)
     print(f"Speaker:    {output_device.label()} ({output_device.host_api})", file=out)
     print(
-        how_to_speak(settings, "then Jarvis answers; press again to interrupt. Ctrl+C to quit."),
+        how_to_speak(
+            settings,
+            "then Jarvis answers; press again to interrupt. Ctrl+C to quit.",
+            wake_word=wake_word.word if wake_word is not None else None,
+        ),
         file=out,
         flush=True,
     )
@@ -509,7 +517,19 @@ async def run_talk(
             on_started=talk.listening,
             on_abandoned=talk.not_listening,
         )
-        capture = make_capture(settings, detector, clock=time.perf_counter, live=live)
+
+        def woken(score: float) -> None:
+            print(f"(wake word heard: score {score:.4f})", file=out, flush=True)
+
+        capture = make_capture(
+            settings,
+            detector,
+            clock=time.perf_counter,
+            live=live,
+            wake_word=wake_word,
+            wake=wake_settings,
+            on_wake=woken,
+        )
         if isinstance(capture, EndOfSpeech) and settings.follow_up_s > 0:
 
             def follow_up() -> None:

@@ -2,8 +2,7 @@
 
 With `audio.mode: voice`, a tap on the key opens listening; the utterance ends once the
 voice has stopped for `end_silence_s` (500 ms by default), so nobody has to hold the key.
-The tap stands in for the wake word until it exists (M1-07): nothing is listened to
-before it, as nothing will be before the wake word.
+Nothing is listened to before the tap or the wake word (below), except the pre-roll.
 
 A `VoiceActivityDetector` (Silero) scores the audio in frames of 32 ms. Speech starts at a
 frame above `threshold` and goes on until `end_silence_s` of frames below
@@ -57,7 +56,7 @@ from typing import Literal
 import numpy as np
 
 from jarvis.satellite.capture import Capture, LiveAudio, PreRoll, PushToTalk, Recording
-from jarvis.shared.config import AudioSettings
+from jarvis.shared.config import AudioSettings, WakeWordSettings
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
     AudioArray,
@@ -397,10 +396,14 @@ def make_capture(
     *,
     clock: Callable[[], float],
     live: LiveAudio | None = None,
+    wake_word: WakeWordDetector | None = None,
+    wake: WakeWordSettings | None = None,
+    on_wake: Callable[[float], None] | None = None,
 ) -> Capture:
     """The capture of `audio.mode`: the key ends utterances, or the voice does.
 
-    Raises `ValueError` in voice mode without a detector.
+    In voice mode, `wake_word` also opens listening (M1-07), with the threshold and the
+    pre-roll of `wake`. Raises `ValueError` in voice mode without a detector.
     """
     if settings.mode == "push_to_talk":
         return PushToTalk(
@@ -424,12 +427,23 @@ def make_capture(
         live=live,
         barge_in_s=settings.barge_in_s,
         barge_in_margin=settings.barge_in_margin,
+        wake_word=wake_word,
+        wake_threshold=_wake_threshold(wake_word, wake),
+        wake_pre_roll_s=wake.pre_roll_s if wake is not None else WakeWordSettings().pre_roll_s,
+        on_wake=on_wake,
     )
 
 
-def how_to_speak(settings: AudioSettings, then: str) -> str:
+def _wake_threshold(wake_word: WakeWordDetector | None, wake: WakeWordSettings | None) -> float:
+    if wake is not None and wake.threshold is not None:
+        return wake.threshold
+    return wake_word.threshold if wake_word is not None else 1.0
+
+
+def how_to_speak(settings: AudioSettings, then: str, *, wake_word: str | None = None) -> str:
     """The operator's instructions for `audio.mode` (English, not for the family)."""
     key = settings.push_to_talk_key
     if settings.mode == "voice":
-        return f"Tap {key} and speak; {settings.end_silence_s:g} s of silence ends it, {then}"
+        start = f'Say "{wake_word}" or tap {key}' if wake_word else f"Tap {key}"
+        return f"{start} and speak; {settings.end_silence_s:g} s of silence ends it, {then}"
     return f"Hold {key}, speak, release; {then}"

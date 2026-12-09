@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -105,3 +106,18 @@ def test_silero_voice_activity_detector(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(silero.SileroVoiceActivityDetector, "load", classmethod(lambda cls: loaded))
     cfg = JarvisConfig(llm={"model": "test"})
     assert factory.make_voice_activity_detector(cfg) is loaded
+
+
+def test_no_wake_word_unless_enabled() -> None:
+    cfg = JarvisConfig(llm={"model": "test"}, audio={"mode": "voice"})  # type: ignore[arg-type]
+    assert factory.make_wake_word_detector(cfg) is None
+
+
+def test_a_missing_wake_word_model_says_how_to_make_it(tmp_path: Path) -> None:
+    cfg = JarvisConfig(
+        llm={"model": "test"},  # type: ignore[arg-type]
+        audio={"mode": "voice"},  # type: ignore[arg-type]
+        wake_word={"enabled": True, "model_path": str(tmp_path / "none.npz")},  # type: ignore[arg-type]
+    )
+    with pytest.raises(EngineUnavailableError, match=r"python -m jarvis.wakeword train"):
+        factory.make_wake_word_detector(cfg)

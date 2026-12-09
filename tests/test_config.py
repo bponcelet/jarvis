@@ -373,3 +373,26 @@ def test_invalid_household_and_timer_settings_are_rejected(
 def test_push_to_talk_ignores_the_listen_timeout(isolated: Path) -> None:
     audio = load_config(_write(isolated, MINIMAL + "audio: {max_utterance_s: 4}\n")).audio
     assert audio.max_utterance_s == 4  # listen_timeout_s (5 s) only matters in voice mode
+
+
+def test_the_wake_word_is_off_unless_asked(isolated: Path) -> None:
+    config = load_config(_write(isolated, MINIMAL))
+    assert not config.wake_word.enabled
+    assert config.wake_word.threshold is None  # the model's own
+    assert config.wake_word.pre_roll_s == 1.2
+
+
+def test_the_wake_word_needs_voice_mode(isolated: Path) -> None:
+    text = MINIMAL + "audio: {mode: push_to_talk}\nwake_word: {enabled: true}\n"
+    assert "audio.mode: voice" in _error(isolated, text)
+
+
+def test_the_wake_word_threshold_is_a_probability(isolated: Path) -> None:
+    text = MINIMAL + "audio: {mode: voice}\nwake_word: {enabled: true, threshold: 1.0}\n"
+    assert "threshold" in _error(isolated, text)
+
+
+def test_the_wake_word_can_be_turned_on(isolated: Path) -> None:
+    text = MINIMAL + "audio: {mode: voice}\nwake_word: {enabled: true, threshold: 0.99}\n"
+    config = load_config(_write(isolated, text))
+    assert config.wake_word.enabled and config.wake_word.threshold == 0.99

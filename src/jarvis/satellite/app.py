@@ -28,7 +28,13 @@ from jarvis.services.scheduler.timers import Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
-from jarvis.shared.engines import LLMClient, Synthesizer, Transcriber, VoiceActivityDetector
+from jarvis.shared.engines import (
+    LLMClient,
+    Synthesizer,
+    Transcriber,
+    VoiceActivityDetector,
+    WakeWordDetector,
+)
 
 
 @dataclass(frozen=True)
@@ -37,6 +43,7 @@ class Engines:
     synthesizer: Synthesizer
     llm: LLMClient
     detector: VoiceActivityDetector | None = None  # ends questions in audio.mode: voice
+    wake_word: WakeWordDetector | None = None  # opens questions when enabled (M1-07)
 
 
 @dataclass(frozen=True)
@@ -126,4 +133,6 @@ async def run_jarvis(
         turn_log=ready.turn_log,
         trial_log=ready.trial_log,
         detector=engines.detector,
+        wake_word=engines.wake_word,
+        wake_settings=config.wake_word,
     )
