@@ -175,9 +175,7 @@ class Suite:
         memory = FactStore(":memory:")
         for fact in request.memory:
             memory.add(fact, request.lang)
-        conversation = Conversation(
-            system_prompt(self.core, self.config.assistant_name, request.lang)
-        )
+        conversation = Conversation("")  # written once the registry says what Jarvis can do
         talk = Talk(
             llm=self.llm,
             synthesizer=self.synthesizer,
@@ -197,6 +195,12 @@ class Suite:
                 memory=memory,
                 http_transport=httpx.MockTransport(fixed_world()),
             )
+        )
+        conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
+            self.core,
+            self.config.assistant_name,
+            request.lang,
+            capabilities=talk.registry.capabilities(None, request.lang),
         )
         try:
             session = _Heard(self.transcriber.open_session([request.lang]))

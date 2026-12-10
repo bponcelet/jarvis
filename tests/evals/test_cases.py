@@ -46,3 +46,10 @@ def test_every_category_has_cases() -> None:
     categories = Counter(case.category for case in CASES)
     for name in ("timers", "time", "weather", "web", "memory", "chat"):
         assert categories[name] >= 5, name
+
+
+def test_plugins_left_out_exist() -> None:
+    # M1-15: a case can run without a plugin, to check Jarvis does not offer what it does.
+    known = {manifest.id for manifest in load_manifests(ROOT / "plugins")}
+    for case in CASES:
+        assert set(case.without_plugins) <= known, case.input

@@ -11,14 +11,29 @@ The prototype runs its plugins in the Jarvis process (`transport: in-process`, w
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 PLUGINS_DIR = Path(__file__).resolve().parents[4] / "plugins"
 
 SideEffect = Literal["none", "reversible", "irreversible"]
+Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
+# Sent in the system prompt as is: short, one line, no tag ("<data>", review of M1-15).
+Phrase = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, max_length=80, pattern=r"^[^<>\r\n\u2028\u2029\x85]+$"
+    ),
+]
 
 # Two traps of Ollama 0.21 with Mistral Small 3.2, found in P-05: the call comes back
 # empty, with no text and no error.
@@ -82,6 +97,10 @@ class PluginManifest(_Strict):
     command: tuple[str, ...] | None = None  # stdio: the MCP server to start
     entry: str | None = Field(default=None, pattern=r"^[\w.]+:\w+$")  # in-process
     secrets: tuple[str, ...] = ()
+    # What the plugin lets Jarvis do, per language, for the system prompt (M1-15):
+    # "donner la météo". Jarvis is told it can do this, and nothing beyond the
+    # plugins loaded and allowed.
+    capability: dict[Language, Phrase] = Field(min_length=1)
     tools: tuple[ToolManifest, ...] = Field(min_length=1)
     notes: str | None = None
 

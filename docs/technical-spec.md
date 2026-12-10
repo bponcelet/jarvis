@@ -336,6 +336,9 @@ scope: personal            # personal | household
 transport: stdio           # MCP server started by tool-hub
 command: ["python", "-m", "jarvis_plugins.calendar_google"]
 secrets: [google_oauth]    # encrypted tokens, bound to the profile
+capability:                # what Jarvis may say it can do, per language
+  fr: lire et créer des rendez-vous
+  en: read and create appointments
 tools:
   - name: calendar.list_events
     category: calendar_read
@@ -346,6 +349,8 @@ tools:
     side_effect: reversible
     egress: [www.googleapis.com]
 ```
+
+`capability` is what the plugin lets Jarvis do. The system prompt lists the phrases of the loaded plugins with a tool that `policy` allows for the person (until M2, within the tool budget), and nothing else: Jarvis never offers an action outside that list (calling someone, sending a message) and says so when asked. Adding a plugin adds its phrase; removing it removes it (M1-15, ADR 0017). The phrase is per plugin while `policy` decides per tool: it must stay true for any allowed subset of the plugin's tools.
 
 **Normalised tool response**:
 

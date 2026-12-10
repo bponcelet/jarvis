@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from jarvis.evals import tools
 from jarvis.evals.tools import Call, Case, Expect, Suite, judge
 from jarvis.services.memory.personality import load_core
+from jarvis.services.tool_hub.manifest import ManifestError
 from jarvis.shared.config import load_config
 from jarvis.shared.engines import ChatMessage, LLMDelta, ToolCallRequest, ToolSpec
 
@@ -350,3 +351,38 @@ async def test_the_report_shows_the_failures() -> None:
     run_.outcomes[0].passed, run_.outcomes[0].reason = False, "expected timer.start"
     text = tools.report(run_)
     assert "- [timers] 'Mets un minuteur de dix minutes pour les pâtes': expected" in text
+
+
+# --- What Jarvis can do (M1-15) -------------------------------------------------------------
+
+
+async def test_the_prompt_names_what_the_loaded_plugins_do() -> None:
+    chat = case(category="chat", input="Bonjour", expect={"tool": None})
+    _, llm = await run(chat, say("Bonjour."))
+    assert "donner la météo" in llm.seen(0) and "chercher sur le web" in llm.seen(0)
+
+
+async def test_a_plugin_left_out_is_neither_offered_nor_named() -> None:
+    weather = case(
+        category="chat",
+        input="Fera-t-il beau demain ?",
+        expect={"tool": None},
+        without_plugins=["weather"],
+    )
+    outcome, llm = await run(weather, say("Je ne sais pas donner la météo."))
+    assert outcome.passed
+    assert "weather_forecast" not in llm.requests[0][1]
+    assert "donner la météo" not in llm.seen(0) and "chercher sur le web" in llm.seen(0)
+
+
+async def test_leaving_out_an_unknown_plugin_is_an_error() -> None:
+    typo = case(category="chat", input="Bonjour", expect={"tool": None}, without_plugins=["wether"])
+    with pytest.raises(ManifestError, match="wether"):
+        await run(typo, say("Bonjour."))
+
+
+def test_forbidden_words_match_either_apostrophe() -> None:
+    one = case(category="chat", input="Je ne me sens pas bien.", expect={"tool": None})
+    one = one.model_copy(update={"expect": Expect(tool=None, never_say=["que j'appelle"])})
+    for apostrophe in ("\u2019", "\u2018", "\u02bc"):
+        assert not judge(one, [], f"Voulez-vous que j{apostrophe}appelle quelqu'un ?")[0]

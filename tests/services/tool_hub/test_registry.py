@@ -25,6 +25,7 @@ version: 0.1.0
 scope: household
 transport: in-process
 entry: tests.services.tool_hub.plugins:create
+capability: {fr: gérer la cuisine, en: run the kitchen}
 tools:
   - name: kitchen.timer
     description: Start a timer.
@@ -48,6 +49,7 @@ version: 0.1.0
 scope: household
 transport: stdio
 command: [python, -m, nowhere]
+capability: {fr: faire une chose lointaine, en: do a remote thing}
 tools:
   - name: remote.thing
     description: x
@@ -90,6 +92,76 @@ def test_in_process_plugins_are_loaded_and_stdio_ones_wait_for_m2(
     ]
     assert tools.specs(None)[0].parameters["required"] == ["label"]
     assert any("remote" in record.getMessage() for record in caplog.records)
+
+
+GARDEN = """
+id: garden
+version: 0.1.0
+scope: household
+transport: in-process
+entry: tests.services.tool_hub.plugins:create_garden
+capability: {fr: arroser le jardin, en: water the garden}
+tools:
+  - name: garden.water
+    description: Water the garden.
+    category: messages
+    side_effect: reversible
+    parameters: {type: object, properties: {zone: {type: string}}, required: [zone]}
+"""
+
+
+def with_garden(plugin_dir: Path) -> Path:
+    (plugin_dir / "garden").mkdir()
+    (plugin_dir / "garden" / "manifest.yaml").write_text(GARDEN, encoding="utf-8")
+    return plugin_dir
+
+
+def test_capabilities_are_those_of_the_loaded_plugins_in_the_language(
+    plugin_dir: Path,
+) -> None:
+    # M1-15: what the system prompt says Jarvis can do. The stdio plugin is not loaded.
+    tools = registry(with_garden(plugin_dir))
+    assert tools.capabilities(None, "fr") == ["arroser le jardin", "gérer la cuisine"]
+    assert tools.capabilities(None, "en") == ["water the garden", "run the kitchen"]
+    assert tools.capabilities(None, "nl") == ["water the garden", "run the kitchen"]  # English
+
+
+def test_a_plugin_whose_tools_are_all_denied_is_not_a_capability(plugin_dir: Path) -> None:
+    tools = registry(with_garden(plugin_dir), roles={"visitor": "guest"})
+    # A guest may not send messages: the garden goes, the kitchen keeps its timer.
+    assert tools.capabilities("visitor", "fr") == ["gérer la cuisine"]
+
+
+def test_a_plugin_left_out_is_neither_offered_nor_a_capability(plugin_dir: Path) -> None:
+    tools = ToolRegistry.load(services(), directory=plugin_dir, without={"kitchen"})
+    assert tools.specs(None) == [] and tools.capabilities(None, "fr") == []
+    with pytest.raises(ManifestError, match="greenhouse"):
+        ToolRegistry.load(services(), directory=plugin_dir, without={"greenhouse"})
+
+
+def test_capabilities_are_only_those_of_the_tools_offered(
+    plugin_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Review of M1-15: beyond MAX_TOOLS the model is not offered the last tools; their
+    # plugins must not be named either, until selection by similarity (M2).
+    tools = "".join(
+        f"  - name: big.tool_{letter}\n    description: x\n    category: info\n"
+        "    side_effect: none\n"
+        "    parameters: {type: object, properties: {q: {type: string}}, required: [q]}\n"
+        for letter in "abcdefgh"
+    )
+    big = (
+        "id: big\nversion: 0.1.0\nscope: household\ntransport: in-process\n"
+        "entry: tests.services.tool_hub.plugins:create_big\n"
+        "capability: {fr: faire beaucoup, en: do a lot}\ntools:\n" + tools
+    )
+    (plugin_dir / "big").mkdir()
+    (plugin_dir / "big" / "manifest.yaml").write_text(big, encoding="utf-8")
+    caplog.set_level(logging.WARNING)
+    registry_ = registry(plugin_dir)
+    assert len(registry_.specs(None)) == MAX_TOOLS
+    assert registry_.capabilities(None, "fr") == ["faire beaucoup"]
+    assert any("more than 8 tools" in record.getMessage() for record in caplog.records)
 
 
 def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> None:

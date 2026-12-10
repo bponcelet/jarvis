@@ -38,6 +38,7 @@ PLUGIN = PluginManifest.model_validate(
         "scope": "household",
         "transport": "in-process",
         "entry": "x:y",
+        "capability": {"fr": "tout faire", "en": "do everything"},
         "tools": [
             {"name": "timer.start", "description": "Start a timer.", "category": "timers",
              "side_effect": "reversible", "parameters": ARGS},
@@ -526,10 +527,60 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     # The tool-calling suite: "Je note : je vous rappellerai de sortir le gâteau dans 25
     # minutes." without the timer, then Jarvis spoke of memory instead.
     llm = ScriptedLLM(text("Je note : je vous rappellerai de sortir le gâteau dans 25 minutes."))
-    current = memory_turn(llm, FactStore(":memory:"))
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
     assert await said(current, "Rappelle-moi de sortir le gâteau dans 25 minutes") == [
         t("timer.not_started", "fr") + "\n"
     ]
+
+
+async def test_a_timer_claimed_without_the_timers_plugin_is_not_offered_back() -> None:
+    # Review of M1-15: without the plugin, "demandez-moi un minuteur" offers what is missing.
+    llm = ScriptedLLM(text("Je lance un minuteur de dix minutes pour le riz."))
+    current = memory_turn(llm, FactStore(":memory:"))  # no timer tool
+    assert await said(current, "Lance un minuteur de dix minutes.") == [
+        t("tool.unavailable", "fr") + "\n"
+    ]
+
+
+async def test_a_timer_claimed_where_policy_allows_no_timer_is_not_offered_back() -> None:
+    # Second review of M1-15: abilities follow `policy`, not only the plugins loaded.
+    tools = ToolRegistry(Policy(permissions={}), [(PLUGIN, handlers())])  # nothing allowed
+    llm = ScriptedLLM(text("Je lance un minuteur de dix minutes."))
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        memory=FactStore(":memory:"),
+    )
+    assert await said(current, "Lance un minuteur.") == [t("tool.unavailable", "fr") + "\n"]
+
+
+@pytest.mark.parametrize(
+    ("lang", "sentence", "claims"),
+    [
+        ("fr", "Souhaitez-vous que je lance un minuteur pour votre repos ?", False),
+        ("fr", "Voulez-vous que je lance le minuteur ?", False),
+        ("fr", "Est-ce que je lance un minuteur ?", False),
+        ("fr", "Faut-il que je lance un minuteur ?", False),
+        ("fr", "Je lance un minuteur pour votre repos.", True),
+        ("fr", "Je vous confirme que je lance un minuteur de dix minutes.", True),
+        ("fr", "Bien sûr que je lance le minuteur !", True),
+        ("fr", "Vous voulez que je lance un minuteur de dix minutes, je m'en occupe.", True),
+        ("en", "How about starting a timer for your rest?", False),
+        ("en", "Starting a timer for you.", True),
+    ],
+)
+async def test_offering_a_timer_is_not_claiming_one(lang: str, sentence: str, claims: bool) -> None:
+    # M1-15: told what its plugins can do, the model offers a timer to someone unwell;
+    # the offer was taken for a claim and replaced by "Je n'ai lancé aucun minuteur".
+    first = "I am sorry." if lang == "en" else "Je suis navré."
+    current = memory_turn(
+        ScriptedLLM(text(f"{first} {sentence}")), FactStore(":memory:"), home=True
+    )
+    pieces = [piece async for piece in current.reply("?", lang)]
+    expected = t("timer.not_started", lang) if claims else sentence
+    assert pieces == [f"{first}\n", f"{expected}\n"]
 
 
 NOT_SAVED = t("memory.not_saved", "fr") + "\n"

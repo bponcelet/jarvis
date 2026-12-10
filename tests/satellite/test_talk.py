@@ -25,6 +25,7 @@ from jarvis.backends.fake import (
     FakeWakeWordDetector,
 )
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
+from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
@@ -314,6 +315,18 @@ async def test_the_model_is_warmed_up_before_the_first_question() -> None:
     assert harness.synthesizer.spoken == []  # nothing is said
 
 
+async def test_the_warm_up_caches_the_prompt_with_what_the_plugins_do() -> None:
+    # M1-15: the registry is built first, so the cached prompt is the one questions use.
+    harness = Harness(warm_up=True, tools=True)
+    await asyncio.sleep(0.05)
+    (warm_up,) = harness.llm.requests
+    assert "donner la météo" in warm_up[0].content
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    assert harness.llm.requests[1][0].content == warm_up[0].content
+
+
 async def test_an_unavailable_model_at_warm_up_does_not_stop_the_loop() -> None:
     synthesizer = RecordingSynthesizer()
     harness = Harness(llm=FakeLLM(available=False), synthesizer=synthesizer, warm_up=True)
@@ -467,7 +480,18 @@ async def test_the_personality_core_and_the_name_make_the_system_prompt() -> Non
     await harness.quit()
     system = harness.llm.requests[0][0].content
     assert system.startswith("## Identity\n\n- You are Alfred, the household's butler.")
-    assert system.endswith(t("prompt.rules", "fr", name="Alfred"))
+    assert system.endswith(system_prompt("", "Alfred", "fr", capabilities=[]))  # no tools
+
+
+async def test_the_system_prompt_says_what_the_loaded_plugins_let_jarvis_do() -> None:
+    # M1-15: the registry is built before the prompt, and the prompt names its plugins.
+    harness = Harness(tools=True)
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    system = harness.llm.requests[0][0].content
+    assert "donner la météo" in system and "gérer des minuteurs" in system
+    assert t("prompt.no_tools", "fr") not in system
 
 
 # --- Turn log and trial log (ticket P-08) ---------------------------------------------------

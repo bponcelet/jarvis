@@ -566,14 +566,10 @@ async def run_talk(
         out.write("\r" + shown.ljust(width))
         out.flush()
 
-    conversation = Conversation(system_prompt(personality, assistant_name, languages[0]))
-    if warm_up:
-        print("Warming up the language model...", file=out, flush=True)
-        await _warm_up(llm, conversation, out)
+    # The system prompt names what the plugins let Jarvis do (M1-15): it is written once
+    # the registry is built, before the warm-up caches it.
+    conversation = Conversation("")
     with Speaker(output_device, open_output=open_output) as device:
-        if echo is not None:
-            reference = EchoReference(echo, output_device.sample_rate, asyncio.get_running_loop())
-            device.on_played = reference.played
         speaker = WatchedPlayback(device)
         talk = Talk(
             llm=llm,
@@ -592,6 +588,10 @@ async def run_talk(
         )
         if tools is not None:
             talk.registry = tools(talk.timers)
+        capabilities = talk.registry.capabilities(None, languages[0]) if talk.registry else []
+        conversation.system = system_prompt(
+            personality, assistant_name, languages[0], capabilities=capabilities
+        )
         live = LiveTranscription(
             transcriber,
             languages,
@@ -633,6 +633,14 @@ async def run_talk(
         if isinstance(capture, EndOfSpeech):
             speaker.on_speaking = capture.speaking  # barge-in by voice (M1-08)
         try:
+            if warm_up:
+                print("Warming up the language model...", file=out, flush=True)
+                await _warm_up(llm, conversation, out)
+            if echo is not None:
+                # After the warm-up: the canceller hears its first reference with the
+                # microphone, not 15 s of silence before it (review of M1-15).
+                loop = asyncio.get_running_loop()
+                device.on_played = EchoReference(echo, output_device.sample_rate, loop).played
             microphone = Microphone(input_device, open_input=open_input, echo=echo)
             async for recording in utterances(microphone, keys, capture):
                 if live.shown:
