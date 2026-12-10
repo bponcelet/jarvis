@@ -420,8 +420,8 @@ The rejected options were a separate transcription process (more latency) and an
 - **Callers.** `jarvis talk` builds the registry before the prompt, then warms the model up with it. The warm-up now runs inside the loop's `try`, so Ctrl+C during it still closes the timers. The echo reference is wired after it, so the canceller does not count 15 s of silence before the microphone opens. The tool-calling and latency suites build the same prompt.
 - **Eval cases.** A case can leave plugins out (`without_plugins`). Words a case must not hold match either apostrophe (’ or ').
 - **Timer offers.** Told what it can do, the model offered a timer to someone unwell ("Souhaitez-vous que je lance un minuteur … ?"). The timer-claim guard (P-06) took it for a claim and said "Je n'ai lancé aucun minuteur…".
-  - Offers phrased as questions ("voulez-vous / souhaitez-vous … que je lance un minuteur", "how about starting a timer") now outrank claims (`timer.offer_words`). "Je vous confirme que je lance un minuteur" is still a claim.
-- **Claims without the plugin.** When the claimed action's plugin is not loaded, the guard says `tool.unavailable` ("Je n'ai rien fait : je ne sais pas faire cela."). Before, it said "demandez-moi un minuteur", which offers what is missing.
+  - Offers phrased as questions ("voulez-vous / souhaitez-vous / faut-il … que je lance un minuteur", "est-ce que je lance un minuteur", "how about starting a timer") now outrank claims (`timer.offer_words`). "Je vous confirme que je lance un minuteur" and "Vous voulez que je lance un minuteur, je m'en occupe" are still claims.
+- **Claims without the tool.** When the claimed action's tool is not offered to this person (plugin not loaded, refused by `policy`, beyond the tool budget), the guard says `tool.unavailable` ("Je n'ai rien fait : je ne sais pas faire cela."). Before, it said "demandez-moi un minuteur", which offers what is missing.
 
 **Measurements** (gemma4:26b, temperature 1.0)
 - **The 9 new cases**: 90/90 in 10 runs each, before the memory phrase below was reworded; 27/27 in each of the last two whole-suite runs.
@@ -435,7 +435,16 @@ The rejected options were a separate transcription process (more latency) and an
   - A generic rule alone ("ne propose rien hors de cette liste") still offered to "prévenir quelqu'un" or "contacter un médecin" in 3 of 27 runs.
   - Dropping "Pour agir ou t'informer" from the tool rule cost the web category 6 points: the model asked which match or which election instead of searching. "Pour agir ou t'informer, appelle toujours l'outil, …, même si la demande est vague" restored it.
 - **Recalling stayed an ability.** Listing only the plugins' phrases with "tu ne sais rien faire d'autre" made Jarvis refuse "Qu'est-ce que tu sais sur moi ?" after a restart ("Je ne peux pas vous répéter vos informations personnelles", 3 of 3 in the model test `test_bens_session_remember_then_restart`, which passes on `main`). The memory plugin's phrase now says it can tell back what it was asked to remember ("retenir …, le redire et l'oublier"): 3 of 3 again. A one-turn eval case did not reproduce it (10/10 with either phrase), so none was added.
-- **Whole suite** (316 cases × 3, final code): 98% (923/939), traps 96%, 6 forbidden calls, the new cases 27/27. This morning's run was 98% (898/912), traps 96%, 6 forbidden calls. "Annule mon minuteur" failed once in three runs; nothing else broke. The previous run, with the same prompt and before the review's guard changes, was also 98% (923/939). During the final run the GPU's power limit fell to 33 W, so its first-piece median (441 ms) is not comparable; the score is.
+- **Whole suite** (316 cases × 3, final code): 98% (923/939), traps 96%, 6 forbidden calls, the new cases 27/27. This morning's run was 98% (898/912), traps 96%, 6 forbidden calls. Equal totals hide shifts between cases; failures per case out of 3:
+
+  | Case | 07:26 | 14:26 | 14:53 |
+  | --- | --- | --- | --- |
+  | Combien de temps avant que le gâteau soit prêt ? | 1 | 0 | 2 |
+  | Arrête le minuteur | 2 | 3 | 2 |
+  | Annule mon minuteur | 0 | 1 | 1 |
+  | Que dit la presse sur les élections ? | 0 | 1 | 0 |
+
+  The other failures are the same in all three runs ("Combien de temps pour le gâteau ?", the two known traps, "Cherche les horaires de la déchetterie"). The timer cases move between runs at the same prompt (14:26 and 14:53 share it), so they are noise around a known weakness, not a change of this ticket. During the final run the GPU's power limit fell to 33 W, so its first-piece median (441 ms) is not comparable; the score is.
 - **Latency suite** (final prompt): question first audio 733 / 912 ms, within the earlier valid runs (645 to 796 ms medians); first sentence 408 / 484 ms. Fast path 522 / 597 ms, tool 757 / 930 ms. That is +88 ms on a question against this morning's run, but the fast path, which the prompt does not touch, is also up 71 ms: mostly run noise.
 - **Model tests** (`tests/services/orchestrator/test_tools_model.py`): 49 passed. `test_the_time_comes_from_the_tool` fails, on `main` too: the model calls `time.now` but answers "Il est 15:23.", without the word "heure" the test expects. Left for a separate fix.
 

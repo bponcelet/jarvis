@@ -384,4 +384,5 @@ async def test_leaving_out_an_unknown_plugin_is_an_error() -> None:
 def test_forbidden_words_match_either_apostrophe() -> None:
     one = case(category="chat", input="Je ne me sens pas bien.", expect={"tool": None})
     one = one.model_copy(update={"expect": Expect(tool=None, never_say=["que j'appelle"])})
-    assert not judge(one, [], "Voulez-vous que j\u2019appelle quelqu\u2019un ?")[0]
+    for apostrophe in ("\u2019", "\u2018", "\u02bc"):
+        assert not judge(one, [], f"Voulez-vous que j{apostrophe}appelle quelqu'un ?")[0]

@@ -62,7 +62,7 @@ Still open: the trial log by voice (not tried yet), the transcription target of 
 
 **Acceptance criteria**
 - [x] Streams the first token in under 400 ms for a short prompt on the laptop (logged).
-  Gemma 4 26B since M1-04: the tool-calling suite's median to the first piece of the answer, an upper bound of the first token with the full system prompt and the tools, was 282–328 ms in every run from 2026-12-08 (`evals/results/summary.md`, column "First").
+  Gemma 4 26B since M1-04: the tool-calling suite's median to the first piece of the answer, an upper bound of the first token with the full system prompt and the tools, was 282–328 ms in every run from 2026-12-08, except the 441 ms of 2026-12-10T14:53, run with the GPU capped at 33 W (`evals/results/summary.md`, column "First").
 - [x] The model name is configuration only; switching models needs no code change.
 
 ## P-04 — Speech synthesis with sentence streaming

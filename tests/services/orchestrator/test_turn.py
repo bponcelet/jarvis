@@ -542,14 +542,31 @@ async def test_a_timer_claimed_without_the_timers_plugin_is_not_offered_back() -
     ]
 
 
+async def test_a_timer_claimed_where_policy_allows_no_timer_is_not_offered_back() -> None:
+    # Second review of M1-15: abilities follow `policy`, not only the plugins loaded.
+    tools = ToolRegistry(Policy(permissions={}), [(PLUGIN, handlers())])  # nothing allowed
+    llm = ScriptedLLM(text("Je lance un minuteur de dix minutes."))
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        memory=FactStore(":memory:"),
+    )
+    assert await said(current, "Lance un minuteur.") == [t("tool.unavailable", "fr") + "\n"]
+
+
 @pytest.mark.parametrize(
     ("lang", "sentence", "claims"),
     [
         ("fr", "Souhaitez-vous que je lance un minuteur pour votre repos ?", False),
         ("fr", "Voulez-vous que je lance le minuteur ?", False),
+        ("fr", "Est-ce que je lance un minuteur ?", False),
+        ("fr", "Faut-il que je lance un minuteur ?", False),
         ("fr", "Je lance un minuteur pour votre repos.", True),
         ("fr", "Je vous confirme que je lance un minuteur de dix minutes.", True),
         ("fr", "Bien sûr que je lance le minuteur !", True),
+        ("fr", "Vous voulez que je lance un minuteur de dix minutes, je m'en occupe.", True),
         ("en", "How about starting a timer for your rest?", False),
         ("en", "Starting a timer for you.", True),
     ],
@@ -557,11 +574,13 @@ async def test_a_timer_claimed_without_the_timers_plugin_is_not_offered_back() -
 async def test_offering_a_timer_is_not_claiming_one(lang: str, sentence: str, claims: bool) -> None:
     # M1-15: told what its plugins can do, the model offers a timer to someone unwell;
     # the offer was taken for a claim and replaced by "Je n'ai lancé aucun minuteur".
-    llm = ScriptedLLM(text(f"Je suis navré. {sentence}"))
-    current = memory_turn(llm, FactStore(":memory:"), home=True)
-    pieces = [piece async for piece in current.reply("Ça ne va pas.", lang)]
+    first = "I am sorry." if lang == "en" else "Je suis navré."
+    current = memory_turn(
+        ScriptedLLM(text(f"{first} {sentence}")), FactStore(":memory:"), home=True
+    )
+    pieces = [piece async for piece in current.reply("?", lang)]
     expected = t("timer.not_started", lang) if claims else sentence
-    assert pieces == ["Je suis navré.\n", f"{expected}\n"]
+    assert pieces == [f"{first}\n", f"{expected}\n"]
 
 
 NOT_SAVED = t("memory.not_saved", "fr") + "\n"

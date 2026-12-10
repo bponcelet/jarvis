@@ -83,7 +83,7 @@ def placeholders(template: str) -> set[str]:
     return {name for _, name, _, _ in string.Formatter().parse(template) if name}
 
 
-_APOSTROPHES = str.maketrans({chr(0x2019): "'", "-": " "})
+_APOSTROPHES = str.maketrans({chr(0x2019): "'", chr(0x2018): "'", chr(0x2BC): "'", "-": " "})
 _NOT_A_WORD = re.compile(r"[^\w']+")
 
 

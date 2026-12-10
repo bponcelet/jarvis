@@ -206,6 +206,12 @@ def test_a_longer_phrase_of_another_list_outranks_a_shorter_one(
     assert mentions(text, key, "fr", outranked_by=outranked_by) is expected
 
 
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019", "\u2018", "\u02bc"])
+def test_mentions_reads_every_apostrophe_as_one(apostrophe: str) -> None:
+    # The eval judge and the live guard read the same apostrophes (review of M1-15).
+    assert mentions(f"J{apostrophe}ai lancé le minuteur.", "timer.claim_words", "fr")
+
+
 def test_mentions_uses_the_language_of_the_request() -> None:
     assert mentions("Please remember that the car is blue.", "memory.remember_words", "en")
     assert not mentions("The car is blue.", "memory.remember_words", "en")

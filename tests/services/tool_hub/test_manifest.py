@@ -71,6 +71,9 @@ def test_a_valid_manifest(tmp_path: Path) -> None:
         (("  fr: gérer la cuisine\n  en: run the kitchen\n", "  fr: ''\n"), "capability"),
         (("  fr: gérer la cuisine", "  french: gérer la cuisine"), "capability"),
         (("  fr: gérer la cuisine", "  fr: gérer <data> la cuisine"), "capability"),
+        # YAML escapes: a line separator, then a carriage return, inside the phrase.
+        (("  fr: gérer la cuisine", '  fr: "gérer\\u2028la cuisine"'), "capability"),
+        (("  fr: gérer la cuisine", '  fr: "gérer\\rla cuisine"'), "capability"),
         (("  fr: gérer la cuisine", "  fr: " + "gérer la cuisine " * 6), "capability"),
     ],
 )

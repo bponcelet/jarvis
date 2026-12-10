@@ -29,7 +29,10 @@ SideEffect = Literal["none", "reversible", "irreversible"]
 Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
 # Sent in the system prompt as is: short, one line, no tag ("<data>", review of M1-15).
 Phrase = Annotated[
-    str, StringConstraints(strip_whitespace=True, max_length=80, pattern=r"^[^<>\n]+$")
+    str,
+    StringConstraints(
+        strip_whitespace=True, max_length=80, pattern=r"^[^<>\r\n\u2028\u2029\x85]+$"
+    ),
 ]
 
 # Two traps of Ollama 0.21 with Mistral Small 3.2, found in P-05: the call comes back

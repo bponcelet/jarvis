@@ -398,8 +398,9 @@ class Turn:
         round. None when nothing is claimed."""
         context = " ".join((question, *before, sentence))
         for claim in _CLAIMS:
-            # Without the plugin, its message would offer what Jarvis lacks (M1-15).
-            missing = self._registry is not None and self._registry.tool(claim.tool) is None
+            # Without the tool for this person (plugin, `policy`, budget), its message would
+            # offer what Jarvis lacks (M1-15).
+            missing = claim.tool not in self._offerable()
             instead = "tool.unavailable" if missing else claim.instead
             done = any(
                 request.name == claim.tool and outcome.status is ToolStatus.DONE
@@ -413,6 +414,12 @@ class Turn:
             if named and any(mentions(sentence, key, lang) for key in claim.after_naming):
                 return instead
         return None
+
+    def _offerable(self) -> set[str]:
+        """The tools this person may be offered, whatever the request (model names)."""
+        if self._registry is None:
+            return set()
+        return {spec.name for spec in self._registry.specs(self._profile_id)}
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
         """Run a call of the fast path through the registry (`policy` included)."""
