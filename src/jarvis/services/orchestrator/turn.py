@@ -182,7 +182,8 @@ class Turn:
                         if claimed:
                             break
                     elif delta.tool_call is not None and offered:
-                        # Without tools (the last round), a call is dropped, as Ollama does.
+                        # Without tools (the last round, or a round asked again without
+                        # them), a call is dropped, as Ollama does, and not logged.
                         requests.append(delta.tool_call)
             finally:
                 aclose = getattr(stream, "aclose", None)
@@ -205,12 +206,13 @@ class Turn:
                 return
             requests = self._set_aside(requests, offered)
             if not requests:
-                if round_index > 0 and not round_text:
+                if round_index == 0:
+                    yield self._say(self._apart(t("memory.not_saved", lang)))
+                elif not round_text:
                     # A copied call instead of the answer to the data: ask again, no tools.
                     specs = []
                     continue
-                yield self._say(self._apart(t("memory.not_saved", lang)))
-                return
+                return  # after the answer to the data, the copied call is left out
 
             registry = self._registry
             if not checked and any(

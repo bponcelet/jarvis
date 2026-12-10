@@ -517,7 +517,8 @@ async def test_two_copied_calls_to_remember_are_answered_once() -> None:
     assert [outcome.status for _, outcome in current.calls] == [ToolStatus.FAILED] * 2
 
 
-async def test_a_copied_call_after_a_claim_still_gets_the_truth() -> None:
+async def test_a_copied_call_after_text_still_gets_the_truth() -> None:
+    # "C'est entendu." is no claim by itself: it is said, then what was not done.
     llm = ScriptedLLM([LLMDelta(text="C'est entendu. "), *remember_calls("x")])
     current = memory_turn(llm, FactStore(":memory:"), home=True)
     assert await said(current, "Le voisin est né en mai.") == ["C'est entendu.\n", NOT_SAVED]
@@ -531,6 +532,11 @@ async def test_a_copied_call_beside_another_tool_is_left_out() -> None:
     assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
     second = llm.requests[1][0]
     assert not any("memory_remember" in str(message) for message in second)
+    assert [(r.name, o.status) for r, o in current.calls] == [
+        ("memory_remember", ToolStatus.FAILED),
+        ("time_now", ToolStatus.DONE),
+    ]
+    assert [m.name for m in current.trace if m.role == "tool"] == ["time_now"]
 
 
 async def test_a_copied_call_instead_of_an_answer_is_asked_again() -> None:
@@ -540,7 +546,17 @@ async def test_a_copied_call_instead_of_an_answer_is_asked_again() -> None:
     llm = ScriptedLLM([LLMDelta(tool_call=clock)], remember_calls("x"), text("Il est 18 heures."))
     current = memory_turn(llm, FactStore(":memory:"), home=True)
     assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
-    assert llm.requests[2][1] == []
+    assert llm.requests[2][1] == [] and llm.requests[2][0] == llm.requests[1][0]
+    assert [m.name for m in current.trace if m.role == "tool"] == ["time_now"]
+
+
+async def test_a_copied_call_after_the_answer_is_left_out() -> None:
+    clock = ToolCallRequest(id="c1", name="time_now", arguments={"q": "x"})
+    answer = [LLMDelta(text="Il est 18 heures."), *remember_calls("x")]
+    llm = ScriptedLLM([LLMDelta(tool_call=clock)], answer)
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    assert len(llm.requests) == 2
 
 
 async def test_a_passive_claim_after_naming_memory_is_a_claim() -> None:
@@ -582,8 +598,7 @@ async def test_recalling_a_fact_is_not_a_claim() -> None:
         ("Noté, votre chat s'appelle Moustache.", True),
         ("D'accord, je note.", True),
         ("C'est noté.", True),
-        # Ben's live session (M1-07): said with nothing stored.
-        ("Je les ai enregistrées.", True),  # Ben's voice session (M1-07)
+        ("Je les ai enregistrées.", True),
         ("Je n'ai pas enregistré cette date.", False),
         ("L'album a été enregistré à Londres.", False),  # passive: only after naming
         ("Je me souviens que votre chat s'appelle Moustache.", False),
@@ -593,6 +608,11 @@ async def test_recalling_a_fact_is_not_a_claim() -> None:
 )
 def test_claim_words(sentence: str, claims: bool) -> None:
     assert mentions(sentence, "memory.claim_words", "fr") is claims
+
+
+def test_english_claims_after_naming() -> None:
+    assert mentions("The details have been saved.", "memory.remember_done_words", "en")
+    assert not mentions("The details have been saved.", "memory.claim_words", "en")
 
 
 async def test_the_calls_of_the_turn_are_kept_with_their_outcome() -> None:

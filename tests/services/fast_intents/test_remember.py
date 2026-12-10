@@ -20,6 +20,13 @@ OFFER = "D'accord. Je peux noter ça si tu veux."
         ("Vous vous en souviendrez ?", "", True),
         ("Tu le retiendras pas, de toute façon.", "", False),
         ("Tu t'en souviendras pas.", "", False),
+        ("Tu le retiendras jamais.", "", False),
+        ("Vous le retenez pas.", "", False),
+        ("Tu les retiens plus.", "", False),
+        ("Tu le retiendras, pas vrai ?", "", True),  # a tag question, not a negation
+        ("Tu retiens, pas vrai ?", "", True),
+        # Two phrases, each outranked by a different message: neither asks to remember.
+        ("Ne retiens plus que le vélo est bleu, tu le retiendras pas.", "", False),
         ("Oui.", OFFER, True),  # a yes to Jarvis's offer
         ("Oui !", "Tu veux que je m'en souvienne ?", True),
         ("Oui.", t("memory.not_saved", "fr"), True),  # after a refused call (M1-07)
@@ -37,6 +44,7 @@ def test_asks_to_remember(question: str, last_answer: str, expected: bool) -> No
 def test_english() -> None:
     assert asks_to_remember("Remember that my brother is called Tom.", "en")
     assert asks_to_remember("Yes please.", "en", "I can note that if you like.")
+    assert not asks_to_remember("You won't remember it anyway.", "en")
 
 
 def test_the_call() -> None:
