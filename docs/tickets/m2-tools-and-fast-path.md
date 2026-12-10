@@ -118,19 +118,54 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **The spec.** Sections 4 (`scheduler`, `tool-hub`), 6 (where timers, alarms and lists live) and 9 (events from plugins) are updated to match ADR 0018.
 - **`in-process` stays for tests only** (fake plugins), not in `plugins/`.
 
+**What changed**
+- **Transport.**
+  - `tool_hub/stdio.py`: `PluginHost` starts one process per stdio plugin, through the MCP SDK's `Client` (protocol 2026-07-28), and turns each tool of its manifest into a handler.
+  - `tool_hub/serve.py`: the plugin side. `main("<id>", create)` serves a plugin's existing handlers over stdio, with the manifest's tools and the `jarvis://events` resource.
+  - The registry, `policy` and the turn do not change.
+- **Weather and web search** run as `python -m jarvis.plugins.<id>`.
+  - Each keeps its `entry`, which tests load in process (`in_process=True`).
+  - Timers and memory move in M2-03.
+- **Manifest fields.**
+  - `config`: the settings the plugin receives, from `household`, `timers` and `tools` only.
+  - `events`: the plugin publishes events.
+  - `timeout_s`: per tool, default 10 s.
+  - `hidden`: never offered to the model.
+- **Events.** `PluginEvent` names a locale message and its values. Jarvis reads them after `notifications/resources/updated`, ignores repeats, and says them with `t()`. Only repository plugins are heard.
+- **Lifecycle.**
+  - `jarvis talk` starts the plugins in the background during the warm-up, so it listens at once. A call waits for its plugin.
+  - The plugins are closed at exit. On Windows, the SDK's job object kills them if Jarvis dies.
+- **Evaluation.** `evals/world.py`: a local server on 127.0.0.1 stands in for Open-Meteo and SearXNG. The tool-calling and latency suites now run the plugins in their own processes, as `jarvis talk` does; `tools.weather_url` is new, for that.
+- **One HTTP client per plugin** (`SharedClient`). Building an `httpx.AsyncClient` costs about 150 ms on Windows (certificates). The weather and web-search plugins paid that on every call, even before this ticket.
+- **ADR 0018** is written, and the spec's sections 4, 6, 9 and 10 follow it.
+- **Dependency.** `mcp` (MIT) moved from the `server` extra to the main dependencies.
+  - It brings anyio (MIT), httpx2 (BSD-3), jsonschema (MIT), mcp-types (MIT), opentelemetry-api (Apache-2.0), pyjwt (MIT) with cryptography (Apache-2.0 or BSD-3), python-multipart (Apache-2.0), pywin32 (PSF), sse-starlette (BSD-3), starlette (BSD-3), typing-inspection (MIT) and uvicorn (BSD-3).
+  - `jarvis.devtools.licenses` passes.
+
+**Measurements** (CPU only)
+- **Start-up:** weather and web search together, 786 ms median over 5 starts (833 ms max). Most of it is `import mcp` in each process. It happens during the warm-up, while Jarvis already listens.
+- **Per call:** the suite's 280 weather and web-search calls, replayed against the local world, take a median of 2.22 ms over stdio against 1.48 ms in process. stdio adds **0.74 ms**.
+- **Tool-calling scores over stdio:** weather 100% (138/138, traps 100%) and web 98% (112/114, traps 93%), 3 runs each, with the same prompt fingerprint (`68ed10b44db2`). The last full run gave weather 100% and web 97%. The two misses are "Cherche les horaires de la déchetterie", which already failed 2 runs out of 3 before.
+
+**Limits**
+- **The SDK passes about a dozen system variables** to every plugin (SYSTEMROOT, PATH, TEMP, the user's folders), on top of the plugin's own: Windows needs them to start a process. None holds a Jarvis setting or a secret.
+- **Secrets are not passed yet.** No plugin has one before M4; the manifest's `secrets` will be handed over then.
+- **"Stop", the scheduler's quiet hours and the `export`/`erase` tools** come with the plugins that need them (M2-03, M2-06, M2-07). This ticket lays the transport, the `hidden` field and the events they use.
+- **`device_id`** is passed when a turn knows it; `jarvis talk` has a single device and leaves it out.
+
 **Acceptance criteria**
-- [ ] Unit tests with a test MCP server over stdio:
+- [x] Unit tests with a test MCP server over stdio (`tests/services/tool_hub/test_stdio.py`, `mcp_probe.py`):
   - listing tools, and refusing an undeclared one;
   - a call with `_meta`;
   - a timeout, then a crash and a restart;
   - `policy` checked at execution;
   - stderr kept out of the logs;
   - no orphan process after Jarvis exits.
-- [ ] Spike first: an event from a stdio test server reaches Jarvis, and is spoken through `t()` (test).
-- [ ] Weather and web search run over stdio; their tool-calling categories keep their scores.
-- [ ] The start-up time added by the plugins and the added time per call are measured and reported (median over the suite).
-- [ ] The web-search process gets neither the memory database path nor another plugin's secrets in its environment or arguments (test).
-- [ ] ADR 0018 is written, and the spec's sections 4, 6 and 9 agree with it.
+- [x] Spike first: an event from a stdio test server reaches Jarvis, and is spoken through `t()` (test).
+- [x] Weather and web search run over stdio; their tool-calling categories keep their scores. Result: weather 100% (138/138, traps 100%) and web 98% (112/114, traps 93%), 3 runs each, with the same prompt fingerprint (`68ed10b44db2`). The last full run gave weather 100% and web 97%. The two misses are "Cherche les horaires de la déchetterie", which already failed 2 runs out of 3 before.
+- [x] The start-up time added by the plugins and the added time per call are measured and reported (median over the suite). Result: 786 ms at start-up, during the warm-up; 0.74 ms per call.
+- [x] The web-search process gets neither the memory database path nor another plugin's secrets in its environment or arguments (test).
+- [x] ADR 0018 is written, and the spec's sections 4, 6 and 9 agree with it.
 
 ## M2-03 — Timers and memory as MCP servers
 

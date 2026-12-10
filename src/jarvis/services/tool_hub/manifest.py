@@ -4,8 +4,9 @@ A manifest states what each tool does, what it can change (`side_effect`) and wh
 sends data (`egress`): `policy` decides from it and the console shows the family what
 leaves the house. Manifests live in `plugins/<id>/manifest.yaml`.
 
-The prototype runs its plugins in the Jarvis process (`transport: in-process`, with an
-`entry` "module:function"); MCP servers over stdio come with milestone M2.
+Every plugin of `plugins/` is an MCP server over stdio, started by `tool-hub` with its
+`command` (ADR 0004, ADR 0018). `transport: in-process`, with an `entry`
+"module:function", is kept for test plugins and for the plugins not moved yet (M2-03).
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ PLUGINS_DIR = Path(__file__).resolve().parents[4] / "plugins"
 SideEffect = Literal["none", "reversible", "irreversible"]
 Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
 Example = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+# Sections a plugin may read; never the LLM's, the memory's or the logs' (ADR 0018).
+CONFIG_SECTIONS = ("household", "timers", "tools")
+ConfigKey = Annotated[str, StringConstraints(pattern=rf"^({'|'.join(CONFIG_SECTIONS)})\.[a-z_]+$")]
 
 # Sent in the system prompt as is: short, one line, no tag ("<data>", review of M1-15).
 Phrase = Annotated[
@@ -69,6 +73,11 @@ class ToolManifest(_Strict):
     # Requests the tool answers, per language: embedded with the description to choose
     # the tools of a turn (M2-01), never shown to the model.
     examples: dict[Language, tuple[Example, ...]] = Field(default_factory=dict)
+    # Never offered to the model: "stop", export, erase (ADR 0018). Jarvis calls them itself,
+    # through `policy`.
+    hidden: bool = False
+    # A stdio call that takes longer fails (M2-02).
+    timeout_s: float = Field(default=10.0, gt=0, le=120)
 
     @model_validator(mode="after")
     def _parameters(self) -> ToolManifest:
@@ -102,6 +111,11 @@ class PluginManifest(_Strict):
     command: tuple[str, ...] | None = None  # stdio: the MCP server to start
     entry: str | None = Field(default=None, pattern=r"^[\w.]+:\w+$")  # in-process
     secrets: tuple[str, ...] = ()
+    # The settings of Jarvis's configuration the plugin receives, "section.key", and nothing
+    # else: a stdio plugin gets them through its environment (ADR 0018).
+    config: tuple[ConfigKey, ...] = ()
+    # The plugin tells Jarvis about events on `jarvis://events` (ADR 0018).
+    events: bool = False
     # What the plugin lets Jarvis do, per language, for the system prompt (M1-15):
     # "donner la météo". Jarvis is told it can do this, and nothing beyond the
     # plugins loaded and allowed.

@@ -1,9 +1,12 @@
-"""What an in-process plugin provides and receives (ticket P-05).
+"""What a plugin provides and receives (tickets P-05, M2-02).
 
 A plugin module exposes a factory, named by the manifest's `entry`, that receives the
 `PluginServices` and returns one handler per tool of its manifest. A handler checks its
 arguments with a Pydantic model (a `ValidationError` fails the call) and returns a
 `ToolOutcome` for every expected failure: it raises only for a bug.
+
+The repository's plugins run the same factory in their own process, as an MCP server
+over stdio (`jarvis.services.tool_hub.serve`, ADR 0018).
 """
 
 from __future__ import annotations
@@ -11,12 +14,14 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field
 
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.events import ToolResult, ToolStatus
+from jarvis.shared.i18n import t
 
 if TYPE_CHECKING:
     from jarvis.services.memory.store import FactStore
@@ -29,6 +34,7 @@ class ToolContext:
     conversation_id: str
     profile_id: str | None
     lang: str
+    device_id: str | None = None  # where a ring sounds (ADR 0018)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +71,47 @@ class PluginServices:
     memory: FactStore | None = None  # the household's facts (P-06)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     http_transport: httpx.AsyncBaseTransport | None = None  # tests: httpx.MockTransport
+    # Tells Jarvis about an event (a ring, a reminder): only under `serve`, ADR 0018.
+    publish: Callable[[PluginEvent], Awaitable[None]] | None = None
+
+
+class SharedClient:
+    """One HTTP client per plugin, built at its first request and reused (M2-02).
+
+    Building an `httpx.AsyncClient` loads the certificates: about 150 ms on Windows,
+    a hundred times the call itself on the local network.
+    """
+
+    def __init__(self, transport: httpx.AsyncBaseTransport | None, **options: Any) -> None:
+        self._transport = transport
+        self._options = options
+        self._client: httpx.AsyncClient | None = None
+
+    def __call__(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(transport=self._transport, **self._options)
+        return self._client
+
+
+class PluginEvent(BaseModel):
+    """What a plugin tells Jarvis on its own (ADR 0018): a ring, or a locale message.
+
+    It names a message of the locales and its values, never free text: Jarvis says
+    `t(message, lang, **values)`. An event never starts a tool call or a model turn.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    event_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    kind: Literal["ring", "message"]
+    message: str = Field(pattern=r"^[a-z_]+(\.[a-z_]+)+$")
+    values: dict[str, str | int | float] = Field(default_factory=dict, max_length=8)
+    lang: str = Field(pattern=r"^[a-z]{2}$")
+    profile_id: str | None = Field(default=None, max_length=64)
+    device_id: str | None = Field(default=None, max_length=64)
+
+    def speech(self) -> str:
+        return t(self.message, self.lang, **self.values)
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolOutcome]]

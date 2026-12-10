@@ -16,7 +16,13 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, Field
 
-from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
+from jarvis.services.tool_hub.plugin import (
+    Handler,
+    PluginServices,
+    SharedClient,
+    ToolContext,
+    ToolOutcome,
+)
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
@@ -33,17 +39,15 @@ class _Search(BaseModel):
 
 def create(services: PluginServices) -> Mapping[str, Handler]:
     url = services.config.tools.searxng_url.rstrip("/") + "/search"
+    http = SharedClient(services.http_transport, timeout=TIMEOUT_S)
 
     async def search(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         args = _Search.model_validate(arguments)
         params = {"q": args.query, "format": "json", "language": context.lang}
         try:
-            async with httpx.AsyncClient(
-                transport=services.http_transport, timeout=TIMEOUT_S
-            ) as client:
-                response = await client.get(url, params=params)
-                response.raise_for_status()
-                found = response.json()["results"]
+            response = await http().get(url, params=params)
+            response.raise_for_status()
+            found = response.json()["results"]
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.warning("SearXNG unavailable (%s)", type(exc).__name__)
             speech = t("tool.web_search_disabled", context.lang)
@@ -63,3 +67,9 @@ def _result(item: dict[str, Any]) -> dict[str, str]:
         "site": site.removeprefix("www."),
         "snippet": " ".join(str(item.get("content", "")).split())[:SNIPPET_CHARS],
     }
+
+
+if __name__ == "__main__":  # an MCP server over stdio, started by tool-hub (M2-02)
+    from jarvis.services.tool_hub.serve import main
+
+    main("web_search", create)

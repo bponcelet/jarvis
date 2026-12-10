@@ -123,9 +123,9 @@ The server is a single Python monorepo, run as several processes. Services talk 
 | `fast-intents` | Fast path without the LLM: timers, alarms, "stop", volume, lists | `utterance` | Direct action, or hand-off to the orchestrator | Internal |
 | `orchestrator` | Conversation loop: context, LLM, tool calls, streamed reply | `utterance`, Telegram messages, proactive triggers | Streamed reply text, tool requests | Internal |
 | `policy` | Permissions, autonomy levels, parental approvals, log, emergency stop | Every action request | Allowed, needs approval, or denied | Internal |
-| `tool-hub` | Loads MCP plugins, routes calls, tags results as untrusted | Validated tool requests | Tool results with status | Internal |
+| `tool-hub` | Starts the MCP plugins (one process each), routes calls, subscribes to their events, tags results as untrusted | Validated tool requests | Tool results with status, plugin events | Internal |
 | `memory` | Fact extraction, retrieval, gradual forgetting, personality | End of conversation, nightly job | Facts and personalised context | Internal |
-| `scheduler` | Timers, alarms, routines, event rules, quiet hours | Clock, plugin events | Proactive triggers, notifications | Internal |
+| `scheduler` | Routines, event rules, quiet hours, the usefulness filter; timers and alarms ring from their plugin's events ([ADR 0018](adr/0018-plugins-own-their-state.md)) | Clock, plugin events | Proactive triggers, notifications | Internal |
 | `channel-telegram` | Telegram bridge: text, voice notes, approval buttons | Telegram API (outbound polling) | Messages to the orchestrator; replies | No open port |
 
 **Infrastructure services**: `ollama` (LLM, GPU), `postgres` with pgvector, `valkey`, `searxng`, `kiwix`. Transcription and speech synthesis run inside `voice-hub`.
@@ -218,14 +218,16 @@ One PostgreSQL database per household, with pgvector for semantic search. Secret
 | `turn` | id, conversation\_id, profile\_id, lang, input text, output text, latencies | Conversation turns (text only, never audio) |
 | `memory_fact` | id, scope (person or household), profile\_id, category, text, vector, strength, last used, superseded by | Memories |
 | `personality_state` | id, version, sliders, style notes, shared memories, date | Jarvis's personality, versioned |
-| `list` / `list_item` | id, name, scope; text, added by, checked | Shared lists |
+| `list` / `list_item` | id, name, scope; text, added by, checked | Shared lists, in the lists plugin's own file (ADR 0018) |
 | `message` | id, from, to, text, deliver when, delivered at | Messages between members |
-| `timer` / `alarm` | id, profile\_id, name, due time or recurrence, device\_id | Timers and alarms |
+| `timer` / `alarm` | id, profile\_id, name, due time or recurrence, device\_id | Timers and alarms, in the timers plugin's own file (ADR 0018) |
 | `routine` | id, scope, trigger (time, event), condition, action, active | Routines and proactive rules |
 | `action_log` | id, timestamp, profile\_id, tool, arguments, decision, status, summarised result | Log of everything Jarvis did or attempted |
 | `approval` | id, action\_log\_id, asked of, status, answered at | Parental approvals |
 
 **Retention**: conversation turns are kept 30 days, then deleted once memories have been extracted. The action log is kept 1 year. Each profile can export or erase its data.
+
+**Plugin state** ([ADR 0018](adr/0018-plugins-own-their-state.md)): each plugin keeps its own data in `data/plugins/<id>/` (SQLite), never in the household database. Lists, timers, alarms and reminders live there. Every plugin with state offers hidden `export` and `erase` tools, so export and erasure cover them; backups include `data/plugins/`. Memory is the exception: the memory service owns `memory_fact`, and the memory plugin only inserts and deletes the rows of the person it is called for.
 
 ## 7. Profiles, permissions and governance
 
@@ -288,7 +290,7 @@ Proactivity relies on deterministic rules that propose messages, not on a model 
 
 **Path of a spontaneous message**
 
-1. A trigger fires: a time is reached, a plugin event (new calendar event, worsening traffic), home state in V2.
+1. A trigger fires: a time is reached, a plugin event (a timer or an alarm ringing, a reminder due, a new calendar event, worsening traffic), home state in V2. A plugin tells Jarvis through an MCP resource it updates (ADR 0018); an event only starts a ring or a locale message, never a tool call or a model turn.
 2. The `scheduler` evaluates the matching rules and produces a candidate message: recipient, priority (info, useful, urgent), raw content, expiry.
 3. The usefulness filter drops the candidate if it falls in quiet hours (unless urgent), was already said, the person said "stop" within the hour, or the quota of 4 spontaneous messages per hour is reached.
 4. The LLM rephrases it with the personality and the recipient's profile.
@@ -365,9 +367,11 @@ tools:
 }
 ```
 
-`status` is `done`, `unverified` or `failed`. Jarvis only announces success on `done`. All external content (web page, event text, email) is passed to the model as tagged data, never as instructions.
+`status` is `done`, `unverified` or `failed`. Jarvis only announces success on `done`. The repository's own plugins may add `speech`, a sentence from the locales; from any other plugin it is ignored (ADR 0018). All external content (web page, event text, email) is passed to the model as tagged data, never as instructions.
 
 **Tool budget**: the model receives at most 8 tools per turn (`tools.max_per_turn`), chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list. Since M2-01, an `Embedder` (multilingual-e5-small in ONNX on the CPU, about 7 ms per turn) embeds each tool once, from its description plus the optional `examples` of its manifest, and each request. Always offered: the tools whose `offered_when` phrase the request holds, and those called in the conversation's kept turns ("et annule-le"). The offered tools keep their load order. `jarvis eval selection` checks that the expected tool is offered for every case of the tool-calling suite, with the decoys of the planned plugins added.
+
+**Processes** ([ADR 0018](adr/0018-plugins-own-their-state.md)): every plugin, internal ones included, runs as its own MCP server over stdio, started by `tool-hub` with Jarvis's interpreter and only its own secrets and configuration. Each call carries `_meta` with `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` and `jarvis/conversation_id`. A plugin's stderr never reaches the logs verbatim; a crashed plugin is restarted at most once a minute and its tools answer `failed` meanwhile; no plugin outlives Jarvis. Tools marked `hidden` in the manifest (stop, export, erase) are never offered to the model.
 
 **V1 plugins**
 

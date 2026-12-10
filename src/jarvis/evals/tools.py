@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from jarvis.evals.world import EvalPlugins
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
@@ -225,11 +226,14 @@ class Suite:
     core: str
     clock: Callable[[], float] = time.perf_counter
     embedder: Embedder | None = None  # chooses the tools of a turn, as `jarvis talk` (M2-01)
+    in_process: bool = False  # unit tests: no plugin process (M2-02)
     available: set[str] = field(init=False, default_factory=set)  # tools loaded today
+    plugins: EvalPlugins = field(init=False)
 
     def __post_init__(self) -> None:
         self.config = self.config.model_copy(update={"household": BRUSSELS})
         self.available = set(_bare_registry(self.config).names())
+        self.plugins = EvalPlugins(self.config, in_process=self.in_process)
 
     async def run(self, case: Case) -> Outcome:
         if case.expect.tool is not None and case.expect.tool not in self.available:
@@ -242,15 +246,12 @@ class Suite:
                 memory.add(fact, case.lang)
             for running in case.timers:
                 timers.start(running.label, running.minutes * 60, case.lang)
-            services = PluginServices(
-                config=self.config,
+            await self.plugins.open()
+            registry = self.plugins.registry(
+                _world(case),
                 timers=timers,
                 memory=memory,
                 clock=lambda: NOW,
-                http_transport=httpx.MockTransport(_world(case)),
-            )
-            registry = ToolRegistry.load(
-                services,
                 without=case.without_plugins,
                 embedder=self.embedder,
                 max_per_turn=self.config.tools.max_per_turn,
@@ -325,7 +326,7 @@ def fixed_world(
     """Open-Meteo and SearXNG answering at once, the same way every time (also M1-03)."""
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "api.open-meteo.com":
+        if request.url.host == "api.open-meteo.com" or request.url.path == "/v1/forecast":
             return httpx.Response(200, json=_forecast())
         if request.url.path.endswith("/search"):
             results = web_results if web_results is not None else _default_results()
@@ -381,6 +382,7 @@ class Run:
     repeat: int
     outcomes: list[Outcome]
     gpu_memory_gb: float | None = None  # the model with its context, read after the run
+    plugins_start_ms: float | None = None  # the stdio plugins starting together (M2-02)
 
     def summary(self) -> dict[str, Any]:
         scored = [outcome for outcome in self.outcomes if not outcome.skipped]
@@ -438,11 +440,15 @@ async def run_suite(
         repeat=repeat,
         outcomes=[],
     )
-    for _ in range(repeat):
-        for case in cases:
-            outcome = await suite.run(case)
-            run.outcomes.append(outcome)
-            progress(outcome)
+    try:
+        for _ in range(repeat):
+            for case in cases:
+                outcome = await suite.run(case)
+                run.outcomes.append(outcome)
+                progress(outcome)
+    finally:
+        await suite.plugins.aclose()
+    run.plugins_start_ms = suite.plugins.start_ms
     return run
 
 

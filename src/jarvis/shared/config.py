@@ -304,6 +304,7 @@ class ToolSettings(_Section):
     """Tools (tickets P-05, M2-01)."""
 
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
+    weather_url: HttpUrl = "https://api.open-meteo.com/v1/forecast"  # evals: a local world
     # The model is offered at most this many tools per turn, chosen by similarity among
     # those `policy` allows (ADR 0004): small local models err less with a short list.
     max_per_turn: int = Field(default=8, ge=1, le=32)
@@ -318,6 +319,9 @@ class ToolSettings(_Section):
     embedder_dir: str | None = None  # None: the Hugging Face cache
     # Few threads: the wake word and the voice detector run on the CPU at the same time.
     embedder_threads: int = Field(default=2, ge=1, le=16)
+    # Each stdio plugin runs in, and keeps its data in, <plugin_data_dir>/<id>/ (ADR 0018);
+    # relative to the folder Jarvis runs from; data/ is never committed.
+    plugin_data_dir: str = Field(default="data/plugins", min_length=1)
 
 
 class TurnLogSettings(_Section):

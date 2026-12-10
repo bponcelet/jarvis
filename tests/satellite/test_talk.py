@@ -99,7 +99,9 @@ FAST_RINGS = TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=
 def load_tools(timers: Timers, memory: FactStore | None = None) -> ToolRegistry:
     config = JarvisConfig(llm=LLMSettings(model="m"))
     memory = memory or FactStore(":memory:")
-    return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
+    return ToolRegistry.load(
+        PluginServices(config=config, timers=timers, memory=memory), in_process=True
+    )
 
 
 def timer_call(minutes: float = 0.001, label: str = "pâtes") -> FakeLLM:

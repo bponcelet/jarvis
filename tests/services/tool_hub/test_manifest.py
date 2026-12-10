@@ -12,6 +12,7 @@ from jarvis.services.tool_hub.manifest import (
     load_manifest,
     load_manifests,
 )
+from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.i18n import available_languages, load_catalog
 
 VALID = """
@@ -83,6 +84,18 @@ def test_a_valid_manifest(tmp_path: Path) -> None:
             "examples",
         ),
         (("    category: timers", "    examples: {fr: ['']}\n    category: timers"), "examples"),
+        # M2-02: MCP servers over stdio.
+        (
+            (
+                "transport: in-process\nentry: tests.services.tool_hub.plugins:create\n",
+                "transport: stdio\n",
+            ),
+            "command",
+        ),
+        (("version: 0.1.0", "version: 0.1.0\nconfig: [household]"), "config"),
+        (("version: 0.1.0", "version: 0.1.0\nconfig: [llm.api_key]"), "config"),
+        (("    category: timers", "    timeout_s: 0\n    category: timers"), "timeout_s"),
+        (("    category: timers", "    hidden: maybe\n    category: timers"), "hidden"),
     ],
 )
 def test_invalid_manifests_name_the_file_and_the_problem(
@@ -120,7 +133,21 @@ def test_a_comma_that_cuts_a_description_is_refused(tmp_path: Path) -> None:
 def test_the_repository_manifests_load() -> None:
     manifests = {manifest.id: manifest for manifest in load_manifests(PLUGINS_DIR)}
     assert {"time_and_timers", "weather", "web_search", "memory"} <= manifests.keys()
-    assert all(manifest.transport == "in-process" for manifest in manifests.values())
+    # M2-02: weather and web search run as MCP servers; timers and memory follow (M2-03).
+    assert {m.id for m in manifests.values() if m.transport == "stdio"} >= {"weather", "web_search"}
+    assert manifests["web_search"].config == ("tools.searxng_url",)
+    assert set(manifests["weather"].config) == {
+        "household.latitude",
+        "household.longitude",
+        "household.timezone",
+        "tools.weather_url",
+    }
+    # Every key a plugin names exists in Jarvis's configuration (ADR 0018).
+    defaults = JarvisConfig(llm=LLMSettings(model="m"))
+    for manifest in manifests.values():
+        for key in manifest.config:
+            section, _, name = key.partition(".")
+            assert name in type(getattr(defaults, section)).model_fields, (manifest.id, key)
     assert manifests["weather"].tools[0].egress == ("api.open-meteo.com",)
     timers = manifests["time_and_timers"]
     assert {tool.name for tool in timers.tools} == {
@@ -130,6 +157,29 @@ def test_the_repository_manifests_load() -> None:
         "timer.list",
     }
     assert all(not tool.egress for tool in timers.tools)  # nothing leaves the house
+
+
+STDIO = VALID.replace(
+    "transport: in-process\nentry: tests.services.tool_hub.plugins:create\n",
+    "transport: stdio\ncommand: [python, -m, tests.services.tool_hub.server]\n"
+    "config: [household.timezone]\n",
+)
+
+
+def test_a_stdio_plugin_names_its_command_and_its_configuration(tmp_path: Path) -> None:
+    manifest = load_manifest(write(tmp_path, STDIO))
+    assert manifest.command == ("python", "-m", "tests.services.tool_hub.server")
+    assert manifest.config == ("household.timezone",)
+    (tool,) = manifest.tools
+    assert (tool.hidden, tool.timeout_s) == (False, 10.0)
+
+
+def test_a_hidden_tool_and_its_timeout(tmp_path: Path) -> None:
+    text = STDIO.replace(
+        "    category: timers", "    hidden: true\n    timeout_s: 2.5\n    category: timers"
+    )
+    (tool,) = load_manifest(write(tmp_path, text)).tools
+    assert (tool.hidden, tool.timeout_s) == (True, 2.5)
 
 
 def test_a_tool_may_give_examples_per_language(tmp_path: Path) -> None:

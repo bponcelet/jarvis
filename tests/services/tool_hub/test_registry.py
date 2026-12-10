@@ -66,7 +66,7 @@ tools:
 
 @pytest.fixture
 def plugin_dir(tmp_path: Path) -> Path:
-    for name, text in {"kitchen": MANIFEST, "remote": REMOTE}.items():
+    for name, text in {"kitchen": MANIFEST}.items():
         (tmp_path / name).mkdir()
         (tmp_path / name / "manifest.yaml").write_text(text, encoding="utf-8")
     return tmp_path
@@ -85,10 +85,7 @@ def request(name: str = "kitchen_timer", **arguments: object) -> ToolCallRequest
     return ToolCallRequest(id="c1", name=name, arguments=dict(arguments))
 
 
-def test_in_process_plugins_are_loaded_and_stdio_ones_wait_for_m2(
-    plugin_dir: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO)
+def test_in_process_plugins_are_loaded(plugin_dir: Path) -> None:
     tools = registry(plugin_dir)
     assert [spec.name for spec in tools.specs(None)] == [
         "kitchen_timer",
@@ -96,7 +93,28 @@ def test_in_process_plugins_are_loaded_and_stdio_ones_wait_for_m2(
         "kitchen_secret",
     ]
     assert tools.specs(None)[0].parameters["required"] == ["label"]
-    assert any("remote" in record.getMessage() for record in caplog.records)
+
+
+async def test_a_stdio_plugin_is_loaded_without_starting_its_process(plugin_dir: Path) -> None:
+    # M2-02: the process starts at the first call, or with `start()`.
+    (plugin_dir / "remote").mkdir()
+    (plugin_dir / "remote" / "manifest.yaml").write_text(REMOTE, encoding="utf-8")
+    tools = registry(plugin_dir)
+    assert "remote_thing" in [spec.name for spec in tools.specs(None)]
+    assert tools.host is not None and not tools.host.plugins["remote"].running
+    await tools.aclose()
+
+
+def test_a_hidden_tool_is_never_offered_but_can_be_run(plugin_dir: Path) -> None:
+    # ADR 0018: stop, export and erase are called by Jarvis, not by the model.
+    path = plugin_dir / "kitchen" / "manifest.yaml"
+    text = path.read_text(encoding="utf-8").replace(
+        "description: Start a timer.\n", "description: Start a timer.\n    hidden: true\n", 1
+    )
+    path.write_text(text, encoding="utf-8")
+    tools = registry(plugin_dir)
+    assert "kitchen_timer" not in [spec.name for spec in tools.specs(None)]
+    assert tools.tool("kitchen_timer") is not None
 
 
 GARDEN = """
@@ -124,7 +142,7 @@ def with_garden(plugin_dir: Path) -> Path:
 def test_capabilities_are_those_of_the_loaded_plugins_in_the_language(
     plugin_dir: Path,
 ) -> None:
-    # M1-15: what the system prompt says Jarvis can do. The stdio plugin is not loaded.
+    # M1-15: what the system prompt says Jarvis can do.
     tools = registry(with_garden(plugin_dir))
     assert tools.capabilities(None, "fr") == ["arroser le jardin", "gérer la cuisine"]
     assert tools.capabilities(None, "en") == ["water the garden", "run the kitchen"]
