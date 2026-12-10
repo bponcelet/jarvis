@@ -350,7 +350,7 @@ tools:
     egress: [www.googleapis.com]
 ```
 
-`capability` is what the plugin lets Jarvis do. The system prompt lists the phrases of the loaded plugins with a tool that `policy` allows for the person (until M2, within the tool budget), and nothing else: Jarvis never offers an action outside that list (calling someone, sending a message) and says so when asked. Adding a plugin adds its phrase; removing it removes it (M1-15, ADR 0017). The phrase is per plugin while `policy` decides per tool: it must stay true for any allowed subset of the plugin's tools.
+`capability` is what the plugin lets Jarvis do. The system prompt lists the phrases of the loaded plugins with a tool that `policy` allows for the person, whether or not a turn offers it, and nothing else: Jarvis never offers an action outside that list (calling someone, sending a message) and says so when asked. Adding a plugin adds its phrase; removing it removes it (M1-15, ADR 0017). The phrase is per plugin while `policy` decides per tool: it must stay true for any allowed subset of the plugin's tools.
 
 **Normalised tool response**:
 
@@ -366,7 +366,7 @@ tools:
 
 `status` is `done`, `unverified` or `failed`. Jarvis only announces success on `done`. All external content (web page, event text, email) is passed to the model as tagged data, never as instructions.
 
-**Tool budget**: the model receives at most 8 tools per turn, chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list.
+**Tool budget**: the model receives at most 8 tools per turn (`tools.max_per_turn`), chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list. Since M2-01, an `Embedder` (multilingual-e5-small in ONNX on the CPU, about 7 ms per turn) embeds each tool once, from its description plus the optional `examples` of its manifest, and each request. Always offered: the tools whose `offered_when` phrase the request holds, and those called in the conversation's kept turns ("et annule-le"). The offered tools keep their load order. `jarvis eval selection` checks that the expected tool is offered for every case of the tool-calling suite, with the decoys of the planned plugins added.
 
 **V1 plugins**
 
