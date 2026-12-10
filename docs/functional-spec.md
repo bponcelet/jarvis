@@ -60,7 +60,7 @@ V1 targets what Ben would use from the first month; the rest comes once the base
 | F02 | Voice commands | Transcription, understanding, spoken answer, French first | V1 |
 | F03 | Speaker recognition | Identifies who is speaking and loads their profile | V1 |
 | F04 | Questions and web search | Sourced answers for debates (e.g. the speed of light) | V1 |
-| F05 | Offline encyclopedia | Local Wikipedia to answer without internet | V1 |
+| F05 | Offline encyclopedia | Local Wikipedia to answer without internet | Postponed (2026-12-10) |
 | F06 | Calendar and reminders | Reads authorised calendars, "leave in 10 minutes" reminders based on traffic | V1 |
 | F07 | Morning briefing | Calendar, weather, reminders, personalised per member | V1 |
 | F08 | Profiles and permissions | Roles, personal accounts, parental approval | V1 |
@@ -101,7 +101,7 @@ Two levels: household tools are shared by the whole family (with reduced permiss
 | Tool | Level | Leaves the house? | What leaves | Version |
 | --- | --- | --- | --- | --- |
 | Web search (self-hosted SearXNG) | Shared | Yes | The search query only | V1 |
-| Offline Wikipedia (Kiwix) | Shared | No | Nothing | V1 |
+| Offline Wikipedia (Kiwix) | Shared | No | Nothing | Postponed (2026-12-10) |
 | Weather | Shared | Yes | The house's location | V1 |
 | Calendar (Google, Outlook, iCloud) | Personal + family | Yes | Access to the authorised account | V1 |
 | Routing and traffic | Personal | Yes | Origin and destination | V1 |
@@ -164,7 +164,7 @@ Measurable targets: technical specification, section 12.
 **Stages**
 
 1. **Base on the laptop (prototype, M0–M2)**: voice pipeline, orchestrator, first tools — a usable prototype within the first week.
-2. **Family V1 (M3–M6, February 15, 2027)**: satellite in the living area, speaker recognition, profiles and permissions, calendar, departure reminders, morning briefing, routines, web search and local Wikipedia, personal memory, evolving personality, Telegram, and the state stream the face will use.
+2. **Family V1 (M3–M6, February 15, 2027)**: satellite in the living area, speaker recognition, profiles and permissions, calendar, departure reminders, morning briefing, routines, web search (local Wikipedia postponed on 2026-12-10), personal memory, evolving personality, Telegram, and the state stream the face will use.
 3. **V2 (M7–M8)**: home automation through Home Assistant with energy scheduling, full age adaptation, "make me think" mode, quizzes, evening recap, family organisation, conversation listening, English and Dutch, mobile app with calls.
 4. **Dedicated server (M10)**: move to a large-memory machine when prices drop; only the backend profile and server address change.
 5. **V3 (M9, M11)**: face add-on and hologram box (variant A or B, section 10) with camera; then vision on request, ambiances, background tasks.
