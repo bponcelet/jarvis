@@ -635,16 +635,16 @@ async def run_talk(
         starting: asyncio.Task[None] | None = None
         try:
             if warm_up:
+                if talk.registry is not None:
+                    # The plugins' processes (M2-02), alongside the model's warm-up; a call
+                    # waits for its plugin, and one that cannot start answers "failed".
+                    starting = asyncio.create_task(talk.registry.start())
                 print("Warming up the language model...", file=out, flush=True)
                 await _warm_up(llm, conversation, out)
                 if talk.registry is not None and talk.registry.chooses:
                     # Tool embeddings, beyond 8 tools (M2-01); the first run downloads them.
                     print("Loading the tool embeddings...", file=out, flush=True)
                     await talk.registry.warm_up()
-                if talk.registry is not None:
-                    # The plugins' processes (M2-02), while Jarvis already listens; a call
-                    # waits for its plugin, and one that cannot start answers "failed".
-                    starting = asyncio.create_task(talk.registry.start())
             if echo is not None:
                 # After the warm-up: the canceller hears its first reference with the
                 # microphone, not 15 s of silence before it (review of M1-15).

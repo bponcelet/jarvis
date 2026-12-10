@@ -67,7 +67,9 @@ def main(plugin_id: str, create: Factory, *, directory: Path = PLUGINS_DIR) -> N
 
 
 def serve(manifest: PluginManifest, create: Factory) -> None:
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    # WARNING, as Jarvis: httpx logs every request URL at INFO, a search or the
+    # household's coordinates (review of M2-02).
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     anyio.run(serve_stdio, manifest, create)
 
 

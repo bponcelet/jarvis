@@ -11,7 +11,7 @@ ADR 0004 makes every integration an MCP server started by `tool-hub`. Until M2, 
 His reasons:
 - **Isolation:** a plugin cannot reach the memory or another plugin's secrets through Python.
 - **Robustness:** a plugin that crashes or hangs does not take Jarvis down.
-- **Separate dependencies and licenses**, as ADR 0015 needed for PyAV.
+- **Separate dependencies and licenses** become possible, as ADR 0015 needed for PyAV, for a plugin started from its own environment. The repository's plugins run with Jarvis's own interpreter and environment, so rule 2's limits for code loaded into Jarvis still apply to them.
 - **The MCP ecosystem:** existing servers plug in as they are.
 
 Out of process, internal plugins lose what they had for free. A timer rang through Jarvis's speaker, alarms need a clock and a store, and memory shares its facts with the turn's context. MCP has no generic "event" from a server to its client, and a plugin calling back into Jarvis would bring back the coupling the processes were meant to remove.
@@ -34,8 +34,9 @@ Out of process, internal plugins lose what they had for free. A timer rang throu
 - `speech` (what Jarvis says, from the locales) is accepted only from the repository's plugins, whose `command` runs a `jarvis.plugins.` module; they render it with `t()`. From any other plugin it is ignored, and the result goes to the model as a data block (rule 5).
 
 **Events**
-- A plugin that needs to tell Jarvis something exposes a resource, such as `jarvis://ringing`.
-- Jarvis subscribes to it. The plugin sends `notifications/resources/updated`, and Jarvis reads the resource. Each ring carries the plugin id and a ring id.
+- A plugin that needs to tell Jarvis something publishes it on the `jarvis://events` resource.
+- Jarvis listens to it with `subscriptions/listen` (MCP protocol 2026-07-28, where `resources/subscribe` is gone). The plugin sends `notifications/resources/updated`, and Jarvis reads the pending events. Each one names a message of the locales and its values, never free text, and has an id: Jarvis says it once. Jarvis adds the plugin id.
+- The same stream tells Jarvis when a plugin's process dies, whether or not it publishes events.
 - An event can only start a ring or a locale message. It never starts a tool call or a model turn.
 
 **The scheduler's filter**
@@ -55,8 +56,10 @@ Out of process, internal plugins lose what they had for free. A timer rang throu
 - `erase` is irreversible: parent only, with M3's confirmation.
 
 **Processes**
-- Plugins start with Jarvis's own interpreter (`sys.executable`), with only their own secrets and config section in the environment.
-- Their stderr never reaches Jarvis's JSON logs verbatim.
+- Plugins start with Jarvis's own interpreter (`sys.executable`, with `-P` so that their folder is not on `sys.path`).
+- A plugin receives the configuration keys its manifest names and, from M4, its own secrets. The MCP SDK adds about a dozen system variables Windows needs to start a process (PATH, SYSTEMROOT, TEMP, the user's folders); none holds a Jarvis setting or a secret.
+- Their stderr goes to a local file in their folder and never reaches Jarvis's JSON logs. They log at WARNING, as Jarvis does: request URLs (a search, the household's coordinates) are not written.
+- A call is bounded as a whole: starting the plugin, writing and answering. A plugin stuck before its handshake is killed, and Jarvis's exit waits a bounded time.
 - No plugin process outlives Jarvis.
 - A crashed plugin is restarted at most once a minute; its tools answer `failed` meanwhile.
 

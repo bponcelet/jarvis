@@ -76,6 +76,9 @@ class WorldServer:
         traceback: TracebackType | None,
     ) -> None:
         self._http.shutdown()
+        self.close()
+
+    def close(self) -> None:
         self._http.server_close()
 
 
@@ -133,8 +136,11 @@ class EvalPlugins:
     async def aclose(self) -> None:
         if self.host is not None:
             await self.host.aclose()
-        if self._open and self._server is not None:
-            self._server.__exit__(None, None, None)
+        if self._server is not None:
+            if self._open:
+                self._server.__exit__(None, None, None)
+            else:
+                self._server.close()  # bound at construction, never served
         self._open = False
 
 

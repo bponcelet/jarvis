@@ -10,6 +10,7 @@ import ctypes
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -17,17 +18,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp_types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from jarvis.evals.tools import fixed_world
-from jarvis.evals.world import WorldServer
+from jarvis.evals.world import EvalPlugins, WorldServer
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest
-from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices
+from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.tool_hub.serve import CONFIG_ENV
 from jarvis.services.tool_hub.stdio import (
     PluginHost,
+    error_outcome,
     is_repository_plugin,
+    outcome_from,
     plugin_environment,
 )
 from jarvis.shared.config import JarvisConfig, LLMSettings, MemorySettings, ToolSettings
@@ -48,14 +52,16 @@ def tool(name: str, extra: str = "") -> str:
     parameters: {{type: object, properties: {{q: {{type: string}}}}, required: [q]}}"""
 
 
-def manifest_text(server: Path, *names: str, events: bool = False) -> str:
+def manifest_text(
+    server: Path, *names: str, events: bool = False, command: str | None = None
+) -> str:
     tools = "".join(tool(name, "\n    timeout_s: 0.5" if name == "sleep" else "") for name in names)
     return f"""
 id: probe
 version: 0.1.0
 scope: household
 transport: stdio
-command: [python, {json.dumps(str(PROBE))}, {json.dumps(str(server))}]
+command: {command or f"[python, {json.dumps(str(PROBE))}, {json.dumps(str(server))}]"}
 config: [household.timezone]
 events: {"true" if events else "false"}
 capability: {{fr: sonder, en: probe}}
@@ -101,6 +107,12 @@ def load(plugins: Path, host: PluginHost, tmp_path: Path) -> ToolRegistry:
     return ToolRegistry.load(services, directory=plugins, host=host, policy=Policy())
 
 
+async def close(tools: ToolRegistry) -> None:
+    """The tests pass their own host: the registry leaves it to them."""
+    assert tools.host is not None
+    await tools.host.aclose()
+
+
 def host_for(tmp_path: Path, **options: Any) -> PluginHost:
     options.setdefault("trusted", lambda manifest: True)  # stands for a repository plugin
     return PluginHost(config(tmp_path), **options)
@@ -125,7 +137,7 @@ async def test_tools_are_listed_and_an_undeclared_one_is_refused(
         assert outcome.status is ToolStatus.FAILED and "unknown tool" in outcome.summary
         assert any("does not declare" in r.getMessage() for r in caplog.records)
     finally:
-        await tools.aclose()
+        await close(tools)
 
 
 async def test_a_call_carries_the_person_the_language_and_the_conversation(
@@ -144,7 +156,7 @@ async def test_a_call_carries_the_person_the_language_and_the_conversation(
         }
         assert outcome.speech == "Fait."  # a repository plugin may speak
     finally:
-        await tools.aclose()
+        await close(tools)
 
 
 async def test_speech_from_another_plugin_is_ignored(plugins: Path, tmp_path: Path) -> None:
@@ -154,7 +166,7 @@ async def test_speech_from_another_plugin_is_ignored(plugins: Path, tmp_path: Pa
         outcome = await run(tools, "meta")
         assert outcome.status is ToolStatus.DONE and outcome.speech is None
     finally:
-        await tools.aclose()
+        await close(tools)
 
 
 async def test_a_slow_call_fails_and_the_plugin_still_answers(
@@ -168,7 +180,7 @@ async def test_a_slow_call_fails_and_the_plugin_still_answers(
         assert time.perf_counter() - started < 3
         assert (await run(tools, "meta")).status is ToolStatus.DONE
     finally:
-        await tools.aclose()
+        await close(tools)
 
 
 async def test_a_crashed_plugin_fails_then_restarts_after_a_minute(
@@ -186,7 +198,7 @@ async def test_a_crashed_plugin_fails_then_restarts_after_a_minute(
         clock.now += 31
         assert (await run(tools, "meta")).status is ToolStatus.DONE
     finally:
-        await tools.aclose()
+        await close(tools)
 
 
 async def test_policy_is_checked_again_at_execution(plugins: Path, tmp_path: Path) -> None:
@@ -204,7 +216,7 @@ async def test_policy_is_checked_again_at_execution(plugins: Path, tmp_path: Pat
     outcome = await tools.execute(call, decision, lang="fr")
     assert outcome.status is ToolStatus.FAILED and outcome.summary == "not allowed"
     assert not host.plugins["probe"].running  # the plugin was not even started
-    await tools.aclose()
+    await close(tools)
 
 
 async def test_stderr_stays_in_the_plugins_file_not_in_the_logs(
@@ -215,7 +227,7 @@ async def test_stderr_stays_in_the_plugins_file_not_in_the_logs(
     try:
         assert (await run(tools, "noisy", q="Brussels")).status is ToolStatus.DONE
     finally:
-        await tools.aclose()
+        await close(tools)
     assert not any(STDERR_MARK in record.getMessage() for record in caplog.records)
     assert STDERR_MARK in (tmp_path / "data" / "probe" / "stderr.log").read_text("utf-8")
 
@@ -235,9 +247,9 @@ async def test_an_event_reaches_jarvis_and_is_said_from_the_locales(
         request = ToolCallRequest(id="c1", name="probe_ring", arguments={"q": "ring_1"})
         await tools.run(request, conversation_id="c_1", profile_id=None, lang="fr")
         await asyncio.wait_for(arrived.wait(), 10)
-        await asyncio.sleep(0.3)  # the second, identical publication
+        await asyncio.sleep(0.6)  # the second, identical publication
     finally:
-        await tools.aclose()
+        await close(tools)
     assert [(plugin, event.event_id) for plugin, event in received] == [("probe", "ring_1")]
     assert received[0][1].speech() == "Le minuteur pâtes est terminé."
 
@@ -255,7 +267,7 @@ async def test_events_from_another_plugin_are_ignored(plugins: Path, tmp_path: P
         await tools.run(request, conversation_id="c_1", profile_id=None, lang="fr")
         await asyncio.sleep(0.6)
     finally:
-        await tools.aclose()
+        await close(tools)
     assert received == []
 
 
@@ -268,7 +280,7 @@ async def test_a_plugin_sees_only_its_own_settings(
     try:
         outcome = await run(tools, "environment")
     finally:
-        await tools.aclose()
+        await close(tools)
     env: dict[str, str] = outcome.data["env"]
     seen = json.dumps(outcome.data)
     assert "inherited-memory-path" not in seen and "inherited-token" not in seen
@@ -293,7 +305,7 @@ def test_web_search_gets_neither_the_memory_nor_another_plugins_settings(
     plugin.handlers(web)
     process = plugin.plugins["web_search"].parameters()
     assert process.command == sys.executable  # never a Windows Store alias
-    assert process.args == ["-m", "jarvis.plugins.web_search"]
+    assert process.args == ["-P", "-m", "jarvis.plugins.web_search"]  # -P: not its folder
 
 
 def test_only_python_modules_of_the_repository_are_trusted() -> None:
@@ -309,7 +321,7 @@ def test_only_python_modules_of_the_repository_are_trusted() -> None:
 
 def alive(pid: int) -> bool:
     if sys.platform == "win32":
-        kernel = ctypes.windll.kernel32
+        kernel = ctypes.windll.kernel32  # type: ignore[attr-defined,unused-ignore]
         handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return False
@@ -321,7 +333,9 @@ def alive(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return True
+    stat = Path(f"/proc/{pid}/stat")
+    # A zombie is dead: under a PID 1 that does not reap orphans, it stays listed.
+    return not (stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z")
 
 
 async def eventually_dead(pid: int) -> bool:
@@ -336,7 +350,9 @@ async def test_no_plugin_process_outlives_a_closed_host(plugins: Path, tmp_path:
     tools = load(plugins, host_for(tmp_path), tmp_path)
     pid = (await run(tools, "environment")).data["pid"]
     assert alive(pid)
-    await tools.aclose()
+    await tools.aclose()  # the host is the test's: the registry leaves it running
+    assert alive(pid)
+    await close(tools)
     assert await eventually_dead(pid)
 
 
@@ -408,4 +424,114 @@ async def test_weather_and_web_search_answer_from_their_own_processes(tmp_path: 
                 assert outcome.status is ToolStatus.DONE, (name, outcome.summary)
                 assert outcome.data
         finally:
-            await tools.aclose()
+            await close(tools)
+
+
+def without_events(plugins: Path) -> Path:
+    path = plugins / "probe" / "manifest.yaml"
+    path.write_text(path.read_text("utf-8").replace("events: true", "events: false"), "utf-8")
+    return plugins
+
+
+async def test_a_crash_while_idle_is_noticed_without_a_call(plugins: Path, tmp_path: Path) -> None:
+    # Review of M2-02: weather and web search publish no events; their death must still
+    # be seen at once, so the next call after the restart window starts them again.
+    clock = Clock()
+    host = host_for(tmp_path, clock=clock)
+    tools = load(without_events(plugins), host, tmp_path)
+    try:
+        pid = (await run(tools, "environment")).data["pid"]
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(100):
+            if not host.plugins["probe"].running:
+                break
+            await asyncio.sleep(0.05)
+        assert not host.plugins["probe"].running
+        clock.now += 61
+        assert (await run(tools, "meta")).status is ToolStatus.DONE
+    finally:
+        await close(tools)
+
+
+async def test_a_plugin_that_never_answers_holds_neither_calls_nor_the_exit(
+    plugins: Path, tmp_path: Path
+) -> None:
+    # Review of M2-02: a server stuck before its handshake.
+    path = plugins / "probe" / "manifest.yaml"
+    path.write_text(
+        manifest_text(tmp_path, *DECLARED, command='[python, -c, "import time; time.sleep(60)"]'),
+        encoding="utf-8",
+    )
+    clock = Clock()
+    tools = load(plugins, host_for(tmp_path, clock=clock, start_timeout_s=1.0), tmp_path)
+    started = time.perf_counter()
+    await tools.start()  # logged, not raised
+    assert (await run(tools, "meta")).status is ToolStatus.FAILED
+    clock.now += 61
+    assert (await run(tools, "meta")).status is ToolStatus.FAILED  # tried again, bounded
+    await close(tools)
+    assert time.perf_counter() - started < 20
+
+
+async def test_an_event_handler_that_fails_does_not_stop_the_plugin(
+    plugins: Path, tmp_path: Path
+) -> None:
+    async def on_event(plugin_id: str, event: PluginEvent) -> None:
+        raise RuntimeError("the sink broke")
+
+    host = host_for(tmp_path, on_event=on_event)
+    tools = load(plugins, host, tmp_path)
+    try:
+        await run(tools, "ring", q="ring_2")
+        await asyncio.sleep(0.8)
+        assert host.plugins["probe"].running
+        assert (await run(tools, "meta")).status is ToolStatus.DONE
+    finally:
+        await close(tools)
+
+
+@pytest.mark.parametrize(
+    ("is_error", "structured", "expected"),
+    [
+        (True, {"status": "done", "summary": "ok"}, "the plugin reported an error"),
+        (False, None, "not a tool result"),
+        (False, {"status": "done"}, "not a tool result"),
+        (False, {"status": "won", "summary": "ok"}, "not a tool result"),
+        (False, {"status": "done", "summary": "x" * 2001}, "not a tool result"),
+    ],
+)
+def test_anything_but_the_envelope_fails(is_error: bool, structured: Any, expected: str) -> None:
+    outcome = outcome_from(is_error, structured, trusted=True)
+    assert outcome.status is ToolStatus.FAILED and expected in outcome.summary
+
+
+def test_the_envelope_is_kept_and_speech_only_when_trusted() -> None:
+    answer = {"status": "unverified", "summary": "s", "data": {"a": 1}, "speech": "Fait."}
+    assert outcome_from(False, answer, trusted=True) == ToolOutcome(
+        ToolStatus.UNVERIFIED, "s", {"a": 1}, "Fait."
+    )
+    assert outcome_from(False, answer, trusted=False).speech is None
+
+
+def test_protocol_errors_fail() -> None:
+    assert error_outcome(CONNECTION_CLOSED, 2).summary == "the plugin stopped"
+    assert error_outcome(REQUEST_TIMEOUT, 2.5).summary == "no answer within 2.5 s"
+    assert error_outcome(-32603, 2).summary == "plugin error -32603"
+
+
+async def test_the_evaluations_share_one_process_per_plugin_across_cases(
+    plugins: Path, tmp_path: Path
+) -> None:
+    world = EvalPlugins(config(tmp_path))
+    world.host = host_for(tmp_path)
+    await world.open()
+    try:
+        pids = []
+        for _ in range(2):
+            tools = world.registry(
+                fixed_world(), timers=None, memory=None, directory=plugins, policy=Policy()
+            )
+            pids.append((await run(tools, "environment")).data["pid"])
+        assert pids[0] == pids[1]
+    finally:
+        await world.aclose()

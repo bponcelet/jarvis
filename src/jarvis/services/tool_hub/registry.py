@@ -72,6 +72,7 @@ class ToolRegistry:
     ) -> None:
         self._policy = policy
         self.host = host  # the stdio plugins' processes (M2-02)
+        self._owns_host = False  # `aclose` stops only a host this registry made
         self._embedder = embedder
         self._max = max_per_turn
         self._vectors: dict[str, npt.NDArray[np.float32]] = {}  # per tool, once
@@ -108,6 +109,7 @@ class ToolRegistry:
         `start()`. Without a host, the registry makes its own, closed by `aclose()`.
         `in_process=True` (tests only) runs a stdio plugin's `entry` in this process.
         """
+        owned = False
         manifests = load_manifests(directory)
         unknown = set(without) - {manifest.id for manifest in manifests}
         if unknown:
@@ -118,7 +120,8 @@ class ToolRegistry:
                 log.info("plugin %s left out", manifest.id)
                 continue
             if manifest.transport == "stdio" and not (in_process and manifest.entry):
-                host = host or PluginHost(services.config)
+                if host is None:
+                    host, owned = PluginHost(services.config), True
                 plugins.append((manifest, host.handlers(manifest)))
                 continue
             assert manifest.entry is not None  # checked by the manifest
@@ -128,6 +131,7 @@ class ToolRegistry:
         registry = cls(
             policy or Policy(), plugins, embedder=embedder, max_per_turn=max_per_turn, host=host
         )
+        registry._owns_host = owned
         log.info("tools ready: %s", ", ".join(tool.manifest.name for tool in registry._all()))
         return registry
 
@@ -198,8 +202,8 @@ class ToolRegistry:
             await self.host.start()
 
     async def aclose(self) -> None:
-        """Stop the stdio plugins' processes."""
-        if self.host is not None:
+        """Stop the stdio plugins' processes, if this registry started its own host."""
+        if self.host is not None and self._owns_host:
             await self.host.aclose()
 
     async def warm_up(self) -> None:

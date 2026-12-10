@@ -144,8 +144,20 @@ Decisions taken when the milestone was planned (2026-12-10):
 
 **Measurements** (CPU only)
 - **Start-up:** weather and web search together, 786 ms median over 5 starts (833 ms max). Most of it is `import mcp` in each process. It happens during the warm-up, while Jarvis already listens.
-- **Per call:** the suite's 280 weather and web-search calls, replayed against the local world, take a median of 2.22 ms over stdio against 1.48 ms in process. stdio adds **0.74 ms**.
+- **Per call:** the suite's 280 weather and web-search calls, replayed against the local world over HTTP on 127.0.0.1 in both cases, take a median of 2.22 ms over stdio against 1.48 ms in process. stdio adds **0.74 ms**. (On an `httpx.MockTransport`, with no HTTP at all, an in-process call takes 0.18 ms: not comparable.)
 - **Tool-calling scores over stdio:** weather 100% (138/138, traps 100%) and web 98% (112/114, traps 93%), 3 runs each, with the same prompt fingerprint (`68ed10b44db2`). The last full run gave weather 100% and web 97%. The two misses are "Cherche les horaires de la déchetterie", which already failed 2 runs out of 3 before.
+
+**After review**
+- **Bounded start and close.** A plugin stuck before its handshake is cancelled, and the SDK kills it. A call is bounded as a whole: start, write and answer. `aclose` waits a bounded time.
+- **No request on disk.** Plugins log at WARNING: httpx's INFO lines carried every search and the household's coordinates into `stderr.log`.
+- **A crash while idle is noticed.** Every plugin is listened to on `jarvis://events`, whose stream ends when the process dies.
+- **Hardening.**
+  - A failing event handler no longer stops the plugin.
+  - `-P` keeps the plugin's folder off `sys.path`.
+  - The SDK's log of an unparsable stdout line keeps the fact, not the line.
+  - A late failure no longer stops a freshly restarted process.
+  - A registry closes only a host it made itself.
+- **Start-up timing.** `jarvis talk` starts the plugins before the model's warm-up.
 
 **Limits**
 - **The SDK passes about a dozen system variables** to every plugin (SYSTEMROOT, PATH, TEMP, the user's folders), on top of the plugin's own: Windows needs them to start a process. None holds a Jarvis setting or a secret.

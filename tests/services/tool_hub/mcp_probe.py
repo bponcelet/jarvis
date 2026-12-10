@@ -74,7 +74,8 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         async def later() -> None:
             await asyncio.sleep(0.1)
             await publish(event)
-            await publish(event)  # the same event twice: said once
+            await asyncio.sleep(0.3)
+            await publish(event)  # the same event again, after Jarvis read it: said once
 
         task = asyncio.create_task(later())
         _background.add(task)

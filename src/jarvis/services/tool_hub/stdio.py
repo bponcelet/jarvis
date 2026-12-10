@@ -57,10 +57,28 @@ log = logging.getLogger(__name__)
 
 TRUSTED_MODULES = "jarvis.plugins."
 START_TIMEOUT_S = 30.0
+CLOSE_TIMEOUT_S = 5.0  # the SDK kills a server still running 2 s after its stdin closes
+CALL_MARGIN_S = 2.0  # beyond a tool's own timeout: starting, writing
 RESTART_AFTER_S = 60.0
 STDERR_MAX_BYTES = 1_000_000
 
 EventSink = Callable[[str, PluginEvent], Awaitable[None]]
+
+
+class _NoPluginOutput(logging.Filter):
+    """The SDK logs a plugin's stdout line it cannot parse, with the line itself: keep the
+    fact, drop the content (it may hold arguments; review of M2-02)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info or record.args:
+            record.msg = "a plugin wrote a line that is not MCP (content not logged)"
+            record.args = ()
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+
+logging.getLogger("mcp.client.stdio").addFilter(_NoPluginOutput())
 
 
 class PluginUnavailableError(RuntimeError):
@@ -99,7 +117,7 @@ def plugin_environment(manifest: PluginManifest, config: JarvisConfig) -> dict[s
         values = getattr(config, section).model_dump(mode="json")
         sections.setdefault(section, {})[name] = values[name]
     return {
-        "PYTHONUNBUFFERED": "1",  # a late print() would otherwise reach the wire
+        "PYTHONUNBUFFERED": "1",  # its stderr lines reach stderr.log at once
         "PYTHONIOENCODING": "utf-8",
         CONFIG_ENV: json.dumps(sections),
     }
@@ -113,6 +131,7 @@ class StdioPlugin:
         *,
         on_event: EventSink | None = None,
         restart_after_s: float = RESTART_AFTER_S,
+        start_timeout_s: float = START_TIMEOUT_S,
         clock: Callable[[], float] = time.monotonic,
         trusted: Callable[[PluginManifest], bool] = is_repository_plugin,
     ) -> None:
@@ -123,6 +142,7 @@ class StdioPlugin:
         self.on_event = on_event
         self._config = config
         self._restart_after_s = restart_after_s
+        self._start_timeout_s = start_timeout_s
         self._clock = clock
         self._folder = Path(config.tools.plugin_data_dir) / manifest.id
         self._client: Client | None = None
@@ -131,6 +151,7 @@ class StdioPlugin:
         self._starting = asyncio.Lock()
         self._started_at: float | None = None
         self._seen: deque[str] = deque(maxlen=256)
+        self._warned_untrusted = False
 
     @property
     def running(self) -> bool:
@@ -143,10 +164,15 @@ class StdioPlugin:
 
     def parameters(self) -> StdioServerParameters:
         command = self.manifest.command or ()
-        program = sys.executable if command[0] == "python" else command[0]
+        if command[0] == "python":
+            # Jarvis's own interpreter, never a Windows Store alias. `-P`: the plugin's
+            # folder, writable by any plugin, is not put on `sys.path` (review of M2-02).
+            program, args = sys.executable, ["-P", *command[1:]]
+        else:
+            program, args = command[0], list(command[1:])
         return StdioServerParameters(
             command=program,
-            args=list(command[1:]),
+            args=args,
             env=plugin_environment(self.manifest, self._config),
             cwd=self._folder,
         )
@@ -160,35 +186,54 @@ class StdioPlugin:
             if self._started_at is not None and now - self._started_at < self._restart_after_s:
                 raise PluginUnavailableError(f"plugin {self.manifest.id} is not running")
             self._started_at = now
-            if self._task is not None:  # the stopped process, closing
-                with contextlib.suppress(Exception):
-                    await self._task
+            await self._finish()  # the stopped process, if any
             self._stop = asyncio.Event()
             ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             ready.add_done_callback(_retrieved)  # its failure is logged below, once
             self._task = asyncio.create_task(self._run(ready), name=f"plugin-{self.manifest.id}")
             try:
-                await asyncio.wait_for(asyncio.shield(ready), START_TIMEOUT_S)
+                await asyncio.wait_for(asyncio.shield(ready), self._start_timeout_s)
             except Exception as exc:
+                # A plugin that never finishes its handshake must not hold calls or the
+                # exit (review of M2-02): the SDK then kills its process.
                 self._stop.set()
+                self._task.cancel()
                 log.warning("plugin %s did not start (%s)", self.manifest.id, type(exc).__name__)
                 raise PluginUnavailableError(f"plugin {self.manifest.id} did not start") from None
             log.info("plugin %s started", self.manifest.id)
 
     async def aclose(self) -> None:
         self._stop.set()
-        if self._task is not None:
-            with contextlib.suppress(Exception):
-                await self._task
+        await self._finish()
+
+    async def _finish(self) -> None:
+        """Wait for the runner to close its process, a bounded time, then cancel it."""
+        task = self._task
+        if task is None or task.done():
+            return
+        _, pending = await asyncio.wait({task}, timeout=CLOSE_TIMEOUT_S)
+        if pending:
+            task.cancel()
+            await asyncio.wait({task}, timeout=CLOSE_TIMEOUT_S)
 
     async def call(
+        self, tool: str, arguments: dict[str, Any], context: ToolContext, timeout_s: float
+    ) -> ToolOutcome:
+        """One call, bounded as a whole: starting the plugin, writing and answering."""
+        try:
+            async with asyncio.timeout(timeout_s + CALL_MARGIN_S):
+                return await self._call(tool, arguments, context, timeout_s)
+        except TimeoutError:
+            return _failed(f"no answer within {timeout_s:g} s")
+
+    async def _call(
         self, tool: str, arguments: dict[str, Any], context: ToolContext, timeout_s: float
     ) -> ToolOutcome:
         try:
             await self.start()
         except PluginUnavailableError:
             return _failed("the plugin is not running")
-        client = self._client
+        client, stop = self._client, self._stop  # this process's, not a later one's
         if client is None:
             return _failed("the plugin is not running")
         meta = {
@@ -206,24 +251,14 @@ class StdioPlugin:
             )
         except MCPError as exc:
             if exc.error.code == CONNECTION_CLOSED:
-                self._stop.set()
+                stop.set()
                 log.warning("plugin %s stopped during a call", self.manifest.id)
-                return _failed("the plugin stopped")
-            if exc.error.code == REQUEST_TIMEOUT:
-                return _failed(f"no answer within {timeout_s:g} s")
-            return _failed(f"plugin error {exc.error.code}")
+            return error_outcome(exc.error.code, timeout_s)
         except Exception as exc:  # the SDK may wrap transport failures in groups
-            self._stop.set()
+            stop.set()
             log.warning("plugin %s call failed (%s)", self.manifest.id, type(exc).__name__)
             return _failed("the plugin stopped")
-        if result.is_error:
-            return _failed("the plugin reported an error")
-        try:
-            envelope = _Envelope.model_validate(result.structured_content)
-        except ValidationError:
-            return _failed("the plugin's answer is not a tool result")
-        speech = envelope.speech if self.trusted else None
-        return ToolOutcome(envelope.status, envelope.summary, envelope.data, speech)
+        return outcome_from(result.is_error, result.structured_content, trusted=self.trusted)
 
     async def _run(self, ready: asyncio.Future[None]) -> None:
         self._folder.mkdir(parents=True, exist_ok=True)
@@ -234,11 +269,7 @@ class StdioPlugin:
                     listed = (await client.list_tools()).tools
                     self._check({tool.name for tool in listed})
                     self._client = client
-                    if self.manifest.events:
-                        await self._listen(client, ready)
-                    else:
-                        ready.set_result(None)
-                        await self._stop.wait()
+                    await self._watch(client, ready)
         except Exception as exc:
             if not ready.done():
                 ready.set_exception(exc)
@@ -254,27 +285,44 @@ class StdioPlugin:
             if not ready.done():
                 ready.set_exception(PluginUnavailableError("stopped before it was ready"))
 
-    async def _listen(self, client: Client, ready: asyncio.Future[None]) -> None:
-        async with client.listen(resource_subscriptions=[EVENTS_URI]) as updates:
+    async def _watch(self, client: Client, ready: asyncio.Future[None]) -> None:
+        """Listen to `jarvis://events` until `stop`. The stream also says when the process
+        died, events or not, so a crash while idle is noticed at once (review of M2-02).
+        A server without subscriptions is only waited on."""
+        entered = False
+        try:
+            async with client.listen(resource_subscriptions=[EVENTS_URI]) as updates:
+                entered = True
+                ready.set_result(None)
+                stop = asyncio.create_task(self._stop.wait())
+                try:
+                    while not self._stop.is_set():
+                        update = asyncio.create_task(anext(updates))
+                        done, _ = await asyncio.wait({update, stop}, return_when="FIRST_COMPLETED")
+                        if update not in done:
+                            update.cancel()
+                            await asyncio.gather(update, return_exceptions=True)
+                            break
+                        update.result()  # raises when the plugin stopped
+                        if self.manifest.events:
+                            await self._deliver(client)
+                finally:
+                    stop.cancel()
+        except MCPError:
+            if entered:
+                raise
             ready.set_result(None)
-            stop = asyncio.create_task(self._stop.wait())
-            try:
-                while not self._stop.is_set():
-                    update = asyncio.create_task(anext(updates))
-                    done, _ = await asyncio.wait({update, stop}, return_when="FIRST_COMPLETED")
-                    if update not in done:
-                        update.cancel()
-                        break
-                    update.result()  # raises when the plugin stopped
-                    await self._deliver(client)
-            finally:
-                stop.cancel()
+            await self._stop.wait()
 
     async def _deliver(self, client: Client) -> None:
-        result = await client.read_resource(EVENTS_URI)
         if not self.trusted:
-            log.warning("plugin %s sent events: ignored, not a repository plugin", self.manifest.id)
+            if not self._warned_untrusted:
+                log.warning(
+                    "plugin %s sends events: ignored, not a repository plugin", self.manifest.id
+                )
+                self._warned_untrusted = True
             return
+        result = await client.read_resource(EVENTS_URI)
         for contents in result.contents:
             try:
                 events = [PluginEvent.model_validate(e) for e in json.loads(contents.text)]  # type: ignore[union-attr]
@@ -286,8 +334,14 @@ class StdioPlugin:
                     continue
                 self._seen.append(event.event_id)
                 log.info("plugin %s: event %s", self.manifest.id, event.kind)
-                if self.on_event is not None:
+                if self.on_event is None:
+                    continue
+                try:
                     await self.on_event(self.manifest.id, event)
+                except Exception as exc:  # the plugin keeps running (review of M2-02)
+                    log.warning(
+                        "plugin %s: event not handled (%s)", self.manifest.id, type(exc).__name__
+                    )
 
     def _check(self, listed: set[str]) -> None:
         declared = {tool.name for tool in self.manifest.tools}
@@ -303,6 +357,26 @@ class StdioPlugin:
             )
 
 
+def outcome_from(is_error: bool, structured: Any, *, trusted: bool) -> ToolOutcome:
+    """A plugin's answer as Jarvis's envelope; anything else is `failed`."""
+    if is_error:
+        return _failed("the plugin reported an error")
+    try:
+        envelope = _Envelope.model_validate(structured)
+    except ValidationError:
+        return _failed("the plugin's answer is not a tool result")
+    speech = envelope.speech if trusted else None
+    return ToolOutcome(envelope.status, envelope.summary, envelope.data, speech)
+
+
+def error_outcome(code: int, timeout_s: float) -> ToolOutcome:
+    if code == CONNECTION_CLOSED:
+        return _failed("the plugin stopped")
+    if code == REQUEST_TIMEOUT:
+        return _failed(f"no answer within {timeout_s:g} s")
+    return _failed(f"plugin error {code}")
+
+
 class PluginHost:
     """The stdio plugins of one Jarvis run: one process each, closed with `aclose`."""
 
@@ -312,10 +386,12 @@ class PluginHost:
         *,
         on_event: EventSink | None = None,
         restart_after_s: float = RESTART_AFTER_S,
+        start_timeout_s: float = START_TIMEOUT_S,
         clock: Callable[[], float] = time.monotonic,
         trusted: Callable[[PluginManifest], bool] = is_repository_plugin,
     ) -> None:
         self._config = config
+        self._start_timeout_s = start_timeout_s
         self._trusted = trusted  # tests: a test server stands for a repository plugin
         self._on_event = on_event
         self._restart_after_s = restart_after_s
@@ -340,6 +416,7 @@ class PluginHost:
                 self._config,
                 on_event=self._on_event,
                 restart_after_s=self._restart_after_s,
+                start_timeout_s=self._start_timeout_s,
                 clock=self._clock,
                 trusted=self._trusted,
             )

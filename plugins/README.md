@@ -13,8 +13,8 @@ A tool may give `examples`: requests it answers, per language. They are never sh
 - **Manifest.** `transport: stdio`, with the `command` that starts it: `[python, -m, jarvis.plugins.<id>]`. `python` is Jarvis's own interpreter.
 - **Module.** The plugin's module keeps its factory, the `entry` "module:function", which returns one handler per tool. It ends with `main("<id>", create)` from `jarvis.services.tool_hub.serve`, which serves those handlers over stdio.
 - **Tests.** They load the same `entry` in process (`ToolRegistry.load(..., in_process=True)`). `transport: in-process` stays for test plugins, and for the timers and memory until M2-03.
-- **Configuration.** `config` lists the settings the plugin receives, such as `[tools.searxng_url]`. Only those settings, from the `household`, `timers` and `tools` sections, reach its process, through `JARVIS_PLUGIN_CONFIG`. No secret, `.env` file or other variable does.
-- **Files.** The process runs in `data/plugins/<id>/`, where it keeps its own data. Its stderr goes to `stderr.log` there, never into Jarvis's logs.
+- **Configuration.** `config` lists the settings the plugin receives, such as `[tools.searxng_url]`. Only those settings reach its process, through `JARVIS_PLUGIN_CONFIG`, and only from the `household`, `timers` and `tools` sections. No secret, `.env` file or Jarvis variable does. The MCP SDK adds about a dozen system variables Windows needs to start a process (PATH, SYSTEMROOT, TEMP, the user's folders).
+- **Files.** The process runs in `data/plugins/<id>/`, where it keeps its own data; that folder is not on its `sys.path` (`-P`). Its stderr goes to `stderr.log` there, never into Jarvis's logs. It logs at WARNING: never log a request's arguments or URL.
 - **Timeout.** `timeout_s` sets it per tool (default 10 s); a slower call answers `failed`.
 - **Hidden tools.** `hidden: true` marks a tool Jarvis calls itself, never the model: stop, export, erase.
 - **Events.** With `events: true`, the plugin tells Jarvis about a ring or a reminder through `services.publish(PluginEvent(...))`. An event names a message of the locales, never free text, and only the repository's plugins are heard.
