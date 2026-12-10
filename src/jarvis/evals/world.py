@@ -178,8 +178,9 @@ class EvalPlugins:
         if self._folder is None or "time_and_timers" in self.set_by_case:
             return
         listed = await _call(registry, "timer_list", {"label": "all"})
-        for timer in listed.data.get("timers", []):
-            await _call(registry, "timer_cancel", {"label": timer["label"]})
+        labels = [timer["label"] for timer in listed.data.get("timers", [])]
+        for label in [*labels, *listed.data.get("ringing", [])]:
+            await _call(registry, "timer_cancel", {"label": label})
 
     async def aclose(self) -> None:
         if self.host is not None:

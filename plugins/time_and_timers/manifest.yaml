@@ -78,6 +78,7 @@ tools:
   - name: timer.stop
     description: Stop the timers ringing under these ring ids ("stop").
     hidden: true            # called by Jarvis on "stop", never offered to the model
+    timeout_s: 2            # "stop" is confirmed at once, or not at all
     category: timers        # allowed for every role, guests included
     side_effect: reversible
     egress: []

@@ -26,6 +26,7 @@ from jarvis.evals.tools import fixed_world
 from jarvis.evals.world import EvalPlugins, WorldServer
 from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import Policy
+from jarvis.services.scheduler.timers import Timer, TimerStore
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -46,6 +47,7 @@ from jarvis.shared.config import (
 )
 from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
+from jarvis.shared.i18n import t
 
 from .mcp_probe import STDERR_MARK
 
@@ -784,3 +786,35 @@ async def test_the_latency_suite_s_plugins_start_afresh_outside_the_household_s_
     finally:
         await plugins.aclose()
     assert not folder.exists()
+
+
+async def test_what_the_timers_plugin_restores_is_heard_at_once(tmp_path: Path) -> None:
+    # Restored before Jarvis listens (review of M2-03): read when the listen starts, not
+    # at the next ring, 10 s later by default.
+    settings = config(tmp_path).model_copy(update={"timers": TimerSettings()})
+    store = TimerStore(Path(settings.tools.plugin_data_dir) / "time_and_timers" / "timers.sqlite3")
+    now = time.time()
+    store.save(Timer("gâteau", 60, "fr", ends_at=now - 1200))  # missed
+    store.save(Timer("œufs", 60, "fr", ends_at=now - 30))  # late
+    store.close()
+    tools = ToolRegistry.load(
+        PluginServices(config=settings), without=("memory", "weather", "web_search")
+    )
+    try:
+        heard = await heard_events(tools)
+        await until(lambda: len(heard) >= 2, 3.0)
+        said = {(event.kind, event.speech()) for _, event in heard}
+        assert said == {
+            ("message", t("timer.missed", "fr", name="gâteau")),
+            ("ring", t("timer.late", "fr", name="œufs")),
+        }
+    finally:
+        await tools.aclose()
+
+
+async def test_a_closed_plugin_does_not_start_again(plugins: Path, tmp_path: Path) -> None:
+    tools = load(plugins, host_for(tmp_path), tmp_path)
+    assert (await run(tools, "meta")).status is ToolStatus.DONE
+    await close(tools)
+    outcome = await run(tools, "meta")
+    assert outcome.status is ToolStatus.FAILED and "not running" in outcome.summary

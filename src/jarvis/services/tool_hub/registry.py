@@ -116,6 +116,8 @@ class ToolRegistry:
         collection of ids does it for those plugins only (the evaluations' timers and
         memory, whose state each case sets).
         """
+        if isinstance(in_process, str):
+            raise TypeError("in_process: a bool or a collection of plugin ids, not a string")
         owned = False
         sinks: list[ToolRegistry] = []  # the registry, once built: in-process events go to it
         manifests = load_manifests(directory)
@@ -217,7 +219,8 @@ class ToolRegistry:
         """Start the stdio plugins now, not at their first call (M2-02), and run the
         in-process plugins' start hooks (M2-03)."""
         if self._services is not None:
-            for hook in self._services.on_start:
+            hooks, self._services.on_start[:] = list(self._services.on_start), []
+            for hook in hooks:  # once: a second `start` must not restore twice
                 await hook()
         if self.host is not None:
             await self.host.start()

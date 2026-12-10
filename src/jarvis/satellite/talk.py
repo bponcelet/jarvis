@@ -214,6 +214,7 @@ class Talk:
         self._stopped: set[str] = set()  # ring ids "stop" ended: a late ring is ignored
         self._playing: dict[str, asyncio.Task[None]] = {}  # one playback per ring id
         self._notes: list[PluginEvent] = []  # said after the next answer (`timer.missed`)
+        self._closed = False  # Jarvis is stopping: no ring starts any more
         self._registry: ToolRegistry | None = None
         self.timings: list[TurnTimings] = []
 
@@ -230,6 +231,8 @@ class Talk:
     async def on_event(self, plugin_id: str, event: PluginEvent) -> None:
         """A plugin's event (ADR 0018): a ring is played, a message waits for the next
         answer. Returns at once: the plugin is not held while Jarvis speaks."""
+        if self._closed:
+            return
         if event.kind == "message":
             if len(self._notes) < MAX_NOTES:
                 self._notes.append(event)
@@ -245,7 +248,11 @@ class Talk:
         task.add_done_callback(lambda _: self._playing.pop(ring_id, None))
 
     async def close(self) -> None:
-        """Silence the rings being played (Jarvis is stopping)."""
+        """Jarvis is stopping: silence the rings being played, and start no other."""
+        self._closed = True
+        await self._silence()
+
+    async def _silence(self) -> None:
         tasks = list(self._playing.values())
         for task in tasks:
             task.cancel()
@@ -509,27 +516,37 @@ class Talk:
         now = time.monotonic()
         ringing: dict[str, set[str]] = {}
         for ring_id, (plugin_id, heard) in self._rings.items():
-            if now - heard < self._ring_gone_s:
+            if now - heard < self._ring_gone_s:  # older ones stopped at their timeout
                 ringing.setdefault(plugin_id, set()).add(ring_id)
-        self._stopped.update(self._rings)
         self._rings.clear()
         if len(self._stopped) > MAX_STOPPED:
             self._stopped.clear()  # old ids: their plugins stopped ringing them long ago
-            self._stopped.update(id_ for ids in ringing.values() for id_ in ids)
-        await self.close()
-        said: dict[str, str] = {}
-        if self._registry is None:
-            return said
-        for plugin_id, ring_ids in ringing.items():
-            outcome = await self._registry.stop(
-                plugin_id,
-                ring_ids,
-                conversation_id=self._conversation_id,
-                profile_id=None,  # until voices are recognised (M3)
-                lang=lang,
+        self._stopped.update(ring_id for ids in ringing.values() for ring_id in ids)
+        await self._silence()
+        registry = self._registry
+        if registry is None or not ringing:
+            return {}
+        outcomes = await asyncio.gather(
+            *(
+                registry.stop(
+                    plugin_id,
+                    ring_ids,
+                    conversation_id=self._conversation_id,
+                    profile_id=None,  # until voices are recognised (M3)
+                    lang=lang,
+                )
+                for plugin_id, ring_ids in ringing.items()
             )
-            if outcome is not None and outcome.status is ToolStatus.DONE and outcome.speech:
-                said[outcome.speech] = lang
+        )
+        said: dict[str, str] = {}
+        for outcome in outcomes:
+            if outcome is None:
+                continue
+            if outcome.status is ToolStatus.DONE:
+                if outcome.speech:
+                    said[outcome.speech] = lang
+            else:  # the plugin is down, or `policy` said no: never a silent failure
+                said[outcome.speech or t("tool.failed", lang)] = lang
         return said
 
     async def _ring(self, event: PluginEvent, ring_id: str) -> None:

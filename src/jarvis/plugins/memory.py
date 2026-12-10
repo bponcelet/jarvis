@@ -28,6 +28,9 @@ from jarvis.shared.i18n import t
 log = logging.getLogger(__name__)
 
 AMBIGUOUS_SHOWN = 3  # facts read out when several match
+# Each one read out that long at most: the speech fits the result envelope (500
+# characters) whatever the facts' length (review of M2-03).
+AMBIGUOUS_CHARS = 120
 
 
 class _Fact(BaseModel):
@@ -69,7 +72,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             speech = t("memory.not_found", context.lang)
             return ToolOutcome(ToolStatus.FAILED, "no such fact", speech=speech)
         if len(found) > 1:
-            facts = " ; ".join(fact.text for fact in found[:AMBIGUOUS_SHOWN])
+            facts = " ; ".join(_short(fact.text) for fact in found[:AMBIGUOUS_SHOWN])
             speech = t("memory.ambiguous", context.lang, facts=facts)
             return ToolOutcome(ToolStatus.FAILED, f"{len(found)} facts match", speech=speech)
         (fact,) = found
@@ -79,6 +82,12 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, "fact deleted", speech=speech)
 
     return {"memory.remember": remember, "memory.forget": forget}
+
+
+def _short(text: str) -> str:
+    if len(text) <= AMBIGUOUS_CHARS:
+        return text
+    return text[: AMBIGUOUS_CHARS - 1].rsplit(" ", 1)[0] + "…"
 
 
 def _clean(text: str) -> str:

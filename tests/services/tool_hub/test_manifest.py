@@ -163,6 +163,8 @@ def test_the_repository_manifests_load() -> None:
     # Rings are events, and "stop" calls the hidden stop tool (M2-03).
     assert timers.events and timers.stop == "timer.stop"
     assert [tool.name for tool in timers.tools if tool.hidden] == ["timer.stop"]
+    stop = next(tool for tool in timers.tools if tool.name == "timer.stop")
+    assert stop.timeout_s == 2  # "stop" is confirmed at once, or not at all
 
 
 STDIO = VALID.replace(

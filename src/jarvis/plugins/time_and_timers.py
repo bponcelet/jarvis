@@ -13,7 +13,11 @@ Since M2-03 the timers run in this plugin's own process (ADR 0018):
 from __future__ import annotations
 
 import itertools
+import logging
+import sqlite3
+import uuid
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -38,6 +42,8 @@ from jarvis.shared.clock import local_time
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
+log = logging.getLogger(__name__)
+
 MAX_MINUTES = 24 * 60
 
 
@@ -51,7 +57,7 @@ class _Cancel(BaseModel):
 
 
 class _Stop(BaseModel):
-    ring_ids: list[str] = Field(min_length=1, max_length=16)
+    ring_ids: list[str] = Field(min_length=1, max_length=64)
 
 
 def create(services: PluginServices) -> Mapping[str, Handler]:
@@ -108,18 +114,35 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
     }
 
 
+def _open_store(folder: Path) -> TimerStore:
+    """The plugin's file; a damaged one is set aside, so that the timers still work."""
+    path = folder / "timers.sqlite3"
+    try:
+        store = TimerStore(path)
+        store.all()
+        return store
+    except sqlite3.DatabaseError as exc:
+        aside = path.with_name(f"timers-damaged-{uuid.uuid4().hex[:8]}.sqlite3")
+        path.replace(aside)
+        log.warning("timers file damaged (%s): set aside, starting empty", type(exc).__name__)
+        return TimerStore(path)
+
+
 def _own_timers(services: PluginServices) -> Timers:
     """The timers of this process: each ring is an event for Jarvis (M2-03)."""
     publish = services.publish
     if publish is None:
         raise ValueError("the time_and_timers plugin needs the timers service or events")
     rings = itertools.count(1)
+    # Unique to this process: a restarted plugin's rings are not taken for repeats Jarvis
+    # already heard (review of M2-03).
+    process = uuid.uuid4().hex[:8]
 
     async def ring(timer: Timer) -> None:
         message, values = timer_message("late" if timer.late else "done", timer.label, timer.lang)
         await publish(
             PluginEvent(
-                event_id=f"{timer.id}_{next(rings)}",
+                event_id=f"{timer.id}_{process}_{next(rings)}",
                 kind="ring",
                 ring_id=timer.id,
                 message=message,
@@ -130,7 +153,7 @@ def _own_timers(services: PluginServices) -> Timers:
 
     async def missed(timer: Timer) -> None:
         message, values = timer_message("missed", timer.label, timer.lang)
-        event_id = f"{timer.id}_missed"
+        event_id = f"{timer.id}_{process}_missed"
         await publish(
             PluginEvent(
                 event_id=event_id,
@@ -141,7 +164,7 @@ def _own_timers(services: PluginServices) -> Timers:
             )
         )
 
-    store = TimerStore(services.data_dir / "timers.sqlite3") if services.data_dir else None
+    store = _open_store(services.data_dir) if services.data_dir else None
     settings = services.config.timers
     timers = Timers(
         ring,

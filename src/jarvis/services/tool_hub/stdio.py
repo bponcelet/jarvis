@@ -194,6 +194,8 @@ class StdioPlugin:
             # Its timers must ring after a crash while idle, not at the next call.
             self._revive = asyncio.create_task(self._revive_when_stopped())
         async with self._starting:
+            if self._closed:
+                raise PluginUnavailableError(f"plugin {self.manifest.id} is closed")
             if self.running:
                 return
             now = self._clock()
@@ -325,6 +327,10 @@ class StdioPlugin:
             async with client.listen(resource_subscriptions=[EVENTS_URI]) as updates:
                 entered = True
                 ready.set_result(None)
+                if self.manifest.events:
+                    # What it published before Jarvis listened: a timer restored at start
+                    # rings late or is missed before the session exists (review of M2-03).
+                    await self._deliver(client)
                 stop = asyncio.create_task(self._stop.wait())
                 try:
                     while not self._stop.is_set():

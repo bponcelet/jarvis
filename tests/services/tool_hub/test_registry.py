@@ -554,3 +554,9 @@ async def test_the_model_cannot_call_a_hidden_tool() -> None:
         assert "unknown tool" in outcome.summary
     finally:
         await tools.aclose()
+
+
+def test_in_process_takes_plugin_ids_not_a_string() -> None:
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    with pytest.raises(TypeError):
+        ToolRegistry.load(PluginServices(config=config), in_process="memory")  # type: ignore[arg-type]

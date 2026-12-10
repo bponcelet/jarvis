@@ -30,7 +30,7 @@ from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
-from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices
+from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import (
     AudioSettings,
@@ -47,6 +47,7 @@ from jarvis.shared.engines import (
     ToolCallRequest,
     ToolSpec,
 )
+from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
 from .fakes import FakeInput, FakeKeys, FakeOutput, device_table
@@ -647,6 +648,34 @@ async def test_a_ring_after_stop_is_ignored() -> None:
     await harness.play(100, sleep=0.002)
     await harness.quit()
     assert harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr")) == 1
+
+
+async def test_a_stop_that_fails_says_so() -> None:
+    harness = Harness(tools=True)
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+
+    async def plugin_down(*args: Any, **kwargs: Any) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.FAILED, "the plugin is not running")
+
+    harness.registry.stop = plugin_down  # type: ignore[method-assign]
+    harness.transcriber.text = "Stop."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    assert (t("tool.failed", "fr"), "fr") in harness.synthesizer.spoken
+
+
+async def test_no_ring_starts_once_jarvis_is_stopping() -> None:
+    harness = Harness(tools=True)
+    await asyncio.sleep(0)
+    await harness.quit()
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await asyncio.sleep(0.05)
+    assert "ringing" not in harness.printed and harness.synthesizer.spoken == []
 
 
 async def test_a_missed_timer_is_said_after_the_next_answer() -> None:

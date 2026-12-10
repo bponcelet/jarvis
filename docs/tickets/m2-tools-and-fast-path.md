@@ -191,11 +191,75 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Memory.** It follows ADR 0018's exception. The recall that builds each turn's context stays in the memory service.
 - **Talk loop.** `jarvis talk` no longer owns the timers. It only plays the rings it is told about.
 
+**What changed**
+- **Timers in their plugin's process.**
+  - `Timers` keeps its behaviour and gains a `TimerStore`: running timers are rows of `data/plugins/time_and_timers/timers.sqlite3`, committed at each change. A timer that rang to its timeout, was stopped or was cancelled leaves the file. Jarvis stopping or crashing leaves the others there.
+  - `restore()` at start: a timer still running goes on; one that ended less than 10 minutes ago rings late (`timer.late`); an older one is dropped and reported (`timer.missed`).
+  - Without a `Timers` from its caller, the plugin makes its own. Each ring is a `PluginEvent` (`kind: ring`, the timer's `ring_id`, `timer.done` or `timer.late`).
+  - `timer.stop` is a hidden tool, called with ring ids. The manifest names it in a new field, `stop`, which must name one of the plugin's hidden tools.
+- **"Stop" through `policy`.** `talk.py` no longer owns the timers, and no longer stops them without `policy`.
+  - It plays the rings it is told about (`Talk.on_event`), one at a time per ring id, and returns at once: the plugin is never held by the speaker.
+  - "Stop" silences the ring at once, then calls `ToolRegistry.stop` for each plugin it heard ring, with the ring ids. That goes through `policy` like any call. A ring that arrives after "stop" is ignored.
+  - A `message` event (`timer.missed`) is said after the next answer, which keeps its latency.
+- **Hidden tools.** The model calling one gets "unknown tool": only Jarvis calls them.
+- **Restart without a call.** A plugin that sends events is restarted by `PluginHost` once it stopped, at most once per `restart_after_s`, without waiting for a call: a timers plugin that crashed while idle still rings.
+- **Memory in its process** (ADR 0018's exception). The plugin opens the memory service's file (`memory.db_path`). The manifest loader refuses the `memory` section to any other plugin. The recall stays in Jarvis's process and reads the same file.
+- **Plugin services.** `data_dir` (the plugin's folder under `serve`), and `on_start` / `on_stop` hooks, run by the server's lifespan, or by the registry for a plugin loaded in process. In process, a plugin's events reach the registry's `on_event`, as over stdio. A setting ending in `_path` reaches the plugin absolute, since it runs in its own folder.
+- **Evaluations.**
+  - The tool-calling suite keeps the timers and the memory in Jarvis's process: each case sets running timers and remembered facts. Its prompt fingerprint is unchanged (`68ed10b44db2`).
+  - The latency suite runs every plugin in its own process, in a temporary folder with its own memory file, emptied before each request; the timers are cancelled after it.
+  - Both suites keep the plugins' folders out of the repository's `data/`. The end-to-end test does too.
+- **Docs.** ADR 0018 has a follow-up for M2-03; `plugins/README.md` follows.
+- **No new dependency.**
+
+**Measurements**
+- **Latency suite** (`jarvis eval latency`, 50 requests; every plugin in its own process on the branch, the timers and the memory in process on main). Branch and main ran alternately, twice each. The GPU's 33 W cap came and went during the session, so two runs are valid: main at 90 W and the branch at 98 W.
+
+  | median first audio | main | branch |
+  |---|---|---|
+  | `tool` (time, timers, weather) | 815 ms | 744 ms |
+  | `fast` ("stop", "oublie…") | 525 ms | 514 ms |
+  | `question` (no tool) | 693 ms | 719 ms |
+
+  The `tool` and `fast` medians do not rise; the differences are within run-to-run noise (see `question`, which no tool touches). Measured before the review's fixes, which leave a turn's path as it was.
+- **Per call** (CPU, median of 200 calls, `ToolRegistry.run` in process against stdio):
+
+  | tool | in process | stdio | added |
+  |---|---|---|---|
+  | `time.now` | 0.05 ms | 1.15 ms | 1.10 ms |
+  | `timer.start` | 0.05 ms | 4.83 ms | 4.78 ms (includes the SQLite writes) |
+  | `memory.remember` | 1.73 ms | 3.31 ms | 1.58 ms |
+  | `memory.forget` | 1.72 ms | 2.95 ms | 1.23 ms |
+- **Tool-calling suite**, timers, memory and time categories, 3 runs each, same prompt fingerprint (`68ed10b44db2`): timers 97% (192/198; the last full runs gave 189 to 191), memory 100% (153/153), time 100% (78/78). The timer misses are the known ones ("Combien de temps pour le gâteau ?", "Arrête le minuteur"). Weather and web search did not change since M2-02 (100% and 98%).
+
+**After review**
+- **Restored events are heard at once.** A timer restored at start rang or was reported before Jarvis listened, and waited for the next ring (10 s), or forever for a lone missed timer. Jarvis now reads the pending events when the listen starts.
+- **A ringing timer is never "late" after a restart.** Its first ring is stored (`rang_at`): after a restart it rings on, as "done", for the rest of its 5 minutes, and is never reported missed.
+- **Event ids are unique per process**, so a restarted plugin's rings are not dropped as repeats.
+- **The fake clock drives the whole timer**: `Timers` takes `clock` and `sleep`, and the ring window follows the clock. The fake-clock tests ring at the end, repeat every 10 s for 5 minutes, and stop.
+- **"Stop"** calls the plugins at once rather than in turn, `timer.stop` answers within 2 s, and a stop that fails says `tool.failed`.
+- **Hardening.**
+  - No ring starts while Jarvis stops.
+  - A closed plugin does not start again.
+  - A damaged timers file is set aside.
+  - The evaluations' reset also cancels ringing timers.
+  - "Ambiguous" memory answers fit the result envelope.
+  - `in_process` refuses a string.
+
+**Limits**
+- **`export` and `erase` for the timers** are deferred to M2-06, which adds alarms to the same file.
+- **The memory section is guarded by the plugin's id** in the manifest loader. A third-party plugin named `memory` would also need to replace the repository's.
+- **A late ring repeats its "late" sentence** at each repeat, until "stop" or the timeout.
+- **A crashed timers plugin comes back within the restart window** (60 s), without waiting for a call. A timer that ends meanwhile rings up to a minute late.
+- **"Stop" sends the rings heard** in the last `max(60 s, 3 × ring_interval_s)`. With the default interval of 10 s, that covers every ring still repeating.
+- **Two processes open the memory file**: the plugin writes it, and Jarvis reads it for the recall. Nothing writes from Jarvis's side, and SQLite's default busy timeout of 5 s covers a read during a write.
+- **The tool-calling suite does not cross the process boundary for the timers and the memory**, by design: their state is set per case. The latency suite and the end-to-end test do.
+
 **Acceptance criteria**
-- [ ] The timer and memory unit and model tests keep their meaning (adapted only for the transport).
-- [ ] With a fake clock: a timer still rings within 1 s of its end, repeats, and stops on "stop"; it survives a plugin crash.
-- [ ] The whole tool-calling suite stays at its level.
-- [ ] The latency suite's `tool` and `fast` medians do not rise by more than 50 ms.
+- [x] The timer and memory unit and model tests keep their meaning (adapted only for the transport). The talk tests now ring through the plugin's events; the model tests and the tool-calling suite keep the timers and memory in process.
+- [x] With a fake clock: a timer still rings within 1 s of its end, repeats, and stops on "stop"; it survives a plugin crash (`tests/services/scheduler/test_timers.py`). Over stdio, with real processes: it rings, repeats and stops through `policy`; after a hard kill, it resumes or rings late; a plugin that crashed while idle comes back without a call (`tests/services/tool_hub/test_stdio.py`).
+- [x] The whole tool-calling suite stays at its level. Result: same prompt fingerprint (`68ed10b44db2`); timers 97%, memory 100%, time 100%, 3 runs each.
+- [x] The latency suite's `tool` and `fast` medians do not rise by more than 50 ms. Result: `tool` 815 → 744 ms, `fast` 525 → 514 ms (uncapped GPU, one valid run each).
 
 ## M2-04 — Timers and the time without the model
 
@@ -260,6 +324,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Ringing.** The alarm rings on the device that set it (`jarvis/device_id`) until "stop".
 - **Ownership.** The alarm belongs to the person who set it (`profile_id`).
 - **Fast path.** The grammar covers the simple forms.
+- **Data rights.** The timers plugin gets its hidden `export` and `erase(profile_id)` tools, for its timers and alarms (deferred from M2-03, ADR 0018).
 
 **Acceptance criteria**
 - [ ] With a fake clock, unit tests cover:

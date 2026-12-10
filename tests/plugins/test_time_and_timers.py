@@ -223,3 +223,25 @@ async def test_a_timer_that_ended_meanwhile_rings_late_or_is_reported_missed(
 def test_in_this_process_the_plugin_needs_timers_or_events() -> None:
     with pytest.raises(ValueError, match="events"):
         create(PluginServices(config=JarvisConfig(llm=LLMSettings(model="m"))))
+
+
+async def test_after_a_restart_a_ringing_timer_rings_on_under_new_event_ids(
+    tmp_path: Path,
+) -> None:
+    # Jarvis drops repeated event ids: a restarted process must not reuse them, and a
+    # timer it was ringing goes on, as "done", not "late" (review of M2-03).
+    first = Published()
+    tools, services = await own(tmp_path, first)
+    await tools["timer.start"]({"label": "pâtes", "minutes": 0.01}, CONTEXT)
+    await asyncio.sleep(1.15)
+    await stopped(services)
+    second = Published()
+    _, services = await own(tmp_path, second)
+    try:
+        await asyncio.sleep(0.1)
+        assert first.events and second.events
+        assert {e.event_id for e in first.events}.isdisjoint(e.event_id for e in second.events)
+        assert {e.ring_id for e in second.events} == {first.events[0].ring_id}
+        assert {e.message for e in second.events} == {"timer.done"}
+    finally:
+        await stopped(services)

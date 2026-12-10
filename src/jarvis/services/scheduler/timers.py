@@ -6,8 +6,12 @@ itself after `ring_timeout_s` when nobody answers.
 Since M2-03 the timers live in the timers plugin's process (ADR 0018), and with a
 `TimerStore` they survive a crash. At start, `restore()` brings them back:
 - a timer still running goes on;
-- one that ended less than `LATE_S` ago rings late, saying so;
+- one that was ringing rings again for the rest of its `ring_timeout_s`, then is
+  dropped: the family heard it at least once;
+- one that ended unheard less than `LATE_S` ago rings late, saying so;
 - an older one is dropped, and `on_missed` reports it.
+
+`clock` and `sleep` drive the whole timer, its rings included: tests run on a fake clock.
 
 Labels are personal data: they are never logged.
 """
@@ -39,6 +43,7 @@ class Timer:
     ends_at: float = 0.0  # seconds since the epoch: a crash does not stop the wall clock
     id: str = field(default_factory=lambda: f"timer_{uuid.uuid4().hex[:12]}")
     late: bool = False  # it ended while the plugin was down (M2-03)
+    rang_at: float | None = None  # its first ring, seconds since the epoch
 
     @property
     def key(self) -> str:
@@ -85,15 +90,16 @@ class TimerStore:
         with self._db:
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS timer (id TEXT PRIMARY KEY, label TEXT NOT NULL, "
-                "lang TEXT NOT NULL, duration_s REAL NOT NULL, ends_at REAL NOT NULL)"
+                "lang TEXT NOT NULL, duration_s REAL NOT NULL, ends_at REAL NOT NULL, "
+                "rang_at REAL)"
             )
 
     def save(self, timer: Timer) -> None:
         with self._db:
             self._db.execute(
-                "INSERT OR REPLACE INTO timer (id, label, lang, duration_s, ends_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (timer.id, timer.label, timer.lang, timer.duration_s, timer.ends_at),
+                "INSERT OR REPLACE INTO timer (id, label, lang, duration_s, ends_at, rang_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (timer.id, timer.label, timer.lang, timer.duration_s, timer.ends_at, timer.rang_at),
             )
 
     def delete(self, timer_id: str) -> None:
@@ -102,11 +108,11 @@ class TimerStore:
 
     def all(self) -> list[Timer]:
         rows = self._db.execute(
-            "SELECT id, label, lang, duration_s, ends_at FROM timer ORDER BY ends_at"
+            "SELECT id, label, lang, duration_s, ends_at, rang_at FROM timer ORDER BY ends_at"
         ).fetchall()
         return [
-            Timer(label, duration_s, lang, ends_at=ends_at, id=timer_id)
-            for timer_id, label, lang, duration_s, ends_at in rows
+            Timer(label, duration_s, lang, ends_at=ends_at, id=timer_id, rang_at=rang_at)
+            for timer_id, label, lang, duration_s, ends_at, rang_at in rows
         ]
 
     def close(self) -> None:
@@ -123,6 +129,7 @@ class Timers:
         store: TimerStore | None = None,
         on_missed: RingCallback | None = None,
         clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._on_ring = on_ring
         self._on_missed = on_missed
@@ -130,6 +137,7 @@ class Timers:
         self._timeout = ring_timeout_s
         self._store = store
         self._clock = clock
+        self._sleep = sleep
         self._tasks: dict[str, tuple[Timer, asyncio.Task[None]]] = {}
         self._ringing: dict[str, Timer] = {}
 
@@ -151,6 +159,12 @@ class Timers:
             return
         now = self._clock()
         for timer in self._store.all():
+            if timer.rang_at is not None:
+                if now < timer.rang_at + self._timeout:
+                    self._schedule(timer)  # it was ringing: the rest of its ring window
+                else:
+                    self._store.delete(timer.id)  # heard, and rang to its end
+                continue
             if timer.ends_at > now - LATE_S:
                 timer.late = timer.ends_at <= now
                 self._schedule(timer)
@@ -217,18 +231,24 @@ class Timers:
     async def _run(self, timer: Timer) -> None:
         finished = False
         try:
-            await asyncio.sleep(max(0.0, timer.ends_at - self._clock()))
+            await self._sleep(max(0.0, timer.ends_at - self._clock()))
             self._ringing[timer.key] = timer
-            deadline = time.monotonic() + self._timeout
+            if timer.rang_at is None:
+                timer.rang_at = self._clock()
+                if self._store is not None:
+                    self._store.save(timer)  # a restart does not say "late" for a heard ring
+            deadline = timer.rang_at + self._timeout
             while True:
                 try:
                     await self._on_ring(timer)
                 except Exception as exc:
                     log.warning("timer ring failed (%s)", type(exc).__name__)
-                if time.monotonic() + self._interval > deadline:
+                if self._ringing.get(timer.key) is not timer:
+                    return  # stopped or cancelled during its ring
+                if self._clock() + self._interval > deadline:
                     log.info("timer stopped ringing: nobody answered")
                     break
-                await asyncio.sleep(self._interval)
+                await self._sleep(self._interval)
             finished = True
         finally:
             current = self._tasks.get(timer.key)
