@@ -81,6 +81,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | Echo cancellation (optional) | WebRTC APM (AEC3) through LiveKit's `livekit` | Apache-2.0; bundles FFmpeg under LGPL-2.1, statically linked ([ADR 0016](adr/0016-echo-cancellation-with-livekit-apm.md)) | A headset; the M1-08 level gate | Removes Jarvis's own voice from the microphone on loudspeakers (M1-13) |
 | Wake word | Our own small network over Google's speech_embedding (converted to ONNX by us), trained on Kokoro voices and Common Voice FR ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)) | Apache 2.0 (extractor, Kokoro); CC0 (Common Voice) | microWakeWord (Apache 2.0) | No openWakeWord code or model: its bundled models are CC BY-NC-SA and its ONNX extractor files have no confirmed license |
 | Speaker identification | SpeechBrain ECAPA-TDNN | Apache 2.0 | pyannote | 192-value embedding, cosine similarity |
+| Text embeddings | multilingual-e5-small, ONNX on the CPU | MIT | Any model behind `Embedder` (configuration) | Chooses the tools of a turn (M2-01), about 7 ms; may serve memory in M5 |
 | Speech synthesis | Kokoro | Apache 2.0 | Piper (GPL-3.0, separate service only) | More natural than Piper; sentence-level streaming |
 | Web search | Self-hosted SearXNG | AGPL-3.0 | — | Separate, unmodified service |
 | Encyclopedia | Kiwix-serve, Wikipedia | GPL-3.0 | — | Separate service |

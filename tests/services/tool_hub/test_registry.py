@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
+import numpy as np
+import numpy.typing as npt
 import pytest
 
 from jarvis.backends.fake import FakeEmbedder
@@ -15,7 +19,7 @@ from jarvis.services.tool_hub.manifest import ManifestError
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import MAX_TOOLS, ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
-from jarvis.shared.engines import ToolCallRequest
+from jarvis.shared.engines import EmbeddingRole, EngineUnavailableError, ToolCallRequest
 from jarvis.shared.events import ActionDecision, Decision, ToolStatus
 
 from . import plugins
@@ -202,11 +206,76 @@ async def test_within_the_budget_every_allowed_tool_is_offered(plugin_dir: Path)
 
 
 async def test_beyond_the_budget_the_nearest_tools_are_offered(plugin_dir: Path) -> None:
-    # M2-01: twelve room tools and three kitchen ones; the budget is 8 (ADR 0004).
+    # M2-01: twelve room tools and three kitchen ones; the budget is 8 (ADR 0004). The
+    # hallway comes last in load order: only the embedding brings it in.
     tools = rooms_registry(plugin_dir, FakeEmbedder())
-    chosen = await offered(tools, "Please light the garage.")
-    assert len(chosen) == MAX_TOOLS and "rooms_light_c" in chosen
+    chosen = await offered(tools, "Please light the hallway.")
+    assert len(chosen) == MAX_TOOLS and "rooms_light_l" in chosen
     assert chosen == [spec.name for spec in tools.specs(None) if spec.name in chosen]  # load order
+    assert "kitchen_timer" not in chosen  # "Start a timer." shares no word
+
+
+def with_remembering_room(plugin_dir: Path) -> Path:
+    """The laundry tool is offered only when the request holds a "remember" phrase."""
+    path = with_rooms(plugin_dir) / "rooms" / "manifest.yaml"
+    text = path.read_text(encoding="utf-8").replace(
+        "description: Light the laundry.\n",
+        "description: Light the laundry.\n    offered_when: memory.remember_words\n",
+    )
+    path.write_text(text, encoding="utf-8")
+    return plugin_dir
+
+
+async def test_a_tool_asked_by_its_words_is_kept_beyond_the_budget(plugin_dir: Path) -> None:
+    tools = ToolRegistry.load(
+        services(), directory=with_remembering_room(plugin_dir), embedder=FakeEmbedder()
+    )
+    chosen = [s.name for s in await tools.offered(None, "Souviens-toi du garage.", "fr")]
+    assert "rooms_light_k" in chosen and len(chosen) == MAX_TOOLS
+    without = [s.name for s in await tools.offered(None, "Allume le garage.", "fr")]
+    assert "rooms_light_k" not in without
+
+
+async def test_forced_tools_are_cut_at_the_budget_without_embedding(plugin_dir: Path) -> None:
+    embedder = FakeEmbedder()
+    tools = ToolRegistry.load(
+        services(),
+        directory=with_remembering_room(plugin_dir),
+        embedder=embedder,
+        max_per_turn=1,
+    )
+    chosen = await tools.offered(
+        None, "Souviens-toi du garage.", "fr", keep=("kitchen_timer", "nowhere", "kitchen_timer")
+    )
+    assert [spec.name for spec in chosen] == ["rooms_light_k"]  # asked first, then kept
+    assert embedder.calls == 0  # nothing left to choose
+
+
+async def test_tools_are_embedded_once(plugin_dir: Path) -> None:
+    embedder = FakeEmbedder()
+    tools = rooms_registry(plugin_dir, embedder)
+    await tools.warm_up()
+    assert embedder.calls == 1
+    await asyncio.gather(*(offered(tools, f"Light the {room}.") for room in ("attic", "porch")))
+    assert embedder.calls == 3  # one query per turn, the tools never again
+
+
+class BrokenEmbedder(FakeEmbedder):
+    async def embed(self, texts: Sequence[str], role: EmbeddingRole) -> npt.NDArray[np.float32]:
+        raise EngineUnavailableError("no model")
+
+
+async def test_a_broken_embedder_falls_back_to_the_first_tools(
+    plugin_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Review of M2-01: a missing model must not make every turn fail.
+    caplog.set_level(logging.WARNING)
+    tools = rooms_registry(plugin_dir, BrokenEmbedder())
+    await tools.warm_up()  # says nothing, fails nothing
+    first = [spec.name for spec in tools.specs(None)][:MAX_TOOLS]
+    assert await offered(tools, "Please light the hallway.") == first
+    assert await offered(tools, "Light the porch.") == first
+    assert sum("embedder" in r.getMessage() for r in caplog.records) == 1
 
 
 async def test_policy_filters_before_the_selection(plugin_dir: Path) -> None:

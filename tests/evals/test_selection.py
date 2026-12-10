@@ -31,9 +31,10 @@ async def test_the_expected_tool_is_offered_or_reported() -> None:
     ]
     ticks = iter(range(100))
     run = await selection.run_selection(tools, cases, clock=lambda: next(ticks) / 1000)
-    assert (run.tools, run.cases, run.found) == (16, 2, 2) and run.misses == []
+    assert (run.tools, run.budget, run.cases, run.found) == (16, 8, 2, 2) and run.misses == []
+    assert len(run.texts) == 12
     assert run.median_ms == 1.0
-    assert "16 tools, 2 cases" in selection.report(run)
+    assert "16 tools, 8 per turn, 2 cases" in selection.report(run)
 
 
 async def test_a_miss_names_what_was_offered() -> None:
@@ -44,9 +45,11 @@ async def test_a_miss_names_what_was_offered() -> None:
 
 
 def test_each_run_is_one_line(tmp_path: Path) -> None:
-    run = selection.SelectionRun(tools=16, cases=4, found=3, median_ms=2.0, p95_ms=3.5)
+    run = selection.SelectionRun(
+        tools=16, budget=8, texts="abc", cases=4, found=3, median_ms=2.0, p95_ms=3.5
+    )
     path = tmp_path / "selection.md"
     selection.save(run, "e5", path)
     selection.save(run, "e5", path)
     rows = [line for line in path.read_text(encoding="utf-8").splitlines() if "| e5 |" in line]
-    assert len(rows) == 2 and "3/4 (75.0%)" in rows[0]
+    assert len(rows) == 2 and "| 8 | abc | 4 | 3/4 (75.0%)" in rows[0]

@@ -37,7 +37,12 @@ from jarvis.services.tool_hub.plugin import (
     ToolContext,
     ToolOutcome,
 )
-from jarvis.shared.engines import Embedder, ToolCallRequest, ToolSpec
+from jarvis.shared.engines import (
+    Embedder,
+    EngineUnavailableError,
+    ToolCallRequest,
+    ToolSpec,
+)
 from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
 from jarvis.shared.i18n import mentions, t
 
@@ -156,37 +161,61 @@ class ToolRegistry:
         asked = [n for n in names if self._tools[n].manifest.offered_when is not None]
         chosen = list(dict.fromkeys([*asked, *(n for n in keep if n in names)]))[: self._max]
         rest = [n for n in names if n not in chosen]
-        if self._embedder is None:
-            if not self._warned:
-                log.warning(
-                    "%d tools and no embedder: the first %d are offered", len(names), self._max
-                )
-                self._warned = True
-            chosen += rest[: self._max - len(chosen)]
-        else:
-            vectors = await self._passages(rest)
-            query = (await self._embedder.embed([request], "query"))[0]
-            scores = np.stack([vectors[n] for n in rest]) @ query
-            nearest = np.argsort(-scores, kind="stable")[: self._max - len(chosen)]
-            chosen += [rest[int(i)] for i in nearest]
+        room = self._max - len(chosen)
+        if room > 0:
+            chosen += await self._nearest(request, rest, room)
         kept = set(chosen)
         return [spec for spec in allowed if spec.name in kept]
 
+    @property
+    def max_per_turn(self) -> int:
+        return self._max
+
+    @property
+    def chooses(self) -> bool:
+        """Whether turns choose their tools: more loaded tools than the budget, and an
+        embedder to choose with."""
+        return self._embedder is not None and len(self._tools) > self._max
+
     async def warm_up(self) -> None:
-        """Embed every tool now, not during the first turn that needs it."""
-        if self._embedder is not None and len(self._tools) > self._max:
-            await self._passages(list(self._tools))
+        """Embed every tool now, not during the first turn that needs it. A model that
+        cannot load is logged here, and turns fall back to the first tools."""
+        if self.chooses:
+            try:
+                await self._passages(list(self._tools))
+            except EngineUnavailableError as exc:
+                self._fall_back(f"the embedder failed ({exc})")
+
+    async def _nearest(self, request: str, names: list[str], count: int) -> list[str]:
+        """The `count` tools of `names` nearest to `request`; the first ones without an
+        embedder, or when it fails (review of M2-01: never every turn failing)."""
+        if self._embedder is None:
+            self._fall_back("no embedder")
+            return names[:count]
+        try:
+            vectors = await self._passages(names)
+            query = (await self._embedder.embed([request], "query"))[0]
+        except EngineUnavailableError as exc:
+            self._fall_back(f"the embedder failed ({exc})")
+            return names[:count]
+        scores = np.stack([vectors[n] for n in names]) @ query
+        return [names[int(i)] for i in np.argsort(-scores, kind="stable")[:count]]
+
+    def _fall_back(self, why: str) -> None:
+        if not self._warned:
+            log.warning("%s: beyond %d tools, the first ones are offered", why, self._max)
+            self._warned = True
 
     async def _passages(self, names: Sequence[str]) -> dict[str, npt.NDArray[np.float32]]:
         assert self._embedder is not None
         async with self._embedding:
             missing = [n for n in names if n not in self._vectors]
             if missing:
-                rows = await self._embedder.embed([self._passage(n) for n in missing], "passage")
+                rows = await self._embedder.embed([self.passage(n) for n in missing], "passage")
                 self._vectors.update(zip(missing, rows, strict=True))
         return self._vectors
 
-    def _passage(self, model_name: str) -> str:
+    def passage(self, model_name: str) -> str:
         """A tool as embedded: its description, then its examples in every language."""
         manifest = self._tools[model_name].manifest
         examples = [text for texts in manifest.examples.values() for text in texts]

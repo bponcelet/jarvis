@@ -150,15 +150,18 @@ def make_embedder(config: JarvisConfig) -> Embedder | None:
 
 
 class _LazyEmbedder:
+    """Loads once, in one shared task: a turn cancelled during the load (barge-in) does
+    not start a second one. A load that failed is not retried in this run: offline,
+    each turn would otherwise wait for a download attempt (review of M2-01)."""
+
     def __init__(self, settings: ToolSettings) -> None:
         self._settings = settings
-        self._loaded: Embedder | None = None
-        self._loading = asyncio.Lock()
+        self._load: asyncio.Task[Embedder] | None = None
 
     async def embed(self, texts: Sequence[str], role: EmbeddingRole) -> npt.NDArray[np.float32]:
-        async with self._loading:
-            if self._loaded is None:
-                from jarvis.backends.onnx_embedder import OnnxEmbedder
+        if self._load is None:
+            from jarvis.backends.onnx_embedder import OnnxEmbedder
 
-                self._loaded = await asyncio.to_thread(OnnxEmbedder.load, self._settings)
-        return await self._loaded.embed(texts, role)
+            self._load = asyncio.ensure_future(asyncio.to_thread(OnnxEmbedder.load, self._settings))
+        embedder = await asyncio.shield(self._load)
+        return await embedder.embed(texts, role)

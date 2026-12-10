@@ -142,6 +142,27 @@ async def test_the_embedder_loads_at_its_first_use(monkeypatch: pytest.MonkeyPat
     assert rows.shape[0] == 2 and len(loads) == 1
 
 
+async def test_an_embedder_that_cannot_load_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of M2-01: offline and without the model, each turn would try a download.
+    from jarvis.backends import onnx_embedder
+
+    loads: list[object] = []
+
+    def load(settings: object) -> FakeEmbedder:
+        loads.append(settings)
+        raise EngineUnavailableError("no network")
+
+    monkeypatch.setattr(onnx_embedder.OnnxEmbedder, "load", load)
+    embedder = factory.make_embedder(JarvisConfig(llm=LLMSettings(model="m")))
+    assert embedder is not None
+    for _ in range(3):
+        with pytest.raises(EngineUnavailableError):
+            await embedder.embed(["a"], "query")
+    assert len(loads) == 1
+
+
 def test_no_embedder_when_off() -> None:
     config = JarvisConfig(llm=LLMSettings(model="m"), tools={"embedder": "none"})  # type: ignore[arg-type]
     assert factory.make_embedder(config) is None

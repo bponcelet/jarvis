@@ -8,6 +8,7 @@ Only the embedding model runs: no language model, no tool, no network after its 
 
 from __future__ import annotations
 
+import hashlib
 import statistics
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -43,6 +44,8 @@ class Miss:
 @dataclass
 class SelectionRun:
     tools: int
+    budget: int
+    texts: str  # hash of every tool as embedded: descriptions, examples, decoys
     cases: int
     found: int
     median_ms: float
@@ -100,8 +103,11 @@ async def run_selection(
             found += 1
         else:
             misses.append(Miss(case.input, expected, offered))
+    embedded = "\n".join(f"{name}: {tools.passage(name)}" for name in sorted(known))
     return SelectionRun(
         tools=len(known),
+        budget=tools.max_per_turn,
+        texts=hashlib.sha256(embedded.encode()).hexdigest()[:12],
         cases=len(judged),
         found=found,
         median_ms=statistics.median(timings) if timings else 0.0,
@@ -112,7 +118,7 @@ async def run_selection(
 
 def report(run: SelectionRun) -> str:
     lines = [
-        f"{run.tools} tools, {run.cases} cases: expected tool offered in "
+        f"{run.tools} tools, {run.budget} per turn, {run.cases} cases: expected tool offered in "
         f"{run.found}/{run.cases} ({run.recall:.1%}); choosing took "
         f"{run.median_ms:.1f} ms median, {run.p95_ms:.1f} ms p95"
     ]
@@ -126,15 +132,17 @@ def save(run: SelectionRun, model: str, path: Path = RESULTS) -> Path:
         path.write_text(
             "# Tool selection (M2-01)\n\n"
             "`jarvis eval selection`: real tools plus the decoys of the planned plugins; "
-            "the expected tool must be among the 8 offered.\n\n"
-            "| Date (UTC) | Embedding model | Tools | Cases | Recall | Median | p95 |\n"
-            "| --- | --- | --- | --- | --- | --- | --- |\n",
+            'the expected tool must be among those offered ("Budget" per turn). "Texts" is a '
+            "hash of every tool as embedded (descriptions, examples, decoys).\n\n"
+            "| Date (UTC) | Embedding model | Tools | Budget | Texts | Cases | Recall | Median "
+            "| p95 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
             encoding="utf-8",
         )
     when = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M")
     with path.open("a", encoding="utf-8") as file:
         file.write(
-            f"| {when} | {model} | {run.tools} | {run.cases} | {run.found}/{run.cases} "
+            f"| {when} | {model} | {run.tools} | {run.budget} | {run.texts} | {run.cases} "
+            f"| {run.found}/{run.cases} "
             f"({run.recall:.1%}) | {run.median_ms:.1f} ms | {run.p95_ms:.1f} ms |\n"
         )
     return path

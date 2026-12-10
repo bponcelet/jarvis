@@ -636,8 +636,10 @@ async def run_talk(
             if warm_up:
                 print("Warming up the language model...", file=out, flush=True)
                 await _warm_up(llm, conversation, out)
-                if talk.registry is not None:
-                    await talk.registry.warm_up()  # tool embeddings, beyond 8 tools (M2-01)
+                if talk.registry is not None and talk.registry.chooses:
+                    # Tool embeddings, beyond 8 tools (M2-01); the first run downloads them.
+                    print("Loading the tool embeddings...", file=out, flush=True)
+                    await talk.registry.warm_up()
             if echo is not None:
                 # After the warm-up: the canceller hears its first reference with the
                 # microphone, not 15 s of silence before it (review of M1-15).

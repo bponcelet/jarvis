@@ -59,12 +59,16 @@ Decisions taken when the milestone was planned (2026-12-10):
 
 **Measurements** (`jarvis eval selection`, 16 tools, the 211 suite cases that expect a loaded tool)
 - **Descriptions only:** 207/211 (98.1%). The misses were "Préviens-moi dans vingt minutes", "Préviens-moi dans un quart d'heure", "Peux-tu me prévenir dans une demi-heure ?" and "Plus besoin du minuteur pour le gâteau".
-- **With the timer examples:** 211/211 (100%), 6.6 ms median and 7.8 ms p95 per turn on 2 CPU threads.
+- **With the timer examples:** 211/211 (100%), 6.5 ms median and 8.0 ms p95 per turn on 2 CPU threads (`evals/results/selection.md`, texts `9eb9a1722141`). 207/211 remains the figure for phrasings no example was written for.
+- **Margin, by budget** (the reviewer's read-only runs with the same texts): 8 tools 211/211, 6 tools 209/211, 4 tools 199/211, 3 tools 191/211, 2 tools 173/211. The eighth place fills quickly as plugins are added.
 - **The int8 model** (`model_qint8_avx512_vnni.onnx`, 118 MB) gave the same recall in a probe at 2.5 ms. It is not the default, because the reviewer warned it may not run on every CPU. It can be tried by configuration (`tools.embedder_file`).
 
 **Limits**
 - **The prompt changes when the chosen tools change.** Beyond 8 tools, Ollama may then re-read the whole prompt, at some cost to latency. M2-08 measures it.
-- **The examples were written after seeing the misses.** The suite's sentences are not copied, but the recall above is optimistic for unseen phrasings. New plugins should write examples before seeing their cases.
+- **The examples were written after seeing the misses.** The suite's sentences are not copied, but two examples mirror the shape of the misses, so the recall above is optimistic for unseen phrasings. New plugins should write examples before seeing their cases.
+- **The decoys sit next to the timers.** "Préviens-moi dans…" will compete with the real `reminder.set` (M2-07). The selection suite runs again when the real manifests replace the decoys.
+- **The tool-calling fingerprint** hashes the prompt and the offered descriptions. Beyond 8 tools it does not show the examples, the embedding model or the budget; M2-08 adds them before comparing runs.
+- **A failing embedder** (no model offline) falls back to the first tools with one warning; it is not retried during the run.
 
 **Acceptance criteria**
 - [x] Unit tests with the fake embedder:

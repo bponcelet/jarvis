@@ -278,3 +278,9 @@ class FakeEmbedder:
             if norm:
                 row /= norm
         return rows
+
+
+if TYPE_CHECKING:
+    from jarvis.shared.engines import Embedder
+
+    _embedder: Embedder = FakeEmbedder()

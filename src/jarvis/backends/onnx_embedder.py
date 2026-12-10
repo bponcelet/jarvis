@@ -85,6 +85,9 @@ class OnnxEmbedder:
             options = onnxruntime.SessionOptions()
             options.log_severity_level = 3  # errors only
             options.intra_op_num_threads = min(settings.embedder_threads, os.cpu_count() or 1)
+            options.inter_op_num_threads = 1
+            # Idle threads sleep instead of spinning next to the wake word and the VAD.
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
             session = onnxruntime.InferenceSession(
                 model_path, sess_options=options, providers=["CPUExecutionProvider"]
             )
