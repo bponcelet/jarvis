@@ -140,7 +140,12 @@ async def test_the_time_comes_from_the_tool(timers: Timers) -> None:
     print(f"\n-> {said!r} ({first_ms:.0f} ms)")
     # In figures or in words, as spoken: Gemma 4 says "Il est quinze heures trente-neuf."
     # (ADR 0014) or "Il est 15:23.", which the voice hears as "15 heures 23" (P-04b).
-    assert calls_of(turn) == ["time_now"] and "heure" in spoken_form(said, "fr")
+    assert calls_of(turn) == ["time_now"]
+    ((_, outcome),) = turn.calls
+    hour = int(str(outcome.data["local_time"])[11:13])  # "%Y-%m-%dT%H:%M"
+    spoken = spoken_form(said, "fr")
+    # The tool's hour in figures, or any hour in words (no number-to-words here).
+    assert f"{hour} heure" in spoken or (" heure" in spoken and not re.search(r"\d", said))
 
 
 async def test_cancel_and_list(timers: Timers) -> None:
