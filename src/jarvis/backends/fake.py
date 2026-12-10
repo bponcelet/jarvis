@@ -180,6 +180,29 @@ class FakeWakeWordDetector:
         self.resets += 1
 
 
+class FakeEchoCanceller:
+    """Keeps what was played; removes `gain` times the reference played `delay` samples
+    earlier, so that a test can model an exact echo (M1-13)."""
+
+    def __init__(self, *, delay: int = 0, gain: float = 0.0) -> None:
+        self.delay = delay
+        self.gain = gain
+        self.played = np.zeros(0, np.float32)
+        self.heard = 0
+
+    def reference(self, samples: npt.NDArray[np.float32]) -> None:
+        self.played = np.concatenate((self.played, samples.astype(np.float32)))
+
+    def cancel(self, samples: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        start = self.heard - self.delay
+        echo = np.zeros(len(samples), np.float32)
+        for i in range(len(samples)):
+            if 0 <= start + i < len(self.played):
+                echo[i] = self.played[start + i]
+        self.heard += len(samples)
+        return (samples - self.gain * echo).astype(np.float32)
+
+
 class FakeVoiceActivityDetector:
     """Hears energy, not speech: a frame is speech (1.0) when its RMS is above `level`.
 

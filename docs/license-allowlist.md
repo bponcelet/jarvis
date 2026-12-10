@@ -42,6 +42,8 @@ LGPL is accepted for dynamic linking only, which is how Python imports work; nev
 
 A wheel's declared license does not cover the native libraries it bundles: check them when a dependency ships binaries. PyAV (BSD-3-Clause on PyPI) bundles FFmpeg built with libx264 and libx265 (GPL-2.0-or-later), so it is never installed; faster-whisper, which imports it, gets an empty module instead ([ADR 0015](adr/0015-no-pyav-in-the-jarvis-process.md), `[tool.uv] override-dependencies` in `pyproject.toml`). The override applies to uv only: an installer that does not use `uv.lock` (`pip install` of a Jarvis wheel, the packaged installer of M12) must exclude PyAV too.
 
+LiveKit's `livekit` (Apache-2.0 on PyPI, optional `aec` extra) bundles WebRTC and FFmpeg built with Chrome branding (LGPL-2.1) inside its native library `livekit_ffi.dll`, statically linked by LiveKit. Ben accepted it in the Jarvis process on 2026-12-10, installed from PyPI as published, never modified or redistributed ([ADR 0016](adr/0016-echo-cancellation-with-livekit-apm.md)). Check its bundled libraries again on each upgrade: a build with GPL parts would need a new decision.
+
 ## Exceptions
 
 Each exception needs a reason and Ben's approval (name and date); rows with an empty `Approved` cell are ignored. Temporary exceptions say what removes them.

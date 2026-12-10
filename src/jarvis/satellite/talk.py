@@ -32,6 +32,7 @@ from typing import Protocol, TextIO
 from zoneinfo import ZoneInfo
 
 from jarvis.satellite import streams
+from jarvis.satellite.aec import EchoReference
 from jarvis.satellite.capture import Microphone, Recording, utterances
 from jarvis.satellite.chime import chime
 from jarvis.satellite.devices import DeviceTable, select_device
@@ -57,6 +58,7 @@ from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import AudioSettings, TimerSettings, WakeWordSettings
 from jarvis.shared.engines import (
     AudioChunk,
+    EchoCanceller,
     EngineUnavailableError,
     LLMClient,
     Synthesizer,
@@ -486,11 +488,13 @@ async def run_talk(
     wake_word: WakeWordDetector | None = None,
     wake_settings: WakeWordSettings | None = None,
     timezone: str | None = None,
+    echo: EchoCanceller | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `detector`: ends questions in `audio.mode: voice` (M1-06).
     `wake_word`: the name opens a question as a tap does (M1-07), with `wake_settings`.
+    `echo`: removes Jarvis's own voice from the microphone, on loudspeakers (M1-13).
 
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
     `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
@@ -529,6 +533,9 @@ async def run_talk(
         print("Warming up the language model...", file=out, flush=True)
         await _warm_up(llm, conversation, out)
     with Speaker(output_device, open_output=open_output) as device:
+        if echo is not None:
+            reference = EchoReference(echo, output_device.sample_rate, asyncio.get_running_loop())
+            device.on_played = reference.played
         speaker = WatchedPlayback(device)
         talk = Talk(
             llm=llm,
@@ -587,7 +594,7 @@ async def run_talk(
         if isinstance(capture, EndOfSpeech):
             speaker.on_speaking = capture.speaking  # barge-in by voice (M1-08)
         try:
-            microphone = Microphone(input_device, open_input=open_input)
+            microphone = Microphone(input_device, open_input=open_input, echo=echo)
             async for recording in utterances(microphone, keys, capture):
                 if live.shown:
                     out.write("\r" + " " * _line_width() + "\r")

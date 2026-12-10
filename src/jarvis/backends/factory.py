@@ -8,6 +8,7 @@ configuration.
 from __future__ import annotations
 
 from jarvis.backends.fake import (
+    FakeEchoCanceller,
     FakeLLM,
     FakeSynthesizer,
     FakeTranscriber,
@@ -15,6 +16,7 @@ from jarvis.backends.fake import (
 )
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
+    EchoCanceller,
     EngineUnavailableError,
     LLMClient,
     Synthesizer,
@@ -76,6 +78,17 @@ def make_voice_activity_detector(config: JarvisConfig) -> VoiceActivityDetector:
     from jarvis.backends.silero import SileroVoiceActivityDetector
 
     return SileroVoiceActivityDetector.load()
+
+
+def make_echo_canceller(config: JarvisConfig) -> EchoCanceller | None:
+    """Load the echo canceller of `audio.echo_cancellation` (M1-13); None when off."""
+    if config.audio.echo_cancellation == "off":
+        return None
+    if config.audio.echo_cancellation == "fake":
+        return FakeEchoCanceller()
+    from jarvis.backends.livekit_aec import LiveKitEchoCanceller
+
+    return LiveKitEchoCanceller.load()
 
 
 def make_wake_word_detector(config: JarvisConfig) -> WakeWordDetector | None:

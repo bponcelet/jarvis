@@ -228,6 +228,9 @@ class AudioSettings(_Section):
     barge_in_s: float = Field(default=0.3, ge=0.0, le=2.0)
     # How much louder than Jarvis's own voice at the microphone the person must be.
     barge_in_margin: float = Field(default=2.0, gt=1.0)
+    # Removes Jarvis's own voice from the microphone on loudspeakers (M1-13, ADR
+    # 0016): livekit needs the `aec` extra; off with a headset.
+    echo_cancellation: Literal["off", "livekit", "fake"] = "off"
 
     @model_validator(mode="after")
     def _durations(self) -> AudioSettings:
