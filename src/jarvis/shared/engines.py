@@ -360,8 +360,11 @@ class EchoCanceller(Protocol):
     It is given what the speaker plays (`reference`) and what the microphone hears
     (`cancel`), both mono float32 at `CAPTURE_SAMPLE_RATE`, in any block size, in the
     order they happen. The reference must come no later than its echo: it is given when
-    the samples are handed to the sound card. Runs on the satellite, on the CPU. One that
-    cannot be loaded raises `EngineUnavailableError` when it is created.
+    the samples are handed to the sound card, and may start before the first `cancel`.
+    Both methods are called from one thread (the event loop): implementations need not be
+    thread-safe. The speaker and the microphone are assumed to share a clock (ADR 0016).
+    Runs on the satellite, on the CPU. One that cannot be loaded raises
+    `EngineUnavailableError` when it is created; after that, `cancel` does not raise.
     """
 
     def reference(self, samples: AudioArray) -> None:

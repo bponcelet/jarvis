@@ -38,7 +38,7 @@ training = [
 # from LiveKit's SDK (Apache-2.0). Its native library bundles the whole WebRTC stack,
 # including FFmpeg built under LGPL-2.1 (Chrome branding): accepted by Ben in process.
 aec = [
-    "livekit>=1.3,<2",
+    "livekit==1.3.*",  # pinned: check its bundled libraries again before any upgrade
 ]
 # NVIDIA GPU runtime for faster-whisper (ticket P-02): cuBLAS 12, which CTranslate2 loads
 # but does not bundle (cuDNN 9 is bundled). NVIDIA proprietary license, redistributable:

@@ -15,7 +15,12 @@ from pathlib import Path
 
 import numpy as np
 
-from jarvis.backends.fake import FakeSynthesizer, FakeTranscriber, FakeVoiceActivityDetector
+from jarvis.backends.fake import (
+    FakeEchoCanceller,
+    FakeSynthesizer,
+    FakeTranscriber,
+    FakeVoiceActivityDetector,
+)
 from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.config import (
@@ -109,7 +114,12 @@ def configuration(folder: Path, mode: str = "push_to_talk") -> JarvisConfig:
     )
 
 
-async def session(config: JarvisConfig, said: Sequence[str], model: Model) -> tuple[list[str], str]:
+async def session(
+    config: JarvisConfig,
+    said: Sequence[str],
+    model: Model,
+    echo: FakeEchoCanceller | None = None,
+) -> tuple[list[str], str]:
     """Start Jarvis, say each sentence and wait for its answer, then quit (Ctrl+C).
 
     With `audio.mode: voice`, each question is a tap, speech, then silence (M1-06).
@@ -122,6 +132,7 @@ async def session(config: JarvisConfig, said: Sequence[str], model: Model) -> tu
         synthesizer=synthesizer,
         llm=model,
         detector=FakeVoiceActivityDetector() if voice else None,
+        echo=echo,
     )
     audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
     with prepared(config, out=out) as ready:
@@ -204,3 +215,16 @@ async def test_in_voice_mode_a_tap_and_silence_make_a_question(tmp_path: Path) -
     assert [(turn["question"], turn["audio_mode"]) for turn in turns] == [
         ("Quelle heure est-il ?", "voice")
     ]
+
+
+async def test_with_echo_cancellation_the_speaker_and_the_microphone_go_through_it(
+    tmp_path: Path,
+) -> None:
+    # M1-13: what the speaker plays is the reference; the question is heard through it.
+    echo = FakeEchoCanceller()
+    spoken, _ = await session(
+        configuration(tmp_path), ["Comment s'appelle mon chat ?"], Model(), echo
+    )
+    assert spoken == ["Je l'ignore."]
+    assert echo.references > 10  # every block the sound card asked for, silence included
+    assert echo.heard >= 7_000  # the 0.5 s question, at 16 kHz

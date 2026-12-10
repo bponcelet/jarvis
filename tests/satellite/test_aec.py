@@ -108,3 +108,14 @@ def test_echo_cancellation_is_off_unless_configured() -> None:
     assert make_echo_canceller(JarvisConfig(llm={"model": "test"})) is None  # type: ignore[arg-type]
     config = JarvisConfig(llm={"model": "test"}, audio={"echo_cancellation": "fake"})  # type: ignore[arg-type]
     assert isinstance(make_echo_canceller(config), FakeEchoCanceller)
+
+
+def test_the_fake_keeps_only_the_reference_still_to_be_used() -> None:
+    fake = FakeEchoCanceller(delay=100, gain=1.0)
+    played = np.arange(1, 1001, dtype=np.float32) / 1000
+    for start in range(0, 1000, 50):
+        fake.reference(played[start : start + 50])
+        heard = np.zeros(50, np.float32)
+        heard[:] = np.concatenate([np.zeros(100, np.float32), played])[start : start + 50]
+        np.testing.assert_allclose(fake.cancel(heard), 0.0, atol=1e-7)
+        assert len(fake.played) <= 150  # the delay and one block, not everything

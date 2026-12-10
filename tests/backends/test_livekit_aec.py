@@ -77,3 +77,24 @@ def test_any_block_size_comes_out_in_whole_frames() -> None:
         lengths.append(len(canceller.cancel(silence)))
     assert sum(lengths) == 999 // FRAME_SAMPLES * FRAME_SAMPLES
     assert all(n % FRAME_SAMPLES == 0 for n in lengths)
+
+
+class Failing:
+    def process_reverse_stream(self, frame: object) -> None:
+        raise RuntimeError("native failure")
+
+    def process_stream(self, frame: object) -> None:
+        raise RuntimeError("native failure")
+
+
+def test_a_failing_apm_lets_the_microphone_through(caplog: pytest.LogCaptureFixture) -> None:
+    from livekit import rtc
+
+    canceller = LiveKitEchoCanceller(Failing(), rtc.AudioFrame)
+    heard = np.full(480, 0.25, np.float32)
+    canceller.reference(heard)
+    first = canceller.cancel(heard)
+    second = canceller.cancel(heard)
+    np.testing.assert_allclose(np.concatenate([first, second]), 0.25)
+    assert len(first) + len(second) == 960  # nothing processed twice
+    assert caplog.text.count("echo cancellation failed") == 1

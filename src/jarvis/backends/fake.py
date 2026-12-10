@@ -181,25 +181,31 @@ class FakeWakeWordDetector:
 
 
 class FakeEchoCanceller:
-    """Keeps what was played; removes `gain` times the reference played `delay` samples
-    earlier, so that a test can model an exact echo (M1-13)."""
+    """Removes `gain` times the reference played `delay` samples earlier, so that a test can
+    model an exact echo (M1-13). Keeps only the reference still to be used."""
 
     def __init__(self, *, delay: int = 0, gain: float = 0.0) -> None:
         self.delay = delay
         self.gain = gain
-        self.played = np.zeros(0, np.float32)
+        self.played = np.zeros(0, np.float32)  # starts at sample `self._first` of the stream
+        self.references = 0
         self.heard = 0
+        self._first = 0
 
     def reference(self, samples: npt.NDArray[np.float32]) -> None:
+        self.references += 1
         self.played = np.concatenate((self.played, samples.astype(np.float32)))
 
     def cancel(self, samples: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
-        start = self.heard - self.delay
+        start = self.heard - self.delay - self._first  # index of the echo in `played`
         echo = np.zeros(len(samples), np.float32)
-        for i in range(len(samples)):
-            if 0 <= start + i < len(self.played):
-                echo[i] = self.played[start + i]
+        lo, hi = max(start, 0), min(start + len(samples), len(self.played))
+        if hi > lo:
+            echo[lo - start : hi - start] = self.played[lo:hi]
         self.heard += len(samples)
+        keep = max(self.heard - self.delay - self._first, 0)  # what the next call starts at
+        drop = min(keep, len(self.played))
+        self.played, self._first = self.played[drop:], self._first + drop
         return (samples - self.gain * echo).astype(np.float32)
 
 
