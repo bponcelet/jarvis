@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp import Client
+from mcp.client.subscriptions import ListenNotSupportedError
 from mcp_types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from jarvis.evals.tools import fixed_world
@@ -535,3 +537,33 @@ async def test_the_evaluations_share_one_process_per_plugin_across_cases(
         assert pids[0] == pids[1]
     finally:
         await world.aclose()
+
+
+async def test_a_server_without_subscriptions_still_runs(
+    plugins: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of M2-02: an existing MCP server on an older protocol has no `listen`.
+    def refused(self: Client, *args: Any, **kwargs: Any) -> Any:
+        raise ListenNotSupportedError("2025-11-25")
+
+    monkeypatch.setattr(Client, "listen", refused)
+    host = host_for(tmp_path)
+    tools = load(without_events(plugins), host, tmp_path)
+    try:
+        await tools.start()
+        assert host.plugins["probe"].running
+        assert (await run(tools, "meta")).status is ToolStatus.DONE
+    finally:
+        await close(tools)
+
+
+def test_what_a_plugin_sent_stays_out_of_the_sdks_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    try:
+        raise ValueError(f"input_value='{STDERR_MARK}'")
+    except ValueError:
+        logging.getLogger("mcp.client.stdio").exception("Failed to parse JSONRPC message")
+    (record,) = [r for r in caplog.records if r.name == "mcp.client.stdio"]
+    assert STDERR_MARK not in caplog.text and "ValueError" in record.getMessage()

@@ -43,6 +43,7 @@ from typing import Any, TextIO, cast
 
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.client.subscriptions import ListenNotSupportedError
 from mcp.shared.exceptions import MCPError
 from mcp_types import CONNECTION_CLOSED, REQUEST_TIMEOUT, RequestParamsMeta
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -66,19 +67,23 @@ EventSink = Callable[[str, PluginEvent], Awaitable[None]]
 
 
 class _NoPluginOutput(logging.Filter):
-    """The SDK logs a plugin's stdout line it cannot parse, with the line itself: keep the
-    fact, drop the content (it may hold arguments; review of M2-02)."""
+    """The SDK's exceptions can quote what a plugin sent (a stdout line, a notification),
+    which may hold arguments: keep the message and the exception's type, drop the rest
+    (review of M2-02)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if record.exc_info or record.args:
-            record.msg = "a plugin wrote a line that is not MCP (content not logged)"
+        if record.exc_info:
+            error = record.exc_info[1]
+            kind = type(error).__name__ if error is not None else "error"
+            record.msg = f"{record.getMessage()} ({kind}; content not logged)"
             record.args = ()
             record.exc_info = None
             record.exc_text = None
         return True
 
 
-logging.getLogger("mcp.client.stdio").addFilter(_NoPluginOutput())
+for _sdk in ("mcp.client.stdio", "mcp.client.session"):
+    logging.getLogger(_sdk).addFilter(_NoPluginOutput())
 
 
 class PluginUnavailableError(RuntimeError):
@@ -308,7 +313,7 @@ class StdioPlugin:
                             await self._deliver(client)
                 finally:
                     stop.cancel()
-        except MCPError:
+        except (MCPError, ListenNotSupportedError):  # a server before 2026-07-28
             if entered:
                 raise
             ready.set_result(None)
