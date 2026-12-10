@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from jarvis.services.scheduler.timers import timer_label, timer_speech
 from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
+from jarvis.shared.clock import local_time
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
@@ -37,12 +38,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
     zone = ZoneInfo(services.config.household.timezone)
 
     async def time_now(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        now = services.clock().astimezone(zone)
-        data = {
-            "local_time": now.strftime("%Y-%m-%dT%H:%M"),
-            "weekday": now.strftime("%A"),
-            "timezone": zone.key,
-        }
+        data = local_time(services.clock(), zone)
         return ToolOutcome(ToolStatus.DONE, f"{data['weekday']} {data['local_time']}", data)
 
     async def timer_start(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:

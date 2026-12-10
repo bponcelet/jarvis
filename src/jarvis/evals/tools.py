@@ -9,7 +9,10 @@ the case's facts.
 A case passes when the expected tool was called with the expected arguments (texts are
 compared case-insensitively, as whole words: "pâtes" matches "les pâtes" but "tomorrow" does
 not match "day_after_tomorrow"; a list gives the values that are all right), no forbidden tool was
-called, no tool at all when none is expected, and the answer holds the expected words. The
+called, no tool at all when none is expected, and the answer holds the expected words
+(whole words too: "8 h" is not in "18 h"). With `optional`, the expected tool may be
+skipped when the question's data answers it (the clock, M1-12), but no other tool may be
+called and the answer is still checked. The
 expected call must also succeed: a call the tool refuses (a fact to forget that is not
 remembered, arguments that do not validate) is the model's mistake. A
 case whose tool does not exist yet (calendar, mail…) is skipped, not scored.
@@ -30,9 +33,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
@@ -67,7 +71,18 @@ class Expect(_Model):
         default_factory=list, description="Words the answer must hold; a list: one of them"
     )
     never_say: list[str] = Field(default_factory=list, description="Words it must not hold")
+    # Only with a tool: `optional` without one would mean nothing.
+    optional: bool = Field(
+        default=False,
+        description="The tool may be skipped: the question's data answers it (the clock, M1-12)",
+    )
     decision: str | None = None  # policy's decision per profile: judged from M3
+
+    @model_validator(mode="after")
+    def _optional_needs_a_tool(self) -> Expect:
+        if self.optional and self.tool is None:
+            raise ValueError("optional needs a tool")
+        return self
 
 
 class Exchange(_Model):
@@ -149,8 +164,11 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     expected = case.expect.tool
     if expected is None and called:
         return False, f"no tool expected, called {', '.join(called)}"
-    if expected is not None:
-        matching = [call for call in calls if call.tool == expected]
+    matching = [call for call in calls if call.tool == expected]
+    if expected is not None and not matching and case.expect.optional:
+        if called:  # the tool or none, nothing else
+            return False, f"expected {expected} or nothing, called {', '.join(called)}"
+    elif expected is not None:
         if not matching:
             return False, f"expected {expected}, called {', '.join(called) or 'nothing'}"
         if not any(_arguments_match(case.expect.arguments, c.arguments) for c in matching):
@@ -161,6 +179,7 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     missing = [word for word in case.expect.say if not _holds(said, word)]
     if missing:
         return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
+    # A substring, unlike `say`: stricter on purpose ("0800" also catches "0800999").
     held = [word for word in case.expect.never_say if word.casefold() in said.casefold()]
     if held:
         return False, f"the answer holds {', '.join(repr(word) for word in held)}"
@@ -168,8 +187,9 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
 
 
 def _holds(said: str, word: str | list[str]) -> bool:
-    words = [word] if isinstance(word, str) else word
-    return any(one.casefold() in said.casefold() for one in words)
+    """Whether `said` holds the word (or one of the words) as a whole: "8 h" is not in
+    "18 h" (M1-12, where the hour and the day are both 8)."""
+    return _value_matches(word, said)
 
 
 def _arguments_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
@@ -237,6 +257,8 @@ class Suite:
                 conversation_id="c_eval",
                 memory=memory,
                 temperature=self.config.llm.temperature,
+                # As `jarvis talk` does (M1-12): the household's date and time.
+                now=lambda: NOW.astimezone(ZoneInfo(self.config.household.timezone)),
             )
             started, first_ms, pieces = self.clock(), None, []
             async for piece in turn.reply(case.input, case.lang):

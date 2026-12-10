@@ -29,6 +29,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol, TextIO
+from zoneinfo import ZoneInfo
 
 from jarvis.satellite import streams
 from jarvis.satellite.capture import Microphone, Recording, utterances
@@ -164,8 +165,11 @@ class Talk:
         turn_log: TurnLog | None = None,
         trial_log: TrialLog | None = None,
         clock: Callable[[], datetime] = utc_now,
+        timezone: str | None = None,
     ) -> None:
         self._llm = llm
+        # The household's zone: each question carries its date and time (M1-12).
+        self._zone = ZoneInfo(timezone) if timezone else None
         self._synthesizer = synthesizer
         self._speaker = speaker
         self._conversation = conversation
@@ -191,6 +195,10 @@ class Talk:
         )
         self.registry: ToolRegistry | None = None
         self.timings: list[TurnTimings] = []
+
+    def _local_now(self) -> datetime:
+        assert self._zone is not None
+        return self._clock().astimezone(self._zone)
 
     def interrupt(self) -> None:
         """Barge-in: stop the answer in progress (playback, synthesis, generation)."""
@@ -305,6 +313,7 @@ class Talk:
             conversation_id=self._conversation_id,
             memory=self._memory,
             temperature=self._temperature,
+            now=self._local_now if self._zone is not None else None,
         )
 
         async def text() -> AsyncIterator[str]:
@@ -476,6 +485,7 @@ async def run_talk(
     detector: VoiceActivityDetector | None = None,
     wake_word: WakeWordDetector | None = None,
     wake_settings: WakeWordSettings | None = None,
+    timezone: str | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
@@ -487,6 +497,7 @@ async def run_talk(
 
     `tools`: builds the tool registry around the timers of this conversation (P-05).
     `memory`: the remembered facts, sent with each question (P-06).
+    `timezone`: the household's; each question carries its local date and time (M1-12).
 
     `warm_up`: ask the model for one token first, so that the first question does not
     wait for the model to load (15 s with Ollama) and finds the system prompt cached.
@@ -531,6 +542,7 @@ async def run_talk(
             memory=memory,
             turn_log=turn_log,
             trial_log=trial_log,
+            timezone=timezone,
         )
         if tools is not None:
             talk.registry = tools(talk.timers)

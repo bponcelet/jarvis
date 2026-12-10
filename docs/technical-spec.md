@@ -469,7 +469,7 @@ jarvis/
   AGENTS.md                 # rules for coding agents
   CLAUDE.md                 # Claude Code entry point (imports AGENTS.md)
   src/jarvis/
-    shared/                 # contracts: engines.py, events.py, config.py, i18n.py
+    shared/                 # contracts (engines, events, config, i18n) and small shared helpers
     backends/               # hardware adapters (LLM, STT, TTS, speaker id); fake.py for tests
     services/
       gateway/              # FastAPI: REST, WebSocket, console

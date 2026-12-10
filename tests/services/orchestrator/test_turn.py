@@ -6,14 +6,16 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from jarvis.plugins import memory as memory_plugin
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
-from jarvis.services.orchestrator.turn import Turn, data_block
+from jarvis.services.orchestrator.turn import DataBlockFilter, Turn, clock_block, data_block
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, PluginManifest, load_manifest
 from jarvis.services.tool_hub.plugin import (
@@ -273,6 +275,53 @@ async def test_an_empty_memory_is_said_empty() -> None:
     question = llm.requests[0][0][-1].content
     assert question.startswith('<data source="memory"') and '{"facts": []}' in question
     assert question.endswith("\n\nSalut")
+    assert 'source="clock"' not in question  # without a clock, no date
+
+
+# --- The date and time in every turn (M1-12) ------------------------------------------------
+# Ben's voice session (M1-07): the model gave an age off by one or two years, and said
+# "Il est 10:53." without the time tool: nothing told it the date.
+
+BRUSSELS_MORNING = datetime(2026, 12, 10, 10, 53, tzinfo=ZoneInfo("Europe/Brussels"))
+
+
+async def test_the_question_carries_the_local_date_and_time() -> None:
+    llm = ScriptedLLM(text("Bonjour."))
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=None,
+        conversation_id="c",
+        memory=FactStore(":memory:"),
+        now=lambda: BRUSSELS_MORNING,
+    )
+    await said(current, "Quel âge a une personne née en mai 1975 ?")
+    question = llm.requests[0][0][-1].content
+    memory, clock, asked = question.split("\n\n")
+    assert memory.startswith('<data source="memory"')
+    assert clock.startswith('<data source="clock"') and clock.endswith("</data>")
+    body = json.loads(clock.splitlines()[1])
+    assert body == {
+        "local_time": "2026-12-10T10:53",
+        "weekday": "Thursday",
+        "timezone": "Europe/Brussels",
+    }
+    assert asked == "Quel âge a une personne née en mai 1975 ?"
+
+
+async def test_the_clock_is_read_at_each_turn_and_kept_out_of_the_history() -> None:
+    times = iter([BRUSSELS_MORNING, BRUSSELS_MORNING + timedelta(minutes=5)])
+    llm = ScriptedLLM(text("Bonjour."), text("Re."))
+    conversation = Conversation(system="s")
+    for question in ("Salut", "Encore"):
+        current = Turn(
+            llm, conversation, registry=None, conversation_id="c", now=lambda: next(times)
+        )
+        await said(current, question)
+        conversation.add(question, current.answer)
+    second = llm.requests[1][0]
+    assert '"local_time": "2026-12-10T10:58"' in second[-1].content
+    assert next(m.content for m in second if m.role == "user") == "Salut"
 
 
 async def test_a_tool_is_offered_when_the_request_asks_for_it() -> None:
@@ -621,3 +670,47 @@ async def test_the_calls_of_the_turn_are_kept_with_their_outcome() -> None:
     await said(current)
     ((request, outcome),) = current.calls
     assert request.name == "timer_start" and outcome.status is ToolStatus.DONE
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_data_blocks_are_never_said(size: int) -> None:
+    # The suite with the clock (M1-12): the model copied the clock block into its answer.
+    answer = (
+        '<data source="clock">\n{"weekday": "Tuesday"}\n</data>\n'
+        "C'est exact, nous sommes bien mardi. 3 < 4 et <b> reste."
+    )
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    said = "".join(pieces) + blocks.flush()
+    assert said == "\nC'est exact, nous sommes bien mardi. 3 < 4 et <b> reste."
+
+
+def test_an_unclosed_data_block_is_never_said() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed('Bien. <data source="memory">{"facts": [') == "Bien. "
+    assert blocks.flush() == ""
+
+
+async def test_a_copied_clock_block_is_not_spoken() -> None:
+    llm = ScriptedLLM(text('<data source="clock">\n{"weekday": "Tuesday"}\n</data>\n', "Oui."))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "On est bien mardi ?") == ["Oui.\n"]
+    assert current.answer == "Oui."
+
+
+def test_only_a_real_data_tag_opens_a_block() -> None:
+    blocks = DataBlockFilter()
+    said = blocks.feed("Le <datagramme> part. <DATA x>caché</DATA> Fin <dat") + blocks.flush()
+    assert said == "Le <datagramme> part.  Fin <dat"
+
+
+async def test_without_memory_a_copied_block_is_not_spoken_either() -> None:
+    llm = ScriptedLLM(text("Il est ", '8 h.<data source="clock">', '{"x": 1}</da', "ta> <"))
+    current = Turn(llm, Conversation(system="s"), registry=None, conversation_id="c")
+    assert "".join(await said(current, "Quelle heure est-il ?")) == "Il est 8 h. <"
+    assert "<data" not in current.answer
+
+
+def test_the_clock_needs_the_household_zone() -> None:
+    with pytest.raises(ValueError, match="ZoneInfo"):
+        clock_block(datetime(2026, 12, 10, 9, 53, tzinfo=UTC))

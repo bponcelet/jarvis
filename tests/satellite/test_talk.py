@@ -125,6 +125,7 @@ class Harness:
         settings: AudioSettings = SETTINGS,
         detector: FakeVoiceActivityDetector | None = None,
         wake_word: FakeWakeWordDetector | None = None,
+        timezone: str | None = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -154,6 +155,7 @@ class Harness:
                 detector=detector,
                 wake_word=wake_word,
                 wake_settings=WakeWordSettings(enabled=True, pre_roll_s=0.5),
+                timezone=timezone,
             )
         )
         self.played: list[np.ndarray] = []
@@ -200,6 +202,20 @@ async def test_a_question_is_answered_aloud_sentence_by_sentence() -> None:
     assert "first token" in printed and "first audio" in printed
     assert "1 answers: first audio median" in printed  # summary on quit
     assert harness.keys.stopped and harness.output.stream.closed
+
+
+async def test_the_question_carries_the_households_date_and_time() -> None:
+    # M1-12: without the date, the model got ages wrong and made up the time.
+    harness = Harness(timezone="Europe/Brussels")
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+
+    (messages,) = harness.llm.requests
+    clock, question = messages[-1].content.split("\n\n")
+    assert clock.startswith('<data source="clock">') and '"Europe/Brussels"' in clock
+    assert question == "Quelle heure est-il ?"
+    assert "<data" not in harness.printed  # shown and logged: the question alone
 
 
 async def test_the_next_question_carries_the_previous_exchange() -> None:

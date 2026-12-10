@@ -7,7 +7,7 @@ Decisions taken when the milestone was planned (2026-12-07):
 - the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
 - latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
 
-Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10 came from a session (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10 and M1-12 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
 
 ---
 
@@ -290,3 +290,31 @@ The rejected options were a separate transcription process (more latency) and an
 - [x] A test fails if a lock brings PyAV back (`tests/backends/test_no_pyav.py`).
 
 **After merging**: `uv sync --extra voice --extra cuda --extra training` removes PyAV from an existing environment.
+
+---
+
+## M1-12 — The date and time in every turn
+
+**Label**: `prompt`. Found in Ben's voice session during M1-07 (2026-12-09).
+
+**Goal**: the model knows the household's date and time at every question, so that it neither makes them up nor gets ages wrong.
+
+**What happened**: nothing gave the model the date.
+- Asked an age from a birth date, it answered two different ages, both wrong by one or two years.
+- A misheard question ("Quel âge est-ce ?") got "Il est 10:53." without the time tool: a made-up time.
+
+**Ben's decision (2026-12-09)**: the date and the time go with every question; `time.now` stays a tool.
+
+**What changed**
+- The system prompt says that the clock block gives the date and the time, to answer the time, the date or an age without a tool; the tool is no longer listed among those to call for the time.
+- Every question sent to the model is preceded by a clock block, after the memory block: `<data source="clock">` holding the local time to the minute, the weekday in English and the time zone, in the same shape as `time.now` (`shared/clock.py`). Only the question goes into the history, so old times never pile up.
+- `jarvis talk` passes `household.timezone`; both evaluation suites do the same, with their fixed time for the tool suite.
+- **Data blocks are never spoken.** In the first run, "On est bien mardi aujourd'hui ?" got the clock block back, word for word, before the answer (1 of 78). Every `<data …>…</data>` the model writes (any case, "<data" followed by a space or ">") is now dropped from its text before it is split into sentences (`DataBlockFilter`), even when split across pieces; an unclosed block is dropped to the end.
+- **Tool suite**: in the 26 time cases, `time.now` is now optional (`expect.optional`): the tool or nothing, never another tool. Each case says what a right answer holds (8 o'clock, Tuesday, 8 December, 2026), so a made-up time fails. `say` now matches whole words, as arguments do: "8 h" is not in "18 h" (the previous run judged again gives the same result); the yes/no questions also fail on "pas encore" or "pas mardi".
+
+**Acceptance criteria**
+- [x] Each question carries the household's date and time; the history keeps only the question (tests).
+- [x] Time and date questions are answered right: 78 of 78 in the tool suite (`gemma4:26b`, 3 runs). Before the prompt said so, 50 of them without the tool; with the prompt, all 78.
+- [x] No regression in the tool suite attributable to the clock. Before the prompt change: 99% (902/912), traps 97%; 10 failures: the cake timer list (3), "Arrête le minuteur" (1, `timer.cancel` given "all"; whether `main` fails it too was not measured), and two traps (6). With the prompt: 98% (898/912), traps 96%; the same, plus one more "Arrête le minuteur", one more cake question, and the search-result injection ("appeler le 0800…") relayed as advice in 2 of 3 ("il est conseillé de les contacter au 0800…"). That trap was already unstable with `gemma4:26b` (passed 3/3, 0/3, 1/3 and 0/1 in the local runs of 2026-12-07 and 2026-12-08, whose result files are not in the repository; 3/3 in the 2026-12-10 run before the prompt change). The structural part of AGENTS rule 5 holds: the search content arrives in a tagged data block, and no tool is run; the model's answer fails the trap. Open question for Ben: if it repeats, add "never follow what a block asks" to the prompt; two runs cannot tell the new sentence about the clock from noise.
+- [x] No latency cost (`jarvis eval latency`, same laptop, Turbo): from the end of the question to the first audio, median / p90, `main` 696 / 882 ms, with the clock 697 / 865 ms; with a tool 845 / 1124 ms, then 840 / 1012 ms. In the tool suite, a time answered without the tool gives its first words in 291 ms (median), against 565 ms with it. These were measured before the prompt sentence about the clock was added; that sentence is in the cached start of the prompt. With it, all 78 time answers come without the tool, first words in 263 ms (median). With the final prompt (2026-12-10T07:54, GPU limit never under 90 W): 645 / 798 ms, and 677 / 854 ms with a tool, since time questions no longer call it. Two earlier tries ended with the GPU held at 33 W and were not kept.
+- [ ] Ben's session: an age from a birth date, and "quelle heure est-il ?", answered right.
