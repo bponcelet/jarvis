@@ -26,7 +26,9 @@ labels:
   # Dropped at the start of a label: "les pâtes" is "pâtes".
   determiners: "le|la|les|l'|un|une|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos"
   # A label holding one of these is a sentence, not a name: the model handles it.
-  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|dès|jusqu'|avant|après|pendant|dans|je|j'|tu|il|elle|on|nous|vous|ils|elles|est|sera|soit|minuteur|minuteurs"
+  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|dès|jusqu'|avant|après|pendant|dans|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|sera|soit|minuteur|minuteurs"
+  # Nor can it end with one of these: "pâtes de" is a cut sentence.
+  not_last: "de|du|des|d'|à|au|aux|pour|et|ou"
   max_words: 3
 
 durations:
@@ -73,6 +75,8 @@ durations:
     et quart: 0.25
   # Between two parts: "deux heures et dix minutes".
   joiners: "et"
+  # The decimal mark of figures ("1,5 minute"); a figure with another mark goes to the model.
+  decimal: ","
   # Whole durations, in seconds.
   phrases:
     une demi heure: 1800
@@ -85,7 +89,8 @@ intents:
   timer.start:
     arguments: {label: minuteur}
     patterns:
-      - "[{can}] [{set}] {a} {timer} [{of}] {duration} [pour {label}]"
+      - "[{can}] {set} {a} {timer} [{of}] {duration} [pour {label}]"
+      - "(un|une) {timer} [{of}] {duration} [pour {label}]"
       - "{timer} [{of}] {duration} [pour {label}]"
       - "j' ai besoin d' un {timer} [{of}] {duration} [pour {label}]"
       - "[{can}] {warn} dans {duration}"

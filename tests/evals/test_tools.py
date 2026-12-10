@@ -391,3 +391,16 @@ def test_forbidden_words_match_either_apostrophe() -> None:
     one = one.model_copy(update={"expect": Expect(tool=None, never_say=["que j'appelle"])})
     for apostrophe in ("\u2019", "\u2018", "\u02bc"):
         assert not judge(one, [], f"Voulez-vous que j{apostrophe}appelle quelqu'un ?")[0]
+
+
+def test_the_report_tells_the_model_from_the_fast_path() -> None:
+    # Review of M2-04: most timer cases are answered by the grammar now.
+    outcomes = [
+        tools.Outcome("timers", "a", False, True, "", fast_intent="timer.start"),
+        tools.Outcome("timers", "b", False, True, ""),
+        tools.Outcome("timers", "c", False, False, "expected timer.list"),
+    ]
+    run_ = tools.Run("m", 1.0, "2026-12-10T00:00", "p", "c", 1, outcomes)
+    summary = run_.summary()
+    assert (summary["score"], summary["model_passed"], summary["model_scored"]) == (0.667, 1, 2)
+    assert "without the fast path: 50% (1/2); 1 answered without the model" in tools.report(run_)

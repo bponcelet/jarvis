@@ -118,6 +118,10 @@ def test_what_is_not_a_duration(spoken: str) -> None:
             {"label": "travailler", "minutes": 25},
         ),
         ("Mets un minuteur de 5 minutes pour l'eau", {"label": "eau", "minutes": 5}),
+        (
+            "Jarvis, un minuteur de 5 minutes pour le riz, s'il te plaît, Jarvis",
+            {"label": "riz", "minutes": 5},
+        ),
     ],
 )
 def test_french_timer_start(question: str, arguments: dict[str, Any]) -> None:
@@ -198,6 +202,17 @@ def test_french_time(question: str) -> None:
         "Annule mon rendez-vous de demain",
         "Oublie le minuteur des pâtes et parle-moi de la météo",
         "Arrête.",
+        # Review of M2-04: an answer naming a timer, negations, odd labels.
+        "Le minuteur de dix minutes.",
+        "Mon minuteur de cinq minutes pour les pâtes",
+        "Ne mets pas de minuteur de dix minutes",
+        "N'annule pas le minuteur des pâtes",
+        "Mets un minuteur de dix minutes pour les",
+        "Mets un minuteur de dix minutes pour moi",
+        "Mets un minuteur de dix minutes pour les pâtes de Jarvis",
+        "Mets un minuteur de 1 h 90",
+        "Mets un minuteur de vingt dix minutes",
+        "Mets un minuteur de 1.5 minute",
     ],
 )
 def test_near_misses_go_to_the_model(question: str) -> None:
@@ -240,7 +255,15 @@ def test_english_cancel_list_and_time(question: str, expected: tuple[str, Any]) 
 
 @pytest.mark.parametrize(
     "question",
-    ["Set a timer when the oven is hot", "What time does the bakery open?", "Stop."],
+    [
+        "Set a timer when the oven is hot",
+        "What time does the bakery open?",
+        "Stop.",
+        "Set a timer for 1,000 seconds",
+        "Don't set a timer for ten minutes",
+        "Set a timer for ten minutes for me",
+        "Set a timer for ten minutes for i'm late",
+    ],
 )
 def test_english_near_misses(question: str) -> None:
     assert call(question, "en") is None
@@ -263,3 +286,11 @@ def test_a_pattern_naming_an_unknown_word_list_is_refused(tmp_path: Path) -> Non
     )
     with pytest.raises(GrammarError, match="nowhere"):
         load_grammar("xx", tmp_path)
+
+
+def test_a_broken_grammar_leaves_the_request_to_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(lang: str) -> None:
+        raise GrammarError("broken")
+
+    monkeypatch.setattr("jarvis.services.fast_intents.grammar.load_grammar", broken)
+    assert match("Quelle heure est-il ?", "fr", "Jarvis") is None

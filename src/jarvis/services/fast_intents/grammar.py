@@ -12,6 +12,7 @@ lists and the number words. A new language needs that file, never code.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -32,6 +33,8 @@ _APOSTROPHES = str.maketrans({chr(0x2019): "'", chr(0x2018): "'", chr(0x2BC): "'
 # A number ("1,5" is 1.5), or a word; an apostrophe ends its word: "d'une" is "d'", "une".
 _TOKEN = re.compile(r"\d+(?:[.,]\d+)?|[^\W\d_]+'?")
 _PATTERN_TOKEN = re.compile(r"\{\w+\}|[\[\]()|]|[^\s\[\]()|{}]+")
+_FIGURE = re.compile(r"\d+(?:(?P<mark>[.,])\d+)?")
+log = logging.getLogger(__name__)
 
 
 class GrammarError(ValueError):
@@ -63,9 +66,10 @@ class _Intent:
 class Grammar:
     lang: str
     intents: tuple[_Intent, ...]
-    fillers: re.Pattern[str] | None
+    fillers: tuple[tuple[str, ...], ...]
     determiners: tuple[tuple[str, ...], ...]
     not_label_words: frozenset[str]
+    not_last_label_words: frozenset[str]
     max_label_words: int
     numbers: dict[tuple[str, ...], float]
     number_joiners: frozenset[str]
@@ -73,12 +77,17 @@ class Grammar:
     fractions: dict[tuple[str, ...], float]
     joiners: frozenset[str]
     phrases: dict[tuple[str, ...], float]
+    decimal: str = "."
     lists: dict[str, list[tuple[str, ...]]] = field(default_factory=dict)
 
 
 def match(text: str, lang: str, assistant_name: str = "") -> FastCall | None:
     """The tool call for `text`, when the grammar of `lang` covers all of it."""
-    grammar = load_grammar(lang)
+    try:
+        grammar = load_grammar(lang)
+    except GrammarError as exc:  # the model answers, as without a grammar
+        log.error("fast path grammar unusable: %s", exc)
+        return None
     if grammar is None:
         return None
     said = _without_fillers(words(text), grammar, assistant_name)
@@ -123,12 +132,14 @@ def _arguments(
 def _label(said: list[str], grammar: Grammar) -> str | None:
     """A timer's name: "les pâtes" is "pâtes". None for what reads as a sentence."""
     for determiner in grammar.determiners:
-        if tuple(said[: len(determiner)]) == determiner and len(said) > len(determiner):
-            said = said[len(determiner) :]
+        if tuple(said[: len(determiner)]) == determiner:
+            said = said[len(determiner) :]  # "pour les" alone: a cut transcript, no label
             break
     if not said or len(said) > grammar.max_label_words:
         return None
     if any(word in grammar.not_label_words or word[0].isdigit() for word in said):
+        return None
+    if said[-1] in grammar.not_last_label_words:
         return None
     return " ".join(said).replace("' ", "'")
 
@@ -136,7 +147,7 @@ def _label(said: list[str], grammar: Grammar) -> str | None:
 def _duration(said: list[str], grammar: Grammar) -> float | None:
     if tuple(said) in grammar.phrases:
         seconds = grammar.phrases[tuple(said)]
-        return seconds if 0 < seconds <= MAX_SECONDS else None
+        return seconds if 1 <= seconds <= MAX_SECONDS else None
     total, last_unit, i = 0.0, None, 0
     while i < len(said):
         number, i = _number(said, i, grammar)
@@ -146,7 +157,9 @@ def _duration(said: list[str], grammar: Grammar) -> float | None:
         if unit is None:
             # "1 h 30", "deux minutes trente": a last number counts in the next unit.
             smaller = [size for size in UNITS.values() if last_unit and size < last_unit]
-            if i != len(said) or not smaller:
+            if i != len(said) or not smaller or last_unit is None:
+                return None
+            if number * max(smaller) >= last_unit:  # "1 h 90" is no duration
                 return None
             total += number * max(smaller)
             break
@@ -161,13 +174,16 @@ def _duration(said: list[str], grammar: Grammar) -> float | None:
             i += 1
             if i == len(said):
                 return None
-    return total if 0 < total <= MAX_SECONDS else None
+    return total if 1 <= total <= MAX_SECONDS else None
 
 
 def _number(said: list[str], i: int, grammar: Grammar) -> tuple[float | None, int]:
     """The number at `i` in figures or words ("vingt et un", "quatre vingt dix")."""
     if i < len(said) and said[i][0].isdigit():
-        return float(said[i].replace(",", ".")), i + 1
+        figure = _FIGURE.fullmatch(said[i])
+        if figure is None or (figure["mark"] and figure["mark"] != grammar.decimal):
+            return None, i  # "1,000" in English is a thousand, not one
+        return float(said[i].replace(grammar.decimal, ".")), i + 1
     value, i = _longest(said, i, grammar.numbers)
     if value is None:
         return None, i
@@ -175,10 +191,10 @@ def _number(said: list[str], i: int, grammar: Grammar) -> tuple[float | None, in
     while True:
         j = i + 1 if i < len(said) and said[i] in grammar.number_joiners else i
         more, after = _longest(said, j, grammar.numbers)
-        # Tens then units or teens ("soixante dix"), hundreds then tens: they add up.
-        if more is None or not (more < last and (more < 20 if last < 100 else more < 100)):
-            return total, i
-        if last < 20:
+        # Tens then units ("vingt cinq"), hundreds then tens: they add up. Teens after
+        # tens only from 60 on ("soixante dix", "quatre vingt dix"), never "vingt dix".
+        limit = 100 if last >= 100 else 20 if last >= 60 else 10
+        if more is None or last < 20 or not more < min(last, limit):
             return total, i
         total, last, i = total + more, more, after
 
@@ -187,7 +203,8 @@ def _longest[T](
     said: list[str], i: int, table: Mapping[tuple[str, ...], T]
 ) -> tuple[T | None, int]:
     """The longest entry of `table` starting at `i`, and the index after it."""
-    for size in range(min(4, len(said) - i), 0, -1):
+    longest = max((len(key) for key in table), default=0)
+    for size in range(min(longest, len(said) - i), 0, -1):
         found = table.get(tuple(said[i : i + size]))
         if found is not None:
             return found, i + size
@@ -195,19 +212,19 @@ def _longest[T](
 
 
 def _without_fillers(said: list[str], grammar: Grammar, assistant_name: str) -> list[str]:
-    name = words(assistant_name)
-    if name:
-        kept, i = [], 0
-        while i < len(said):
-            if said[i : i + len(name)] == name:
-                i += len(name)
-                continue
-            kept.append(said[i])
-            i += 1
-        said = kept
-    if grammar.fillers is None:
-        return said
-    return grammar.fillers.sub(" ", " " + " ".join(said) + " ").split()
+    """`said` without the assistant's name and politeness at its start and end ("Jarvis,
+    …, s'il te plaît"); inside, they stay: "pour les pâtes de Jarvis" is no request."""
+    name = tuple(words(assistant_name))
+    edges = [phrase for phrase in [name, *grammar.fillers] if phrase]
+    trimmed = True
+    while trimmed and said:
+        trimmed = False
+        for phrase in edges:
+            if tuple(said[: len(phrase)]) == phrase:
+                said, trimmed = said[len(phrase) :], True
+            if said and tuple(said[-len(phrase) :]) == phrase:
+                said, trimmed = said[: -len(phrase)], True
+    return said
 
 
 @cache
@@ -234,16 +251,7 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
     lists = {name: _phrases(text) for name, text in (data.get("words") or {}).items()}
     labels = data.get("labels") or {}
     durations = data.get("durations") or {}
-    fillers = _phrases(data.get("fillers", ""))
-    filler_pattern = (
-        re.compile(
-            "(?<= )(?:"
-            + "|".join(re.escape(" ".join(p)) for p in sorted(fillers, key=len, reverse=True))
-            + ")(?= )"
-        )
-        if fillers
-        else None
-    )
+    fillers = tuple(sorted(_phrases(data.get("fillers", "")), key=len, reverse=True))
     units = {
         phrase: UNITS[unit]
         for unit, text in (durations.get("units") or {}).items()
@@ -260,9 +268,10 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
     return Grammar(
         lang=lang,
         intents=intents,
-        fillers=filler_pattern,
+        fillers=fillers,
         determiners=tuple(sorted(_phrases(labels.get("determiners", "")), key=len, reverse=True)),
         not_label_words=frozenset(w for p in _phrases(labels.get("not_words", "")) for w in p),
+        not_last_label_words=frozenset(w for p in _phrases(labels.get("not_last", "")) for w in p),
         max_label_words=int(labels.get("max_words", 3)),
         numbers=_table(durations.get("numbers")),
         number_joiners=frozenset(
@@ -272,6 +281,7 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
         fractions=_table(durations.get("fractions")),
         joiners=frozenset(w for p in _phrases(durations.get("joiners", "")) for w in p),
         phrases=_table(durations.get("phrases")),
+        decimal=str(durations.get("decimal", ".")),
         lists=lists,
     )
 

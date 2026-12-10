@@ -295,14 +295,38 @@ Decisions taken when the milestone was planned (2026-12-10):
   - Each request runs on fresh plugins, so "il reste combien" finds no timer: what is measured is the path, not the answer.
 - Tests that used "Quelle heure est-il ?" as a model question now ask "Quelle heure est-il à Tokyo ?", which the grammar leaves to the model.
 
+**After review**
+- **No timer from a bare noun phrase.** "Le minuteur de dix minutes" (an answer to "lequel ?") no longer starts a timer: a start needs a verb, or "un"/"une".
+- **Decimal mark per language** (`durations.decimal`). "1,000 seconds" in English goes to the model; it is not one second.
+- **Hyphens.** Timers are told apart without case, spaces or hyphens (`timer_key`), so "micro-ondes" from the model and "micro ondes" from the fast path are one timer.
+- **Stricter labels.** A determiner alone ("pour les", a cut transcript) or a pronoun ("pour moi") is not a label, and neither is a label ending in a preposition (`labels.not_last`: "pâtes de").
+- **Stricter durations and numbers.** A duration is at least 1 s. A last bare number must stay under its unit: "1 h 90" is refused. Teens after tens only from 60 on: "soixante dix" adds up, "vingt dix" does not.
+- **Name and politeness are trimmed** at the start and end only.
+- **A broken grammar file** is logged, and the model answers.
+- **The tool-calling suite** reports the score without the fast path ("without the fast path: …"), so a model regression on timers still shows.
+- **The latency report** judges the +50 ms on the first sentence: the confirmations differ in length, which synthesis turns into time that is not the fast path's.
+
+**Measurements**
+- **Tool-calling suite**, 3 runs each, same prompt fingerprint (`68ed10b44db2`):
+  - timers: 98% (194/198), against 189–191 before. The grammar answers 186 runs; the model answers 8 of the 12 left (it answered the same cases wrongly before).
+  - time: 100% (78/78).
+  - chat: 98% (252/258), the same as `main` measured just before (252/258, with the same six model-path failures).
+- **Grammar coverage.** On the French cases, 73 are answered without the model, all with the expected arguments. The rest are date questions and near misses.
+- **Latency.** Two runs, both with the GPU limited to 33 W, so their timings are not valid. Their stage breakdown:
+  - grammar plus the tool call over stdio: 6 ms (memory requests: 8 ms);
+  - synthesis to first audio: about 310 ms;
+  - the rest is transcription, which the limit slows down.
+  - A valid run is still needed.
+- **Deviation.** The ticket's reference, the run's `stop` cases, cannot be measured: nothing rings in the suite, so a stop says nothing. The memory requests ("Oublie…") take its place. They are the fast path from before M2-04: a tool, then a fixed confirmation.
+
 **Acceptance criteria**
-- [ ] Grammar tests in fr and en: durations in figures and words ("une demi-heure", "1 h 30"), labels, cancel and list, the time. Near misses go to the model.
-- [ ] A timer refused by `policy` is not started on the fast path.
+- [x] Grammar tests in fr and en: durations in figures and words ("une demi-heure", "1 h 30"), labels, cancel and list, the time. Near misses go to the model.
+- [x] A timer refused by `policy` is not started on the fast path (`tests/services/orchestrator/test_turn_fast_path.py`).
 - [ ] The latency suite's `fast` kind includes a timer and the time. It counts from the end of the audio, as the suite does, so the 500 ms end-of-speech silence comes on top:
   - median first audio under 500 ms, so under 1,000 ms with the silence;
   - no more than 50 ms above the same run's `stop` cases.
   - Risk: the `fast` kind's median was 451–587 ms in the last five runs, so `stop` itself is around the 1,000 ms target once the silence is added. M2-04 may need work on the time to first audio (synthesis start, playback) beyond the grammar.
-- [ ] The tool-calling suite does not lose points (the model still handles what the grammar leaves).
+- [x] The tool-calling suite does not lose points (the model still handles what the grammar leaves). Result: timers 98%, time 100%, chat as on `main`.
 
 ## M2-05 — Shared lists
 

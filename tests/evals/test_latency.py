@@ -249,16 +249,17 @@ def test_the_report_compares_first_audio_with_the_targets() -> None:
 
 def test_the_report_compares_the_timers_and_time_with_the_memory_requests() -> None:
     memory = [
-        Measure("fast", "Oublie x", "", "", first_audio_ms=ms, group="memory") for ms in (400, 420)
+        Measure("fast", "Oublie x", "", "", first_sentence_ms=ms, group="memory")
+        for ms in (400, 420)
     ]
     grammar = [
-        Measure("fast", "Quelle heure", "", "", first_audio_ms=ms, group="grammar")
+        Measure("fast", "Quelle heure", "", "", first_sentence_ms=ms, group="grammar")
         for ms in (430, 450, 470)
     ]
     stop = Measure("fast", "Stop.", "", "", group="stop")  # nothing rings: nothing said
     run = run_of([*memory, *grammar, stop])
     assert latency.grammar_versus_memory(run) == (450.0, 410.0)
-    assert "memory 410 ms (+40 ms; M2-04 allows 50)" in latency.report(run)
+    assert "memory 410 ms (+40 ms; M2-04 allows 50): met" in latency.report(run)
     assert latency.grammar_versus_memory(run_of(grammar)) is None
 
 

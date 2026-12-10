@@ -47,7 +47,7 @@ class Timer:
 
     @property
     def key(self) -> str:
-        return self.label.casefold()
+        return timer_key(self.label)
 
 
 RingCallback = Callable[[Timer], Awaitable[None]]
@@ -55,6 +55,12 @@ RingCallback = Callable[[Timer], Awaitable[None]]
 
 def _generic_labels(lang: str) -> list[str]:
     return [word.strip().casefold() for word in t("timer.generic_labels", lang).split("|")]
+
+
+def timer_key(label: str) -> str:
+    """How timers are told apart: case, spaces and hyphens aside, so that "micro-ondes"
+    from the model and "micro ondes" from the fast path are one timer (M2-04)."""
+    return " ".join(label.replace("-", " ").split()).casefold()
 
 
 def timer_label(label: str, lang: str) -> str:
@@ -220,7 +226,7 @@ class Timers:
 
     def cancel(self, label: str) -> Timer | None:
         """Cancel the timer `label` (running or ringing); None if there is none."""
-        key = " ".join(label.split()).casefold()
+        key = timer_key(label)
         timer = self._tasks.get(key, (None, None))[0]
         self._drop(key)
         return timer

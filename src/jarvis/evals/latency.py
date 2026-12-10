@@ -291,13 +291,15 @@ def fast_group(request: Request, assistant_name: str) -> str:
 
 
 def grammar_versus_memory(run: LatencyRun) -> tuple[float, float] | None:
-    """Median first audio of the timers and the time (M2-04), and of the memory requests,
-    the fast path before it; None without both.
+    """Median time to the first sentence of the timers and the time (M2-04), and of the
+    memory requests, the fast path before it; None without both.
 
-    The stops are no reference: nothing rings in the suite, so they say nothing."""
-    heard = [m for m in run.measures if m.kind == "fast" and m.first_audio_ms is not None]
-    grammar = [m.first_audio_ms for m in heard if m.group == "grammar" and m.first_audio_ms]
-    memory = [m.first_audio_ms for m in heard if m.group == "memory" and m.first_audio_ms]
+    The stops are no reference: nothing rings in the suite, so they say nothing. The first
+    sentence, not the first audio: the confirmations differ in length, which synthesis
+    turns into time that is not the fast path's (review of M2-04)."""
+    ready = [m for m in run.measures if m.kind == "fast" and m.first_sentence_ms is not None]
+    grammar = [m.first_sentence_ms for m in ready if m.group == "grammar" and m.first_sentence_ms]
+    memory = [m.first_sentence_ms for m in ready if m.group == "memory" and m.first_sentence_ms]
     if not grammar or not memory:
         return None
     return statistics.median(grammar), statistics.median(memory)
@@ -439,9 +441,10 @@ def report(run: LatencyRun) -> str:
         )
     if (versus := grammar_versus_memory(run)) is not None:
         grammar, memory = versus
+        verdict = "met" if grammar - memory <= GRAMMAR_OVER_MEMORY_MS else "not met"
         lines.append(
-            f"fast, timers and time: first audio {_ms(grammar)} ms, memory {_ms(memory)} ms "
-            f"({grammar - memory:+.0f} ms; M2-04 allows {GRAMMAR_OVER_MEMORY_MS})"
+            f"fast, timers and time: first sentence {_ms(grammar)} ms, memory {_ms(memory)} "
+            f"ms ({grammar - memory:+.0f} ms; M2-04 allows {GRAMMAR_OVER_MEMORY_MS}): {verdict}"
         )
     unheard = [m.input for m in run.measures if m.transcript_ms is None]
     misheard = [

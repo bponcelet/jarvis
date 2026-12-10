@@ -12,6 +12,7 @@ from typing import Any
 from jarvis.services.scheduler.timers import (
     is_unnamed,
     spoken_duration,
+    timer_key,
     timer_label,
     timer_message,
     timer_speech,
@@ -45,9 +46,9 @@ def timers_speech(data: Mapping[str, Any], arguments: Mapping[str, Any], lang: s
     running = [(str(entry["label"]), int(entry["remaining_s"])) for entry in data.get("timers", [])]
     ringing = [str(label) for label in data.get("ringing", [])]
     if asked != "all" and not is_unnamed(asked, lang):
-        wanted = timer_label(asked, lang).casefold()
-        running = [(label, left) for label, left in running if label.casefold() == wanted]
-        ringing = [label for label in ringing if label.casefold() == wanted]
+        wanted = timer_key(timer_label(asked, lang))
+        running = [(label, left) for label, left in running if timer_key(label) == wanted]
+        ringing = [label for label in ringing if timer_key(label) == wanted]
         if not running and not ringing:
             return timer_speech("not_found", asked, lang)
     if not running and not ringing:

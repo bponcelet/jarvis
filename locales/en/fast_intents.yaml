@@ -16,7 +16,8 @@ words:
 
 labels:
   determiners: "the|a|an|my|your|our|his|her|their"
-  not_words: "when|if|until|before|after|while|that|i|you|it|is|be|we|they|timer|timers"
+  not_words: "when|if|until|before|after|while|that|i|i'|you|you'|it|it'|is|be|we|we'|they|they'|me|us|him|them|timer|timers"
+  not_last: "of|for|to|and|or|the|a|an"
   max_words: 3
 
 durations:
@@ -63,6 +64,7 @@ durations:
     and a half: 0.5
     and a quarter: 0.25
   joiners: "and"
+  decimal: "."
   phrases:
     half an hour: 1800
     a half hour: 1800
