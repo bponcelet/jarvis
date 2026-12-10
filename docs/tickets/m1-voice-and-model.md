@@ -350,12 +350,12 @@ The rejected options were a separate transcription process (more latency) and an
 - [x] The speaker's every block reaches the canceller in order, as a copy, and what it plays is removed from what the microphone hears before anything listens (`tests/satellite/test_aec.py`, with a fake canceller).
 - [x] Off by default; no change without the extra; `livekit` is only imported in `jarvis.backends`; the license check passes (109 packages, 0 failures).
 - [x] A failing APM lets the microphone through with one warning; `livekit` is pinned to `1.3.*`; the canceller is wired from `jarvis talk` to the speaker and the microphone (end-to-end test with a fake canceller).
-- [x] Ben's sessions on the laptop speakers, `audio.echo_cancellation: livekit`, with the laptop's own microphone array and speakers (2026-12-10). Ben accepted them as sufficient: 15 answers in about 6 minutes, not 20 answers over 15 minutes.
+- [x] Ben's sessions on the laptop speakers, `audio.echo_cancellation: livekit`, with the laptop's own microphone array and speakers (Realtek, WASAPI shared mode), the only devices tried (2026-12-10). Ben accepted them as sufficient: 15 answers in about 6 minutes, not 20 answers over 15 minutes.
   - **Never interrupted by its own voice**: 12 answers in the first session, including a story of 7 sentences (about 50 s of speech).
   - **Never transcribed itself**: every follow-up window held only Ben's words.
-  - **Interrupted by voice**: twice in the second session, at a normal speaking level, during a story. Each time, the speech that interrupted Jarvis became the next question, in full.
-  - **No clock drift**, as expected with one sound card. Played and heard samples stayed 800 to 1600 apart, within one block, from the first minute to the fifth: the reference leads by about 50 to 100 ms and does not drift.
-  - **Latency**: first audio 1093 ms median after the end of speech was detected, then 982 ms.
+  - **Interrupted by voice**: twice in the second session, during a story; Ben found it works well (the level he spoke at is not logged). Each time, the speech that interrupted Jarvis became the next question, in full.
+  - **No clock drift**, as expected with one sound card. In the first session, the played count led the heard count by 1440 to 1600 samples (90 to 100 ms at 16 kHz) every minute from the first to the fifth: 10 ms of spread, no trend (100 ppm of drift would add about 480 samples in 5 minutes). The second session's one count was +800 (50 ms); the gap also holds the offset between the two streams' starts.
+  - **Latency**: first audio 1093 ms median after the end of speech was detected (1593 ms after the voice stopped) over the 12 answers of the first session; 982 ms (1482 ms) in the second, over its one answer that was not interrupted.
   - **Two devices**: a USB microphone or a Bluetooth speaker was not tried. Watch the per-minute "apart" count if one is used.
 
 **To try it**: `uv sync --extra voice --extra cuda --extra aec`, then `echo_cancellation: livekit` under `audio:` in the config.
