@@ -236,8 +236,12 @@ class StdioPlugin:
                 started is not None and self._clock() - started < self._restart_after_s
             ):
                 continue
-            with contextlib.suppress(PluginUnavailableError):  # logged; tried after the window
+            try:
                 await self.start()
+            except PluginUnavailableError:
+                pass  # logged by `start`; tried again after the window
+            except Exception as exc:  # never end the revive: the timers must ring
+                log.warning("plugin %s restart failed (%s)", self.manifest.id, type(exc).__name__)
 
     async def _finish(self) -> None:
         """Wait for the runner to close its process, a bounded time, then cancel it."""

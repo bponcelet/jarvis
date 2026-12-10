@@ -87,6 +87,13 @@ class TimerStore:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path)
+        try:
+            self._create()
+        except BaseException:
+            self._db.close()  # a damaged file must not stay open (Windows cannot move it)
+            raise
+
+    def _create(self) -> None:
         with self._db:
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS timer (id TEXT PRIMARY KEY, label TEXT NOT NULL, "
@@ -197,6 +204,17 @@ class Timers:
     def ringing(self) -> list[Timer]:
         return list(self._ringing.values())
 
+    def every(self) -> list[Timer]:
+        """Every timer, running or ringing, soonest first."""
+        return sorted((timer for timer, _ in self._tasks.values()), key=lambda t: t.ends_at)
+
+    def clear(self) -> list[Timer]:
+        """Cancel every timer and forget it (erasure); returns them."""
+        cleared = self.every()
+        for timer in cleared:
+            self._drop(timer.key)
+        return cleared
+
     def stop_ringing(self, ids: set[str] | None = None) -> list[Timer]:
         """Stop the ringing timers ("stop"), or only those of `ids`; returns them."""
         stopped = [t for t in self._ringing.values() if ids is None or t.id in ids]
@@ -237,6 +255,8 @@ class Timers:
                 timer.rang_at = self._clock()
                 if self._store is not None:
                     self._store.save(timer)  # a restart does not say "late" for a heard ring
+            # On the wall clock, as `ends_at`: it survives a restart. A clock set back
+            # makes a ring last longer, never shorter.
             deadline = timer.rang_at + self._timeout
             while True:
                 try:

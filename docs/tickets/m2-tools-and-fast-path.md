@@ -237,17 +237,19 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **A ringing timer is never "late" after a restart.** Its first ring is stored (`rang_at`): after a restart it rings on, as "done", for the rest of its 5 minutes, and is never reported missed.
 - **Event ids are unique per process**, so a restarted plugin's rings are not dropped as repeats.
 - **The fake clock drives the whole timer**: `Timers` takes `clock` and `sleep`, and the ring window follows the clock. The fake-clock tests ring at the end, repeat every 10 s for 5 minutes, and stop.
-- **"Stop"** calls the plugins at once rather than in turn, `timer.stop` answers within 2 s, and a stop that fails says `tool.failed`.
+- **"Stop"** calls the plugins at once rather than in turn, answers within 4 s at worst (`timer.stop`'s 2 s and the call's margin), and a stop that fails says `tool.failed`.
+- **Data rights.** The hidden `timer.export` and `timer.erase(profile_id)` cover the stored timers (spec, section 6). `erase` is irreversible: `policy` asks for a confirmation (M3).
+- **Hidden tools leave the selection alone.** With `timer.stop`, the 9 loaded tools exceeded the budget of 8 and made `jarvis talk` load the embeddings for nothing; hidden tools no longer count.
 - **Hardening.**
   - No ring starts while Jarvis stops.
   - A closed plugin does not start again.
-  - A damaged timers file is set aside.
+  - A damaged timers file is deleted, never copied.
   - The evaluations' reset also cancels ringing timers.
   - "Ambiguous" memory answers fit the result envelope.
   - `in_process` refuses a string.
 
 **Limits**
-- **`export` and `erase` for the timers** are deferred to M2-06, which adds alarms to the same file.
+- **Until M3, `export` and `erase` cover the household's timers**: timers have no owner before voices are recognised.
 - **The memory section is guarded by the plugin's id** in the manifest loader. A third-party plugin named `memory` would also need to replace the repository's.
 - **A late ring repeats its "late" sentence** at each repeat, until "stop" or the timeout.
 - **A crashed timers plugin comes back within the restart window** (60 s), without waiting for a call. A timer that ends meanwhile rings up to a minute late.
@@ -324,7 +326,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Ringing.** The alarm rings on the device that set it (`jarvis/device_id`) until "stop".
 - **Ownership.** The alarm belongs to the person who set it (`profile_id`).
 - **Fast path.** The grammar covers the simple forms.
-- **Data rights.** The timers plugin gets its hidden `export` and `erase(profile_id)` tools, for its timers and alarms (deferred from M2-03, ADR 0018).
+- **Data rights.** The timers plugin's `export` and `erase(profile_id)` (M2-03) cover the alarms too, by their owner.
 
 **Acceptance criteria**
 - [ ] With a fake clock, unit tests cover:

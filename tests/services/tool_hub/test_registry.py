@@ -560,3 +560,20 @@ def test_in_process_takes_plugin_ids_not_a_string() -> None:
     config = JarvisConfig(llm=LLMSettings(model="m"))
     with pytest.raises(TypeError):
         ToolRegistry.load(PluginServices(config=config), in_process="memory")  # type: ignore[arg-type]
+
+
+def test_hidden_tools_neither_count_for_nor_go_through_the_selection() -> None:
+    # Eight tools the model may be offered: no embeddings to load (review of M2-03).
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    tools = ToolRegistry.load(PluginServices(config=config), embedder=FakeEmbedder())
+    assert len(tools.specs(None)) <= MAX_TOOLS < len(tools.names())  # no process started
+    assert not tools.chooses
+
+
+def test_erasing_timers_waits_for_a_confirmation() -> None:
+    tools = timers_registry()
+    erase = tools.tool("timer_erase")
+    assert erase is not None and erase.hidden
+    request = ToolCallRequest(id="c1", name="timer_erase", arguments={"profile_id": "p_1"})
+    _, decision = tools.submit(request, conversation_id="c", profile_id=None, lang="fr")
+    assert decision.decision is Decision.NEEDS_APPROVAL

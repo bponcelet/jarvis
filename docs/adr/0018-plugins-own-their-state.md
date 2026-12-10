@@ -82,10 +82,11 @@ The timers and the memory now run in their own processes too.
 - At start, a timer still running goes on. One that was ringing rings again for the rest of its `ring_timeout_s`, as "done": the family heard it at least once, so it is never "late" or "missed". One that ended unheard less than 10 minutes ago rings late (`timer.late`). An older one is dropped and reported as a `message` event (`timer.missed`), said after the next answer.
 - What a plugin publishes before Jarvis listens (the restored timers) is read as soon as the listen starts. Event ids carry a per-process part: a restarted plugin's rings are not taken for repeats.
 - A plugin that sends events is restarted by Jarvis without waiting for a call, at most once per minute: after a crash while idle, its timers still ring, up to a minute late.
+- Hidden tools never count towards the tool budget nor go through the tool selection.
 - Each ring is an event with the timer's `ring_id`, repeated every `ring_interval_s` until "stop" or `ring_timeout_s`. Jarvis plays one ring at a time per ring id: repeats that arrive while one plays are dropped, so the plugin is never held by the speaker.
 - "Stop" sends the ring ids heard in the last `max(60 s, 3 × ring_interval_s)` to the plugin's `stop` tool (`timer.stop`, hidden, category `timers`) through `ToolRegistry.stop`, which goes through `policy` like any call. The model calling a hidden tool gets "unknown tool".
 
-- **`export` and `erase` for the timers are deferred to M2-06** (alarms and wake-ups), which adds alarms to the same file. Running timers hold only a label and an end time, for the household, and are gone at most 5 minutes after they ring.
+- **Data rights.** The hidden `timer.export` and `timer.erase(profile_id)` cover the stored timers. Timers have no owner until voices are recognised (M3), so both cover the household's timers. `erase` is irreversible: `policy` asks for a confirmation, which comes with M3. A row is deleted when its timer is stopped, cancelled or has rung to its end; while Jarvis is not running, rows stay until the next start. A damaged file is deleted, never copied.
 
 **Memory**
 - The plugin opens the memory service's file (`memory.db_path`), the only plugin allowed the `memory` section: the manifest loader refuses it to any other plugin.

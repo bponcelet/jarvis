@@ -90,6 +90,28 @@ tools:
           items: {type: string}
           description: The rings to stop.
       required: [ring_ids]
+  - name: timer.export
+    description: The person's timers, for the right to their data (spec, section 6).
+    hidden: true            # called by the console (M6), never offered to the model
+    category: timers
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is exported.}
+      required: [profile_id]
+  - name: timer.erase
+    description: Erase the person's timers, for the right to erasure (spec, section 6).
+    hidden: true            # irreversible: `policy` asks for a confirmation (M3)
+    category: timers
+    side_effect: irreversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is erased.}
+      required: [profile_id]
 notes: >
   Running timers are kept in data/plugins/time_and_timers/timers.sqlite3 and survive a
   crash; one that ended meanwhile rings late within 10 minutes, or is reported missed.

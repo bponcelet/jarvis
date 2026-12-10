@@ -213,7 +213,8 @@ class ToolRegistry:
     def chooses(self) -> bool:
         """Whether turns choose their tools: more loaded tools than the budget, and an
         embedder to choose with."""
-        return self._embedder is not None and len(self._tools) > self._max
+        offerable = [tool for tool in self._all() if not tool.manifest.hidden]
+        return self._embedder is not None and len(offerable) > self._max
 
     async def start(self) -> None:
         """Start the stdio plugins now, not at their first call (M2-02), and run the
@@ -283,7 +284,9 @@ class ToolRegistry:
         cannot load is logged here, and turns fall back to the first tools."""
         if self.chooses:
             try:
-                await self._passages(list(self._tools))
+                await self._passages(
+                    [name for name, tool in self._tools.items() if not tool.manifest.hidden]
+                )
             except EngineUnavailableError as exc:
                 self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
 

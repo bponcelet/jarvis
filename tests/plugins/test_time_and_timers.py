@@ -178,7 +178,9 @@ async def test_a_ring_is_an_event_and_stop_names_its_ring_id(tmp_path: Path) -> 
         count = len(published.events)
         await asyncio.sleep(0.15)
         assert len(published.events) == count
-        assert TimerStore(tmp_path / "timers.sqlite3").all() == []
+        store = TimerStore(tmp_path / "timers.sqlite3")
+        assert store.all() == []
+        store.close()
     finally:
         await stopped(services)
 
@@ -245,3 +247,49 @@ async def test_after_a_restart_a_ringing_timer_rings_on_under_new_event_ids(
         assert {e.message for e in second.events} == {"timer.done"}
     finally:
         await stopped(services)
+
+
+async def test_export_and_erase_cover_the_household_s_timers(tmp_path: Path) -> None:
+    tools, services = await own(tmp_path, Published())
+    try:
+        await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+        exported = await tools["timer.export"]({"profile_id": "p_1"}, CONTEXT)
+        ((timer,),) = [exported.data["timers"]]
+        assert (timer["label"], timer["lang"]) == ("riz", "fr") and timer["ends_at"].endswith(
+            "+00:00"
+        )
+        erased = await tools["timer.erase"]({"profile_id": "p_1"}, CONTEXT)
+        assert erased.status is ToolStatus.DONE
+        assert (await tools["timer.list"]({}, CONTEXT)).data["timers"] == []
+        store = TimerStore(tmp_path / "timers.sqlite3")
+        assert store.all() == []
+        store.close()
+    finally:
+        await stopped(services)
+
+
+@pytest.mark.parametrize(
+    "content", [b"not a database at all" * 100, b"SQLite format 3\x00" + b"\xff" * 4000]
+)
+async def test_a_damaged_timers_file_is_deleted_and_the_timers_still_work(
+    tmp_path: Path, content: bytes
+) -> None:
+    (tmp_path / "timers.sqlite3").write_bytes(content)
+    tools, services = await own(tmp_path, Published())
+    try:
+        started = await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+        assert started.status is ToolStatus.DONE
+        assert [path.name for path in tmp_path.iterdir()] == ["timers.sqlite3"]  # no copy
+    finally:
+        await stopped(services)
+
+
+async def test_stopping_many_timers_fits_the_result_envelope(timers: Timers) -> None:
+    tools = handlers(timers)
+    ids = set()
+    for index in range(30):
+        ids.add(timers.start(f"minuteur numéro {index} de la cuisine", 0.01, "fr").id)
+    await asyncio.sleep(0.05)
+    outcome = await tools["timer.stop"]({"ring_ids": sorted(ids)}, CONTEXT)
+    assert outcome.status is ToolStatus.DONE and outcome.speech is not None
+    assert len(outcome.speech) <= 500 and len(outcome.data["stopped"]) == 30

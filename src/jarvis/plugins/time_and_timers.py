@@ -16,7 +16,8 @@ import itertools
 import logging
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -60,6 +61,13 @@ class _Stop(BaseModel):
     ring_ids: list[str] = Field(min_length=1, max_length=64)
 
 
+class _Person(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=64)
+
+
+SPEECH_MAX = 480  # under the result envelope's 500 characters
+
+
 def create(services: PluginServices) -> Mapping[str, Handler]:
     timers = services.timers or _own_timers(services)
     zone = ZoneInfo(services.config.household.timezone)
@@ -101,9 +109,23 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         stopped = timers.stop_ringing(set(args.ring_ids))
         if not stopped:
             return ToolOutcome(ToolStatus.DONE, "nothing was ringing")
-        speech = " ".join(timer_speech("stopped", timer.label, timer.lang) for timer in stopped)
+        speech = _fit(timer_speech("stopped", timer.label, timer.lang) for timer in stopped)
         data = {"stopped": [timer.id for timer in stopped]}
         return ToolOutcome(ToolStatus.DONE, f"{len(stopped)} stopped", data, speech=speech)
+
+    async def timer_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """The person's data (spec, section 6). Timers have no owner until voices are
+        recognised (M3): every timer of the household is part of it."""
+        _Person.model_validate(arguments)
+        data = {"timers": [_exported(timer) for timer in timers.every()]}
+        return ToolOutcome(ToolStatus.DONE, f"{len(data['timers'])} timers", data)
+
+    async def timer_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """Erasure (spec, section 6): irreversible, so `policy` asks for a confirmation
+        first. Until M3, it covers every timer of the household, as `export` does."""
+        _Person.model_validate(arguments)
+        erased = timers.clear()
+        return ToolOutcome(ToolStatus.DONE, f"{len(erased)} timers erased")
 
     return {
         "time.now": time_now,
@@ -111,21 +133,54 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         "timer.cancel": timer_cancel,
         "timer.list": timer_list,
         "timer.stop": timer_stop,
+        "timer.export": timer_export,
+        "timer.erase": timer_erase,
     }
 
 
+def _exported(timer: Timer) -> dict[str, Any]:
+    ends_at = datetime.fromtimestamp(timer.ends_at, UTC).isoformat(timespec="seconds")
+    return {"label": timer.label, "lang": timer.lang, "ends_at": ends_at}
+
+
+def _fit(sentences: Iterable[str]) -> str:
+    """The sentences that fit the envelope's speech: a stop that worked is never reported
+    as failed for its length."""
+    said = ""
+    for sentence in sentences:
+        longer = f"{said} {sentence}".strip()
+        if len(longer) > SPEECH_MAX:
+            break
+        said = longer
+    return said
+
+
 def _open_store(folder: Path) -> TimerStore:
-    """The plugin's file; a damaged one is set aside, so that the timers still work."""
+    """The plugin's file. A damaged one is deleted, so that the timers still work; its
+    timers are lost, and no copy of their labels is left behind."""
     path = folder / "timers.sqlite3"
     try:
         store = TimerStore(path)
-        store.all()
-        return store
+    except sqlite3.OperationalError:
+        raise  # locked or unreadable, not damaged: the plugin retries at its restart
     except sqlite3.DatabaseError as exc:
-        aside = path.with_name(f"timers-damaged-{uuid.uuid4().hex[:8]}.sqlite3")
-        path.replace(aside)
-        log.warning("timers file damaged (%s): set aside, starting empty", type(exc).__name__)
+        _damaged(path, exc)
         return TimerStore(path)
+    try:
+        store.all()
+    except sqlite3.OperationalError:
+        store.close()
+        raise
+    except sqlite3.DatabaseError as exc:
+        store.close()
+        _damaged(path, exc)
+        return TimerStore(path)
+    return store
+
+
+def _damaged(path: Path, exc: Exception) -> None:
+    path.unlink()
+    log.warning("timers file damaged (%s): deleted, starting empty", type(exc).__name__)
 
 
 def _own_timers(services: PluginServices) -> Timers:
