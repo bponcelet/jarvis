@@ -249,7 +249,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - `in_process` refuses a string.
 
 **Limits**
-- **Until M3, `export` and `erase` cover the household's timers**: timers have no owner before voices are recognised.
+- **Until M3, `export` and `erase` cover the household's timers**: timers have no owner before voices are recognised. Nothing calls either tool yet. With M3's profiles come who may call them (the person, or a parent; never a guest), the confirmation, and a `profile_id` on each timer.
 - **The memory section is guarded by the plugin's id** in the manifest loader. A third-party plugin named `memory` would also need to replace the repository's.
 - **A late ring repeats its "late" sentence** at each repeat, until "stop" or the timeout.
 - **A crashed timers plugin comes back within the restart window** (60 s), without waiting for a call. A timer that ends meanwhile rings up to a minute late.
@@ -326,7 +326,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Ringing.** The alarm rings on the device that set it (`jarvis/device_id`) until "stop".
 - **Ownership.** The alarm belongs to the person who set it (`profile_id`).
 - **Fast path.** The grammar covers the simple forms.
-- **Data rights.** The timers plugin's `export` and `erase(profile_id)` (M2-03) cover the alarms too, by their owner.
+- **Data rights.** The timers plugin's `export` and `erase(profile_id)` (M2-03) cover the alarms too. Alarms and timers store their `profile_id`, so that both tools filter by person once M3 knows who speaks.
 
 **Acceptance criteria**
 - [ ] With a fake clock, unit tests cover:

@@ -94,12 +94,17 @@ class TimerStore:
             raise
 
     def _create(self) -> None:
+        # Erased labels are overwritten, not left in free pages (spec, section 6).
+        self._db.execute("PRAGMA secure_delete = ON")
         with self._db:
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS timer (id TEXT PRIMARY KEY, label TEXT NOT NULL, "
                 "lang TEXT NOT NULL, duration_s REAL NOT NULL, ends_at REAL NOT NULL, "
                 "rang_at REAL)"
             )
+            columns = {row[1] for row in self._db.execute("PRAGMA table_info(timer)")}
+            if "rang_at" not in columns:  # a file from before the first ring was stored
+                self._db.execute("ALTER TABLE timer ADD COLUMN rang_at REAL")
 
     def save(self, timer: Timer) -> None:
         with self._db:
@@ -112,6 +117,10 @@ class TimerStore:
     def delete(self, timer_id: str) -> None:
         with self._db:
             self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
+
+    def clear(self) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM timer")
 
     def all(self) -> list[Timer]:
         rows = self._db.execute(
@@ -213,6 +222,8 @@ class Timers:
         cleared = self.every()
         for timer in cleared:
             self._drop(timer.key)
+        if self._store is not None:
+            self._store.clear()  # whatever the file holds, not only what is running
         return cleared
 
     def stop_ringing(self, ids: set[str] | None = None) -> list[Timer]:

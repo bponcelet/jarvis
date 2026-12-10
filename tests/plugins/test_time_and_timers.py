@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
@@ -300,3 +301,22 @@ async def test_stopping_many_timers_fits_the_result_envelope(timers: Timers) -> 
     outcome = await tools["timer.stop"]({"ring_ids": sorted(ids)}, CONTEXT)
     assert outcome.status is ToolStatus.DONE and outcome.speech is not None
     assert len(outcome.speech) <= 500 and len(outcome.data["stopped"]) == 30
+
+
+async def test_a_file_from_before_rang_at_is_migrated_and_keeps_its_timers(tmp_path: Path) -> None:
+    db = sqlite3.connect(tmp_path / "timers.sqlite3")
+    with db:
+        db.execute(
+            "CREATE TABLE timer (id TEXT PRIMARY KEY, label TEXT NOT NULL, lang TEXT NOT NULL, "
+            "duration_s REAL NOT NULL, ends_at REAL NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO timer VALUES ('timer_old', 'riz', 'fr', 720, ?)", (time.time() + 600,)
+        )
+    db.close()
+    tools, services = await own(tmp_path, Published())
+    try:
+        (timer,) = (await tools["timer.list"]({}, CONTEXT)).data["timers"]
+        assert timer["label"] == "riz"
+    finally:
+        await stopped(services)

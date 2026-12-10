@@ -161,16 +161,11 @@ def _open_store(folder: Path) -> TimerStore:
     path = folder / "timers.sqlite3"
     try:
         store = TimerStore(path)
-    except sqlite3.OperationalError:
-        raise  # locked or unreadable, not damaged: the plugin retries at its restart
     except sqlite3.DatabaseError as exc:
         _damaged(path, exc)
         return TimerStore(path)
     try:
         store.all()
-    except sqlite3.OperationalError:
-        store.close()
-        raise
     except sqlite3.DatabaseError as exc:
         store.close()
         _damaged(path, exc)
@@ -178,8 +173,21 @@ def _open_store(folder: Path) -> TimerStore:
     return store
 
 
-def _damaged(path: Path, exc: Exception) -> None:
-    path.unlink()
+# Errors that pass: the file is busy or out of reach, not damaged. The plugin fails to
+# start and is tried again at its restart, the file kept.
+TRANSIENT = ("SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_CANTOPEN", "SQLITE_IOERR", "SQLITE_FULL")
+
+
+def _damaged(path: Path, exc: sqlite3.DatabaseError) -> None:
+    name = getattr(exc, "sqlite_errorname", "") or ""
+    if name.startswith(TRANSIENT):
+        raise exc
+    for leftover in (
+        path,
+        path.with_name(path.name + "-journal"),
+        path.with_name(path.name + "-wal"),
+    ):
+        leftover.unlink(missing_ok=True)
     log.warning("timers file damaged (%s): deleted, starting empty", type(exc).__name__)
 
 

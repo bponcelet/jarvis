@@ -577,3 +577,15 @@ def test_erasing_timers_waits_for_a_confirmation() -> None:
     request = ToolCallRequest(id="c1", name="timer_erase", arguments={"profile_id": "p_1"})
     _, decision = tools.submit(request, conversation_id="c", profile_id=None, lang="fr")
     assert decision.decision is Decision.NEEDS_APPROVAL
+
+
+async def test_the_model_cannot_call_erase() -> None:
+    tools = timers_registry()
+    try:
+        request = ToolCallRequest(id="c1", name="timer_erase", arguments={"profile_id": "p_1"})
+        manifest, outcome = await tools.run(
+            request, conversation_id="c", profile_id=None, lang="fr"
+        )
+        assert manifest is None and "unknown tool" in outcome.summary
+    finally:
+        await tools.aclose()
