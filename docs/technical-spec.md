@@ -12,7 +12,7 @@ This document turns the [functional specification](functional-spec.md) into a sp
 
 - Full voice pipeline in French: wake word, transcription, speaker identification, LLM with tools, streaming speech synthesis, barge-in.
 - Family profiles with roles, per-tool permissions and parental approval.
-- General questions with sourced web search and offline Wikipedia.
+- General questions with sourced web search; offline Wikipedia is postponed (section 17).
 - Calendar, departure reminders based on traffic, timers, alarms, morning briefing.
 - Shared lists (groceries, tasks) and messages between family members.
 - Personal memory and evolving personality, first version.
@@ -373,7 +373,7 @@ tools:
 | Plugin | Provider | Scope | What leaves the house |
 | --- | --- | --- | --- |
 | `web-search` | Local SearXNG | Household | The search query, through SearXNG |
-| `encyclopedia` | Local Kiwix | Household | Nothing |
+| `encyclopedia` (postponed, section 17) | Local Kiwix | Household | Nothing |
 | `weather` | Open-Meteo | Household | Approximate coordinates of the house |
 | `calendar` | Google Calendar, Microsoft Graph, CalDAV (iCloud) | Personal and family | Requests on the authorised account |
 | `routing` | TomTom or Google Routes (live traffic) | Personal | Origin and destination |
@@ -600,7 +600,7 @@ The 3D face remains an add-on module for the server: the gateway API already exp
    - Exit: `docker compose up` starts every service; an end-to-end test with a fake model passes.
 2. **M1 — Voice pipeline and model choice (30 h)**: our own wake word trained on synthetic voices, no pre-trained model even in development ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)), voice activity detection, Whisper, Kokoro, streamed LLM without tools, barge-in, follow-up window. French tool-calling suite run on the three candidate models.
    - Exit: median under 1.8 s on a simple question; chosen model above 90% on the tool suite.
-3. **M2 — Tools and fast path (10 h)**: `tool-hub`, manifests, plugins for web search, Wikipedia, weather, timers, alarms, lists, reminders; fast-path grammar.
+3. **M2 — Tools and fast path (10 h)**: `tool-hub`, manifests, plugins for web search, weather, timers, alarms, lists, reminders; fast-path grammar. The offline encyclopedia (Wikipedia) is postponed.
    - Exit: over 90% correct calls on the suite; fast path under 1 s.
 4. **M3 — Family and governance (20 h)**: profiles, voice enrolment, identification, `policy`, action log, "stop" and "stop everything", Telegram bot for approvals.
    - Exit: over 95% correct identifications; no denied tool executed on the 50 trap cases.
@@ -662,7 +662,7 @@ Every feature of the functional specification and every decision taken so far, w
 | F02 Voice commands | 5 | Prototype, M1 |
 | F03 Speaker recognition | 5, 7 | M3 |
 | F04 Questions and web search | 10 | Prototype, M2 |
-| F05 Offline encyclopedia | 10 | M2 |
+| F05 Offline encyclopedia | 10 | Parked: postponed by Ben on 2026-12-10: web search answers these questions for now; to be planned again after V1 |
 | F06 Calendar and departure reminders | 9, 10 | M4 |
 | F07 Morning briefing | 9 | M4 |
 | F08 Profiles and permissions | 7 | M3 |

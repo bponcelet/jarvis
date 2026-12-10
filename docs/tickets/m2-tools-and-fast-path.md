@@ -1,0 +1,230 @@
+# M2 — Tools and fast path (started December 10, 2026)
+
+Goal: Jarvis gets the household tools of V1, each behind `policy` and in its own process, and answers simple commands without the model. Exit criteria (roadmap): over 90% correct tool calls on the suite; fast path under 1 s.
+
+M2 started early, on 2026-12-10: M1's remaining criteria wait for Ben's voice sessions.
+
+Decisions taken when the milestone was planned (2026-12-10):
+- **Selection by embeddings.** The model sees at most 8 tools per turn (ADR 0004), chosen by embeddings: a new `Embedder` interface and a small multilingual model on the CPU, which M5's memory can reuse.
+- **Every plugin is an MCP server over stdio.** This follows ADR 0004 to the letter: the internal ones (timers, memory, lists) leave the Jarvis process too. Ben chose it over a mixed option (external plugins in MCP, internal ones in process), weighing isolation, robustness, separate dependencies and the MCP ecosystem against start-up cost and shared state. How plugins keep state and tell Jarvis about events is ADR 0018 (M2-02).
+- **The offline encyclopedia (F05, Kiwix) is postponed.** Web search answers those questions for now (technical spec, section 17).
+
+**Order.**
+- M2-01 comes first: the four plugins already hold exactly 8 tools, and any new tool would be cut.
+- M2-02 settles the transport and ADR 0018, with a spike on events before anything depends on them.
+- M2-03 moves the remaining plugins.
+- The fast path (M2-04) then runs over stdio from the start, so its latency is measured on the real path.
+- Lists (M2-05) need no ringing, so they come before alarms (M2-06) and reminders (M2-07).
+
+**Not in M2, said explicitly:**
+- **Volume on the fast path:** comes with the Pi satellite (M6), when there is a volume to set.
+- **The holding phrase:** a tool slower than 1 s gets "je regarde" (technical spec, section 5). It is measured in M2-08 and built only if tools exceed 1 s.
+- **Recurring alarms:** come with routines (M4).
+- **Deleting a whole list:** irreversible, so it needs the confirmation interface of M3.
+- **Reminders on Telegram:** come with M6.
+- **F04's sourced answers:** web search keeps citing its sites as today; moving it to MCP (M2-02) is M2's whole part of F04.
+
+## M2-01 — Tools chosen by similarity
+
+**Label**: `tool`.
+
+**Goal**: with more than 8 allowed tools, the model gets the 8 closest to the request, and Jarvis still knows everything it can do.
+
+**Scope**
+- **`Embedder` in `shared/engines.py`.** `embed(texts, role) -> array`, one unit-length row per text, `role` being `query` or `passage`. The backend adds the prefixes its model expects (`query: `, `passage: ` for e5). The fake backend embeds by shared words, for unit tests.
+- **Backend `backends/onnx_embedder.py`.** `multilingual-e5-small` (MIT) in ONNX (`onnx/model.onnx`, portable to any CPU) with `onnxruntime` (MIT) and `tokenizers` (Apache-2.0). Both are already locked. It runs on 2 CPU threads, so it does not compete with the wake word and the VAD. It is downloaded once to the Hugging Face cache, like Kokoro.
+- **Selection in `ToolRegistry.offered(profile_id, request, lang, keep=...)`.**
+  - Among the tools `policy` allows, it offers at most 8.
+  - Always included first: tools whose `offered_when` phrase is in the request (`memory.remember`), then the tools called in the conversation's kept turns ("et annule-le"). They count within the 8.
+  - Then the nearest by embedding.
+  - Each tool is embedded once, from its description plus optional per-language `examples` in the manifest. The examples are never shown to the model.
+  - Tools at or under the budget are all offered, without embedding the request. Without an embedder, the first ones are offered and a warning is logged.
+  - The offered tools keep their load order, so the prompt changes as little as possible from turn to turn.
+- **`specs(profile_id)` stays every allowed tool.** `capabilities()` and the claim guard (`Turn._offerable`) keep using it, so Jarvis names every allowed plugin and never calls an allowed tool "unavailable" (ADR 0017's M2 consequence).
+- **Config.** `tools.max_per_turn` (8), `tools.embedder` (`onnx` or `none`), `tools.embedder_model` and `tools.embedder_file`: trying another model is configuration only.
+
+**Acceptance criteria**
+- [ ] Unit tests with the fake embedder:
+  - the nearest tools are offered;
+  - `policy` filters first;
+  - `offered_when` tools and tools called earlier are always kept;
+  - capabilities cover every allowed plugin;
+  - the fallback without an embedder works.
+- [ ] Selection recall: for the suite's cases that expect a tool, with the 8 real tools plus 8 described tools of the planned plugins (alarms, lists, reminders), the expected tool is offered in at least 99% of cases. This is measured with the real embedding model; the language model plays no part (`jarvis eval selection`).
+- [ ] Selection costs under 20 ms per turn on the laptop's CPU (median), measured and reported.
+- [ ] With 8 tools, nothing changes: the tool-calling suite stays at its level.
+
+## M2-02 — Plugins as MCP servers, and ADR 0018
+
+**Label**: `tool`. ADR 0004, new ADR 0018.
+
+**Goal**: `tool-hub` starts each plugin as an MCP server over stdio and calls its tools. Weather and web search move first. ADR 0018 says how plugins keep their state and tell Jarvis about events, and the spec follows it.
+
+**Scope**
+- **Dependency.** The official MCP Python SDK (`mcp`, MIT), already in the `server` extra, moves to the main dependencies. Its dependencies are listed with their licenses in the PR.
+- **Starting plugins.**
+  - `transport: stdio` with `command` in the manifest.
+  - `python` resolves to Jarvis's own interpreter (`sys.executable`), never a Windows Store alias.
+  - `tool-hub` starts the processes at load and lists their tools.
+  - No plugin process outlives Jarvis, even after a crash (job object on Windows, process group elsewhere).
+- **The manifest stays the authority.**
+  - The model only ever sees the manifest's description and schema, never the server's: a server's text could carry instructions (rule 5).
+  - A tool the server lists but the manifest does not declare is refused.
+- **Per call.**
+  - `policy` is checked again at execution.
+  - The call carries namespaced `_meta`: `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` (where a timer or alarm rings), `jarvis/conversation_id`. Nothing more.
+  - The answer maps to the normalised envelope, and a server error becomes `failed`.
+  - `speech` is accepted only from the repository's plugins (a `command` running a `jarvis.plugins.` module), rendered with `t()` in their own process. From any other plugin it is ignored, and the result goes to the model as a data block.
+- **Timeout and crash.** A call has a timeout per tool. A plugin that crashes is restarted once per minute at most, and its tools answer `failed` meanwhile.
+- **Secrets, environment and logs.**
+  - A plugin receives only its own secrets and config section, through its environment.
+  - Its stderr is never copied verbatim into Jarvis's JSON logs: a traceback can hold arguments.
+- **ADR 0018, plugins and their state.** The ADR covers:
+  - **State.** Each plugin keeps its data in its own process and its own SQLite file under `data/plugins/<id>/`, and never reads Jarvis's database.
+  - **The memory exception.** The memory plugin writes the fact store, which the memory service owns (schema, migrations, M5's extraction and decay). The plugin may only insert and delete rows for `_meta.profile_id`, with a busy timeout. With Postgres (M5), it gets a role limited to `memory_fact`.
+  - **Events.** The plugin exposes a resource, for example `ringing`. Jarvis subscribes; the plugin sends `notifications/resources/updated`, and Jarvis reads the resource. Each ring carries the plugin id and a ring id. An event can only start a ring or a locale message, never a tool call or a model turn.
+  - **The scheduler's role.** Events pass through Jarvis's usefulness filter and through "stop everything" (M3). Alarms always ring; reminders are filtered. M2 builds only the quiet-hours part of the filter (`household.quiet_hours`); the quota and "stop" within the hour come with M4.
+  - **"Stop".** It silences the local ring at once, then calls the stop tool of every plugin that is ringing, through `policy`, with the ring ids as its required parameter. Its category is allowed for every role, guests included. A ring that arrives after "stop" is ignored.
+  - **Hidden tools.** A new manifest field marks the tools never offered to the model (stop, `export`, `erase`). `erase` is irreversible: parent-only, with M3's confirmation.
+  - **Data rights.** Every plugin that keeps state has hidden `export` and `erase(profile_id)` tools, for section 6's rights. Backups (M6) include `data/plugins/`.
+  - **Isolation.** All plugins run as the same OS user: a plugin could still open another's file by path. OS-level isolation is deferred to M6 or M12.
+- **The spec.** Sections 4 (`scheduler`, `tool-hub`), 6 (where timers, alarms and lists live) and 9 (events from plugins) are updated to match ADR 0018.
+- **`in-process` stays for tests only** (fake plugins), not in `plugins/`.
+
+**Acceptance criteria**
+- [ ] Unit tests with a test MCP server over stdio:
+  - listing tools, and refusing an undeclared one;
+  - a call with `_meta`;
+  - a timeout, then a crash and a restart;
+  - `policy` checked at execution;
+  - stderr kept out of the logs;
+  - no orphan process after Jarvis exits.
+- [ ] Spike first: an event from a stdio test server reaches Jarvis, and is spoken through `t()` (test).
+- [ ] Weather and web search run over stdio; their tool-calling categories keep their scores.
+- [ ] The start-up time added by the plugins and the added time per call are measured and reported (median over the suite).
+- [ ] The web-search process gets neither the memory database path nor another plugin's secrets in its environment or arguments (test).
+- [ ] ADR 0018 is written, and the spec's sections 4, 6 and 9 agree with it.
+
+## M2-03 — Timers and memory as MCP servers
+
+**Label**: `tool`. ADR 0018.
+
+**Goal**: the last in-process plugins move out, keeping today's behaviour.
+
+**Scope**
+- **Timers.** The `Timers` class moves into the timers plugin process. Ringing is an event (ADR 0018), and "stop" goes through the plugin's stop tool and `policy`. That also ends today's bypass, where `talk.py` stops timers without `policy`.
+- **Timers after a crash.** Running timers are kept in the plugin's SQLite file. After a crash and restart, they resume. One that ended meanwhile follows the alarms' rule (M2-06): it rings late, saying so (`timer.late`), only within 10 minutes; beyond, it is dropped and mentioned at the next turn (`timer.missed`).
+- **Memory.** It follows ADR 0018's exception. The recall that builds each turn's context stays in the memory service.
+- **Talk loop.** `jarvis talk` no longer owns the timers. It only plays the rings it is told about.
+
+**Acceptance criteria**
+- [ ] The timer and memory unit and model tests keep their meaning (adapted only for the transport).
+- [ ] With a fake clock: a timer still rings within 1 s of its end, repeats, and stops on "stop"; it survives a plugin crash.
+- [ ] The whole tool-calling suite stays at its level.
+- [ ] The latency suite's `tool` and `fast` medians do not rise by more than 50 ms.
+
+## M2-04 — Timers and the time without the model
+
+**Label**: `latency`. F22, F24.
+
+**Goal**: "minuteur de dix minutes pour les pâtes", "annule le minuteur", "combien de temps reste-t-il", "quelle heure est-il" are answered without the model.
+
+**Scope**
+- **Grammar per language** in `locales/<lang>/fast_intents.yaml`: patterns with named slots (duration, label), not code. The number words ("une demi-heure", "vingt-cinq") are data in the same file: a language needs files, never code (technical spec, section 5). French and English.
+- **`services/fast_intents/`** matches the transcript and returns a tool call. The orchestrator runs it through the registry, so `policy` decides as for the model's calls.
+- **What is said.** `timer.start` and `timer.cancel` confirm themselves (`speech`). The time and the time left come from fast-path locale templates (`fast.time`, `fast.timers_left`) filled from the tool's data. The model path is unchanged.
+- **Unsure matches go to the model.** Anything the grammar does not fully cover goes to the model as today ("mets un minuteur quand le four sera chaud").
+- **Turn log.** The turn log records `fast_intent`.
+
+**Acceptance criteria**
+- [ ] Grammar tests in fr and en: durations in figures and words ("une demi-heure", "1 h 30"), labels, cancel and list, the time. Near misses go to the model.
+- [ ] A timer refused by `policy` is not started on the fast path.
+- [ ] The latency suite's `fast` kind includes a timer and the time. It counts from the end of the audio, as the suite does, so the 500 ms end-of-speech silence comes on top:
+  - median first audio under 500 ms, so under 1,000 ms with the silence;
+  - no more than 50 ms above the same run's `stop` cases.
+  - Risk: the `fast` kind's median was 451–587 ms in the last five runs, so `stop` itself is around the 1,000 ms target once the silence is added. M2-04 may need work on the time to first audio (synthesis start, playback) beyond the grammar.
+- [ ] The tool-calling suite does not lose points (the model still handles what the grammar leaves).
+
+## M2-05 — Shared lists
+
+**Label**: `tool`. F25.
+
+**Goal**: "ajoute du lait à la liste de courses", "qu'y a-t-il sur la liste ?", "enlève le lait", filled by everyone.
+
+**Scope**
+- **Plugin `lists`.** Household lists in its SQLite file, created on first use ("courses", "tâches"). Items are free text, and the person who added each one is kept.
+- **Tools.**
+  - `list.add` (reversible).
+  - `list.read` (none).
+  - `list.remove`: reversible, one item. It matches approximately ("le lait" for "lait demi-écrémé"). With two matches it asks instead of guessing.
+  - No tool deletes a whole list (M3).
+- **Fast path.** The grammar covers "ajoute X à la liste Y" and reading a list.
+- **Later.** Telegram and the console will read the same lists (M6).
+
+**Acceptance criteria**
+- [ ] Unit tests:
+  - add, read and remove, including an approximate removal and an ambiguous one;
+  - several lists;
+  - the same item added twice;
+  - export and erase.
+- [ ] Grammar tests for the fast-path forms; near misses go to the model.
+- [ ] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire").
+
+## M2-06 — Alarms and wake-ups
+
+**Label**: `tool`. F24.
+
+**Goal**: "réveille-moi à 7 h", "mets une alarme demain à 6 h 30", "quelles alarmes ?", "annule l'alarme de demain".
+
+**Scope**
+- **The timers plugin holds alarms.** Same rings, same "stop", one place for the household's countdowns.
+- **Storage.** Alarms are kept in the plugin's SQLite file and survive a restart. Times are stored in UTC and spoken in the household's zone.
+- **The rules.**
+  - A time already past today means tomorrow ("réveille-moi à 7 h" at 22:00).
+  - An explicit past date is refused.
+  - An alarm whose time passed while Jarvis was down rings late only within 10 minutes (`alarm.late`); otherwise it is dropped and mentioned at the next turn (`alarm.missed`). Section 7: interrupted actions are never replayed blindly.
+- **Ringing.** The alarm rings on the device that set it (`jarvis/device_id`) until "stop".
+- **Ownership.** The alarm belongs to the person who set it (`profile_id`).
+- **Fast path.** The grammar covers the simple forms.
+
+**Acceptance criteria**
+- [ ] With a fake clock, unit tests cover:
+  - today or tomorrow, and an explicit past date refused;
+  - after a restart, a late ring within 10 minutes, or a dropped alarm beyond;
+  - a summer-time change.
+- [ ] Grammar tests for the fast-path forms.
+- [ ] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%.
+
+## M2-07 — Reminders
+
+**Label**: `tool`.
+
+**Goal**: "rappelle-moi demain à 9 h d'appeler le garage", "rappelle-moi dans une heure de sortir le linge".
+
+**Scope**
+- **Plugin `reminders`.** Reminders are like alarms with a text, kept as data and never as instructions. At the due time, Jarvis says the reminder once (`reminder.due`). If no acknowledgement (`reminder.ack_words`: "merci", "c'est noté", "stop") is heard within 5 minutes, it says it once more, never more than twice. Jarvis only hears it in the follow-up window after the reminder, or with its name ("Jarvis, merci"), like any request (section 5).
+- **Filtering.** Reminders pass through the usefulness filter (ADR 0018): one due during quiet hours waits for their end.
+- **The timer claim guard (P-06)** learns the reminder tool: "je vous le rappellerai" without a call is still caught.
+
+**Acceptance criteria**
+- [ ] With a fake clock, unit tests cover:
+  - relative and absolute times;
+  - the second telling after 5 minutes without acknowledgement, and none after one;
+  - quiet hours;
+  - a reminder after a restart;
+  - the text kept as data.
+- [ ] Suite cases above 90%, including the difference between a timer and a reminder.
+
+## M2-08 — Exit measurement
+
+**Label**: `tool`, `latency`.
+
+**Goal**: measure M2's exit criteria on the final code.
+
+**Acceptance criteria**
+- [ ] The whole tool-calling suite, with every M2 plugin loaded: over 90% correct calls, traps at their level or better (`jarvis eval tools --repeat 3`).
+- [ ] The latency suite:
+  - fast path under 1,000 ms with the end-of-speech silence;
+  - questions and tools within their targets;
+  - tools slower than 1 s listed, for the holding phrase.
+- [ ] The results are in `evals/results/`, and the roadmap's M2 line is updated.
