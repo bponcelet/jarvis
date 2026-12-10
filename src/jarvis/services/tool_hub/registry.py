@@ -184,7 +184,7 @@ class ToolRegistry:
             try:
                 await self._passages(list(self._tools))
             except EngineUnavailableError as exc:
-                self._fall_back(f"the embedder failed ({exc})")
+                self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
 
     async def _nearest(self, request: str, names: list[str], count: int) -> list[str]:
         """The `count` tools of `names` nearest to `request`; the first ones without an
@@ -196,7 +196,7 @@ class ToolRegistry:
             vectors = await self._passages(names)
             query = (await self._embedder.embed([request], "query"))[0]
         except EngineUnavailableError as exc:
-            self._fall_back(f"the embedder failed ({exc})")
+            self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
             return names[:count]
         scores = np.stack([vectors[n] for n in names]) @ query
         return [names[int(i)] for i in np.argsort(-scores, kind="stable")[:count]]
