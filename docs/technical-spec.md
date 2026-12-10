@@ -78,6 +78,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | Main LLM | Gemma 4 26B A4B, 4-bit ([ADR 0014](adr/0014-gemma-4-as-the-main-model.md)) | Apache 2.0 | Qwen3.6 27B, Mistral Small 3.2 24B | Chosen at milestone 1 on our French tool-calling suite: 98% against 95% and 90%, first sentence in 0.3 s; a mixture of experts, about 4 billion parameters active per token |
 | Transcription | faster-whisper, large-v3-turbo model, int8 | MIT | whisper.cpp | About 2 GB of VRAM. Fed numpy arrays only: its PyAV dependency, whose wheels bundle GPL codecs, is never installed ([ADR 0015](adr/0015-no-pyav-in-the-jarvis-process.md)) |
 | Voice activity detection | Silero VAD | MIT | WebRTC VAD | Splits utterances, detects end of speech and barge-in |
+| Echo cancellation (optional) | WebRTC APM (AEC3) through LiveKit's `livekit` | Apache-2.0; bundles FFmpeg under LGPL-2.1, statically linked ([ADR 0016](adr/0016-echo-cancellation-with-livekit-apm.md)) | A headset; the M1-08 level gate | Removes Jarvis's own voice from the microphone on loudspeakers (M1-13) |
 | Wake word | Our own small network over Google's speech_embedding (converted to ONNX by us), trained on Kokoro voices and Common Voice FR ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)) | Apache 2.0 (extractor, Kokoro); CC0 (Common Voice) | microWakeWord (Apache 2.0) | No openWakeWord code or model: its bundled models are CC BY-NC-SA and its ONNX extractor files have no confirmed license |
 | Speaker identification | SpeechBrain ECAPA-TDNN | Apache 2.0 | pyannote | 192-value embedding, cosine similarity |
 | Speech synthesis | Kokoro | Apache 2.0 | Piper (GPL-3.0, separate service only) | More natural than Piper; sentence-level streaming |
@@ -94,7 +95,7 @@ Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.co
 
 ### Hardware independence
 
-Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, `VoiceActivityDetector` since M1-06, and `WakeWordDetector` since M1-07); only the adapters in `backends/` know which hardware they run on.
+Jarvis must depend neither on an operating system nor on a GPU vendor: we develop on an RTX under Windows, but the dedicated machine may be an AMD mini-PC, a Mac or a plain CPU. Business code only talks to the engine interfaces of `shared/engines.py` (`LLMClient`, `Transcriber`, `Synthesizer`, `SpeakerEncoder`, `VoiceActivityDetector` since M1-06, `WakeWordDetector` since M1-07, and `EchoCanceller` since M1-13); only the adapters in `backends/` know which hardware they run on.
 
 | Hardware | LLM | Transcription | Voice and speaker embeddings |
 | --- | --- | --- | --- |
@@ -161,7 +162,7 @@ Target: under 2 s from end of speech to start of reply for a simple question, un
 5. **Fast path**: `fast-intents` tries a per-language grammar (timers, alarms, stop, volume, lists). On a match, it acts immediately and confirms briefly by voice, without the LLM.
 6. **LLM**: otherwise the orchestrator assembles the context (profile, relevant memory, allowed tools, personality) and streams the model.
 7. **Streamed voice**: as soon as the first full sentence is ready, Kokoro synthesizes and sends it; the rest is generated during playback.
-8. **Barge-in**: during playback the satellite keeps voice detection on; after 300 ms of speech, playback stops and a new turn begins. Without echo cancellation on the development laptop, a frame only counts when it is twice as loud as Jarvis's own voice at the microphone, a level learnt during the first 0.5 s after Jarvis's first sound, then from Jarvis's speech only (`audio.barge_in_s`, `audio.barge_in_margin`, M1-08).
+8. **Barge-in**: during playback the satellite keeps voice detection on; after 300 ms of speech, playback stops and a new turn begins. On loudspeakers, `audio.echo_cancellation: livekit` removes Jarvis's own voice from the microphone first (M1-13, [ADR 0016](adr/0016-echo-cancellation-with-livekit-apm.md)). In any case, a frame only counts when it is twice as loud as Jarvis's own voice at the microphone, a level learnt during the first 0.5 s after Jarvis's first sound, then from Jarvis's speech only (`audio.barge_in_s`, `audio.barge_in_margin`, M1-08).
 
 | Stage | Target (ms) | Measured on |
 | --- | --- | --- |
@@ -520,6 +521,7 @@ audio:
   follow_up_s: 8             # after a reply, listening stays open without the key or wake word
   barge_in_s: 0.3            # speech over Jarvis for this long interrupts it
   barge_in_margin: 2         # ...when that much louder than Jarvis's voice at the microphone
+  echo_cancellation: off     # livekit on loudspeakers (extra aec, M1-13); off with a headset
 wake_word:
   enabled: true              # the name opens listening (needs audio.mode: voice); the key still works
   threshold: null            # null: the model's own, chosen in training

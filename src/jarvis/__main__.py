@@ -356,6 +356,7 @@ def _ask(config: JarvisConfig, question: str) -> int:
 def _talk(config: JarvisConfig) -> int:
     from jarvis.backends import BackendMissingError
     from jarvis.backends.factory import (
+        make_echo_canceller,
         make_llm,
         make_synthesizer,
         make_transcriber,
@@ -385,6 +386,7 @@ def _talk(config: JarvisConfig) -> int:
                     make_voice_activity_detector(config) if config.audio.mode == "voice" else None
                 ),
                 wake_word=make_wake_word_detector(config),
+                echo=make_echo_canceller(config),
             )
             audio = AudioIO(table, PynputKeyListener(config.audio.push_to_talk_key))
             with contextlib.suppress(KeyboardInterrupt):

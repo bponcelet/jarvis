@@ -354,6 +354,33 @@ class VoiceActivityDetector(Protocol):
 
 
 @runtime_checkable
+class EchoCanceller(Protocol):
+    """Removes Jarvis's own voice from the microphone (ticket M1-13).
+
+    It is given what the speaker plays (`reference`) and what the microphone hears
+    (`cancel`), both mono float32 at `CAPTURE_SAMPLE_RATE`, in any block size, in the
+    order they happen. The reference must come no later than its echo: it is given when
+    the samples are handed to the sound card, and may start before the first `cancel`.
+    Both methods are called from one thread (the event loop): implementations need not be
+    thread-safe. The speaker and the microphone are assumed to share a clock (ADR 0016).
+    Runs on the satellite, on the CPU. One that cannot be loaded raises
+    `EngineUnavailableError` when it is created; after that, `cancel` does not raise.
+    """
+
+    def reference(self, samples: AudioArray) -> None:
+        """What the speaker plays next, silence included."""
+        ...
+
+    def cancel(self, samples: AudioArray) -> AudioArray:
+        """The microphone's samples without the echo; as many as given, maybe later.
+
+        An implementation working on fixed frames returns what it has completed, so the
+        output may lag the input by less than a frame.
+        """
+        ...
+
+
+@runtime_checkable
 class WakeWordDetector(Protocol):
     """Whether the assistant's name was just said, frame by frame (ticket M1-07).
 

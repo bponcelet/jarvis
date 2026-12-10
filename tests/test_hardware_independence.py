@@ -17,6 +17,7 @@ VENDOR_MODULES = frozenset(
         "faster_whisper",
         "jax",
         "kokoro_onnx",
+        "livekit",
         "llama_cpp",
         "mlx",
         "numba",

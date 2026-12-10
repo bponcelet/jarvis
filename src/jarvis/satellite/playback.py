@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import threading
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Iterable
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Iterable
 from types import TracebackType
 
 from jarvis.satellite import streams
@@ -78,6 +78,9 @@ class Speaker:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopped = False
         self._stop_requested = asyncio.Event()
+        # Called on PortAudio's thread with each block given to the device, silence
+        # included: the echo canceller's reference (M1-13).
+        self.on_played: Callable[[AudioArray], None] | None = None
 
     def __enter__(self) -> Speaker:
         self._stream = self._open(self.device, fill=self._fill)
@@ -159,6 +162,8 @@ class Speaker:
 
     def _fill(self, out: AudioArray) -> None:  # PortAudio thread
         empty = self._buffer.read_into(out)
+        if self.on_played is not None:
+            self.on_played(out)
         drained, loop = self._drained, self._loop
         if empty and drained is not None and loop is not None and not drained.is_set():
             with contextlib.suppress(RuntimeError):  # the loop is closing

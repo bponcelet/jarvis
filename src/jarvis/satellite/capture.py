@@ -31,7 +31,7 @@ import numpy as np
 from jarvis.satellite import streams
 from jarvis.satellite.devices import AudioDevice
 from jarvis.satellite.keys import KeyListener
-from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioArray, AudioChunk
+from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioArray, AudioChunk, EchoCanceller
 from jarvis.shared.resample import Resampler
 
 log = logging.getLogger(__name__)
@@ -213,13 +213,22 @@ class PushToTalk:
 
 
 class Microphone:
-    """Input device opened at its native rate, delivering mono 16 kHz blocks on the event loop."""
+    """Input device opened at its native rate, delivering mono 16 kHz blocks on the event loop.
+
+    With `echo`, Jarvis's own voice is removed from each block first (M1-13): everything
+    that listens (wake word, end of speech, barge-in, transcription) gets the clean audio.
+    """
 
     def __init__(
-        self, device: AudioDevice, *, open_input: streams.InputOpener = streams.open_input
+        self,
+        device: AudioDevice,
+        *,
+        open_input: streams.InputOpener = streams.open_input,
+        echo: EchoCanceller | None = None,
     ):
         self.device = device
         self._open = open_input
+        self._echo = echo
         self._stream: streams.Stream | None = None
 
     def start(self, sink: Callable[[AudioArray], None]) -> None:
@@ -229,7 +238,11 @@ class Microphone:
 
         def deliver(block: AudioArray) -> None:  # event loop
             mono = block.mean(axis=1, dtype=np.float32) if block.ndim == 2 else block
-            sink(resampler.process(mono))
+            samples = resampler.process(mono)
+            if self._echo is not None:
+                samples = self._echo.cancel(samples)  # whole 10 ms frames
+            if len(samples):
+                sink(samples)
 
         def on_block(block: AudioArray) -> None:  # PortAudio thread
             _call_soon(loop, deliver, block)

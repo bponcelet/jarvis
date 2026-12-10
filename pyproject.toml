@@ -34,6 +34,12 @@ voice = [
 training = [
     "miniaudio>=1.60",
 ]
+# Echo cancellation on loudspeakers (M1-13, ADR 0016): WebRTC's audio processing module
+# from LiveKit's SDK (Apache-2.0). Its native library bundles the whole WebRTC stack,
+# including FFmpeg built under LGPL-2.1 (Chrome branding): accepted by Ben in process.
+aec = [
+    "livekit==1.3.*",  # pinned: check its bundled libraries again before any upgrade
+]
 # NVIDIA GPU runtime for faster-whisper (ticket P-02): cuBLAS 12, which CTranslate2 loads
 # but does not bundle (cuDNN 9 is bundled). NVIDIA proprietary license, redistributable:
 # see docs/license-allowlist.md. 12.9.3 dropped the Windows wheel.
@@ -112,10 +118,10 @@ strict = true
 packages = ["jarvis"]
 mypy_path = "src"
 
-# The voice extra is not installed in CI; these packages ship no type information.
+# The voice and aec extras are not installed in CI; these packages may be missing there.
 [[tool.mypy.overrides]]
 module = [
     "sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*", "onnxruntime",
-    "huggingface_hub", "miniaudio",
+    "huggingface_hub", "miniaudio", "livekit", "livekit.*",
 ]
 ignore_missing_imports = true

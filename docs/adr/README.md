@@ -19,6 +19,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0013](0013-synthetic-voice-suite.md) | A voice suite of synthetic voices, generated in memory | Accepted |
 | [0014](0014-gemma-4-as-the-main-model.md) | Gemma 4 26B A4B as the main model | Accepted |
 | [0015](0015-no-pyav-in-the-jarvis-process.md) | No PyAV in the Jarvis process | Accepted |
+| [0016](0016-echo-cancellation-with-livekit-apm.md) | Echo cancellation with LiveKit's WebRTC audio processing | Accepted |
 
 Template for a new ADR:
 
