@@ -50,7 +50,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - `offered_when` tools and tools called earlier are always kept;
   - capabilities cover every allowed plugin;
   - the fallback without an embedder works.
-- [ ] Selection recall: for the suite's cases that expect a tool, with the 8 real tools plus 8 described tools of the planned plugins (alarms, lists, reminders), the expected tool is offered in at least 99% of cases. This is measured with the real model (`jarvis eval selection`).
+- [ ] Selection recall: for the suite's cases that expect a tool, with the 8 real tools plus 8 described tools of the planned plugins (alarms, lists, reminders), the expected tool is offered in at least 99% of cases. This is measured with the real embedding model; the language model plays no part (`jarvis eval selection`).
 - [ ] Selection costs under 20 ms per turn on the laptop's CPU (median), measured and reported.
 - [ ] With 8 tools, nothing changes: the tool-calling suite stays at its level.
 
@@ -74,7 +74,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - `policy` is checked again at execution.
   - The call carries namespaced `_meta`: `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` (where a timer or alarm rings), `jarvis/conversation_id`. Nothing more.
   - The answer maps to the normalised envelope, and a server error becomes `failed`.
-  - `speech` is accepted only from the repository's plugins, rendered with `t()` in their own process. From any other plugin it is ignored, and the result goes to the model as a data block.
+  - `speech` is accepted only from the repository's plugins (a `command` running a `jarvis.plugins.` module), rendered with `t()` in their own process. From any other plugin it is ignored, and the result goes to the model as a data block.
 - **Timeout and crash.** A call has a timeout per tool. A plugin that crashes is restarted once per minute at most, and its tools answer `failed` meanwhile.
 - **Secrets, environment and logs.**
   - A plugin receives only its own secrets and config section, through its environment.
@@ -83,9 +83,10 @@ Decisions taken when the milestone was planned (2026-12-10):
   - **State.** Each plugin keeps its data in its own process and its own SQLite file under `data/plugins/<id>/`, and never reads Jarvis's database.
   - **The memory exception.** The memory plugin writes the fact store, which the memory service owns (schema, migrations, M5's extraction and decay). The plugin may only insert and delete rows for `_meta.profile_id`, with a busy timeout. With Postgres (M5), it gets a role limited to `memory_fact`.
   - **Events.** The plugin exposes a resource, for example `ringing`. Jarvis subscribes; the plugin sends `notifications/resources/updated`, and Jarvis reads the resource. Each ring carries the plugin id and a ring id. An event can only start a ring or a locale message, never a tool call or a model turn.
-  - **The scheduler's role.** Events pass through Jarvis's usefulness filter (quiet hours, "stop" within the hour, quota) and through "stop everything" (M3). Alarms always ring; reminders are filtered.
-  - **"Stop".** It silences the local ring at once, then calls the stop tool of every plugin that is ringing, through `policy`. That tool is never offered to the model, and its category is allowed for every role, guests included. A ring that arrives after "stop" is ignored.
-  - **Data rights.** Every plugin that keeps state has `export` and `erase(profile_id)` tools, never offered to the model, for section 6's rights. Backups (M6) include `data/plugins/`.
+  - **The scheduler's role.** Events pass through Jarvis's usefulness filter and through "stop everything" (M3). Alarms always ring; reminders are filtered. M2 builds only the quiet-hours part of the filter (`household.quiet_hours`); the quota and "stop" within the hour come with M4.
+  - **"Stop".** It silences the local ring at once, then calls the stop tool of every plugin that is ringing, through `policy`, with the ring ids as its required parameter. Its category is allowed for every role, guests included. A ring that arrives after "stop" is ignored.
+  - **Hidden tools.** A new manifest field marks the tools never offered to the model (stop, `export`, `erase`). `erase` is irreversible: parent-only, with M3's confirmation.
+  - **Data rights.** Every plugin that keeps state has hidden `export` and `erase(profile_id)` tools, for section 6's rights. Backups (M6) include `data/plugins/`.
   - **Isolation.** All plugins run as the same OS user: a plugin could still open another's file by path. OS-level isolation is deferred to M6 or M12.
 - **The spec.** Sections 4 (`scheduler`, `tool-hub`), 6 (where timers, alarms and lists live) and 9 (events from plugins) are updated to match ADR 0018.
 - **`in-process` stays for tests only** (fake plugins), not in `plugins/`.
@@ -112,7 +113,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 
 **Scope**
 - **Timers.** The `Timers` class moves into the timers plugin process. Ringing is an event (ADR 0018), and "stop" goes through the plugin's stop tool and `policy`. That also ends today's bypass, where `talk.py` stops timers without `policy`.
-- **Timers after a crash.** Running timers are kept in the plugin's SQLite file. After a crash and restart, they resume. One that ended meanwhile rings at once, late, saying so.
+- **Timers after a crash.** Running timers are kept in the plugin's SQLite file. After a crash and restart, they resume. One that ended meanwhile follows the alarms' rule (M2-06): it rings late, saying so (`timer.late`), only within 10 minutes; beyond, it is dropped and mentioned at the next turn (`timer.missed`).
 - **Memory.** It follows ADR 0018's exception. The recall that builds each turn's context stays in the memory service.
 - **Talk loop.** `jarvis talk` no longer owns the timers. It only plays the rings it is told about.
 
@@ -140,7 +141,8 @@ Decisions taken when the milestone was planned (2026-12-10):
 - [ ] A timer refused by `policy` is not started on the fast path.
 - [ ] The latency suite's `fast` kind includes a timer and the time. It counts from the end of the audio, as the suite does, so the 500 ms end-of-speech silence comes on top:
   - median first audio under 500 ms, so under 1,000 ms with the silence;
-  - no more than 50 ms above today's `stop` (450–590 ms).
+  - no more than 50 ms above the same run's `stop` cases.
+  - Risk: the `fast` kind's median was 451–587 ms in the last five runs, so `stop` itself is around the 1,000 ms target once the silence is added. M2-04 may need work on the time to first audio (synthesis start, playback) beyond the grammar.
 - [ ] The tool-calling suite does not lose points (the model still handles what the grammar leaves).
 
 ## M2-05 — Shared lists
@@ -180,7 +182,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **The rules.**
   - A time already past today means tomorrow ("réveille-moi à 7 h" at 22:00).
   - An explicit past date is refused.
-  - An alarm whose time passed while Jarvis was down rings late only within 10 minutes; otherwise it is dropped and mentioned at the next turn. Section 7: interrupted actions are never replayed blindly.
+  - An alarm whose time passed while Jarvis was down rings late only within 10 minutes (`alarm.late`); otherwise it is dropped and mentioned at the next turn (`alarm.missed`). Section 7: interrupted actions are never replayed blindly.
 - **Ringing.** The alarm rings on the device that set it (`jarvis/device_id`) until "stop".
 - **Ownership.** The alarm belongs to the person who set it (`profile_id`).
 - **Fast path.** The grammar covers the simple forms.
@@ -200,7 +202,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 **Goal**: "rappelle-moi demain à 9 h d'appeler le garage", "rappelle-moi dans une heure de sortir le linge".
 
 **Scope**
-- **Plugin `reminders`.** Reminders are like alarms with a text, kept as data and never as instructions. At the due time, Jarvis says the reminder once (`reminder.due`). If no "merci", "c'est noté" or "stop" is heard within 5 minutes of that, it says it once more, never more than twice.
+- **Plugin `reminders`.** Reminders are like alarms with a text, kept as data and never as instructions. At the due time, Jarvis says the reminder once (`reminder.due`). If no acknowledgement (`reminder.ack_words`: "merci", "c'est noté", "stop") is heard within 5 minutes, it says it once more, never more than twice. Jarvis only hears it in the follow-up window after the reminder, or with its name ("Jarvis, merci"), like any request (section 5).
 - **Filtering.** Reminders pass through the usefulness filter (ADR 0018): one due during quiet hours waits for their end.
 - **The timer claim guard (P-06)** learns the reminder tool: "je vous le rappellerai" without a call is still caught.
 
