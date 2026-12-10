@@ -26,7 +26,7 @@ stt.prompt: "Bonjour {name}."
 # Whisper too unsure of what it heard (M1-14): Jarvis asks again instead of answering.
 stt.unsure: "Pardon, je n'ai pas bien compris."
 # Phrases Whisper makes up on noise (subtitles it was trained on): taken as silence.
-stt.made_up: "sous-titrage société radio-canada|sous-titrage st' 501|sous-titres réalisés par la communauté d'amara.org|sous-titres réalisés para la communauté d'amara.org|merci d'avoir regardé|merci d'avoir regardé cette vidéo|merci d'avoir regardé cette vidéo !|abonnez-vous|n'oubliez pas de vous abonner"
+stt.made_up: "sous-titrage société radio-canada|sous-titrage st' 501|sous-titres réalisés par la communauté d'amara.org|sous-titres réalisés para la communauté d'amara.org|merci d'avoir regardé|merci d'avoir regardé cette vidéo|abonnez-vous|n'oubliez pas de vous abonner"
 weather.no_location: "Je ne connais pas encore l'adresse de la maison pour la météo."
 weather.unavailable: "Je n'arrive pas à obtenir la météo pour le moment."
 tool.checking: "Je regarde."

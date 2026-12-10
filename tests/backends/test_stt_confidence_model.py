@@ -39,6 +39,17 @@ QUESTIONS = [
     .read_text(encoding="utf-8")
     .splitlines()
 ][3::2]  # every other question of the latency suite, warm-ups left out
+# Short replies, the likeliest to be heard as unsure ("Stop." scored 0.55).
+SHORT = [
+    "Oui.",
+    "Non.",
+    "Merci.",
+    "D'accord.",
+    "Cinq minutes.",
+    "Oui, vas-y.",
+    "Non merci.",
+    "Encore.",
+]
 
 
 @pytest.fixture(scope="module")
@@ -88,7 +99,7 @@ async def test_real_questions_are_sure_enough(
     whisper: FasterWhisperTranscriber, kokoro: KokoroSynthesizer
 ) -> None:
     scores = []
-    for index, question in enumerate(QUESTIONS):
+    for index, question in enumerate(QUESTIONS + SHORT):
         for voice, speech in (
             ("kokoro", await kokoro_says(kokoro, question)),
             ("windows", windows_says(question)),

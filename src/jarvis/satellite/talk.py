@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import statistics
 import sys
 import time
@@ -173,6 +174,7 @@ class Talk:
         self._llm = llm
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
         self._min_confidence = min_confidence
+        self._unsure_in_a_row = 0
         # The household's zone: each question carries its date and time (M1-12).
         self._zone = ZoneInfo(timezone) if timezone else None
         self._synthesizer = synthesizer
@@ -276,11 +278,12 @@ class Talk:
         if not transcript.text:
             self._print("(nothing heard)")
             return None
-        if is_phrase(transcript.text, "stt.made_up", transcript.lang):
-            self._print("(nothing heard: a phrase Whisper makes up)")
+        if self._made_up(transcript.text, transcript.lang):
+            self._print(f"(nothing heard: a phrase Whisper makes up: {transcript.text!r})")
             return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
+        unsure_before, self._unsure_in_a_row = self._unsure_in_a_row, 0
         ended_at = self._clock() - timedelta(milliseconds=since_release())
         heard = TurnRecord(
             conversation_id=self._conversation_id,
@@ -319,11 +322,15 @@ class Talk:
             # Whisper may have made the question up (the name alone came back as a
             # sentence, M1-14): ask again rather than answer it. After stop and the
             # trial note, which are safe to obey.
+            self._unsure_in_a_row = unsure_before + 1
             self._print(f"(unsure: confidence {transcript.confidence:.2f})")
             reply = t("stt.unsure", lang)
             self._log(heard.model_copy(update={"kind": "unsure", "answer": reply}))
             self._print(f"jarvis: {reply}")
-            self._played_all = await self._say(reply, lang)
+            played = await self._say(reply, lang)
+            # In a noisy room, Whisper may make text up again each time listening reopens:
+            # only the first "Pardon" in a row opens the follow-up window.
+            self._played_all = played and self._unsure_in_a_row == 1
             return None
         turn = Turn(
             self._llm,
@@ -459,6 +466,12 @@ class Talk:
 
     async def _apologize(self, lang: str) -> bool:
         return await self._say(t("error.engine_unavailable", lang), lang)
+
+    def _made_up(self, text: str, lang: str) -> bool:
+        """Whether `text` is only a phrase Whisper makes up on noise, maybe after the name
+        (the prompt "Bonjour Jarvis." makes a leading name likely, M1-14)."""
+        name = re.compile(rf"^\W*{re.escape(self._name)}\b\W*", re.IGNORECASE)
+        return is_phrase(name.sub("", text), "stt.made_up", lang)
 
     async def _say(self, text: str, lang: str) -> bool:
         """Say `text`; True when it was heard to the end."""
