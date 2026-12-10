@@ -66,17 +66,42 @@ def timer_label(label: str, lang: str) -> str:
     return generic[0] if label.casefold() in generic else label
 
 
-def timer_message(key: str, label: str, lang: str) -> tuple[str, dict[str, str]]:
+def timer_message(
+    key: str, label: str, lang: str, *, prefix: str = "timer"
+) -> tuple[str, dict[str, str]]:
     """The message `timer.<key>` and its values, or `timer.<key>_unnamed` for a timer
     without a name: "C'est parti pour 10 secondes.", not "…, minuteur minuteur." """
-    if " ".join(label.split()).casefold() in _generic_labels(lang):
-        return f"timer.{key}_unnamed", {}
-    return f"timer.{key}", {"name": label}
+    if is_unnamed(label, lang):
+        return f"{prefix}.{key}_unnamed", {}
+    return f"{prefix}.{key}", {"name": label}
+
+
+def is_unnamed(label: str, lang: str) -> bool:
+    """Whether `label` is a word for "timer": the person gave the timer no name."""
+    return " ".join(label.split()).casefold() in _generic_labels(lang)
 
 
 def timer_speech(key: str, label: str, lang: str, **values: str) -> str:
     message, named = timer_message(key, label, lang)
     return t(message, lang, **named, **values)
+
+
+def spoken_duration(seconds: int, lang: str) -> str:
+    """ "une minute et 30 secondes": hours and minutes, or minutes and seconds."""
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        units = [(hours, "hour"), (minutes, "minute")]
+    else:
+        units = [(minutes, "minute"), (secs, "second")]
+    parts = [
+        t(f"duration.one_{unit}", lang) if count == 1 else t(f"duration.{unit}s", lang, n=count)
+        for count, unit in units
+        if count
+    ]
+    if len(parts) == 2:
+        return t("duration.and", lang, first=parts[0], second=parts[1])
+    return parts[0]
 
 
 class TimerStore:

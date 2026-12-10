@@ -64,6 +64,16 @@ tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.
 timer.not_started: "I haven't started any timer: for me to tell you, ask me for a timer and its duration."
 
+# Fast path (M2-04): the time and the timers left, said without the model.
+fast.clock_hours: "12"
+fast.time: "It's {hour}:{minute}."
+fast.time_on_the_hour: "It's {hour} o'clock."
+fast.timer_left: "{duration} left on the {name} timer."
+fast.timer_left_unnamed: "{duration} left on the timer."
+fast.timer_ringing: "The {name} timer is ringing."
+fast.timer_ringing_unnamed: "The timer is ringing."
+fast.no_timer: "No timer is running."
+
 # Durations read aloud.
 duration.one_second: "one second"
 duration.seconds: "{n} seconds"

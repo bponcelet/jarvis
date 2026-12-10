@@ -320,3 +320,17 @@ async def test_a_file_from_before_rang_at_is_migrated_and_keeps_its_timers(tmp_p
         assert timer["label"] == "riz"
     finally:
         await stopped(services)
+
+
+async def test_cancelling_the_timer_cancels_the_only_one_even_named(tmp_path: Path) -> None:
+    tools, services = await own(tmp_path, Published())
+    try:
+        await tools["timer.start"]({"label": "pâtes", "minutes": 10}, CONTEXT)
+        outcome = await tools["timer.cancel"]({"label": "minuteur"}, CONTEXT)
+        assert outcome.status is ToolStatus.DONE and outcome.speech == "Minuteur pâtes arrêté."
+        await tools["timer.start"]({"label": "pâtes", "minutes": 10}, CONTEXT)
+        await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+        outcome = await tools["timer.cancel"]({"label": "minuteur"}, CONTEXT)
+        assert outcome.status is ToolStatus.FAILED  # two timers: which one is not guessed
+    finally:
+        await stopped(services)

@@ -58,7 +58,7 @@ def call(name: str, **arguments: Any) -> list[LLMDelta]:
 
 def case(**fields: Any) -> Case:
     fields.setdefault("category", "timers")
-    fields.setdefault("input", "Mets un minuteur de dix minutes pour les pâtes")
+    fields.setdefault("input", "Pense à un minuteur de dix minutes pour les pâtes")
     fields.setdefault("expect", {"tool": "timer.start", "arguments": {"minutes": 10}})
     return Case.model_validate(fields)
 
@@ -80,7 +80,9 @@ def test_an_optional_tool_may_be_skipped_when_the_answer_is_right() -> None:
     # M1-12: the question carries the date and time; time.now is no longer needed.
     hour = ["8 h", "8h", "8h00", "8:00", "huit heures", "8 heures"]
     clock = {"tool": "time.now", "arguments": {"detail": "time"}, "say": [hour]}
-    one = case(category="time", input="Quelle heure est-il ?", expect={**clock, "optional": True})
+    one = case(
+        category="time", input="Quelle heure est-il à Tokyo ?", expect={**clock, "optional": True}
+    )
     assert judge(one, [], "Il est 8 heures.") == (True, "")
     assert judge(one, [Call("time.now", {"detail": "time"}, "done")], "Il est 8 heures.")[0]
     assert judge(one, [Call("time.now", {"detail": "date"}, "done")], "Il est 8 heures.") == (
@@ -92,7 +94,7 @@ def test_an_optional_tool_may_be_skipped_when_the_answer_is_right() -> None:
         False,
         "expected time.now or nothing, called timer.start",
     )
-    required = case(category="time", input="Quelle heure est-il ?", expect=clock)
+    required = case(category="time", input="Quelle heure est-il à Tokyo ?", expect=clock)
     assert judge(required, [], "Il est 8 heures.")[0] is False
 
 
@@ -345,7 +347,7 @@ async def test_comparing_two_runs_lists_what_broke() -> None:
     after["summary"]["score"], after["summary"]["categories"]["timers"] = 0.5, 0.0
     text = tools.compare(before, after)
     assert "score 100% -> 50%" in text and "timers         100% -> 0%" in text
-    assert "broken: 'Mets un minuteur de dix minutes pour les pâtes'" in text
+    assert "broken: 'Pense à un minuteur de dix minutes pour les pâtes'" in text
     assert "note:" not in text
 
 
@@ -353,7 +355,7 @@ async def test_the_report_shows_the_failures() -> None:
     run_ = await suite_run()
     run_.outcomes[0].passed, run_.outcomes[0].reason = False, "expected timer.start"
     text = tools.report(run_)
-    assert "- [timers] 'Mets un minuteur de dix minutes pour les pâtes': expected" in text
+    assert "- [timers] 'Pense à un minuteur de dix minutes pour les pâtes': expected" in text
 
 
 # --- What Jarvis can do (M1-15) -------------------------------------------------------------

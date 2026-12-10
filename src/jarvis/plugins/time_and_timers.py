@@ -28,6 +28,8 @@ from jarvis.services.scheduler.timers import (
     Timer,
     Timers,
     TimerStore,
+    is_unnamed,
+    spoken_duration,
     timer_label,
     timer_message,
     timer_speech,
@@ -41,7 +43,6 @@ from jarvis.services.tool_hub.plugin import (
 )
 from jarvis.shared.clock import local_time
 from jarvis.shared.events import ToolStatus
-from jarvis.shared.i18n import t
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +89,10 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         args = _Cancel.model_validate(arguments)
         label = timer_label(args.label, context.lang)
         timer = timers.cancel(label)
+        every = timers.every()
+        if timer is None and is_unnamed(label, context.lang) and len(every) == 1:
+            # "Annule le minuteur" with one timer, named or not: that one (M2-04).
+            timer = timers.cancel(every[0].label)
         if timer is None:
             speech = timer_speech("not_found", label, context.lang)
             return ToolOutcome(ToolStatus.FAILED, "no such timer", speech=speech)
@@ -245,24 +250,6 @@ def _own_timers(services: PluginServices) -> Timers:
 
     services.on_stop.append(close)
     return timers
-
-
-def spoken_duration(seconds: int, lang: str) -> str:
-    """ "une minute et 30 secondes": hours and minutes, or minutes and seconds."""
-    hours, rest = divmod(seconds, 3600)
-    minutes, secs = divmod(rest, 60)
-    if hours:
-        units = [(hours, "hour"), (minutes, "minute")]
-    else:
-        units = [(minutes, "minute"), (secs, "second")]
-    parts = [
-        t(f"duration.one_{unit}", lang) if count == 1 else t(f"duration.{unit}s", lang, n=count)
-        for count, unit in units
-        if count
-    ]
-    if len(parts) == 2:
-        return t("duration.and", lang, first=parts[0], second=parts[1])
-    return parts[0]
 
 
 if __name__ == "__main__":  # an MCP server over stdio, started by tool-hub (M2-03)

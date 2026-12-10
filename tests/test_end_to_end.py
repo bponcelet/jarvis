@@ -177,7 +177,7 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
 
     spoken, printed = await session(
         config,
-        ["Quelle heure est-il ?", "Retenez que mon chat s'appelle Moustache."],
+        ["Quelle heure est-il à Tokyo ?", "Retenez que mon chat s'appelle Moustache."],
         model,
     )
     assert "Il est l'heure du test." in " ".join(spoken)  # after the clock, through policy
@@ -194,7 +194,7 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
         json.loads(line) for line in Path(config.turn_log.path).read_text("utf-8").splitlines()
     ]
     assert [turn["question"] for turn in turns] == [
-        "Quelle heure est-il ?",
+        "Quelle heure est-il à Tokyo ?",
         "Retenez que mon chat s'appelle Moustache.",
         "Comment s'appelle mon chat ?",
     ]
@@ -208,7 +208,7 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
 async def test_in_voice_mode_a_tap_and_silence_make_a_question(tmp_path: Path) -> None:
     config = configuration(tmp_path, mode="voice")
 
-    spoken, printed = await session(config, ["Quelle heure est-il ?"], Model())
+    spoken, printed = await session(config, ["Quelle heure est-il à Tokyo ?"], Model())
 
     assert "Il est l'heure du test." in " ".join(spoken)
     assert "Tap ctrl_r and speak; 0.5 s of silence ends it" in printed
@@ -216,7 +216,7 @@ async def test_in_voice_mode_a_tap_and_silence_make_a_question(tmp_path: Path) -
         json.loads(line) for line in Path(config.turn_log.path).read_text("utf-8").splitlines()
     ]
     assert [(turn["question"], turn["audio_mode"]) for turn in turns] == [
-        ("Quelle heure est-il ?", "voice")
+        ("Quelle heure est-il à Tokyo ?", "voice")
     ]
 
 

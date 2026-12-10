@@ -276,6 +276,25 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Unsure matches go to the model.** Anything the grammar does not fully cover goes to the model as today ("mets un minuteur quand le four sera chaud").
 - **Turn log.** The turn log records `fast_intent`.
 
+**What changed**
+- **Grammar as data.** `locales/fr/fast_intents.yaml` and `locales/en/fast_intents.yaml` hold:
+  - the patterns of each tool (`timer.start`, `timer.cancel`, `timer.list`, `time.now`), with optional parts, alternatives, word lists and the slots `{duration}` and `{label}`;
+  - the number words, units, fractions ("et demie") and whole durations ("un quart d'heure");
+  - the label rules: the determiners dropped ("les pâtes" is "pâtes"), and the words that make a label a sentence ("que", "quand"), which send the request to the model.
+- **Matcher.** `services/fast_intents/grammar.py` compiles the patterns once per language. A pattern must cover the whole request, without the assistant's name and politeness ("s'il te plaît"). A duration must parse whole, between 1 s and 24 h.
+- **Through the registry.** `Turn` tries the grammar before the memory fast paths, only when the registry has the tool. The call goes through `registry.run`, so `policy` decides as for the model's calls. The model is not asked.
+- **What is said.**
+  - `timer.start` and `timer.cancel` confirm themselves.
+  - The time comes from `fast.time` / `fast.time_on_the_hour`; `fast.clock_hours` chooses a 12- or 24-hour clock per language.
+  - The time left comes from `fast.timer_left`, `fast.timer_ringing` and `fast.no_timer`. It is said to the minute from two minutes on, and only for the timer asked about when the request names one.
+- **"Annule le minuteur" with a single timer** cancels it even when it has a name. With two or more, the plugin still says it found none, rather than guess. This helps the model path too.
+- **Turn log.** `fast_intent` is the tool called without the model (`timer.start`, `time.now`, `memory.forget`, `memory.remember`).
+- **Latency suite.**
+  - The timers and the time moved from the `tool` kind to `fast`, giving 20 `fast` requests (5 stops, 5 forgets, 10 timers and time) and 10 `tool` requests (date, weather).
+  - The report gives the median of the fast requests that are not a stop, next to the stops'.
+  - Each request runs on fresh plugins, so "il reste combien" finds no timer: what is measured is the path, not the answer.
+- Tests that used "Quelle heure est-il ?" as a model question now ask "Quelle heure est-il à Tokyo ?", which the grammar leaves to the model.
+
 **Acceptance criteria**
 - [ ] Grammar tests in fr and en: durations in figures and words ("une demi-heure", "1 h 30"), labels, cancel and list, the time. Near misses go to the model.
 - [ ] A timer refused by `policy` is not started on the fast path.

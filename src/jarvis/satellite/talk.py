@@ -398,6 +398,7 @@ class Talk:
             memory=self._memory,
             temperature=self._temperature,
             now=self._local_now if self._zone is not None else None,
+            assistant_name=self._name,
         )
 
         async def text() -> AsyncIterator[str]:
@@ -464,6 +465,7 @@ class Talk:
                     update={
                         "answer": turn.answer,
                         "tools": tools,
+                        "fast_intent": turn.fast_intent,
                         "first_token_ms": timings.first_token,
                         "first_sentence_ms": timings.first_sentence,
                         "first_audio_ms": timings.first_audio,

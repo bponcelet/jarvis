@@ -39,17 +39,20 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
+from jarvis.services.fast_intents.grammar import match as fast_match
 from jarvis.services.fast_intents.remember import (
     REMEMBER_TOOL,
     asks_to_remember,
     remember_request,
 )
+from jarvis.services.fast_intents.speech import RENDERERS
 from jarvis.services.memory.extract import fact_to_remember
 from jarvis.services.memory.recall import facts_block, recall
 from jarvis.services.memory.store import FactStore
@@ -200,9 +203,13 @@ class Turn:
         max_rounds: int = MAX_ROUNDS,
         temperature: float = TEMPERATURE,
         now: Callable[[], datetime] | None = None,
+        assistant_name: str = "",
     ) -> None:
-        """`now`: the household's local time, sent with the question (M1-12)."""
+        """`now`: the household's local time, sent with the question (M1-12).
+        `assistant_name`: left out when the fast path reads a request (M2-04)."""
         self._now = now
+        self._assistant_name = assistant_name
+        self._fast: str | None = None
         self._llm = llm
         self._conversation = conversation
         self._registry = registry
@@ -224,6 +231,11 @@ class Turn:
     def calls(self) -> tuple[tuple[ToolCallRequest, ToolOutcome], ...]:
         """Each tool call of this turn with its outcome, for the turn log (P-08)."""
         return tuple(self._calls)
+
+    @property
+    def fast_intent(self) -> str | None:
+        """The tool the fast path called without the model, for the turn log (M2-04)."""
+        return self._fast
 
     @property
     def trace(self) -> tuple[ChatMessage, ...]:
@@ -380,21 +392,39 @@ class Turn:
         return kept
 
     async def _fast_intent(self, question: str, lang: str) -> ToolCallRequest | None:
-        """A memory call the orchestrator makes itself: forget a known fact, or remember.
+        """A call the orchestrator makes itself, without the model.
 
-        In Ben's session the model said "Noté, ton chat s'appelle…" without the call, and
-        wrote "J'ai oublié que…" itself while the fact stayed: it never decides these.
+        A request the grammar of its language covers whole: a timer, the time (M2-04).
+        Then memory: forget a known fact, or remember. In Ben's session the model said
+        "Noté, ton chat s'appelle…" without the call, and wrote "J'ai oublié que…" itself
+        while the fact stayed: it never decides these.
         """
-        if self._registry is None or self._memory is None:
+        if self._registry is None:
+            return None
+        found = fast_match(question, lang, self._assistant_name)
+        if found is not None:
+            manifest = self._registry.tool(found.tool.replace(".", "_"))
+            if manifest is not None and manifest.name == found.tool:
+                self._fast = found.tool
+                return ToolCallRequest(
+                    id=f"call_{uuid.uuid4().hex[:12]}",
+                    name=manifest.model_name,
+                    arguments=found.arguments,
+                )
+        if self._memory is None:
             return None
         forget = forget_request(question, lang, self._memory.all())
         if forget is not None:
+            self._fast = "memory.forget"
             return forget
         if not asks_to_remember(question, lang, self._conversation.last_answer()):
             return None
         previous = self._conversation.last_exchange()
         fact = await fact_to_remember(self._llm, question, lang, previous=previous)
-        return remember_request(fact) if fact is not None else None
+        if fact is None:
+            return None
+        self._fast = "memory.remember"
+        return remember_request(fact)
 
     def _claim(self, sentence: str, question: str, before: list[str], lang: str) -> str | None:
         """The message to say instead of a model sentence that claims an action not done
@@ -447,6 +477,9 @@ class Turn:
             ),
         ]
         speech = outcome.speech
+        render = RENDERERS.get(self._fast or "")
+        if speech is None and outcome.status is ToolStatus.DONE and render is not None:
+            speech = render(outcome.data, request.arguments, lang)
         if speech is None and outcome.status is not ToolStatus.DONE:
             speech = t(f"tool.{outcome.status}", lang)
         if speech:

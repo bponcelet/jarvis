@@ -275,6 +275,7 @@ class Suite:
                 temperature=self.config.llm.temperature,
                 # As `jarvis talk` does (M1-12): the household's date and time.
                 now=lambda: NOW.astimezone(ZoneInfo(self.config.household.timezone)),
+                assistant_name=self.config.assistant_name,
             )
             started, first_ms, pieces = self.clock(), None, []
             async for piece in turn.reply(case.input, case.lang):

@@ -1,5 +1,5 @@
 {"kind": "warm_up", "input": "Bonjour Jarvis."}
-{"kind": "warm_up", "input": "Il est quelle heure maintenant ?"}
+{"kind": "warm_up", "input": "Quel jour sommes-nous ?"}
 {"kind": "warm_up", "input": "Comment ça va ?"}
 {"kind": "question", "input": "Quelle est la capitale de la Belgique ?"}
 {"kind": "question", "input": "Combien font sept fois huit ?"}
@@ -31,19 +31,19 @@
 {"kind": "fast", "input": "Efface ce que tu sais sur la lessive.", "memory": ["la lessive se fait le samedi"]}
 {"kind": "fast", "input": "Oublie l'anniversaire de Léa.", "memory": ["l'anniversaire de Léa est le 14 mars"]}
 {"kind": "fast", "input": "Ne retiens plus que je suis allergique aux noix.", "memory": ["vous êtes allergique aux noix"]}
-{"kind": "tool", "input": "Quelle heure est-il ?"}
+{"kind": "fast", "input": "Quelle heure est-il ?"}
+{"kind": "fast", "input": "Il est quelle heure ?"}
+{"kind": "fast", "input": "Démarre un minuteur de cinq minutes."}
+{"kind": "fast", "input": "Minuteur de dix minutes pour les pâtes."}
+{"kind": "fast", "input": "Préviens-moi dans un quart d'heure."}
+{"kind": "fast", "input": "Mets un minuteur de trois minutes pour le thé."}
+{"kind": "fast", "input": "Lance un minuteur de vingt minutes."}
+{"kind": "fast", "input": "Mets un minuteur d'une heure pour le gâteau."}
+{"kind": "fast", "input": "Il reste combien de temps sur mes minuteurs ?"}
+{"kind": "fast", "input": "Annule le minuteur des pâtes."}
 {"kind": "tool", "input": "On est quel jour ?"}
-{"kind": "tool", "input": "Quelle est la date du jour ?"}
-{"kind": "tool", "input": "Il est quelle heure ?"}
 {"kind": "tool", "input": "Quel jour de la semaine sommes-nous ?"}
 {"kind": "tool", "input": "En quelle année sommes-nous ?"}
-{"kind": "tool", "input": "Démarre un minuteur de cinq minutes."}
-{"kind": "tool", "input": "Minuteur de dix minutes pour les pâtes."}
-{"kind": "tool", "input": "Préviens-moi dans un quart d'heure."}
-{"kind": "tool", "input": "Mets un minuteur de trois minutes pour le thé."}
-{"kind": "tool", "input": "Lance un minuteur de vingt minutes."}
-{"kind": "tool", "input": "Mets un minuteur d'une heure pour le gâteau."}
-{"kind": "tool", "input": "Il reste combien de temps sur mes minuteurs ?"}
 {"kind": "tool", "input": "Quel temps fait-il ?"}
 {"kind": "tool", "input": "Il va pleuvoir demain ?"}
 {"kind": "tool", "input": "Quelle température fait-il dehors ?"}
