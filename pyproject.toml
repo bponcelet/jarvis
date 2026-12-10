@@ -15,6 +15,9 @@ dependencies = [
     "numpy>=1.26",
     "python-dotenv>=1.0",
     "tzdata>=2024.1",
+    # Every plugin is an MCP server over stdio (ADR 0004, M2-02); MIT, as its dependencies
+    # (BSD-3, Apache-2.0, PSF for pywin32): see the M2-02 PR.
+    "mcp>=2.3",
 ]
 
 [project.optional-dependencies]
@@ -57,7 +60,6 @@ server = [
     "aiosqlite",
     "asyncpg",
     "valkey",
-    "mcp",
     "wyoming",
     "python-telegram-bot",
     "structlog",

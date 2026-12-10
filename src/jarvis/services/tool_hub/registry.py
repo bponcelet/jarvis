@@ -1,6 +1,7 @@
-"""The tool registry of the prototype: `tool-hub` in the Jarvis process (ticket P-05).
+"""The tool registry: `tool-hub` in the Jarvis process (tickets P-05, M2-02).
 
-It loads the plugins of `plugins/*/manifest.yaml`, offers the model the tools `policy`
+It loads the plugins of `plugins/*/manifest.yaml` (MCP servers over stdio, through a
+`PluginHost`, or in-process factories for tests), offers the model the tools `policy`
 allows for the profile (at most 8, the nearest to the request: M2-01), and runs a call
 only with an `allowed` decision for that very call, checked again at execution (AGENTS
 rule 3). Every outcome uses the
@@ -37,6 +38,7 @@ from jarvis.services.tool_hub.plugin import (
     ToolContext,
     ToolOutcome,
 )
+from jarvis.services.tool_hub.stdio import PluginHost
 from jarvis.shared.engines import (
     Embedder,
     EngineUnavailableError,
@@ -66,8 +68,11 @@ class ToolRegistry:
         *,
         embedder: Embedder | None = None,
         max_per_turn: int = MAX_TOOLS,
+        host: PluginHost | None = None,
     ) -> None:
         self._policy = policy
+        self.host = host  # the stdio plugins' processes (M2-02)
+        self._owns_host = False  # `aclose` stops only a host this registry made
         self._embedder = embedder
         self._max = max_per_turn
         self._vectors: dict[str, npt.NDArray[np.float32]] = {}  # per tool, once
@@ -95,25 +100,38 @@ class ToolRegistry:
         without: Collection[str] = (),
         embedder: Embedder | None = None,
         max_per_turn: int = MAX_TOOLS,
+        host: PluginHost | None = None,
+        in_process: bool = False,
     ) -> ToolRegistry:
-        """The plugins of `directory`, except the ids in `without`."""
+        """The plugins of `directory`, except the ids in `without`.
+
+        Stdio plugins run in `host`'s processes, started at the first call or with
+        `start()`. Without a host, the registry makes its own, closed by `aclose()`.
+        `in_process=True` (tests only) runs a stdio plugin's `entry` in this process.
+        """
+        owned = False
         manifests = load_manifests(directory)
         unknown = set(without) - {manifest.id for manifest in manifests}
         if unknown:
             raise ManifestError(f"no plugin {sorted(unknown)} in {directory}")
-        plugins = []
+        plugins: list[tuple[PluginManifest, Mapping[str, Handler]]] = []
         for manifest in manifests:
             if manifest.id in without:
                 log.info("plugin %s left out", manifest.id)
                 continue
-            if manifest.transport != "in-process":
-                log.info("plugin %s skipped: stdio plugins come with M2", manifest.id)
+            if manifest.transport == "stdio" and not (in_process and manifest.entry):
+                if host is None:
+                    host, owned = PluginHost(services.config), True
+                plugins.append((manifest, host.handlers(manifest)))
                 continue
             assert manifest.entry is not None  # checked by the manifest
             module_name, _, function = manifest.entry.partition(":")
             factory: Factory = getattr(importlib.import_module(module_name), function)
             plugins.append((manifest, factory(services)))
-        registry = cls(policy or Policy(), plugins, embedder=embedder, max_per_turn=max_per_turn)
+        registry = cls(
+            policy or Policy(), plugins, embedder=embedder, max_per_turn=max_per_turn, host=host
+        )
+        registry._owns_host = owned
         log.info("tools ready: %s", ", ".join(tool.manifest.name for tool in registry._all()))
         return registry
 
@@ -129,7 +147,8 @@ class ToolRegistry:
         allowed = [
             ToolSpec(tool.manifest.model_name, tool.manifest.description, tool.manifest.parameters)
             for tool in self._all()
-            if self._policy.allows(tool.manifest, profile_id)
+            if not tool.manifest.hidden  # stop, export, erase: Jarvis calls them itself
+            and self._policy.allows(tool.manifest, profile_id)
             and (
                 request is None
                 or tool.manifest.offered_when is None
@@ -176,6 +195,16 @@ class ToolRegistry:
         """Whether turns choose their tools: more loaded tools than the budget, and an
         embedder to choose with."""
         return self._embedder is not None and len(self._tools) > self._max
+
+    async def start(self) -> None:
+        """Start the stdio plugins now, not at their first call (M2-02)."""
+        if self.host is not None:
+            await self.host.start()
+
+    async def aclose(self) -> None:
+        """Stop the stdio plugins' processes, if this registry started its own host."""
+        if self.host is not None and self._owns_host:
+            await self.host.aclose()
 
     async def warm_up(self) -> None:
         """Embed every tool now, not during the first turn that needs it. A model that

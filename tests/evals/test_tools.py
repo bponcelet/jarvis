@@ -65,7 +65,7 @@ def case(**fields: Any) -> Case:
 
 async def run(one: Case, *rounds: list[LLMDelta]) -> tuple[tools.Outcome, ScriptedLLM]:
     llm = ScriptedLLM(*rounds)
-    outcome = await Suite(CONFIG, llm, CORE).run(one)
+    outcome = await Suite(CONFIG, llm, CORE, in_process=True).run(one)
     return outcome, llm
 
 
@@ -296,7 +296,9 @@ async def suite_run(repeat: int = 1) -> tools.Run:
     # The timer's confirmation is spoken by the tool itself: no second round for it.
     rounds = [call("timer_start", label="pâtes", minutes=10), say("Bonjour")]
     llm = ScriptedLLM(*(rounds * repeat))
-    return await tools.run_suite(Suite(CONFIG, llm, CORE), cases, repeat=repeat, cases_text="x")
+    return await tools.run_suite(
+        Suite(CONFIG, llm, CORE, in_process=True), cases, repeat=repeat, cases_text="x"
+    )
 
 
 async def test_the_summary_scores_each_category_and_the_traps() -> None:
@@ -312,7 +314,8 @@ async def test_the_model_runs_at_the_configured_temperature() -> None:
     config = CONFIG.model_copy(update={"llm": llm_settings})
     llm = ScriptedLLM(say("Bonjour."))
     run_ = await tools.run_suite(
-        Suite(config, llm, CORE), [case(category="chat", input="Bonjour", expect={"tool": None})]
+        Suite(config, llm, CORE, in_process=True),
+        [case(category="chat", input="Bonjour", expect={"tool": None})],
     )
     assert llm.temperatures == [0.7] and run_.temperature == 0.7
 

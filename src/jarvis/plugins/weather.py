@@ -21,13 +21,18 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel
 
-from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
+from jarvis.services.tool_hub.plugin import (
+    Handler,
+    PluginServices,
+    SharedClient,
+    ToolContext,
+    ToolOutcome,
+)
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
 log = logging.getLogger(__name__)
 
-URL = "https://api.open-meteo.com/v1/forecast"
 TIMEOUT_S = 5.0
 USER_AGENT = "jarvis-home-assistant"  # no contact details
 
@@ -54,6 +59,10 @@ class _Forecast(BaseModel):
 
 def create(services: PluginServices) -> Mapping[str, Handler]:
     household = services.config.household
+    url = services.config.tools.weather_url
+    http = SharedClient(
+        services.http_transport, timeout=TIMEOUT_S, headers={"User-Agent": USER_AGENT}
+    )
     if household.latitude is None or household.longitude is None:
         log.warning(
             "weather: no household location, Jarvis will say so; set "
@@ -77,14 +86,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             "forecast_days": "7",
         }
         try:
-            async with httpx.AsyncClient(
-                transport=services.http_transport,
-                timeout=TIMEOUT_S,
-                headers={"User-Agent": USER_AGENT},
-            ) as client:
-                response = await client.get(URL, params=params)
-                response.raise_for_status()
-                body = response.json()
+            response = await http().get(url, params=params)
+            response.raise_for_status()
+            body = response.json()
             days = _days(body["daily"])
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
             log.warning("Open-Meteo unavailable (%s)", type(exc).__name__)
@@ -136,3 +140,9 @@ def _now(current: dict[str, Any]) -> dict[str, Any]:
         "condition": CONDITIONS.get(current["weather_code"], "unknown"),
         "wind_kmh": current["wind_speed_10m"],
     }
+
+
+if __name__ == "__main__":  # an MCP server over stdio, started by tool-hub (M2-02)
+    from jarvis.services.tool_hub.serve import main
+
+    main("weather", create)

@@ -68,7 +68,7 @@ async def ask(
         config = config.model_copy(update={"household": HouseholdSettings()})
     memory = memory or FactStore(":memory:")
     services = PluginServices(config=config, timers=timers, memory=memory)
-    registry = ToolRegistry.load(services)
+    registry = ToolRegistry.load(services, in_process=True)
     if conversation is None:
         conversation = Conversation(system())
     turn = Turn(

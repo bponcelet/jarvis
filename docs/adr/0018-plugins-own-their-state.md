@@ -1,0 +1,74 @@
+# 0018. Plugins own their state and tell Jarvis about events through MCP
+
+- Status: Accepted
+- Date: 2026-12-10
+- Ticket: M2-02
+
+## Context
+
+ADR 0004 makes every integration an MCP server started by `tool-hub`. Until M2, the four plugins ran inside the Jarvis process (ADR 0008's single-process prototype). Planning M2, Ben chose to apply ADR 0004 to every plugin, the internal ones (timers, memory, lists, alarms, reminders) included. He preferred that to a mixed option, which kept internal plugins in process.
+
+His reasons:
+- **Isolation:** a plugin cannot reach the memory or another plugin's secrets through Python.
+- **Robustness:** a plugin that crashes or hangs does not take Jarvis down.
+- **Separate dependencies and licenses** become possible, as ADR 0015 needed for PyAV, for a plugin started from its own environment. The repository's plugins run with Jarvis's own interpreter and environment, so rule 2's limits for code loaded into Jarvis still apply to them.
+- **The MCP ecosystem:** existing servers plug in as they are.
+
+Out of process, internal plugins lose what they had for free. A timer rang through Jarvis's speaker, alarms need a clock and a store, and memory shares its facts with the turn's context. MCP has no generic "event" from a server to its client, and a plugin calling back into Jarvis would bring back the coupling the processes were meant to remove.
+
+## Decision
+
+**State**
+- Each plugin keeps its data in its own process, in its own SQLite file under `data/plugins/<id>/`.
+- A plugin never reads Jarvis's database, and never calls Jarvis.
+
+**The memory exception**
+- The memory plugin writes the fact store, which the memory service owns (schema, migrations, M5's extraction and decay).
+- The plugin may only insert and delete rows of the person in `_meta`, with a busy timeout.
+- With PostgreSQL (M5), it gets a role limited to the facts table.
+
+**Calls**
+- `policy` decides before every call and again at execution, as before.
+- A call carries namespaced `_meta`: `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` (where a ring should sound) and `jarvis/conversation_id`. Nothing more.
+- The model only ever sees the manifest's description and schema, never the server's own text. A tool the server lists but the manifest does not declare is refused.
+- `speech` (what Jarvis says, from the locales) is accepted only from the repository's plugins, whose `command` runs a `jarvis.plugins.` module; they render it with `t()`. From any other plugin it is ignored, and the result goes to the model as a data block (rule 5).
+
+**Events**
+- A plugin that needs to tell Jarvis something publishes it on the `jarvis://events` resource.
+- Jarvis listens to it with `subscriptions/listen` (MCP protocol 2026-07-28, where `resources/subscribe` is gone). The plugin sends `notifications/resources/updated`, and Jarvis reads the pending events. Each one names a message of the locales and its values, never free text, and has an id: Jarvis says it once. Jarvis adds the plugin id.
+- The same stream tells Jarvis when a plugin's process dies, whether or not it publishes events.
+- An event can only start a ring or a locale message. It never starts a tool call or a model turn.
+
+**The scheduler's filter**
+- Events pass through Jarvis's usefulness filter and through "stop everything" (M3).
+- Alarms always ring; reminders are filtered.
+- M2 builds the quiet-hours part only; the quota and "stop" within the hour come with M4.
+
+**"Stop"**
+- It silences the local ring at once.
+- It then calls the stop tool of every plugin that is ringing, through `policy`, with the ring ids.
+- That tool is allowed for every role, guests included, and is never offered to the model.
+- A ring that arrives after "stop" is ignored.
+
+**Hidden tools**
+- A manifest field marks tools that are never offered to the model: stop, `export`, `erase`.
+- Every plugin that keeps state has `export` and `erase(profile_id)` for section 6's rights.
+- `erase` is irreversible: parent only, with M3's confirmation.
+
+**Processes**
+- Plugins start with Jarvis's own interpreter (`sys.executable`, with `-P` so that their folder is not on `sys.path`).
+- A plugin receives the configuration keys its manifest names and, from M4, its own secrets. The MCP SDK adds about a dozen system variables Windows needs to start a process (PATH, SYSTEMROOT, TEMP, the user's folders); none holds a Jarvis setting or a secret.
+- Their stderr goes to a local file in their folder and never reaches Jarvis's JSON logs. They log at WARNING, as Jarvis does: request URLs (a search, the household's coordinates) are not written.
+- A call is bounded as a whole: starting the plugin, writing and answering. A plugin stuck before its handshake is killed, and Jarvis's exit waits a bounded time.
+- No plugin process outlives Jarvis.
+- A crashed plugin is restarted at most once a minute; its tools answer `failed` meanwhile.
+
+## Consequences
+
+- **The spec follows.**
+  - The `scheduler` keeps quiet hours, routines and the usefulness filter.
+  - Timers, alarms, lists and reminders live in their plugins' files, not in the household database. Spec sections 4, 6 and 9 are updated with M2-02.
+- **Backups** (M6) must include `data/plugins/`.
+- **Isolation is partial.** All plugins run as the same OS user, so one could still open another's file by path. OS-level isolation (another user, a sandbox) is deferred to M6 or M12.
+- **Every internal tool call crosses a process boundary.** M2-02 and M2-03 measure the cost on the tool and fast paths.
+- **`in-process` stays for tests only** (fake plugins); `plugins/` holds MCP servers.

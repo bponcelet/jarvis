@@ -21,6 +21,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0015](0015-no-pyav-in-the-jarvis-process.md) | No PyAV in the Jarvis process | Accepted |
 | [0016](0016-echo-cancellation-with-livekit-apm.md) | Echo cancellation with LiveKit's WebRTC audio processing | Accepted |
 | [0017](0017-abilities-come-from-plugin-manifests.md) | What Jarvis can do comes from the plugin manifests | Accepted |
+| [0018](0018-plugins-own-their-state.md) | Plugins own their state and tell Jarvis about events through MCP (completes 0004) | Accepted |
 
 Template for a new ADR:
 

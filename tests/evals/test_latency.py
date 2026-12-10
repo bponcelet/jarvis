@@ -88,6 +88,7 @@ def suite(texts: Sequence[str], sleeps: Sleeps, llm: FakeLLM | None = None) -> S
         ToneSynthesizer(),
         CORE,
         sleep=sleeps,
+        in_process=True,
     )
 
 

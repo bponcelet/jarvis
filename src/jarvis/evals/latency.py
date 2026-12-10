@@ -30,19 +30,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 import numpy as np
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from jarvis.backends.power import GpuState
 from jarvis.evals.tools import BRUSSELS, RESULTS, fingerprint, fixed_world
+from jarvis.evals.world import EvalPlugins
 from jarvis.satellite.capture import Recording
 from jarvis.satellite.talk import Talk
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
-from jarvis.services.tool_hub.plugin import PluginServices
-from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
@@ -158,9 +156,12 @@ class Suite:
     core: str
     sleep: Sleep = asyncio.sleep
     embedder: Embedder | None = None  # chooses the tools of a turn (M2-01)
+    in_process: bool = False  # unit tests: no plugin process (M2-02)
+    plugins: EvalPlugins = field(init=False)
 
     def __post_init__(self) -> None:
         self.config = self.config.model_copy(update={"household": BRUSSELS})
+        self.plugins = EvalPlugins(self.config, in_process=self.in_process)
 
     async def speak(self, request: Request) -> AudioChunk:
         """The request as a person would say it, at the capture rate, in memory."""
@@ -190,13 +191,11 @@ class Suite:
             memory=memory,
             timezone=self.config.household.timezone,  # as `jarvis talk` (M1-12)
         )
-        talk.registry = ToolRegistry.load(
-            PluginServices(
-                config=self.config,
-                timers=talk.timers,
-                memory=memory,
-                http_transport=httpx.MockTransport(fixed_world()),
-            ),
+        await self.plugins.open()
+        talk.registry = self.plugins.registry(
+            fixed_world(),
+            timers=talk.timers,
+            memory=memory,
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
         )
@@ -360,6 +359,7 @@ async def run_suite(
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
+        await suite.plugins.aclose()
     return LatencyRun(
         model=suite.config.llm.model,
         stt_model=suite.config.stt.model,

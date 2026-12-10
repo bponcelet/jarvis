@@ -632,8 +632,13 @@ async def run_talk(
             talk.on_finished = follow_up
         if isinstance(capture, EndOfSpeech):
             speaker.on_speaking = capture.speaking  # barge-in by voice (M1-08)
+        starting: asyncio.Task[None] | None = None
         try:
             if warm_up:
+                if talk.registry is not None:
+                    # The plugins' processes (M2-02), alongside the model's warm-up; a call
+                    # waits for its plugin, and one that cannot start answers "failed".
+                    starting = asyncio.create_task(talk.registry.start())
                 print("Warming up the language model...", file=out, flush=True)
                 await _warm_up(llm, conversation, out)
                 if talk.registry is not None and talk.registry.chooses:
@@ -659,6 +664,11 @@ async def run_talk(
             talk.interrupt()
             await talk.wait()
             await talk.timers.close()
+            if starting is not None:
+                starting.cancel()
+                await asyncio.gather(starting, return_exceptions=True)
+            if talk.registry is not None:
+                await talk.registry.aclose()
             await live.close()
             detection_ms = settings.end_silence_s * 1000 if settings.mode == "voice" else 0.0
             print(summarize(talk.timings, detection_ms=detection_ms), file=out, flush=True)

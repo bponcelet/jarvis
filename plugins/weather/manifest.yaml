@@ -1,9 +1,11 @@
 id: weather
 version: 0.1.0
 scope: household            # personal | household
-transport: in-process       # prototype; an MCP server over stdio from milestone M2
-entry: jarvis.plugins.weather:create
+transport: stdio            # its own process, an MCP server (ADR 0018)
+command: [python, -m, jarvis.plugins.weather]
+entry: jarvis.plugins.weather:create   # the same handlers, for tests
 secrets: []
+config: [household.latitude, household.longitude, household.timezone, tools.weather_url]
 capability:                 # what Jarvis is told it can do, per language (M1-15)
   fr: donner la météo
   en: tell the weather
