@@ -765,3 +765,29 @@ async def test_without_memory_a_copied_block_is_not_spoken_either() -> None:
 def test_the_clock_needs_the_household_zone() -> None:
     with pytest.raises(ValueError, match="ZoneInfo"):
         clock_block(datetime(2026, 12, 10, 9, 53, tzinfo=UTC))
+
+
+async def test_the_tools_used_earlier_are_kept_when_tools_are_chosen() -> None:
+    # M2-01: with more tools than the budget, the registry chooses; the conversation's
+    # recent tools are always among them ("Et annule-le.").
+    class Recording(ToolRegistry):
+        keep: tuple[str, ...] = ()
+
+        async def offered(self, profile_id, request, lang, *, keep=()):  # type: ignore[no-untyped-def, override]
+            Recording.keep = tuple(keep)
+            return await super().offered(profile_id, request, lang, keep=keep)
+
+    conversation = Conversation(system="s")
+    trace = (
+        ChatMessage(role="assistant", tool_calls=(ToolCallRequest(id="c0", name="timer_start"),)),
+        ChatMessage(
+            role="tool", content="<data>done</data>", tool_call_id="c0", name="timer_start"
+        ),
+    )
+    conversation.add("Un minuteur pour les pâtes.", "Minuteur lancé.", trace)
+    tools = Recording(Policy(), [(PLUGIN, handlers())])
+    current = Turn(
+        ScriptedLLM(text("D'accord.")), conversation, registry=tools, conversation_id="c"
+    )
+    await said(current, "Et annule-le.")
+    assert Recording.keep == ("timer_start",)

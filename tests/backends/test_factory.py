@@ -9,13 +9,14 @@ import pytest
 
 from jarvis.backends import factory, faster_whisper, silero
 from jarvis.backends.fake import (
+    FakeEmbedder,
     FakeLLM,
     FakeSynthesizer,
     FakeTranscriber,
     FakeVoiceActivityDetector,
 )
 from jarvis.backends.openai_compatible import OpenAICompatibleLLM
-from jarvis.shared.config import JarvisConfig
+from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import EngineUnavailableError
 
 from .test_faster_whisper import FakeWhisperModel
@@ -121,3 +122,26 @@ def test_a_missing_wake_word_model_says_how_to_make_it(tmp_path: Path) -> None:
     )
     with pytest.raises(EngineUnavailableError, match=r"python -m jarvis.wakeword train"):
         factory.make_wake_word_detector(cfg)
+
+
+async def test_the_embedder_loads_at_its_first_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    # M2-01: with no more tools than the budget, nothing is chosen and the model never loads.
+    from jarvis.backends import onnx_embedder
+
+    loads: list[object] = []
+
+    def load(settings: object) -> FakeEmbedder:
+        loads.append(settings)
+        return FakeEmbedder()
+
+    monkeypatch.setattr(onnx_embedder.OnnxEmbedder, "load", load)
+    embedder = factory.make_embedder(JarvisConfig(llm=LLMSettings(model="m")))
+    assert embedder is not None and loads == []
+    rows = await embedder.embed(["a", "b"], "query")
+    await embedder.embed(["c"], "passage")
+    assert rows.shape[0] == 2 and len(loads) == 1
+
+
+def test_no_embedder_when_off() -> None:
+    config = JarvisConfig(llm=LLMSettings(model="m"), tools={"embedder": "none"})  # type: ignore[arg-type]
+    assert factory.make_embedder(config) is None

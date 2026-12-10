@@ -23,6 +23,9 @@ tools:
   - name: timer.start
     description: >-
       Start a countdown timer that rings when it ends.
+    examples:               # help choose the tools of a turn, never shown (M2-01)
+      fr: [Mets un minuteur de cinq minutes, Préviens-moi dans une heure, Sonne dans dix minutes]
+      en: [Set a timer for five minutes, Let me know in an hour]
     category: timers
     side_effect: reversible
     egress: []
@@ -43,6 +46,9 @@ tools:
       required: [label, minutes]
   - name: timer.cancel
     description: Cancel a running or ringing timer.
+    examples:
+      fr: [Arrête le minuteur des œufs, Je n'ai plus besoin du minuteur]
+      en: [Cancel the egg timer, I don't need the timer any more]
     category: timers
     side_effect: reversible
     egress: []

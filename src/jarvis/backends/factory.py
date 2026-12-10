@@ -7,6 +7,12 @@ configuration.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Sequence
+
+import numpy as np
+import numpy.typing as npt
+
 from jarvis.backends.fake import (
     FakeEchoCanceller,
     FakeLLM,
@@ -14,9 +20,11 @@ from jarvis.backends.fake import (
     FakeTranscriber,
     FakeVoiceActivityDetector,
 )
-from jarvis.shared.config import JarvisConfig
+from jarvis.shared.config import JarvisConfig, ToolSettings
 from jarvis.shared.engines import (
     EchoCanceller,
+    Embedder,
+    EmbeddingRole,
     EngineUnavailableError,
     LLMClient,
     Synthesizer,
@@ -128,3 +136,29 @@ def _name_prompts(config: JarvisConfig) -> dict[str, str]:
         for lang in config.languages
         if "stt.prompt" in load_catalog(lang)
     }
+
+
+def make_embedder(config: JarvisConfig) -> Embedder | None:
+    """The text embedder that chooses the tools of a turn (M2-01); None when off.
+
+    The model loads at its first use: with no more tools than `tools.max_per_turn`,
+    nothing is chosen and it never loads.
+    """
+    if config.tools.embedder == "none":
+        return None
+    return _LazyEmbedder(config.tools)
+
+
+class _LazyEmbedder:
+    def __init__(self, settings: ToolSettings) -> None:
+        self._settings = settings
+        self._loaded: Embedder | None = None
+        self._loading = asyncio.Lock()
+
+    async def embed(self, texts: Sequence[str], role: EmbeddingRole) -> npt.NDArray[np.float32]:
+        async with self._loading:
+            if self._loaded is None:
+                from jarvis.backends.onnx_embedder import OnnxEmbedder
+
+                self._loaded = await asyncio.to_thread(OnnxEmbedder.load, self._settings)
+        return await self._loaded.embed(texts, role)

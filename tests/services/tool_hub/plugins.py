@@ -40,8 +40,8 @@ def create_garden(services: PluginServices) -> Mapping[str, Handler]:
     return {"garden.water": water}
 
 
-def create_big(services: PluginServices) -> Mapping[str, Handler]:
-    async def tool(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        return ToolOutcome(ToolStatus.DONE, "done")
+def create_rooms(services: PluginServices) -> Mapping[str, Handler]:
+    async def light(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "lit")
 
-    return {f"big.tool_{letter}": tool for letter in "abcdefgh"}
+    return {f"rooms.light_{letter}": light for letter in "abcdefghijkl"}

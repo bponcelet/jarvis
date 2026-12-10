@@ -107,20 +107,57 @@ def _eval(config: JarvisConfig, args: argparse.Namespace) -> int:
         return 0
     if words == ["latency"]:
         return asyncio.run(_eval_latency(config, args))
+    if words == ["selection"]:
+        return asyncio.run(_eval_selection(config, args))
     if words != ["tools"]:
         print(
-            "jarvis: use `eval tools`, `eval latency` or `eval compare a.json b.json`",
+            "jarvis: use `eval tools`, `eval latency`, `eval selection` or "
+            "`eval compare a.json b.json`",
             file=sys.stderr,
         )
         return 2
     return asyncio.run(_eval_tools(config, args))
 
 
+async def _eval_selection(config: JarvisConfig, args: argparse.Namespace) -> int:
+    """Whether the tools chosen per turn keep the expected one (M2-01)."""
+    from pathlib import Path
+
+    from jarvis.backends.factory import make_embedder
+    from jarvis.evals import selection, tools
+    from jarvis.shared.engines import EngineUnavailableError
+
+    embedder = make_embedder(config)
+    if embedder is None:
+        print("jarvis: tools.embedder is none: nothing chooses the tools", file=sys.stderr)
+        return 2
+    try:
+        cases = tools.load_cases(Path(args.cases) if args.cases else tools.CASES)
+        decoys = selection.load_decoys()
+    except (OSError, ValueError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    registry = selection.registry(embedder, decoys, max_per_turn=config.tools.max_per_turn)
+    try:
+        run = await selection.run_selection(registry, cases)
+    except EngineUnavailableError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    print(selection.report(run))
+    print(f"Results: {selection.save(run, config.tools.embedder_model)}")
+    return 0
+
+
 async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
     from pathlib import Path
 
     from jarvis.backends import power
-    from jarvis.backends.factory import make_llm, make_synthesizer, make_transcriber
+    from jarvis.backends.factory import (
+        make_embedder,
+        make_llm,
+        make_synthesizer,
+        make_transcriber,
+    )
     from jarvis.evals import latency
     from jarvis.services.memory.personality import load_core
     from jarvis.shared.engines import EngineUnavailableError
@@ -158,6 +195,7 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
             make_transcriber(config),
             make_synthesizer(config),
             core,
+            embedder=make_embedder(config),
         )
 
         def progress(measure: latency.Measure) -> None:
@@ -183,7 +221,7 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
 async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from jarvis.backends.factory import make_llm
+    from jarvis.backends.factory import make_embedder, make_llm
     from jarvis.evals import tools
     from jarvis.services.memory.personality import load_core
     from jarvis.shared.engines import EngineUnavailableError
@@ -201,7 +239,7 @@ async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
         return 2
     if args.only:
         cases = [case for case in cases if case.category == args.only]
-    suite = tools.Suite(config, make_llm(config), core)
+    suite = tools.Suite(config, make_llm(config), core, embedder=make_embedder(config))
     print(f"{len(cases)} cases x {args.repeat} on {config.llm.model}", flush=True)
 
     def progress(outcome: tools.Outcome) -> None:
@@ -357,6 +395,7 @@ def _talk(config: JarvisConfig) -> int:
     from jarvis.backends import BackendMissingError
     from jarvis.backends.factory import (
         make_echo_canceller,
+        make_embedder,
         make_llm,
         make_synthesizer,
         make_transcriber,
@@ -387,6 +426,7 @@ def _talk(config: JarvisConfig) -> int:
                 ),
                 wake_word=make_wake_word_detector(config),
                 echo=make_echo_canceller(config),
+                embedder=make_embedder(config),
             )
             audio = AudioIO(table, PynputKeyListener(config.audio.push_to_talk_key))
             with contextlib.suppress(KeyboardInterrupt):

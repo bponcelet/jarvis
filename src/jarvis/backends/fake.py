@@ -8,6 +8,8 @@ Pass `available=False` to make an engine raise `EngineUnavailableError`.
 from __future__ import annotations
 
 import hashlib
+import re
+import zlib
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import TYPE_CHECKING
 
@@ -18,6 +20,7 @@ from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.engines import (
     AudioChunk,
     ChatMessage,
+    EmbeddingRole,
     EngineUnavailableError,
     LLMDelta,
     ToolCallRequest,
@@ -252,3 +255,26 @@ if TYPE_CHECKING:
     _speaker_encoder: SpeakerEncoder = FakeSpeakerEncoder()
     _wake_word: WakeWordDetector = FakeWakeWordDetector()
     _vad: VoiceActivityDetector = FakeVoiceActivityDetector()
+
+
+class FakeEmbedder:
+    """Bag of words hashed into `dimension` slots: texts sharing words are near.
+
+    Words are compared without case; the role changes nothing. `calls` counts the
+    batches embedded.
+    """
+
+    def __init__(self, dimension: int = 512) -> None:
+        self.dimension = dimension
+        self.calls = 0
+
+    async def embed(self, texts: Sequence[str], role: EmbeddingRole) -> npt.NDArray[np.float32]:
+        self.calls += 1
+        rows = np.zeros((len(texts), self.dimension), dtype=np.float32)
+        for row, text in zip(rows, texts, strict=True):
+            for word in re.findall(r"\w+", text.casefold()):
+                row[zlib.crc32(word.encode()) % self.dimension] += 1.0
+            norm = float(np.linalg.norm(row))
+            if norm:
+                row /= norm
+        return rows

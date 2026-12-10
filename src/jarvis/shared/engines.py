@@ -421,3 +421,22 @@ class WakeWordDetector(Protocol):
     def reset(self) -> None:
         """Forget the previous frames: the next one starts a new stream."""
         ...
+
+
+EmbeddingRole = Literal["query", "passage"]
+"""What a text is to an embedder: a request to match, or a text to be found (M2-01)."""
+
+
+@runtime_checkable
+class Embedder(Protocol):
+    """Text embeddings for similarity: the tools offered per turn (M2-01), memory (M5)."""
+
+    async def embed(self, texts: Sequence[str], role: EmbeddingRole) -> npt.NDArray[np.float32]:
+        """One row per text, L2-normalised, in one space for every language.
+
+        The dot product of a `query` row and a `passage` row is their cosine similarity;
+        the backend adds whatever its model expects for each role (e5's "query: "). An
+        empty text gives a row of zeros. Raises `EngineUnavailableError` if the model
+        cannot be loaded or run.
+        """
+        ...

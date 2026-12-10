@@ -12,7 +12,6 @@ from jarvis.services.tool_hub.manifest import (
     load_manifest,
     load_manifests,
 )
-from jarvis.services.tool_hub.registry import MAX_TOOLS
 from jarvis.shared.i18n import available_languages, load_catalog
 
 VALID = """
@@ -75,6 +74,15 @@ def test_a_valid_manifest(tmp_path: Path) -> None:
         (("  fr: gérer la cuisine", '  fr: "gérer\\u2028la cuisine"'), "capability"),
         (("  fr: gérer la cuisine", '  fr: "gérer\\rla cuisine"'), "capability"),
         (("  fr: gérer la cuisine", "  fr: " + "gérer la cuisine " * 6), "capability"),
+        # M2-01: examples help choose the tool; they are never shown to the model.
+        (
+            (
+                "    category: timers",
+                "    examples: {french: [Lance un minuteur]}\n    category: timers",
+            ),
+            "examples",
+        ),
+        (("    category: timers", "    examples: {fr: ['']}\n    category: timers"), "examples"),
     ],
 )
 def test_invalid_manifests_name_the_file_and_the_problem(
@@ -124,11 +132,14 @@ def test_the_repository_manifests_load() -> None:
     assert all(not tool.egress for tool in timers.tools)  # nothing leaves the house
 
 
-def test_the_repository_tools_fit_the_tool_budget() -> None:
-    # Spec, section 10: at most 8 tools per turn. Beyond, the registry would drop some
-    # until selection by similarity exists (M2).
-    tools = [tool.name for manifest in load_manifests(PLUGINS_DIR) for tool in manifest.tools]
-    assert len(tools) <= MAX_TOOLS, tools
+def test_a_tool_may_give_examples_per_language(tmp_path: Path) -> None:
+    text = VALID.replace(
+        "    category: timers",
+        "    examples: {fr: [Lance un minuteur, Préviens-moi]}\n    category: timers",
+    )
+    (tool,) = load_manifest(write(tmp_path, text)).tools
+    assert tool.examples == {"fr": ("Lance un minuteur", "Préviens-moi")}
+    assert load_manifest(write(tmp_path, VALID)).tools[0].examples == {}
 
 
 def test_forgetting_is_irreversible_and_remembering_is_not() -> None:

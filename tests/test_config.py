@@ -330,6 +330,9 @@ def test_household_and_timer_defaults(isolated: Path) -> None:
     assert (config.household.latitude, config.household.longitude) == (None, None)
     assert (config.timers.ring_interval_s, config.timers.ring_timeout_s) == (10.0, 300.0)
     assert config.tools.searxng_url == "http://localhost:8888"
+    # M2-01: tools chosen by a small multilingual model on the CPU, 8 per turn.
+    assert (config.tools.embedder, config.tools.max_per_turn) == ("onnx", 8)
+    assert config.tools.embedder_model == "intfloat/multilingual-e5-small"
     assert config.memory.db_path == "data/memory.sqlite3"  # data/ is never committed
     assert config.personality.core_path == "personality/core.md"
     assert (config.turn_log.path, config.turn_log.retention_days) == ("data/turns.jsonl", 30)

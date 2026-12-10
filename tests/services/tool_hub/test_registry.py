@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis.backends.fake import FakeEmbedder
 from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import Policy
 from jarvis.services.scheduler.timers import Timer, Timers
@@ -139,29 +140,121 @@ def test_a_plugin_left_out_is_neither_offered_nor_a_capability(plugin_dir: Path)
         ToolRegistry.load(services(), directory=plugin_dir, without={"greenhouse"})
 
 
-def test_capabilities_are_only_those_of_the_tools_offered(
+ROOMS = "abcdefghijkl"  # twelve tools, more than the budget
+
+
+def with_rooms(plugin_dir: Path) -> Path:
+    """A plugin with one tool per room: "Light the kitchen" is near `rooms.light_a`."""
+    words = [
+        "kitchen",
+        "garden",
+        "garage",
+        "attic",
+        "cellar",
+        "bathroom",
+        "bedroom",
+        "office",
+        "porch",
+        "pantry",
+        "laundry",
+        "hallway",
+    ]
+    tools = "".join(
+        f"  - name: rooms.light_{letter}\n    description: Light the {word}.\n"
+        "    category: info\n    side_effect: none\n"
+        "    parameters: {type: object, properties: {q: {type: string}}, required: [q]}\n"
+        for letter, word in zip(ROOMS, words, strict=True)
+    )
+    manifest = (
+        "id: rooms\nversion: 0.1.0\nscope: household\ntransport: in-process\n"
+        "entry: tests.services.tool_hub.plugins:create_rooms\n"
+        "capability: {fr: allumer les pièces, en: light the rooms}\ntools:\n" + tools
+    )
+    (plugin_dir / "rooms").mkdir()
+    (plugin_dir / "rooms" / "manifest.yaml").write_text(manifest, encoding="utf-8")
+    return plugin_dir
+
+
+def rooms_registry(
+    plugin_dir: Path, embedder: FakeEmbedder | None, **policy: object
+) -> ToolRegistry:
+    return ToolRegistry.load(
+        services(),
+        directory=with_rooms(plugin_dir),
+        policy=Policy(**policy),
+        embedder=embedder,  # type: ignore[arg-type]
+    )
+
+
+async def offered(tools: ToolRegistry, request: str, *, keep: tuple[str, ...] = ()) -> list[str]:
+    return [spec.name for spec in await tools.offered(None, request, "en", keep=keep)]
+
+
+async def test_within_the_budget_every_allowed_tool_is_offered(plugin_dir: Path) -> None:
+    embedder = FakeEmbedder()
+    tools = ToolRegistry.load(services(), directory=plugin_dir, embedder=embedder)
+    assert await offered(tools, "Light the kitchen") == [
+        "kitchen_timer",
+        "kitchen_broken",
+        "kitchen_secret",
+    ]
+    assert embedder.calls == 0  # nothing to choose: no embedding
+
+
+async def test_beyond_the_budget_the_nearest_tools_are_offered(plugin_dir: Path) -> None:
+    # M2-01: twelve room tools and three kitchen ones; the budget is 8 (ADR 0004).
+    tools = rooms_registry(plugin_dir, FakeEmbedder())
+    chosen = await offered(tools, "Please light the garage.")
+    assert len(chosen) == MAX_TOOLS and "rooms_light_c" in chosen
+    assert chosen == [spec.name for spec in tools.specs(None) if spec.name in chosen]  # load order
+
+
+async def test_policy_filters_before_the_selection(plugin_dir: Path) -> None:
+    tools = rooms_registry(plugin_dir, FakeEmbedder(), roles={"visitor": "guest"})
+    chosen = [spec.name for spec in await tools.offered("visitor", "Send a secret message.", "en")]
+    assert "kitchen_secret" not in chosen
+
+
+async def test_a_tool_used_earlier_in_the_conversation_stays_offered(plugin_dir: Path) -> None:
+    # "Start a timer for the pasta." then "Cancel it.": the second request names nothing.
+    tools = rooms_registry(plugin_dir, FakeEmbedder())
+    assert "kitchen_timer" in await offered(
+        tools, "Light the attic and the cellar.", keep=("kitchen_timer",)
+    )
+    assert len(await offered(tools, "Cancel it.", keep=("kitchen_timer",))) == MAX_TOOLS
+
+
+async def test_without_an_embedder_the_first_tools_are_offered(
     plugin_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Review of M1-15: beyond MAX_TOOLS the model is not offered the last tools; their
-    # plugins must not be named either, until selection by similarity (M2).
-    tools = "".join(
-        f"  - name: big.tool_{letter}\n    description: x\n    category: info\n"
-        "    side_effect: none\n"
-        "    parameters: {type: object, properties: {q: {type: string}}, required: [q]}\n"
-        for letter in "abcdefgh"
-    )
-    big = (
-        "id: big\nversion: 0.1.0\nscope: household\ntransport: in-process\n"
-        "entry: tests.services.tool_hub.plugins:create_big\n"
-        "capability: {fr: faire beaucoup, en: do a lot}\ntools:\n" + tools
-    )
-    (plugin_dir / "big").mkdir()
-    (plugin_dir / "big" / "manifest.yaml").write_text(big, encoding="utf-8")
     caplog.set_level(logging.WARNING)
-    registry_ = registry(plugin_dir)
-    assert len(registry_.specs(None)) == MAX_TOOLS
-    assert registry_.capabilities(None, "fr") == ["faire beaucoup"]
-    assert any("more than 8 tools" in record.getMessage() for record in caplog.records)
+    tools = rooms_registry(plugin_dir, None)
+    assert (
+        await offered(tools, "Please light the hallway.")
+        == [s.name for s in tools.specs(None)][:MAX_TOOLS]
+    )
+    assert any("no embedder" in record.getMessage() for record in caplog.records)
+
+
+async def test_tool_examples_bring_their_requests_nearer(plugin_dir: Path) -> None:
+    # A manifest's `examples` are embedded with the description, never shown to the model.
+    path = with_rooms(plugin_dir) / "rooms" / "manifest.yaml"
+    text = path.read_text(encoding="utf-8").replace(
+        "description: Light the hallway.\n",
+        "description: Light the hallway.\n    examples: {fr: [Allume le couloir]}\n",
+    )
+    path.write_text(text, encoding="utf-8")
+    tools = ToolRegistry.load(services(), directory=plugin_dir, embedder=FakeEmbedder())
+    assert "rooms_light_l" in await offered(tools, "Allume le couloir !")
+    assert all("Allume" not in spec.description for spec in tools.specs(None))
+
+
+def test_capabilities_name_every_allowed_plugin(plugin_dir: Path) -> None:
+    # ADR 0017: with selection per turn, the prompt names every allowed plugin, not only
+    # those of the first eight tools.
+    tools = rooms_registry(plugin_dir, FakeEmbedder())
+    assert len(tools.specs(None)) == 15
+    assert tools.capabilities(None, "fr") == ["gérer la cuisine", "allumer les pièces"]
 
 
 def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> None:
@@ -170,7 +263,7 @@ def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> 
 
 
 def test_at_most_eight_tools_are_offered() -> None:
-    assert MAX_TOOLS == 8
+    assert MAX_TOOLS == 8 == JarvisConfig(llm=LLMSettings(model="m")).tools.max_per_turn
 
 
 async def test_an_allowed_call_runs_and_returns_the_envelope(plugin_dir: Path) -> None:

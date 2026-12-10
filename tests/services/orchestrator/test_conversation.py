@@ -73,3 +73,15 @@ def test_the_last_answer() -> None:
     assert conversation.last_answer() == ""
     conversation.add("Mon frère arrive demain soir.", "Je peux noter ça si tu veux.", TRACE)
     assert conversation.last_answer() == "Je peux noter ça si tu veux."
+
+
+def test_the_tools_of_the_kept_turns_are_recent() -> None:
+    # M2-01: "Annule-le" after a timer keeps the timer tools offered.
+    conversation = Conversation(system="s")
+    assert conversation.recent_tools() == ()
+    conversation.add("Météo demain ?", "Il pleuvra.", TRACE)
+    conversation.add("Merci.", "De rien.")
+    assert conversation.recent_tools() == ("weather_forecast",)
+    for index in range(HISTORY_TURNS):
+        conversation.add(f"question {index}", f"answer {index}")
+    assert conversation.recent_tools() == ()  # beyond the kept turns

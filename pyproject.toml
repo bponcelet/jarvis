@@ -27,6 +27,8 @@ voice = [
     # Hugging Face; phonemes come from the separate espeak-ng program, not a package.
     "onnxruntime",
     "huggingface-hub",
+    # The embedding model's tokenizer (M2-01), Apache-2.0; already there for faster-whisper.
+    "tokenizers",
 ]
 # Wake-word training on the developer's machine (M1-07), never needed to run Jarvis.
 # miniaudio (MIT; its C decoders are public domain or MIT-0) decodes Common Voice MP3
@@ -122,6 +124,6 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 module = [
     "sounddevice", "pynput", "pynput.*", "faster_whisper", "faster_whisper.*", "onnxruntime",
-    "huggingface_hub", "miniaudio", "livekit", "livekit.*",
+    "huggingface_hub", "tokenizers", "miniaudio", "livekit", "livekit.*",
 ]
 ignore_missing_imports = true

@@ -47,6 +47,7 @@ from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
     AudioChunk,
+    Embedder,
     LLMClient,
     Synthesizer,
     Transcriber,
@@ -156,6 +157,7 @@ class Suite:
     synthesizer: Synthesizer
     core: str
     sleep: Sleep = asyncio.sleep
+    embedder: Embedder | None = None  # chooses the tools of a turn (M2-01)
 
     def __post_init__(self) -> None:
         self.config = self.config.model_copy(update={"household": BRUSSELS})
@@ -194,7 +196,9 @@ class Suite:
                 timers=talk.timers,
                 memory=memory,
                 http_transport=httpx.MockTransport(fixed_world()),
-            )
+            ),
+            embedder=self.embedder,
+            max_per_turn=self.config.tools.max_per_turn,
         )
         conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
             self.core,
