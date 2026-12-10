@@ -92,6 +92,7 @@ class FakeTranscriber:
         prompts: Mapping[str, str] | None = None,
     ) -> None:
         self.text, self.lang, self.available = text, lang, available
+        self.confidence = 1.0  # what Whisper would give the text (M1-14)
         # What a real engine would be told, per language; blank ones dropped as it does.
         self.prompts = {
             lang: text.strip() for lang, text in (prompts or {}).items() if text.strip()
@@ -110,7 +111,9 @@ class FakeTranscriber:
         lang = self.lang if self.lang in languages else languages[0]
         if not np.any(audio.samples):
             return Transcript(text="", lang=lang, confidence=0.0, duration_s=audio.duration_s)
-        return Transcript(text=self.text, lang=lang, confidence=1.0, duration_s=audio.duration_s)
+        return Transcript(
+            text=self.text, lang=lang, confidence=self.confidence, duration_s=audio.duration_s
+        )
 
 
 class FakeSynthesizer:

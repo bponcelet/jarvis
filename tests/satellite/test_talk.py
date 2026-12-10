@@ -126,12 +126,15 @@ class Harness:
         detector: FakeVoiceActivityDetector | None = None,
         wake_word: FakeWakeWordDetector | None = None,
         timezone: str | None = None,
+        confidence: float = 1.0,
+        min_confidence: float = 0.0,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
         self.llm = llm if llm is not None else FakeLLM("Il est dix heures. Bonne journée.")
         self.synthesizer = synthesizer if synthesizer is not None else RecordingSynthesizer()
         self.transcriber = FakeTranscriber(text=heard)
+        self.transcriber.confidence = confidence
         self.task = asyncio.ensure_future(
             run_talk(
                 settings,
@@ -156,6 +159,7 @@ class Harness:
                 wake_word=wake_word,
                 wake_settings=WakeWordSettings(enabled=True, pre_roll_s=0.5),
                 timezone=timezone,
+                min_confidence=min_confidence,
             )
         )
         self.played: list[np.ndarray] = []
@@ -962,3 +966,171 @@ async def test_a_tap_while_the_ring_is_synthesized_silences_it(
     assert chimes(plays) == []  # neither the chime nor the words over the question
     harness.keys.release()
     await harness.quit()
+
+
+# --- Unsure transcripts (M1-14) ------------------------------------------------------------
+
+
+async def test_an_unsure_transcript_is_not_answered_jarvis_asks_again(tmp_path: Path) -> None:
+    # Ben's session (2026-12-10): the name alone came back as "J'en revisse. La terre qui
+    # est pour eux." and was answered. Kokoro's name alone scored 0.50 to 0.56.
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(
+        heard="J'en revisse. La terre qui est pour eux.",
+        confidence=0.5,
+        min_confidence=0.6,
+        turn_log=turns,
+    )
+    await harness.ask()
+    await harness.play(60)
+    await harness.quit()
+
+    assert harness.llm.requests == []
+    assert harness.synthesizer.spoken == [(t("stt.unsure", "fr"), "fr")]
+    assert "you: J'en revisse. La terre qui est pour eux." in harness.printed
+    assert "(unsure: confidence 0.50)" in harness.printed
+    (record,) = logged(turns.path)
+    assert record["kind"] == "unsure" and record["stt_confidence"] == 0.5
+    assert record["answer"] == t("stt.unsure", "fr")
+
+
+async def test_a_sure_transcript_is_answered_and_its_confidence_logged(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(confidence=0.61, min_confidence=0.6, turn_log=turns)
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+
+    assert len(harness.llm.requests) == 1
+    (record,) = logged(turns.path)
+    assert record["kind"] == "answer" and record["stt_confidence"] == 0.61
+
+
+async def test_stop_is_obeyed_even_when_unsure() -> None:
+    # Stopping is always safe; the Windows voice's "Jarvis, stop." came back as "Stop." at 0.55.
+    harness = Harness(heard="Stop.", tools=True, confidence=0.3, min_confidence=0.6)
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    assert "(stop)" in harness.printed and "unsure" not in harness.printed
+    assert harness.synthesizer.spoken == []
+
+
+@pytest.mark.parametrize(
+    "made_up", ["Sous-titrage Société Radio-Canada", "Merci d'avoir regardé cette vidéo !"]
+)
+async def test_a_phrase_whisper_makes_up_is_taken_as_silence(made_up: str) -> None:
+    harness = Harness(heard=made_up)  # Whisper is sure of these
+    await harness.ask()
+    await harness.play(50)
+    await harness.quit()
+
+    assert harness.llm.requests == [] and harness.synthesizer.spoken == []
+    assert "(nothing heard: a phrase Whisper makes up" in harness.printed
+
+
+async def pardoned(harness: Harness, count: int) -> None:
+    """Play until Jarvis asked again `count` times and finished saying it."""
+    for _ in range(1000):
+        await harness.play(1, sleep=0.002)
+        unsure = harness.printed.count("(unsure:")
+        if unsure >= count and len(harness.synthesizer.spoken) >= count:
+            await harness.play(100, sleep=0.002)  # it finishes speaking, the task completes
+            return
+    raise AssertionError("Jarvis did not ask again")
+
+
+def unsure_voice() -> Harness:
+    return Harness(
+        heard="J'ai revu.", confidence=0.5, min_confidence=0.6,
+        settings=VOICE, detector=FakeVoiceActivityDetector(),
+    )  # fmt: skip
+
+
+WINDOW = "(follow-up: listening for 1 s)"
+
+
+async def test_after_asking_again_jarvis_listens_but_only_once_in_a_row() -> None:
+    # In a noisy room Whisper may make text up each time listening reopens (review of M1-14).
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    await pardoned(harness, 1)
+    assert harness.printed.count(WINDOW) == 1
+
+    await say(harness, tap=False)  # the window is open: heard again, unsure again
+    await pardoned(harness, 2)
+    assert harness.printed.count(WINDOW) == 1  # not reopened
+
+    await say(harness, tap=True)  # the person starts again: a fresh start
+    await pardoned(harness, 3)
+    await harness.quit()
+    assert harness.llm.requests == []
+    assert harness.printed.count(WINDOW) == 2
+
+
+async def test_a_window_left_unused_does_not_count_against_the_next_pardon() -> None:
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    await pardoned(harness, 1)
+    for _ in range(60):  # 1.2 s of silence: the window closes unused
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    await harness.play(50, sleep=0.002)
+
+    await say(harness, tap=True)
+    await pardoned(harness, 2)
+    await harness.quit()
+    assert harness.printed.count(WINDOW) == 2
+
+
+async def test_a_failed_turn_in_the_window_does_not_count_against_the_next_pardon() -> None:
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    await pardoned(harness, 1)
+    harness.transcriber.available = False
+    await say(harness, tap=False)  # in the window, but speech-to-text fails
+    for _ in range(100):
+        await harness.play(1, sleep=0.002)
+        if "speech-to-text failed" in harness.printed:
+            break
+    await harness.play(50, sleep=0.002)
+    harness.transcriber.available = True
+
+    await say(harness, tap=True)  # a fresh tap
+    await pardoned(harness, 2)
+    await harness.quit()
+    assert harness.printed.count(WINDOW) == 2
+
+
+async def test_an_interrupted_pardon_opens_no_window_and_counts_for_nothing() -> None:
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    for _ in range(1000):
+        await harness.play(1, sleep=0.002)
+        if harness.synthesizer.spoken:
+            break
+    assert WINDOW not in harness.printed  # still speaking: the tap below interrupts it
+    await say(harness, tap=True)  # the person cuts in to repeat, and is unsure again
+    await pardoned(harness, 2)
+    await harness.quit()
+    assert harness.printed.count(WINDOW) == 1  # opened by the second "Pardon" only
+
+
+async def test_a_made_up_phrase_after_the_name_is_silence_too() -> None:
+    harness = Harness(heard="Jarvis. Sous-titrage Société Radio-Canada.")
+    await harness.ask()
+    await harness.play(50)
+    await harness.quit()
+    assert harness.llm.requests == [] and harness.synthesizer.spoken == []
+
+
+async def test_the_trial_note_is_obeyed_even_when_unsure(tmp_path: Path) -> None:
+    turns, trials = TurnLog(tmp_path / "turns.jsonl"), TrialLog(tmp_path / "trial-log.md")
+    harness = Harness(turn_log=turns, trial_log=trials, min_confidence=0.6)
+    await harness.ask()
+    await harness.play(100)
+    harness.transcriber.text = "Jarvis, note que ça n'a pas marché."
+    harness.transcriber.confidence = 0.4
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    assert [record["kind"] for record in logged(turns.path)] == ["answer", "trial"]

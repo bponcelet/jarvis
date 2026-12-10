@@ -49,11 +49,13 @@ class TurnRecord(BaseModel):
     conversation_id: str
     ended_at: AwareDatetime  # end of speech
     lang: str
-    kind: Literal["answer", "stop", "trial"] = "answer"
+    # unsure: Whisper was too unsure, Jarvis asked again (M1-14).
+    kind: Literal["answer", "stop", "trial", "unsure"] = "answer"
     question: str
     answer: str = ""
     tools: tuple[ToolCallRecord, ...] = ()
     stt_ms: float | None = None
+    stt_confidence: float | None = None  # Whisper's, to tune stt.min_confidence
     first_token_ms: float | None = None
     first_sentence_ms: float | None = None
     first_audio_ms: float | None = None

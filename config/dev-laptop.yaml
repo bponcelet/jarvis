@@ -19,6 +19,7 @@ stt:
   incremental: true          # transcribe while speaking (ADR 0009)
   commit_pause_s: 0.3        # pause (s) at which text is committed while speaking
   pass_interval_s: 1.0       # seconds of new audio between two background passes
+  min_confidence: 0.6        # below, Jarvis asks again instead of answering (M1-14); 0: off
 tts:
   backend: kokoro-onnx       # Kokoro-82M (Apache-2.0) on the CPU; phonemes from espeak-ng (ADR 0011)
   voice: ff_siwis            # the French Kokoro voice

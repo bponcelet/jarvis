@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import statistics
 import sys
 import time
@@ -67,7 +68,7 @@ from jarvis.shared.engines import (
     VoiceActivityDetector,
     WakeWordDetector,
 )
-from jarvis.shared.i18n import t
+from jarvis.shared.i18n import is_phrase, t
 from jarvis.shared.sentences import sentences
 from jarvis.shared.spoken import spoken_form
 
@@ -168,8 +169,13 @@ class Talk:
         trial_log: TrialLog | None = None,
         clock: Callable[[], datetime] = utc_now,
         timezone: str | None = None,
+        min_confidence: float = 0.0,
     ) -> None:
         self._llm = llm
+        # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
+        self._min_confidence = min_confidence
+        # The follow-up window now open came from a "Pardon": a second one will not reopen it.
+        self._pardon_opened = False
         # The household's zone: each question carries its date and time (M1-12).
         self._zone = ZoneInfo(timezone) if timezone else None
         self._synthesizer = synthesizer
@@ -177,6 +183,9 @@ class Talk:
         self._conversation = conversation
         self._out = out
         self._name = assistant_name
+        # The name before a made-up phrase ("Jarvis. Sous-titrage…"); (?!\w), not \b: a
+        # name may end in punctuation.
+        self._leading_name = re.compile(rf"^\W*{re.escape(assistant_name)}(?!\w)\W*", re.IGNORECASE)
         self._temperature = temperature
         self._memory = memory
         self._turn_log = turn_log
@@ -217,10 +226,12 @@ class Talk:
     def not_listening(self) -> None:
         """The press made no question (too short, or nothing said): timers may ring again."""
         self._listening = False
+        self._pardon_opened = False  # the window closed unused: the next start is fresh
 
     def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
         """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
         self._listening = False
+        self._pardon_opened = False
         self.interrupt()
         self._played_all = False
         text = t("wake.ack", lang)
@@ -238,7 +249,9 @@ class Talk:
         self._listening = False
         self.interrupt()
         self._played_all = False
-        self._reply = asyncio.ensure_future(self._answer(recording, session))
+        # Taken now, not in the task: a failed or cancelled turn must not leave it set.
+        after_pardon, self._pardon_opened = self._pardon_opened, False
+        self._reply = asyncio.ensure_future(self._answer(recording, session, after_pardon))
         self._reply.add_done_callback(self._record)
         self._reply.add_done_callback(self._finished)
 
@@ -257,8 +270,9 @@ class Talk:
             self.timings.append(timing)
 
     async def _answer(
-        self, recording: Recording, session: TranscriptionSession
+        self, recording: Recording, session: TranscriptionSession, after_pardon: bool = False
     ) -> TurnTimings | None:
+        """`after_pardon`: heard in the follow-up window a "Pardon" opened."""
         released = recording.ended_monotonic
 
         def since_release() -> float:
@@ -273,6 +287,9 @@ class Talk:
         if not transcript.text:
             self._print("(nothing heard)")
             return None
+        if self._made_up(transcript.text, transcript.lang):
+            self._print(f"(nothing heard: a phrase Whisper makes up: {transcript.text!r})")
+            return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
         ended_at = self._clock() - timedelta(milliseconds=since_release())
@@ -282,6 +299,7 @@ class Talk:
             lang=lang,
             question=question,
             stt_ms=timings.transcript,
+            stt_confidence=transcript.confidence,
         )
         # Commands without the model; written before speaking, which a key press may cut.
         if is_stop(question, lang, self._name):
@@ -307,6 +325,19 @@ class Talk:
             reply = self._note_trial(lang)
             self._log(heard.model_copy(update={"kind": "trial", "answer": reply}))
             self._played_all = await self._say(reply, lang)
+            return None
+        if transcript.confidence < self._min_confidence:
+            # Whisper may have made the question up (the name alone came back as a
+            # sentence, M1-14): ask again rather than answer it. After stop and the
+            # trial note, which are safe to obey.
+            self._print(f"(unsure: confidence {transcript.confidence:.2f})")
+            reply = t("stt.unsure", lang)
+            self._log(heard.model_copy(update={"kind": "unsure", "answer": reply}))
+            self._print(f"jarvis: {reply}")
+            played = await self._say(reply, lang)
+            # In a noisy room, Whisper may make text up again each time listening reopens:
+            # a "Pardon" heard in the window another "Pardon" opened does not reopen it.
+            self._played_all = self._pardon_opened = played and not after_pardon
             return None
         turn = Turn(
             self._llm,
@@ -443,6 +474,11 @@ class Talk:
     async def _apologize(self, lang: str) -> bool:
         return await self._say(t("error.engine_unavailable", lang), lang)
 
+    def _made_up(self, text: str, lang: str) -> bool:
+        """Whether `text` is only a phrase Whisper makes up on noise, maybe after the name
+        (the prompt "Bonjour Jarvis." makes a leading name likely, M1-14)."""
+        return is_phrase(self._leading_name.sub("", text), "stt.made_up", lang)
+
     async def _say(self, text: str, lang: str) -> bool:
         """Say `text`; True when it was heard to the end."""
         with contextlib.suppress(EngineUnavailableError):
@@ -489,12 +525,14 @@ async def run_talk(
     wake_settings: WakeWordSettings | None = None,
     timezone: str | None = None,
     echo: EchoCanceller | None = None,
+    min_confidence: float = 0.0,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `detector`: ends questions in `audio.mode: voice` (M1-06).
     `wake_word`: the name opens a question as a tap does (M1-07), with `wake_settings`.
     `echo`: removes Jarvis's own voice from the microphone, on loudspeakers (M1-13).
+    `min_confidence`: below it, Jarvis asks again instead of answering (M1-14).
 
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
     `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
@@ -550,6 +588,7 @@ async def run_talk(
             turn_log=turn_log,
             trial_log=trial_log,
             timezone=timezone,
+            min_confidence=min_confidence,
         )
         if tools is not None:
             talk.registry = tools(talk.timers)

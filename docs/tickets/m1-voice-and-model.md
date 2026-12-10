@@ -7,7 +7,7 @@ Decisions taken when the milestone was planned (2026-12-07):
 - the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
 - latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
 
-Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10, M1-12 and M1-13 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10, M1-12, M1-13 and M1-14 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
 
 ---
 
@@ -359,3 +359,44 @@ The rejected options were a separate transcription process (more latency) and an
   - **Two devices**: a USB microphone or a Bluetooth speaker was not tried. Watch the per-minute "apart" count if one is used.
 
 **To try it**: `uv sync --extra voice --extra cuda --extra aec`, then `echo_cancellation: livekit` under `audio:` in the config.
+
+---
+
+## M1-14 — Unsure transcripts
+
+**Label**: `understanding`. Found in Ben's voice session of 2026-12-10 (M1-13).
+
+**Goal**: Jarvis does not answer a transcript Whisper is unsure of; it asks again instead.
+
+**What happened**: Ben said only "Jarvis". The wake word opened listening, and Whisper turned the recording into "J'en revisse. La terre qui est pour eux." Jarvis answered it as a question ("Je suis navré d'apprendre que vous ne vous sentez pas bien…"). Earlier, on noise, Whisper wrote "Sous-titrage Société Radio-Canada", a subtitle line from its training data. Whisper gives each transcript a confidence, but Jarvis did not use it and the turn log did not keep it.
+
+**Ben's decision (2026-12-10)**: when Whisper is unsure, Jarvis asks to repeat ("Pardon, je n'ai pas bien compris.") and keeps listening; phrases Whisper is known to make up are taken as silence.
+
+**What changed**
+- `stt.min_confidence` (default 0.6; 0 turns it off). Below it, Jarvis does not send the question to the model. It says `stt.unsure` and logs the turn as `unsure`. The follow-up window then opens, as after any answer, but not after a second "Pardon" in a row.
+  - A stop command is still obeyed whatever the confidence: stopping is always safe, and "Stop." from the Windows voice scored 0.55.
+  - The trial note ("ça n'a pas marché") is obeyed the same way.
+- `stt.made_up` in each locale lists phrases Whisper makes up on noise ("Sous-titrage Société Radio-Canada", "Merci d'avoir regardé cette vidéo"…). A transcript that is only one of them, maybe after the assistant's name, is taken as silence: nothing is said or logged, and the console shows the phrase.
+- The turn log records `stt_confidence` on every turn, to tune the threshold on real voices.
+
+**How the threshold was chosen** (`tests/backends/test_stt_confidence_model.py`, model test; Kokoro's French voice and the Windows French voice, generated room noise, in memory):
+- **Questions**: 25 questions from the latency suite, read by both voices, scored 0.83 to 0.99, stop commands aside ("Jarvis, stop." 0.73, and 0.55 heard as "Stop."). With generated reverberation, the lowest well-understood question scored 0.67 (scratch measurement); a question at 0.62 was already misheard ("Combien font sur moins 40 ?").
+- **The name alone**: Kokoro's "Jarvis." followed by room noise came back as "J'ai revu." at 0.50 to 0.56, a stand-in for Ben's case: the confidence of the real "J'en revisse…" is unknown (no audio is kept, and the turn log did not record it then). The Windows voice's "Jarvis." came back right ("Jarvis.", 0.69 to 0.73).
+- **Speech played backwards**, a stand-in for unintelligible speech, became whole made-up sentences at 0.31 to 0.47.
+- **Silence, noise and hum** gave no text at all (the voice filter).
+- **Short replies** ("Oui.", "Non.", "Merci.", "D'accord.", "Cinq minutes."…), the likeliest to be heard as unsure, scored 0.72 to 0.97 with both voices.
+- **Whisper's no-speech probability** was 0 in every case, after the voice filter, so it is not used.
+- **The margins are thin**: the stand-in is 0.04 to 0.10 under the threshold, the reverberant question 0.07 over it. Ben's real voice will move them; `stt_confidence` in the turn log is there to check.
+
+**Limits**
+- The confidence is a mean over the whole utterance: a long, clear question with a garbled end can stay above the threshold.
+- Text committed during the utterance becomes Whisper's prompt for the rest, which can make a made-up continuation more fluent, and more confident.
+- A misheard question can still be confident: "Combien font sur moins 40 ?" scored 0.62 and would be answered.
+- `stt.made_up` matches whole transcripts, maybe after the assistant's name: a made-up phrase inside a longer transcript, or a variant not on the list, is still answered.
+- In a noisy room, Whisper may make text up each time listening reopens. A "Pardon" heard in the window another "Pardon" opened does not reopen it; listening then needs the key or the name, which start afresh. An interrupted "Pardon", a window that closed unused, or a turn that failed does not count. So a noise loud enough to interrupt Jarvis by voice could, in theory, keep the loop going; each round needs a fresh interruption louder than Jarvis's echo.
+
+**Acceptance criteria**
+- [x] A transcript under `stt.min_confidence` is not sent to the model; Jarvis says `stt.unsure`, and the turn is logged as `unsure` with its confidence (unit tests).
+- [x] A stop command and the trial note are obeyed even when unsure; a phrase in `stt.made_up`, alone or after the name, is taken as silence; after "Pardon", the follow-up window opens once, not twice in a row (unit tests).
+- [x] With the real models, every question and short reply is at or above the threshold, and the name alone and speech played backwards are under it (model test, 2 voices).
+- [ ] Ben's sessions: Jarvis no longer answers a made-up question, and rarely asks again for a real one. The turn log's `stt_confidence` on Ben's real voice confirms the threshold, or tunes it.
