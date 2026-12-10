@@ -30,6 +30,8 @@ It never stores the fact itself: the model words plain news as a fact too, and o
 the family asked to remember is kept. In Ben's session, "Peux-tu te rappeler que mon chat
 s'appelle…" got "Je m'en souviendrai." and nothing was stored; the model then imitated
 that answer and announced the weather without calling the tool.
+A call to remember that was not offered (copied from the history) is set aside: alone, it
+gets the same message; given back to the model, it got "C'est entendu, …" (M1-07 session).
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest
+from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import mentions, t
 from jarvis.shared.sentences import SentenceSplitter
@@ -95,7 +97,7 @@ _CLAIMS = (
         "memory.claim_words",
         "memory.not_saved",
         names="memory.remember_words",
-        after_naming=("memory.done_words",),
+        after_naming=("memory.done_words", "memory.remember_done_words"),
     ),
     _Claim(
         FORGET_TOOL,
@@ -180,6 +182,8 @@ class Turn:
                         if claimed:
                             break
                     elif delta.tool_call is not None and offered:
+                        # Without tools (the last round, or a round asked again without
+                        # them), a call is dropped, as Ollama does, and not logged.
                         requests.append(delta.tool_call)
             finally:
                 aclose = getattr(stream, "aclose", None)
@@ -200,6 +204,15 @@ class Turn:
                 continue
             if not requests or self._registry is None:
                 return
+            requests = self._set_aside(requests, offered)
+            if not requests:
+                if round_index == 0:
+                    yield self._say(self._apart(t("memory.not_saved", lang)))
+                elif not round_text:
+                    # A copied call instead of the answer to the data: ask again, no tools.
+                    specs = []
+                    continue
+                return  # after the answer to the data, the copied call is left out
 
             registry = self._registry
             if not checked and any(
@@ -253,6 +266,25 @@ class Turn:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
             if not needs_model:
                 return
+
+    def _set_aside(
+        self, requests: list[ToolCallRequest], offered: list[ToolSpec]
+    ) -> list[ToolCallRequest]:
+        """The calls to run or refuse, without the copied calls to remember.
+
+        In Ben's voice session (M1-07), a birth date said without "retiens" got a call to
+        `memory_remember` copied from the history; refused, it went back to the model, which
+        answered "C'est entendu, …" with nothing stored. Such a call never reaches the
+        model nor the history (where it would be copied again); only the turn log keeps it.
+        """
+        offered_names = {spec.name for spec in offered}
+        kept = []
+        for request in requests:
+            if request.name == REMEMBER_TOOL and request.name not in offered_names:
+                self._calls.append((request, ToolOutcome(ToolStatus.FAILED, "tool not offered")))
+            else:
+                kept.append(request)
+        return kept
 
     async def _fast_intent(self, question: str, lang: str) -> ToolCallRequest | None:
         """A memory call the orchestrator makes itself: forget a known fact, or remember.

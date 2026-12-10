@@ -291,10 +291,12 @@ async def test_a_tool_that_was_not_offered_never_runs() -> None:
     assert tool_result.role == "tool" and '"status": "failed"' in tool_result.content
 
 
-def memory_turn(llm: ScriptedLLM, memory: FactStore) -> Turn:
+def memory_turn(llm: ScriptedLLM, memory: FactStore, *, home: bool = False) -> Turn:
+    """With `home`, the home tools are offered too, as in a real session."""
     services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
     manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
-    tools = ToolRegistry(Policy(), [(manifest, memory_plugin.create(services))])
+    plugins = [(manifest, memory_plugin.create(services))]
+    tools = ToolRegistry(Policy(), [*plugins, *([(PLUGIN, handlers())] if home else [])])
     return Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory)
 
 
@@ -481,6 +483,104 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     ]
 
 
+NOT_SAVED = t("memory.not_saved", "fr") + "\n"
+
+
+def remember_calls(*facts: str) -> list[LLMDelta]:
+    """Calls to memory_remember, as the model copies them from the history."""
+    requests = [
+        ToolCallRequest(id=f"r{i}", name="memory_remember", arguments={"fact": fact})
+        for i, fact in enumerate(facts)
+    ]
+    return [*(LLMDelta(tool_call=r) for r in requests), LLMDelta(finish_reason="tool_calls")]
+
+
+async def test_a_copied_call_to_remember_is_never_claimed() -> None:
+    # Ben's voice session (M1-07): a birth date stated without "retiens" made the model copy
+    # a memory_remember call from the history. It was refused (not offered), went back to
+    # the model, which answered "C'est entendu, …" with nothing stored.
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(remember_calls("x"))
+    current = memory_turn(llm, memory, home=True)
+    assert await said(current, "Mon voisin est né le 1er avril 1990.") == [NOT_SAVED]
+    assert memory.all() == [] and len(llm.requests) == 1  # the model does not word it
+    ((request, outcome),) = current.calls  # kept in the turn log…
+    assert request.name == "memory_remember" and outcome.status is ToolStatus.FAILED
+    assert current.trace == ()  # …but not in the history, where it would be copied again
+
+
+async def test_two_copied_calls_to_remember_are_answered_once() -> None:
+    llm = ScriptedLLM(remember_calls("x", "y"))
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Le voisin est né en mai.") == [NOT_SAVED]
+    assert len(llm.requests) == 1
+    assert [outcome.status for _, outcome in current.calls] == [ToolStatus.FAILED] * 2
+
+
+async def test_a_copied_call_after_text_still_gets_the_truth() -> None:
+    # "C'est entendu." is no claim by itself: it is said, then what was not done.
+    llm = ScriptedLLM([LLMDelta(text="C'est entendu. "), *remember_calls("x")])
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Le voisin est né en mai.") == ["C'est entendu.\n", NOT_SAVED]
+
+
+async def test_a_copied_call_beside_another_tool_is_left_out() -> None:
+    clock = ToolCallRequest(id="c1", name="time_now", arguments={"q": "x"})
+    rounds = [*remember_calls("x")[:-1], LLMDelta(tool_call=clock)]
+    llm = ScriptedLLM(rounds, text("Il est 18 heures."))
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    second = llm.requests[1][0]
+    assert not any("memory_remember" in str(message) for message in second)
+    assert [(r.name, o.status) for r, o in current.calls] == [
+        ("memory_remember", ToolStatus.FAILED),
+        ("time_now", ToolStatus.DONE),
+    ]
+    assert [m.name for m in current.trace if m.role == "tool"] == ["time_now"]
+
+
+async def test_a_copied_call_instead_of_an_answer_is_asked_again() -> None:
+    # The model may copy the call again once it has the data: it is asked once more,
+    # without tools, and answers.
+    clock = ToolCallRequest(id="c1", name="time_now", arguments={"q": "x"})
+    llm = ScriptedLLM([LLMDelta(tool_call=clock)], remember_calls("x"), text("Il est 18 heures."))
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    assert llm.requests[2][1] == [] and llm.requests[2][0] == llm.requests[1][0]
+    assert [m.name for m in current.trace if m.role == "tool"] == ["time_now"]
+
+
+async def test_a_copied_call_after_the_answer_is_left_out() -> None:
+    clock = ToolCallRequest(id="c1", name="time_now", arguments={"q": "x"})
+    answer = [LLMDelta(text="Il est 18 heures."), *remember_calls("x")]
+    llm = ScriptedLLM([LLMDelta(tool_call=clock)], answer)
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    assert len(llm.requests) == 2
+
+
+async def test_a_passive_claim_after_naming_memory_is_a_claim() -> None:
+    # Ben's voice session: "Tu le retiendras ?" got "Les informations… ont été
+    # enregistrées." with nothing stored.
+    llm = ScriptedLLM(text("AUCUN"), text("Les informations ont été enregistrées."))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Tu retiens bien les dates ?") == [NOT_SAVED]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "L'album a été enregistré à Londres en 1975.",  # after a web search
+        "La température la plus haute a été enregistrée à Nîmes.",
+        "D'après ce que j'ai enregistré, votre chat s'appelle Moustache.",  # a recall
+    ],
+)
+async def test_a_passive_sentence_without_naming_memory_is_fine(answer: str) -> None:
+    llm = ScriptedLLM(text(answer))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert "".join(await said(current, "Et alors ?")).split() == answer.split()
+
+
 async def test_recalling_a_fact_is_not_a_claim() -> None:
     memory = FactStore(":memory:")
     memory.add("votre chat s'appelle Moustache", "fr")
@@ -498,6 +598,9 @@ async def test_recalling_a_fact_is_not_a_claim() -> None:
         ("Noté, votre chat s'appelle Moustache.", True),
         ("D'accord, je note.", True),
         ("C'est noté.", True),
+        ("Je les ai enregistrées.", True),
+        ("Je n'ai pas enregistré cette date.", False),
+        ("L'album a été enregistré à Londres.", False),  # passive: only after naming
         ("Je me souviens que votre chat s'appelle Moustache.", False),
         ("Je ne retiens rien de tel.", False),
         ("Je regarde.", False),
@@ -505,6 +608,11 @@ async def test_recalling_a_fact_is_not_a_claim() -> None:
 )
 def test_claim_words(sentence: str, claims: bool) -> None:
     assert mentions(sentence, "memory.claim_words", "fr") is claims
+
+
+def test_english_claims_after_naming() -> None:
+    assert mentions("The details have been saved.", "memory.remember_done_words", "en")
+    assert not mentions("The details have been saved.", "memory.claim_words", "en")
 
 
 async def test_the_calls_of_the_turn_are_kept_with_their_outcome() -> None:

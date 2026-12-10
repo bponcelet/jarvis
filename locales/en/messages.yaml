@@ -74,6 +74,8 @@ memory.ambiguous: "Several memories match: {facts}. Which one should I forget?"
 memory.sensitive: "I'd rather not remember numbers or codes."
 # Words of a request to remember, separated by |: without them, Jarvis cannot remember.
 memory.remember_words: "remember|keep in mind|note that|make a note|memorize|memorise|don't forget|do not forget|note it|note this|write it down|keep that in mind|save that|save this"
+# These say not to remember ("you won't remember it"), even with a phrase of memory.remember_words.
+memory.not_remember_words: "won't remember|will not remember|never remember|don't remember|do not remember"
 # Words of a request to forget, separated by | ("don't forget" asks to remember).
 memory.forget_words: "forget|erase|delete|drop it|don't keep|stop remembering|wipe"
 # What else Jarvis keeps besides facts: a request naming one is not about memory ("delete the timer").
@@ -92,6 +94,8 @@ memory.not_saved: "I haven't saved that: for me to remember it, ask me to rememb
 memory.forget_claim_words: "i'll forget|i will forget|i'll erase|i will erase|i'll delete|i will delete|i've forgotten|i have forgotten|i forgot|it's forgotten|i've erased|i have erased|i've deleted|i have deleted|it's deleted"
 # After a sentence about remembering or forgetting, these phrases claim it is done.
 memory.done_words: "done|it's done|all done|that's done"
+# After a request to remember, these claim it was done ("The details have been saved.").
+memory.remember_done_words: "has been saved|have been saved|has been noted|have been noted|has been recorded|have been recorded"
 # After a request to forget, these claim it was done ("Your cat's name is forgotten.").
 memory.forget_done_words: "is forgotten|are forgotten|has been forgotten|have been forgotten|is erased|has been erased|was erased|is deleted|has been deleted|was deleted"
 # When the model claimed to forget while no fact was deleted.

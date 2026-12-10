@@ -201,6 +201,25 @@ A third pull request fixes what Ben's first session with tools showed:
 - **Replay.** The session's request deletes the fact 3 times out of 3; "laisser tomber" and "ne garde plus rien" delete it without the model; an unrecognised phrasing ("Passe l'éponge…") gets the honest message instead of a claim.
 - **Limit.** "Le nom du chat" does not match "le chat s'appelle…": "nom" and "appelle" are different words. Semantic search comes in M5.
 
+**Ben's voice session (2026-12-09, during M1-07)** (branch `ticket/P-06-refused-remember`):
+
+- **What failed.**
+  - A birth date stated without asking to remember it ("Mon fils est né le…") made the model call `memory_remember`. It copied the call from earlier turns: the tool was not offered (`offered_when`).
+  - The call was refused (`failed`, "tool not offered"), but the refusal went back to the model, which answered "C'est entendu, …". Nothing was stored.
+  - "Tu le retiendras ?" was not a request to remember. The model answered "Les informations… ont été enregistrées." with no call, and the passive form was not in `memory.claim_words`.
+- **A copied call to remember is set aside.** A call to `memory_remember` that was not offered never reaches the model nor the conversation history (where it would be copied again); the turn log keeps it, as `failed`.
+  - Alone in the first round, it gets `memory.not_saved`, also after text such as "C'est entendu.". That message holds "retenir", a phrase of `memory.offer_words`, so a plain "Oui." next asks to remember (the detection is tested; the fact is then worded from the previous question, as after an offer).
+  - Beside another tool, it is left out silently and the model answers with the other tool's data.
+  - In place of the answer to that data, the model is asked once more, without tools; after the answer, it is left out. A call made in a round without tools is dropped, as Ollama does, and is not logged.
+  - Only `memory_remember` is handled this way: a copied `memory_forget` or `timer_start` still goes back to the model, whose claims the guard checks.
+- **More claims.** `memory.claim_words` adds forms with an object ("je les ai enregistrées", "je l'ai notée") and "c'est mémorisé". The passive forms ("ont été enregistrées", "a bien été notée"…, `memory.remember_done_words`) count only once remembering is named in the question or the answer, as for forgetting: "L'album a été enregistré à Londres." after a web search is a fact, not a claim.
+- **More ways to ask.** `memory.remember_words` adds "tu le retiendras", "vous vous en souviendrez", "tu t'en rappelleras"…
+  - The spoken negations with "pas", "plus" or "jamais" ("tu le retiendras pas", "vous le retenez pas", "tu t'en souviendras jamais", `memory.not_remember_words`) are not requests; a tag question ("Tu le retiendras, pas vrai ?") still is.
+  - `mentions` now takes several messages that outrank a phrase (forgetting and negations).
+  - The formal negation ("Tu ne retiens pas les dates ?") still counts as a request, as before: it costs one call to word a fact, which should find none, as for "Tu retiens bien les dates ?".
+- **Limit.** "Retenir" also means "hold back" ("Si le chien veut sortir, tu le retiendras ?"): the model then words no fact (3 times out of 3 with `gemma4:26b`), at the cost of one extra call.
+- **Real model.** With `gemma4:26b`, the wording of the fact after "Tu le retiendras ?", "Retiens-le." or "Vous vous en souviendrez ?" takes the fact from the previous question, 3 times out of 3 for each; "Tu retiens bien les dates ?" still finds no fact.
+
 ## P-07 — Personality core v0
 
 **Scope**: load `personality/core.md` into the system prompt with `assistant_name`; short spoken answers by default.

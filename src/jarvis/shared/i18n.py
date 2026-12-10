@@ -92,19 +92,20 @@ def _words(text: str) -> str:
     return " ".join(_NOT_A_WORD.sub(" ", text.casefold().translate(_APOSTROPHES)).split())
 
 
-def mentions(text: str, key: str, lang: str, *, outranked_by: str | None = None) -> bool:
+def mentions(text: str, key: str, lang: str, *, outranked_by: str | tuple[str, ...] = ()) -> bool:
     """Whether `text` holds, as whole words, one of the phrases of message `key`.
 
     The message lists phrases separated by |, e.g. "souviens-toi|retiens|note que".
     With `outranked_by`, a phrase found only inside a longer phrase of that other message
-    does not count: "retiens" in "ne retiens plus" asks to forget, "oublie" in "n'oublie
-    pas" asks to remember (M1-01b).
+    (or those messages) does not count: "retiens" in "ne retiens plus" asks to forget,
+    "oublie" in "n'oublie pas" asks to remember (M1-01b).
     """
     said = f" {_words(text)} "
     found = _spans(said, key, lang)
-    if outranked_by is None or not found:
+    others = (outranked_by,) if isinstance(outranked_by, str) else outranked_by
+    if not others or not found:
         return bool(found)
-    longer = _spans(said, outranked_by, lang)
+    longer = [span for other in others for span in _spans(said, other, lang)]
     return any(
         not any(
             o_start <= start and end <= o_end and o_end - o_start > end - start
