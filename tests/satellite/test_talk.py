@@ -1082,6 +1082,25 @@ async def test_a_window_left_unused_does_not_count_against_the_next_pardon() -> 
     assert harness.printed.count(WINDOW) == 2
 
 
+async def test_a_failed_turn_in_the_window_does_not_count_against_the_next_pardon() -> None:
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    await pardoned(harness, 1)
+    harness.transcriber.available = False
+    await say(harness, tap=False)  # in the window, but speech-to-text fails
+    for _ in range(100):
+        await harness.play(1, sleep=0.002)
+        if "speech-to-text failed" in harness.printed:
+            break
+    await harness.play(50, sleep=0.002)
+    harness.transcriber.available = True
+
+    await say(harness, tap=True)  # a fresh tap
+    await pardoned(harness, 2)
+    await harness.quit()
+    assert harness.printed.count(WINDOW) == 2
+
+
 async def test_an_interrupted_pardon_opens_no_window_and_counts_for_nothing() -> None:
     harness = unsure_voice()
     await say(harness, tap=True)
@@ -1089,6 +1108,7 @@ async def test_an_interrupted_pardon_opens_no_window_and_counts_for_nothing() ->
         await harness.play(1, sleep=0.002)
         if harness.synthesizer.spoken:
             break
+    assert WINDOW not in harness.printed  # still speaking: the tap below interrupts it
     await say(harness, tap=True)  # the person cuts in to repeat, and is unsure again
     await pardoned(harness, 2)
     await harness.quit()

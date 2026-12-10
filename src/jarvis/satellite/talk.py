@@ -249,7 +249,9 @@ class Talk:
         self._listening = False
         self.interrupt()
         self._played_all = False
-        self._reply = asyncio.ensure_future(self._answer(recording, session))
+        # Taken now, not in the task: a failed or cancelled turn must not leave it set.
+        after_pardon, self._pardon_opened = self._pardon_opened, False
+        self._reply = asyncio.ensure_future(self._answer(recording, session, after_pardon))
         self._reply.add_done_callback(self._record)
         self._reply.add_done_callback(self._finished)
 
@@ -268,8 +270,9 @@ class Talk:
             self.timings.append(timing)
 
     async def _answer(
-        self, recording: Recording, session: TranscriptionSession
+        self, recording: Recording, session: TranscriptionSession, after_pardon: bool = False
     ) -> TurnTimings | None:
+        """`after_pardon`: heard in the follow-up window a "Pardon" opened."""
         released = recording.ended_monotonic
 
         def since_release() -> float:
@@ -281,7 +284,6 @@ class Talk:
             self._print(f"jarvis: speech-to-text failed: {exc}")
             return None
         timings = TurnTimings(transcript=since_release())
-        after_pardon, self._pardon_opened = self._pardon_opened, False
         if not transcript.text:
             self._print("(nothing heard)")
             return None
