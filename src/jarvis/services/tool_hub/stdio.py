@@ -61,6 +61,8 @@ START_TIMEOUT_S = 30.0
 CLOSE_TIMEOUT_S = 5.0  # the SDK kills a server still running 2 s after its stdin closes
 CALL_MARGIN_S = 2.0  # beyond a tool's own timeout: starting, writing
 RESTART_AFTER_S = 60.0
+# A plugin that rings is restarted without waiting for a call (M2-03): checked this often.
+REVIVE_POLL_S = 1.0
 STDERR_MAX_BYTES = 1_000_000
 
 EventSink = Callable[[str, PluginEvent], Awaitable[None]]
@@ -119,8 +121,10 @@ def plugin_environment(manifest: PluginManifest, config: JarvisConfig) -> dict[s
     sections: dict[str, dict[str, Any]] = {}
     for key in manifest.config:
         section, _, name = key.partition(".")
-        values = getattr(config, section).model_dump(mode="json")
-        sections.setdefault(section, {})[name] = values[name]
+        value = getattr(config, section).model_dump(mode="json")[name]
+        if name.endswith("_path") and isinstance(value, str) and value != ":memory:":
+            value = str(Path(value).resolve())  # relative to Jarvis's folder, not the plugin's
+        sections.setdefault(section, {})[name] = value
     return {
         "PYTHONUNBUFFERED": "1",  # its stderr lines reach stderr.log at once
         "PYTHONIOENCODING": "utf-8",
@@ -157,6 +161,8 @@ class StdioPlugin:
         self._started_at: float | None = None
         self._seen: deque[str] = deque(maxlen=256)
         self._warned_untrusted = False
+        self._closed = False
+        self._revive: asyncio.Task[None] | None = None
 
     @property
     def running(self) -> bool:
@@ -184,6 +190,9 @@ class StdioPlugin:
 
     async def start(self) -> None:
         """Start the process if it is not running; at most once per `restart_after_s`."""
+        if self.manifest.events and self._revive is None and not self._closed:
+            # Its timers must ring after a crash while idle, not at the next call.
+            self._revive = asyncio.create_task(self._revive_when_stopped())
         async with self._starting:
             if self.running:
                 return
@@ -208,8 +217,25 @@ class StdioPlugin:
             log.info("plugin %s started", self.manifest.id)
 
     async def aclose(self) -> None:
+        self._closed = True
+        if self._revive is not None:
+            self._revive.cancel()
+            await asyncio.gather(self._revive, return_exceptions=True)
         self._stop.set()
         await self._finish()
+
+    async def _revive_when_stopped(self) -> None:
+        """Restart a plugin that sends events once it stopped, at most once per
+        `restart_after_s`, until Jarvis closes it."""
+        while not self._closed:
+            await asyncio.sleep(REVIVE_POLL_S)
+            started = self._started_at
+            if self.running or (
+                started is not None and self._clock() - started < self._restart_after_s
+            ):
+                continue
+            with contextlib.suppress(PluginUnavailableError):  # logged; tried after the window
+                await self.start()
 
     async def _finish(self) -> None:
         """Wait for the runner to close its process, a bounded time, then cancel it."""

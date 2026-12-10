@@ -18,11 +18,12 @@ This runs in the plugin's own process. A repository plugin's module ends with
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -84,9 +85,8 @@ class PluginServer:
         self._manifest = manifest
         self._bus = InMemorySubscriptionBus()
         self._pending: dict[str, PluginEvent] = {}
-        self._handlers: Mapping[str, Handler] = create(
-            PluginServices(config=config, publish=self.publish)
-        )
+        self._services = PluginServices(config=config, publish=self.publish, data_dir=Path.cwd())
+        self._handlers: Mapping[str, Handler] = create(self._services)
         self._tools = [
             types.Tool(name=tool.name, description=tool.description, input_schema=tool.parameters)
             for tool in manifest.tools
@@ -99,7 +99,19 @@ class PluginServer:
             on_list_resources=self._list_resources,
             on_read_resource=self._read_resource,
             on_subscriptions_listen=ListenHandler(self._bus),
+            lifespan=self._lifespan,
         )
+
+    @contextlib.asynccontextmanager
+    async def _lifespan(self, server: Server[Any]) -> AsyncIterator[None]:
+        for start in self._services.on_start:
+            await start()
+        try:
+            yield None
+        finally:
+            for stop in self._services.on_stop:
+                with contextlib.suppress(Exception):
+                    await stop()
 
     async def publish(self, event: PluginEvent) -> None:
         self._pending[event.event_id] = event

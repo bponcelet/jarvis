@@ -8,24 +8,28 @@ Nothing leaves the machine.
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
 import httpx
 
+from jarvis.services.memory.store import FactStore
 from jarvis.services.tool_hub.manifest import load_manifests
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.tool_hub.stdio import PluginHost
 from jarvis.shared.config import JarvisConfig
+from jarvis.shared.engines import ToolCallRequest
 
 if TYPE_CHECKING:
-    from jarvis.services.memory.store import FactStore
     from jarvis.services.scheduler.timers import Timers
 
 World = Callable[[httpx.Request], httpx.Response]
@@ -82,18 +86,43 @@ class WorldServer:
         self._http.server_close()
 
 
+# Plugins whose state each case sets (running timers, remembered facts): they run in this
+# process, on the case's own `Timers` and `FactStore`, never on the household's files.
+SET_BY_CASE = frozenset({"memory", "time_and_timers"})
+
+
 class EvalPlugins:
     """The plugins of an evaluation run (M2-02).
 
     By default, the stdio plugins run in their own processes, as in `jarvis talk`, and
-    see `WorldServer`. `in_process=True` runs them in this process with an
-    `httpx.MockTransport` instead. Unit tests use that mode: no process, no socket.
+    see `WorldServer`. Their folders and the memory's file are in a temporary folder,
+    never the household's. `set_by_case` plugins run in this process instead, on the
+    `Timers` and `FactStore` each case sets up (the tool suite). `in_process=True` runs
+    every plugin in this process with an `httpx.MockTransport`. Unit tests use that
+    mode: no process, no socket.
     """
 
-    def __init__(self, config: JarvisConfig, *, in_process: bool = False) -> None:
+    def __init__(
+        self,
+        config: JarvisConfig,
+        *,
+        in_process: bool = False,
+        set_by_case: frozenset[str] = SET_BY_CASE,
+    ) -> None:
         self.in_process = in_process
+        self.set_by_case = set_by_case
         self._server = None if in_process else WorldServer(_nowhere)
-        self.config = config if self._server is None else self._server.configure(config)
+        self._folder = None if in_process else Path(tempfile.mkdtemp(prefix="jarvis-eval-"))
+        if self._server is not None and self._folder is not None:
+            config = self._server.configure(config)
+            tools = config.tools.model_copy(
+                update={"plugin_data_dir": str(self._folder / "plugins")}
+            )
+            memory = config.memory.model_copy(
+                update={"db_path": str(self._folder / "memory.sqlite3")}
+            )
+            config = config.model_copy(update={"tools": tools, "memory": memory})
+        self.config = config
         self.host = None if in_process else PluginHost(self.config)
         self.start_ms: float | None = None  # the time the plugins took to start
         self._open = False
@@ -104,7 +133,7 @@ class EvalPlugins:
         self._open = True
         self._server.__enter__()
         for manifest in load_manifests():
-            if manifest.transport == "stdio":
+            if manifest.transport == "stdio" and manifest.id not in self.set_by_case:
                 self.host.handlers(manifest)
         started = time.perf_counter()
         await self.host.start()
@@ -131,17 +160,44 @@ class EvalPlugins:
             return ToolRegistry.load(services, in_process=True, **load)
         self._server.world = world
         services = PluginServices(config=self.config, timers=timers, memory=memory, **extra)
-        return ToolRegistry.load(services, host=self.host, **load)
+        return ToolRegistry.load(services, host=self.host, in_process=self.set_by_case, **load)
+
+    def memory(self) -> FactStore:
+        """An empty fact store for one request: the memory plugin's file when it runs in
+        its own process, which writes it (ADR 0018's exception)."""
+        if self._folder is None or "memory" in self.set_by_case:
+            return FactStore(":memory:")
+        store = FactStore(self.config.memory.db_path)
+        for fact in store.all():
+            store.delete(fact.id)
+        return store
+
+    async def reset(self, registry: ToolRegistry) -> None:
+        """Cancel the timers a request started in the timers plugin's process: the next
+        request starts afresh, and no ring comes during it."""
+        if self._folder is None or "time_and_timers" in self.set_by_case:
+            return
+        listed = await _call(registry, "timer_list", {"label": "all"})
+        for timer in listed.data.get("timers", []):
+            await _call(registry, "timer_cancel", {"label": timer["label"]})
 
     async def aclose(self) -> None:
         if self.host is not None:
             await self.host.aclose()
+        if self._folder is not None:
+            shutil.rmtree(self._folder, ignore_errors=True)
         if self._server is not None:
             if self._open:
                 self._server.__exit__(None, None, None)
             else:
                 self._server.close()  # bound at construction, never served
         self._open = False
+
+
+async def _call(registry: ToolRegistry, name: str, arguments: dict[str, Any]) -> Any:
+    request = ToolCallRequest(id=f"reset_{name}", name=name, arguments=arguments)
+    _, outcome = await registry.run(request, conversation_id="c_eval", profile_id=None, lang="fr")
+    return outcome
 
 
 def _nowhere(request: httpx.Request) -> httpx.Response:

@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.scheduler.timers import LATE_S, Timer, Timers, TimerStore
 
 
 class Rings:
@@ -109,3 +109,84 @@ def test_durations_are_checked() -> None:
         clock.start("pâtes", 0, "fr")
     with pytest.raises(ValueError):
         clock.start("  ", 10, "fr")
+
+
+# M2-03: the timers live in the plugin's process and survive a crash.
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_stored_timers_resume_after_a_restart() -> None:
+    store, clock, rings = TimerStore(":memory:"), Clock(), Rings()
+    before = Timers(rings, ring_interval_s=0.05, ring_timeout_s=1.0, store=store, clock=clock)
+    started = before.start("pâtes", 600, "fr")
+    await before.close()  # the plugin stops: the timer stays stored
+    clock.now += 100
+    after = Timers(rings, ring_interval_s=0.05, ring_timeout_s=1.0, store=store, clock=clock)
+    await after.restore()
+    ((timer, remaining),) = after.active()
+    assert (timer.id, timer.label, round(remaining), timer.late) == (
+        started.id,
+        "pâtes",
+        500,
+        False,
+    )
+    await after.close()
+
+
+async def test_a_timer_that_ended_during_a_crash_rings_late_within_ten_minutes() -> None:
+    store, clock, rings = TimerStore(":memory:"), Clock(), Rings()
+    before = Timers(rings, ring_interval_s=0.05, ring_timeout_s=1.0, store=store, clock=clock)
+    before.start("œufs", 60, "fr")
+    await before.close()
+    clock.now += 60 + LATE_S - 1
+    after = Timers(rings, ring_interval_s=0.05, ring_timeout_s=1.0, store=store, clock=clock)
+    await after.restore()
+    await asyncio.sleep(0.02)
+    assert rings.rings == ["œufs"] and after.ringing()[0].late
+    after.stop_ringing()
+    assert store.all() == []
+    await after.close()
+
+
+async def test_a_timer_that_ended_long_ago_is_reported_missed_not_rung() -> None:
+    store, clock, rings, missed = TimerStore(":memory:"), Clock(), Rings(), Rings()
+    before = Timers(rings, ring_interval_s=0.05, ring_timeout_s=1.0, store=store, clock=clock)
+    before.start("gâteau", 60, "fr")
+    await before.close()
+    clock.now += 60 + LATE_S + 1
+    after = Timers(
+        rings, ring_interval_s=0.05, ring_timeout_s=1.0, store=store, clock=clock, on_missed=missed
+    )
+    await after.restore()
+    await asyncio.sleep(0.02)
+    assert rings.rings == [] and missed.rings == ["gâteau"] and store.all() == []
+    await after.close()
+
+
+async def test_stop_by_ring_id_leaves_the_others_ringing() -> None:
+    rings = Rings()
+    clock = timers(rings)
+    pasta = clock.start("pâtes", 0.01, "fr")
+    clock.start("œufs", 0.01, "fr")
+    await asyncio.sleep(0.05)
+    assert [t.label for t in clock.stop_ringing({pasta.id})] == ["pâtes"]
+    assert [t.label for t in clock.ringing()] == ["œufs"]
+    await clock.close()
+
+
+async def test_finished_stopped_and_cancelled_timers_leave_the_store() -> None:
+    store, rings = TimerStore(":memory:"), Rings()
+    clock = Timers(rings, ring_interval_s=0.02, ring_timeout_s=0.05, store=store)
+    clock.start("a", 0.01, "fr")  # rings to its timeout
+    clock.start("b", 600, "fr")
+    clock.cancel("b")
+    await asyncio.sleep(0.2)
+    assert store.all() == []
+    await clock.close()

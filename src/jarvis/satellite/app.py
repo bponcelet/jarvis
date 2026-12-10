@@ -24,7 +24,6 @@ from jarvis.services.memory.personality import load_core
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
-from jarvis.services.scheduler.timers import Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
@@ -112,8 +111,9 @@ async def run_jarvis(
 ) -> list[TurnTimings]:
     """Run the voice loop until cancelled; returns the timings of each answer."""
 
-    def tools(timers: Timers) -> ToolRegistry:
-        services = PluginServices(config=config, timers=timers, memory=ready.memory)
+    def tools() -> ToolRegistry:
+        # Every plugin runs in its own process (ADR 0018); the timers and the memory too.
+        services = PluginServices(config=config)
         return ToolRegistry.load(
             services, embedder=engines.embedder, max_per_turn=config.tools.max_per_turn
         )

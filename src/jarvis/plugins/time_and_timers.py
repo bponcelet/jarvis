@@ -1,20 +1,39 @@
-"""Time and timers (ticket P-05): local, nothing leaves the house.
+"""Time and timers (tickets P-05, M2-03): local, nothing leaves the house.
 
 Starting or cancelling a timer is confirmed from the locales, and only once it is done
 (AGENTS rules 6 and 8): the model never announces a timer that does not exist. The time
 and the list of timers go back to the model, which phrases the answer.
+
+Since M2-03 the timers run in this plugin's own process (ADR 0018):
+- They are kept in `timers.sqlite3` in its folder, and survive a crash.
+- A ring is an event, which Jarvis plays.
+- "Stop" calls the hidden `timer.stop` with the ring ids, through `policy`.
 """
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from jarvis.services.scheduler.timers import timer_label, timer_speech
-from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
+from jarvis.services.scheduler.timers import (
+    Timer,
+    Timers,
+    TimerStore,
+    timer_label,
+    timer_message,
+    timer_speech,
+)
+from jarvis.services.tool_hub.plugin import (
+    Handler,
+    PluginEvent,
+    PluginServices,
+    ToolContext,
+    ToolOutcome,
+)
 from jarvis.shared.clock import local_time
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
@@ -31,10 +50,12 @@ class _Cancel(BaseModel):
     label: str = Field(min_length=1, max_length=40)
 
 
+class _Stop(BaseModel):
+    ring_ids: list[str] = Field(min_length=1, max_length=16)
+
+
 def create(services: PluginServices) -> Mapping[str, Handler]:
-    timers = services.timers
-    if timers is None:
-        raise ValueError("the time_and_timers plugin needs the timers service")
+    timers = services.timers or _own_timers(services)
     zone = ZoneInfo(services.config.household.timezone)
 
     async def time_now(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
@@ -68,12 +89,76 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         data = {"timers": running, "ringing": ringing}
         return ToolOutcome(ToolStatus.DONE, f"{len(running)} running, {len(ringing)} ringing", data)
 
+    async def timer_stop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """ "Stop": silence the timers ringing under these ring ids (ADR 0018)."""
+        args = _Stop.model_validate(arguments)
+        stopped = timers.stop_ringing(set(args.ring_ids))
+        if not stopped:
+            return ToolOutcome(ToolStatus.DONE, "nothing was ringing")
+        speech = " ".join(timer_speech("stopped", timer.label, timer.lang) for timer in stopped)
+        data = {"stopped": [timer.id for timer in stopped]}
+        return ToolOutcome(ToolStatus.DONE, f"{len(stopped)} stopped", data, speech=speech)
+
     return {
         "time.now": time_now,
         "timer.start": timer_start,
         "timer.cancel": timer_cancel,
         "timer.list": timer_list,
+        "timer.stop": timer_stop,
     }
+
+
+def _own_timers(services: PluginServices) -> Timers:
+    """The timers of this process: each ring is an event for Jarvis (M2-03)."""
+    publish = services.publish
+    if publish is None:
+        raise ValueError("the time_and_timers plugin needs the timers service or events")
+    rings = itertools.count(1)
+
+    async def ring(timer: Timer) -> None:
+        message, values = timer_message("late" if timer.late else "done", timer.label, timer.lang)
+        await publish(
+            PluginEvent(
+                event_id=f"{timer.id}_{next(rings)}",
+                kind="ring",
+                ring_id=timer.id,
+                message=message,
+                values=dict(values),
+                lang=timer.lang,
+            )
+        )
+
+    async def missed(timer: Timer) -> None:
+        message, values = timer_message("missed", timer.label, timer.lang)
+        event_id = f"{timer.id}_missed"
+        await publish(
+            PluginEvent(
+                event_id=event_id,
+                kind="message",
+                message=message,
+                values=dict(values),
+                lang=timer.lang,
+            )
+        )
+
+    store = TimerStore(services.data_dir / "timers.sqlite3") if services.data_dir else None
+    settings = services.config.timers
+    timers = Timers(
+        ring,
+        ring_interval_s=settings.ring_interval_s,
+        ring_timeout_s=settings.ring_timeout_s,
+        store=store,
+        on_missed=missed,
+    )
+    services.on_start.append(timers.restore)
+
+    async def close() -> None:
+        await timers.close()
+        if store is not None:
+            store.close()
+
+    services.on_stop.append(close)
+    return timers
 
 
 def spoken_duration(seconds: int, lang: str) -> str:
@@ -92,3 +177,9 @@ def spoken_duration(seconds: int, lang: str) -> str:
     if len(parts) == 2:
         return t("duration.and", lang, first=parts[0], second=parts[1])
     return parts[0]
+
+
+if __name__ == "__main__":  # an MCP server over stdio, started by tool-hub (M2-03)
+    from jarvis.services.tool_hub.serve import main
+
+    main("time_and_timers", create)

@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -73,6 +74,12 @@ class PluginServices:
     http_transport: httpx.AsyncBaseTransport | None = None  # tests: httpx.MockTransport
     # Tells Jarvis about an event (a ring, a reminder): only under `serve`, ADR 0018.
     publish: Callable[[PluginEvent], Awaitable[None]] | None = None
+    # The plugin's own folder, `data/plugins/<id>/`, under `serve` (ADR 0018).
+    data_dir: Path | None = None
+    # Run when the plugin starts serving, and when it stops (M2-03): restoring timers,
+    # closing a database. The registry runs them for an in-process plugin.
+    on_start: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    on_stop: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
 
 
 class SharedClient:
@@ -107,6 +114,8 @@ class PluginEvent(BaseModel):
     message: str = Field(pattern=r"^[a-z_]+(\.[a-z_]+)+$")
     values: dict[str, str | int | float] = Field(default_factory=dict, max_length=8)
     lang: str = Field(pattern=r"^[a-z]{2}$")
+    # A ring's id: "stop" names it, and a ring that comes after "stop" is ignored.
+    ring_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     profile_id: str | None = Field(default=None, max_length=64)
     device_id: str | None = Field(default=None, max_length=64)
 

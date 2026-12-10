@@ -5,6 +5,10 @@ fact they stored or deleted, so the family hears exactly what Jarvis keeps (AGEN
 6 and 8). Forgetting needs no confirmation (technical spec, section 7). Facts reach the
 model with each question (`services.memory.recall`), so there is no tool to list them.
 Fact text is never logged, only fact ids.
+
+Since M2-03 it runs in its own process (ADR 0018). It writes the fact store that the
+memory service owns, the one exception to plugins keeping their own data; the recall
+that builds each question's context stays in Jarvis.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from jarvis.services.memory.recall import is_sensitive, match, same
+from jarvis.services.memory.store import FactStore
 from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
@@ -32,7 +37,16 @@ class _Fact(BaseModel):
 def create(services: PluginServices) -> Mapping[str, Handler]:
     store = services.memory
     if store is None:
-        raise ValueError("the memory plugin needs the fact store")
+        if services.data_dir is None:  # in this process, the caller gives the store
+            raise ValueError("the memory plugin needs the fact store")
+        # Its own process (ADR 0018's exception): the memory service's file, with
+        # SQLite's busy timeout of 5 s while Jarvis reads it.
+        store = own = FactStore(services.config.memory.db_path)
+
+        async def close() -> None:
+            own.close()
+
+        services.on_stop.append(close)
 
     async def remember(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         text = _clean(_Fact.model_validate(arguments).fact)
@@ -70,3 +84,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 def _clean(text: str) -> str:
     """One line, without the final punctuation: the fact is read back inside a sentence."""
     return " ".join(text.split()).rstrip(" .!?;")
+
+
+if __name__ == "__main__":  # an MCP server over stdio, started by tool-hub (M2-03)
+    from jarvis.services.tool_hub.serve import main
+
+    main("memory", create)

@@ -39,7 +39,6 @@ from jarvis.evals.world import EvalPlugins
 from jarvis.satellite.capture import Recording
 from jarvis.satellite.talk import Talk
 from jarvis.services.memory.personality import system_prompt
-from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
@@ -161,7 +160,9 @@ class Suite:
 
     def __post_init__(self) -> None:
         self.config = self.config.model_copy(update={"household": BRUSSELS})
-        self.plugins = EvalPlugins(self.config, in_process=self.in_process)
+        # Every plugin in its own process, the timers and the memory too: the suite
+        # measures what crossing a process costs (M2-02, M2-03).
+        self.plugins = EvalPlugins(self.config, in_process=self.in_process, set_by_case=frozenset())
 
     async def speak(self, request: Request) -> AudioChunk:
         """The request as a person would say it, at the capture rate, in memory."""
@@ -175,7 +176,7 @@ class Suite:
         return resample(AudioChunk(samples.astype(np.float32), rate), CAPTURE_SAMPLE_RATE)
 
     async def replay(self, request: Request, audio: AudioChunk) -> Measure:
-        memory = FactStore(":memory:")
+        memory = self.plugins.memory()  # the memory plugin's file, as in `jarvis talk`
         for fact in request.memory:
             memory.add(fact, request.lang)
         conversation = Conversation("")  # written once the registry says what Jarvis can do
@@ -194,7 +195,7 @@ class Suite:
         await self.plugins.open()
         talk.registry = self.plugins.registry(
             fixed_world(),
-            timers=talk.timers,
+            timers=None,  # the timers plugin's own (M2-03)
             memory=memory,
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
@@ -211,7 +212,10 @@ class Suite:
             talk.answer(recording, session)
             await talk.wait()
         finally:
-            await talk.timers.close()
+            await talk.close()
+            if talk.registry is not None:
+                await self.plugins.reset(talk.registry)
+                await talk.registry.aclose()
             memory.close()
         measure = Measure(request.kind, request.input, session.text, conversation.last_answer())
         if talk.timings:

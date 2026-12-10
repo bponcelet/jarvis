@@ -9,6 +9,7 @@ import asyncio
 import io
 import json
 import re
+import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,8 +30,7 @@ from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
-from jarvis.services.scheduler.timers import Timers
-from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import (
     AudioSettings,
@@ -96,12 +96,12 @@ class EndlessLLM:
 FAST_RINGS = TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=10.0)
 
 
-def load_tools(timers: Timers, memory: FactStore | None = None) -> ToolRegistry:
-    config = JarvisConfig(llm=LLMSettings(model="m"))
+def load_tools(memory: FactStore | None = None) -> ToolRegistry:
+    """The plugins in this process: the timers plugin's own timers ring through `talk`,
+    as its events do over MCP (M2-03)."""
+    config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST_RINGS)
     memory = memory or FactStore(":memory:")
-    return ToolRegistry.load(
-        PluginServices(config=config, timers=timers, memory=memory), in_process=True
-    )
+    return ToolRegistry.load(PluginServices(config=config, memory=memory), in_process=True)
 
 
 def timer_call(minutes: float = 0.001, label: str = "pâtes") -> FakeLLM:
@@ -134,6 +134,7 @@ class Harness:
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
+        self.registry: ToolRegistry | None = None  # with `tools`: where events come from
         self.llm = llm if llm is not None else FakeLLM("Il est dix heures. Bonne journée.")
         self.synthesizer = synthesizer if synthesizer is not None else RecordingSynthesizer()
         self.transcriber = FakeTranscriber(text=heard)
@@ -152,7 +153,7 @@ class Harness:
                 open_output=self.output,
                 out=self.out,
                 warm_up=warm_up,
-                tools=(lambda timers: load_tools(timers, memory)) if tools else None,
+                tools=(lambda: self._load(memory)) if tools else None,
                 timer_settings=FAST_RINGS,
                 memory=memory,
                 personality=personality,
@@ -166,6 +167,10 @@ class Harness:
             )
         )
         self.played: list[np.ndarray] = []
+
+    def _load(self, memory: FactStore | None) -> ToolRegistry:
+        self.registry = load_tools(memory)
+        return self.registry
 
     async def ask(self) -> None:
         await asyncio.sleep(0)
@@ -607,6 +612,62 @@ async def test_a_press_without_a_question_lets_a_timer_ring_again() -> None:
     await harness.quit()
 
     assert "(timer pâtes ringing)" in harness.printed
+
+
+# --- Rings as events (M2-03) ---------------------------------------------------------------
+
+
+def event(kind: str = "ring", message: str = "timer.done", ring_id: str | None = "timer_a") -> Any:
+    values = {"name": "pâtes"}
+    return PluginEvent(
+        event_id=f"e_{uuid.uuid4().hex[:8]}",
+        kind=kind,  # type: ignore[arg-type]
+        message=message,
+        values=values,
+        lang="fr",
+        ring_id=ring_id if kind == "ring" else None,
+    )
+
+
+async def test_a_ring_after_stop_is_ignored() -> None:
+    harness = Harness(
+        llm=timer_call(minutes=10), heard="Mets un minuteur pour les pâtes.", tools=True
+    )
+    await harness.ask()
+    await harness.play(100)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+    assert harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr")) == 1
+
+    harness.transcriber.text = "Stop."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.registry.on_event("time_and_timers", event())  # sent before "stop" arrived
+    await harness.play(100, sleep=0.002)
+    await harness.quit()
+    assert harness.synthesizer.spoken.count(("Le minuteur pâtes est terminé.", "fr")) == 1
+
+
+async def test_a_missed_timer_is_said_after_the_next_answer() -> None:
+    harness = Harness(tools=True)
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event("message", "timer.missed"))
+    await harness.play(30, sleep=0.002)
+    assert harness.synthesizer.spoken == []  # not on its own: at the next turn
+    await harness.ask()
+    await harness.play(200)
+    await harness.ask()
+    await harness.play(200)
+    await harness.quit()
+    missed = t("timer.missed", "fr", name="pâtes")
+    assert harness.synthesizer.spoken[:3] == [
+        ("Il est dix heures.", "fr"),
+        ("Bonne journée.", "fr"),
+        (missed, "fr"),
+    ]
+    assert harness.synthesizer.spoken.count((missed, "fr")) == 1  # said once
 
 
 # --- Follow-up window (M1-09) -------------------------------------------------------------------

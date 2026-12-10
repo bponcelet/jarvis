@@ -133,8 +133,10 @@ def test_a_comma_that_cuts_a_description_is_refused(tmp_path: Path) -> None:
 def test_the_repository_manifests_load() -> None:
     manifests = {manifest.id: manifest for manifest in load_manifests(PLUGINS_DIR)}
     assert {"time_and_timers", "weather", "web_search", "memory"} <= manifests.keys()
-    # M2-02: weather and web search run as MCP servers; timers and memory follow (M2-03).
-    assert {m.id for m in manifests.values() if m.transport == "stdio"} >= {"weather", "web_search"}
+    # Every plugin is an MCP server over stdio: weather and web search since M2-02, the
+    # timers and the memory since M2-03.
+    assert all(m.transport == "stdio" for m in manifests.values())
+    assert manifests["memory"].config == ("memory.db_path",)
     assert manifests["web_search"].config == ("tools.searxng_url",)
     assert set(manifests["weather"].config) == {
         "household.latitude",
@@ -155,8 +157,12 @@ def test_the_repository_manifests_load() -> None:
         "timer.start",
         "timer.cancel",
         "timer.list",
+        "timer.stop",
     }
     assert all(not tool.egress for tool in timers.tools)  # nothing leaves the house
+    # Rings are events, and "stop" calls the hidden stop tool (M2-03).
+    assert timers.events and timers.stop == "timer.stop"
+    assert [tool.name for tool in timers.tools if tool.hidden] == ["timer.stop"]
 
 
 STDIO = VALID.replace(
@@ -222,3 +228,14 @@ def test_offered_when_names_messages_of_every_language() -> None:
     }
     for lang in available_languages():
         assert set(keys.values()) <= load_catalog(lang).keys(), lang
+
+
+def test_a_stop_tool_must_be_one_of_the_plugin_s_hidden_tools(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match="stop"):
+        load_manifest(write(tmp_path, VALID + "stop: kitchen.timer\n"))  # not hidden
+
+
+def test_only_the_memory_plugin_reads_the_memory_s_settings(tmp_path: Path) -> None:
+    text = STDIO.replace("config: [household.timezone]", "config: [memory.db_path]")
+    with pytest.raises(ManifestError, match="memory"):
+        load_manifest(write(tmp_path, text))

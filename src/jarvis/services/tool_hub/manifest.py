@@ -29,8 +29,9 @@ PLUGINS_DIR = Path(__file__).resolve().parents[4] / "plugins"
 SideEffect = Literal["none", "reversible", "irreversible"]
 Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
 Example = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-# Sections a plugin may read; never the LLM's, the memory's or the logs' (ADR 0018).
-CONFIG_SECTIONS = ("household", "timers", "tools")
+# Sections a plugin may read; never the LLM's or the logs'. `memory` is for the memory
+# plugin alone (ADR 0018's exception).
+CONFIG_SECTIONS = ("household", "memory", "timers", "tools")
 ConfigKey = Annotated[str, StringConstraints(pattern=rf"^({'|'.join(CONFIG_SECTIONS)})\.[a-z_]+$")]
 
 # Sent in the system prompt as is: short, one line, no tag ("<data>", review of M1-15).
@@ -116,6 +117,8 @@ class PluginManifest(_Strict):
     config: tuple[ConfigKey, ...] = ()
     # The plugin tells Jarvis about events on `jarvis://events` (ADR 0018).
     events: bool = False
+    # The hidden tool that stops its rings, called by "stop" with the ring ids (ADR 0018).
+    stop: str | None = None
     # What the plugin lets Jarvis do, per language, for the system prompt (M1-15):
     # "donner la météo". Jarvis is told it can do this, and nothing beyond the
     # plugins loaded and allowed.
@@ -129,6 +132,12 @@ class PluginManifest(_Strict):
             raise ValueError("an in-process plugin needs an entry, e.g. jarvis.plugins.x:create")
         if self.transport == "stdio" and not self.command:
             raise ValueError("a stdio plugin needs a command")
+        if self.id != "memory" and any(key.startswith("memory.") for key in self.config):
+            raise ValueError("only the memory plugin reads the memory's settings (ADR 0018)")
+        if self.stop is not None and not any(
+            tool.name == self.stop and tool.hidden for tool in self.tools
+        ):
+            raise ValueError(f"stop: {self.stop!r} is not a hidden tool of this plugin")
         return self
 
 

@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -13,12 +14,12 @@ import pytest
 
 from jarvis.backends.fake import FakeEmbedder
 from jarvis.services.memory.store import FactStore
-from jarvis.services.policy.policy import Policy
+from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Policy
 from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.manifest import ManifestError
-from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices
 from jarvis.services.tool_hub.registry import MAX_TOOLS, ToolRegistry
-from jarvis.shared.config import JarvisConfig, LLMSettings
+from jarvis.shared.config import JarvisConfig, LLMSettings, TimerSettings
 from jarvis.shared.engines import EmbeddingRole, EngineUnavailableError, ToolCallRequest
 from jarvis.shared.events import ActionDecision, Decision, ToolStatus
 
@@ -472,3 +473,84 @@ async def test_some_tools_are_offered_only_when_the_request_asks_for_them() -> N
     assert "time_now" in offered("Mon frère arrive demain soir.")  # the others always are
     assert "memory_remember" in [spec.name for spec in tools.specs(None)]  # no request: all
     await timers.close()
+
+
+# M2-03: the repository's timers plugin in this process, its rings as events.
+
+FAST = TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=10.0)
+
+
+def timers_registry(**policy: Any) -> ToolRegistry:
+    config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
+    return ToolRegistry.load(
+        PluginServices(config=config),
+        without=("memory", "weather", "web_search"),
+        in_process=True,
+        policy=Policy(**policy),
+    )
+
+
+async def ring_of(tools: ToolRegistry) -> list[tuple[str, PluginEvent]]:
+    heard: list[tuple[str, PluginEvent]] = []
+
+    async def sink(plugin_id: str, event: PluginEvent) -> None:
+        heard.append((plugin_id, event))
+
+    tools.on_event = sink
+    start = ToolCallRequest(
+        id="c1", name="timer_start", arguments={"label": "pâtes", "minutes": 0.01}
+    )
+    _, outcome = await tools.run(start, conversation_id="c", profile_id=None, lang="fr")
+    assert outcome.status is ToolStatus.DONE
+    for _ in range(300):
+        if heard:
+            break
+        await asyncio.sleep(0.01)
+    return heard
+
+
+async def test_an_in_process_plugin_s_rings_reach_on_event_and_stop_goes_through_policy() -> None:
+    tools = timers_registry()
+    try:
+        heard = await ring_of(tools)
+        ((plugin_id, ring), *_) = heard
+        assert plugin_id == "time_and_timers" and ring.kind == "ring" and ring.ring_id
+        assert tools.stop_tools() == {"time_and_timers": "timer.stop"}
+        assert (
+            await tools.stop(
+                "weather", [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"
+            )
+            is None
+        )
+        outcome = await tools.stop(
+            plugin_id, [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"
+        )
+        assert outcome is not None and outcome.speech == "Minuteur pâtes arrêté."
+    finally:
+        await tools.aclose()
+
+
+async def test_stop_is_refused_when_policy_refuses_it() -> None:
+    denied = {"timers": {"parent": Decision.DENIED}}
+    tools = timers_registry(permissions={**DEFAULT_PERMISSIONS, **denied})
+    try:
+        outcome = await tools.stop(
+            "time_and_timers", ["timer_x"], conversation_id="c", profile_id=None, lang="fr"
+        )
+        assert outcome is not None and outcome.status is ToolStatus.FAILED
+    finally:
+        await tools.aclose()
+
+
+async def test_the_model_cannot_call_a_hidden_tool() -> None:
+    tools = timers_registry()
+    try:
+        assert "timer_stop" not in {spec.name for spec in tools.specs(None)}
+        request = ToolCallRequest(id="c1", name="timer_stop", arguments={"ring_ids": ["timer_x"]})
+        manifest, outcome = await tools.run(
+            request, conversation_id="c", profile_id=None, lang="fr"
+        )
+        assert manifest is None and outcome.status is ToolStatus.FAILED
+        assert "unknown tool" in outcome.summary
+    finally:
+        await tools.aclose()
