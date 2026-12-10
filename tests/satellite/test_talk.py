@@ -126,12 +126,15 @@ class Harness:
         detector: FakeVoiceActivityDetector | None = None,
         wake_word: FakeWakeWordDetector | None = None,
         timezone: str | None = None,
+        confidence: float = 1.0,
+        min_confidence: float = 0.0,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
         self.llm = llm if llm is not None else FakeLLM("Il est dix heures. Bonne journée.")
         self.synthesizer = synthesizer if synthesizer is not None else RecordingSynthesizer()
         self.transcriber = FakeTranscriber(text=heard)
+        self.transcriber.confidence = confidence
         self.task = asyncio.ensure_future(
             run_talk(
                 settings,
@@ -156,6 +159,7 @@ class Harness:
                 wake_word=wake_word,
                 wake_settings=WakeWordSettings(enabled=True, pre_roll_s=0.5),
                 timezone=timezone,
+                min_confidence=min_confidence,
             )
         )
         self.played: list[np.ndarray] = []
@@ -962,3 +966,64 @@ async def test_a_tap_while_the_ring_is_synthesized_silences_it(
     assert chimes(plays) == []  # neither the chime nor the words over the question
     harness.keys.release()
     await harness.quit()
+
+
+# --- Unsure transcripts (M1-14) ------------------------------------------------------------
+
+
+async def test_an_unsure_transcript_is_not_answered_jarvis_asks_again(tmp_path: Path) -> None:
+    # Ben's session (2026-12-10): the name alone came back as "J'en revisse. La terre qui
+    # est pour eux." and was answered. Kokoro's name alone scores 0.50 to 0.55.
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(
+        heard="J'en revisse. La terre qui est pour eux.",
+        confidence=0.5,
+        min_confidence=0.6,
+        turn_log=turns,
+    )
+    await harness.ask()
+    await harness.play(60)
+    await harness.quit()
+
+    assert harness.llm.requests == []
+    assert harness.synthesizer.spoken == [(t("stt.unsure", "fr"), "fr")]
+    assert "you: J'en revisse. La terre qui est pour eux." in harness.printed
+    assert "(unsure: confidence 0.50)" in harness.printed
+    (record,) = logged(turns.path)
+    assert record["kind"] == "unsure" and record["stt_confidence"] == 0.5
+    assert record["answer"] == t("stt.unsure", "fr")
+
+
+async def test_a_sure_transcript_is_answered_and_its_confidence_logged(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(confidence=0.61, min_confidence=0.6, turn_log=turns)
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+
+    assert len(harness.llm.requests) == 1
+    (record,) = logged(turns.path)
+    assert record["kind"] == "answer" and record["stt_confidence"] == 0.61
+
+
+async def test_stop_is_obeyed_even_when_unsure() -> None:
+    # Stopping is always safe; "Jarvis, stop." in a reverberant room scored 0.60.
+    harness = Harness(heard="Stop.", tools=True, confidence=0.3, min_confidence=0.6)
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    assert "(stop)" in harness.printed and "unsure" not in harness.printed
+    assert harness.synthesizer.spoken == []
+
+
+@pytest.mark.parametrize(
+    "made_up", ["Sous-titrage Société Radio-Canada", "Merci d'avoir regardé cette vidéo !"]
+)
+async def test_a_phrase_whisper_makes_up_is_taken_as_silence(made_up: str) -> None:
+    harness = Harness(heard=made_up)  # Whisper is sure of these
+    await harness.ask()
+    await harness.play(50)
+    await harness.quit()
+
+    assert harness.llm.requests == [] and harness.synthesizer.spoken == []
+    assert "(nothing heard: a phrase Whisper makes up)" in harness.printed

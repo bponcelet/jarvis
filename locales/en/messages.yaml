@@ -23,6 +23,10 @@ check.llm_question: "Answer only: ready."
 check.sample_sentence: "Hello, I am checking that everything works well."
 # Context given to speech-to-text so that it writes the name as configured (M1-05); never spoken.
 stt.prompt: "Hello {name}."
+# Whisper too unsure of what it heard (M1-14): Jarvis asks again instead of answering.
+stt.unsure: "Sorry, I didn't quite catch that."
+# Phrases Whisper makes up on noise (subtitles it was trained on): taken as silence.
+stt.made_up: "thank you for watching|thanks for watching|subtitles by the amara.org community|please subscribe|like and subscribe"
 weather.no_location: "I don't know the home's location for the weather yet."
 weather.unavailable: "I can't get the weather right now."
 tool.checking: "Let me check."

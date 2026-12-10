@@ -7,7 +7,7 @@ Decisions taken when the milestone was planned (2026-12-07):
 - the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
 - latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
 
-Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10, M1-12 and M1-13 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10, M1-12, M1-13 and M1-14 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
 
 ---
 
@@ -359,3 +359,35 @@ The rejected options were a separate transcription process (more latency) and an
   - **Two devices**: a USB microphone or a Bluetooth speaker was not tried. Watch the per-minute "apart" count if one is used.
 
 **To try it**: `uv sync --extra voice --extra cuda --extra aec`, then `echo_cancellation: livekit` under `audio:` in the config.
+
+---
+
+## M1-14 — Unsure transcripts
+
+**Label**: `understanding`. Found in Ben's voice session of 2026-12-10 (M1-13).
+
+**Goal**: Jarvis never answers a question Whisper made up; it asks again instead.
+
+**What happened**: Ben said only "Jarvis". The wake word opened listening, and Whisper turned the recording into "J'en revisse. La terre qui est pour eux." Jarvis answered it as a question ("Je suis navré d'apprendre que vous ne vous sentez pas bien…"). Earlier, on noise, Whisper wrote "Sous-titrage Société Radio-Canada", a subtitle line from its training data. Whisper gives each transcript a confidence, but Jarvis did not use it and the turn log did not keep it.
+
+**Ben's decision (2026-12-10)**: when Whisper is unsure, Jarvis asks to repeat ("Pardon, je n'ai pas bien compris.") and keeps listening; phrases Whisper is known to make up are taken as silence.
+
+**What changed**
+- `stt.min_confidence` (default 0.6; 0 turns it off). Below it, Jarvis does not send the question to the model. It says `stt.unsure` and logs the turn as `unsure`. The follow-up window then opens, as after any answer.
+  - A stop command is still obeyed whatever the confidence: stopping is always safe, and "Stop." from the Windows voice scored 0.55.
+  - The trial note ("ça n'a pas marché") is obeyed the same way.
+- `stt.made_up` in each locale lists phrases Whisper makes up on noise ("Sous-titrage Société Radio-Canada", "Merci d'avoir regardé cette vidéo"…). A transcript that is only one of them is taken as silence: nothing is said and nothing is logged.
+- The turn log records `stt_confidence` on every turn, to tune the threshold on real voices.
+
+**How the threshold was chosen** (`tests/backends/test_stt_confidence_model.py`, model test; Kokoro's French voice and the Windows French voice, generated room noise, in memory):
+- **Questions**: 25 questions from the latency suite, read by both voices, scored 0.83 to 0.99, stop commands aside ("Jarvis, stop." 0.73, and 0.55 heard as "Stop."). With generated reverberation, the lowest well-understood question scored 0.67 (scratch measurement); a question at 0.62 was already misheard ("Combien font sur moins 40 ?").
+- **The name alone**: Kokoro's "Jarvis." followed by room noise came back as "J'ai revu." at 0.55 to 0.56, which is Ben's case. The Windows voice's "Jarvis." came back right ("Jarvis.", 0.69 to 0.73).
+- **Speech played backwards**, a stand-in for unintelligible speech, became whole made-up sentences at 0.31 to 0.47.
+- **Silence, noise and hum** gave no text at all (the voice filter).
+- **Whisper's no-speech probability** was 0 in every case, after the voice filter, so it is not used.
+
+**Acceptance criteria**
+- [x] A transcript under `stt.min_confidence` is not sent to the model; Jarvis says `stt.unsure`, and the turn is logged as `unsure` with its confidence (unit tests).
+- [x] A stop command is obeyed even when unsure; a phrase in `stt.made_up` is taken as silence (unit tests).
+- [x] With the real models, every question is at or above the threshold, and the name alone and speech played backwards are under it (model test, 2 voices).
+- [ ] Ben's sessions: Jarvis no longer answers a made-up question, and rarely asks again for a real one. The turn log's `stt_confidence` on Ben's real voice confirms the threshold, or tunes it.

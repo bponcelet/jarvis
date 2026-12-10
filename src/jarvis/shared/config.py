@@ -172,6 +172,12 @@ class STTSettings(_Section):
     pass_interval_s: float = Field(default=1.0, ge=0.25, le=10.0)
     # Silence inside an utterance at which text is committed (never cuts a word).
     commit_pause_s: float = Field(default=0.3, ge=0.1, le=2.0)
+    # Below this confidence (Whisper's mean token probability), Jarvis asks again instead
+    # of answering (M1-14). Kokoro and Windows voices in a generated room: questions 0.83
+    # to 0.99 (0.67 with reverberation); the name alone made up as "J'ai revu." 0.50 to
+    # 0.56; speech played backwards 0.31 to 0.47. Tune with `stt_confidence` in the turn
+    # log. 0: off.
+    min_confidence: float = Field(default=0.6, ge=0.0, lt=1.0)
 
 
 class TTSSettings(_Section):

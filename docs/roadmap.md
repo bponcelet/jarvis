@@ -36,7 +36,7 @@ Parked: the charger replacement service (separate project, integrated later thro
 
 - [M0 — Foundations](tickets/m0-foundations.md): M0-01 to M0-07
 - [Usable prototype](tickets/prototype.md): P-01 to P-09
-- [M1 — Voice pipeline and model choice](tickets/m1-voice-and-model.md): M1-01 to M1-13
+- [M1 — Voice pipeline and model choice](tickets/m1-voice-and-model.md): M1-01 to M1-14
 
 Tickets for M1–M12 are written at the start of each milestone, from the technical specification, so they reflect what was learned from daily use.
 

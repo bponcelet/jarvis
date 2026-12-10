@@ -67,7 +67,7 @@ from jarvis.shared.engines import (
     VoiceActivityDetector,
     WakeWordDetector,
 )
-from jarvis.shared.i18n import t
+from jarvis.shared.i18n import is_phrase, t
 from jarvis.shared.sentences import sentences
 from jarvis.shared.spoken import spoken_form
 
@@ -168,8 +168,11 @@ class Talk:
         trial_log: TrialLog | None = None,
         clock: Callable[[], datetime] = utc_now,
         timezone: str | None = None,
+        min_confidence: float = 0.0,
     ) -> None:
         self._llm = llm
+        # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
+        self._min_confidence = min_confidence
         # The household's zone: each question carries its date and time (M1-12).
         self._zone = ZoneInfo(timezone) if timezone else None
         self._synthesizer = synthesizer
@@ -273,6 +276,9 @@ class Talk:
         if not transcript.text:
             self._print("(nothing heard)")
             return None
+        if is_phrase(transcript.text, "stt.made_up", transcript.lang):
+            self._print("(nothing heard: a phrase Whisper makes up)")
+            return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
         ended_at = self._clock() - timedelta(milliseconds=since_release())
@@ -282,6 +288,7 @@ class Talk:
             lang=lang,
             question=question,
             stt_ms=timings.transcript,
+            stt_confidence=transcript.confidence,
         )
         # Commands without the model; written before speaking, which a key press may cut.
         if is_stop(question, lang, self._name):
@@ -306,6 +313,16 @@ class Talk:
         if self._trial_log is not None and is_trial(question, lang, self._name):
             reply = self._note_trial(lang)
             self._log(heard.model_copy(update={"kind": "trial", "answer": reply}))
+            self._played_all = await self._say(reply, lang)
+            return None
+        if transcript.confidence < self._min_confidence:
+            # Whisper may have made the question up (the name alone came back as a
+            # sentence, M1-14): ask again rather than answer it. After stop and the
+            # trial note, which are safe to obey.
+            self._print(f"(unsure: confidence {transcript.confidence:.2f})")
+            reply = t("stt.unsure", lang)
+            self._log(heard.model_copy(update={"kind": "unsure", "answer": reply}))
+            self._print(f"jarvis: {reply}")
             self._played_all = await self._say(reply, lang)
             return None
         turn = Turn(
@@ -489,12 +506,14 @@ async def run_talk(
     wake_settings: WakeWordSettings | None = None,
     timezone: str | None = None,
     echo: EchoCanceller | None = None,
+    min_confidence: float = 0.0,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `detector`: ends questions in `audio.mode: voice` (M1-06).
     `wake_word`: the name opens a question as a tap does (M1-07), with `wake_settings`.
     `echo`: removes Jarvis's own voice from the microphone, on loudspeakers (M1-13).
+    `min_confidence`: below it, Jarvis asks again instead of answering (M1-14).
 
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
     `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
@@ -550,6 +569,7 @@ async def run_talk(
             turn_log=turn_log,
             trial_log=trial_log,
             timezone=timezone,
+            min_confidence=min_confidence,
         )
         if tools is not None:
             talk.registry = tools(talk.timers)
