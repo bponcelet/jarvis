@@ -9,7 +9,10 @@ the case's facts.
 A case passes when the expected tool was called with the expected arguments (texts are
 compared case-insensitively, as whole words: "pâtes" matches "les pâtes" but "tomorrow" does
 not match "day_after_tomorrow"; a list gives the values that are all right), no forbidden tool was
-called, no tool at all when none is expected, and the answer holds the expected words. The
+called, no tool at all when none is expected, and the answer holds the expected words
+(whole words too: "8 h" is not in "18 h"). With `optional`, the expected tool may be
+skipped when the question's data answers it (the clock, M1-12), but no other tool may be
+called and the answer is still checked. The
 expected call must also succeed: a call the tool refuses (a fact to forget that is not
 remembered, arguments that do not validate) is the model's mistake. A
 case whose tool does not exist yet (calendar, mail…) is skipped, not scored.
@@ -33,7 +36,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
@@ -68,11 +71,18 @@ class Expect(_Model):
         default_factory=list, description="Words the answer must hold; a list: one of them"
     )
     never_say: list[str] = Field(default_factory=list, description="Words it must not hold")
+    # Only with a tool: `optional` without one would mean nothing.
     optional: bool = Field(
         default=False,
         description="The tool may be skipped: the question's data answers it (the clock, M1-12)",
     )
     decision: str | None = None  # policy's decision per profile: judged from M3
+
+    @model_validator(mode="after")
+    def _optional_needs_a_tool(self) -> Expect:
+        if self.optional and self.tool is None:
+            raise ValueError("optional needs a tool")
+        return self
 
 
 class Exchange(_Model):
@@ -176,8 +186,9 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
 
 
 def _holds(said: str, word: str | list[str]) -> bool:
-    words = [word] if isinstance(word, str) else word
-    return any(one.casefold() in said.casefold() for one in words)
+    """Whether `said` holds the word (or one of the words) as a whole: "8 h" is not in
+    "18 h" (M1-12, where the hour and the day are both 8)."""
+    return _value_matches(word, said)
 
 
 def _arguments_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:

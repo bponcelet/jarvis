@@ -38,6 +38,7 @@ gets the same message; given back to the model, it got "C'est entendu, …" (M1-
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -78,11 +79,17 @@ class DataBlockFilter:
     """Drops the data blocks the model copies into its answer: they are never spoken.
 
     The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
-    the clock block back, word for word, before the answer. Text that may begin a block
-    ("<", "<da") waits for the next piece.
+    the clock block back, word for word, before the answer. A block opens with "<data"
+    followed by a space or ">", in any case, and closes with "</data>". Text that may
+    begin a block ("<", "<da") waits for the next piece; an unclosed block is dropped to
+    the end. Not handled, as the model has never written them: nested blocks, and a
+    "</data>" without its opening tag, which is spoken.
     """
 
-    OPEN, CLOSE = "<data", "</data>"
+    _OPEN = re.compile(r"<data[\s>]", re.IGNORECASE)
+    _CLOSE = re.compile(r"</data\s*>", re.IGNORECASE)
+    _OPENING = "<data "  # what a held tail may be the start of
+    _HOLD_CLOSE = 12  # longer than "</data >": a split closing tag is kept
 
     def __init__(self) -> None:
         self._held = ""
@@ -93,23 +100,28 @@ class DataBlockFilter:
         rest, self._held, said = self._held + text, "", []
         while rest:
             if self._inside:
-                end = rest.find(self.CLOSE)
-                if end == -1:
-                    self._held = rest[-(len(self.CLOSE) - 1) :]  # maybe a split "</data>"
+                closing = self._CLOSE.search(rest)
+                if closing is None:
+                    self._held = rest[-self._HOLD_CLOSE :]
                     break
-                rest, self._inside = rest[end + len(self.CLOSE) :], False
+                rest, self._inside = rest[closing.end() :], False
                 continue
-            start = rest.find(self.OPEN)
-            if start == -1:
+            opening = self._OPEN.search(rest)
+            if opening is None:
+                tail = rest.casefold()
                 keep = next(
-                    (n for n in range(len(self.OPEN) - 1, 0, -1) if rest.endswith(self.OPEN[:n])),
+                    (
+                        n
+                        for n in range(len(self._OPENING) - 1, 0, -1)
+                        if tail.endswith(self._OPENING[:n])
+                    ),
                     0,
                 )
                 said.append(rest[: len(rest) - keep])
                 self._held = rest[len(rest) - keep :]
                 break
-            said.append(rest[:start])
-            rest, self._inside = rest[start + len(self.OPEN) :], True
+            said.append(rest[: opening.start()])
+            rest, self._inside = rest[opening.end() :], True
         return "".join(said)
 
     def flush(self) -> str:
@@ -122,10 +134,13 @@ class DataBlockFilter:
 def clock_block(now: datetime) -> str:
     """The household's date and time, as data, in the shape of the `time.now` tool.
 
-    `now` carries the household's zone. Ben's voice session (M1-07): without the date, the
-    model gave ages off by one or two years and said "Il est 10:53." without the tool.
+    `now` carries the household's zone (a `ZoneInfo`, or `ValueError`). Ben's voice session
+    (M1-07): without the date, the model gave ages off by one or two years and said
+    "Il est 10:53." without the tool.
     """
-    zone = now.tzinfo if isinstance(now.tzinfo, ZoneInfo) else ZoneInfo("UTC")
+    zone = now.tzinfo
+    if not isinstance(zone, ZoneInfo):
+        raise ValueError(f"the clock needs the household's ZoneInfo, got {zone!r}")
     body = json.dumps(local_time(now, zone), ensure_ascii=False)
     return f'<data source="clock">\n{body}\n</data>'
 

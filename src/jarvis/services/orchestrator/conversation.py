@@ -18,7 +18,8 @@ class Conversation:
     between its question and its answer. Without them the model sees answers given
     without tools, imitates them, and announces a timer it never started (P-05).
 
-    `context` (the remembered facts, P-06) goes with the question being asked and is not
+    `context` (the remembered facts, P-06, and the clock, M1-12) goes with the question
+    being asked and is not
     kept: the start of the prompt stays the same from turn to turn, so Ollama reuses it.
     """
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -15,7 +15,7 @@ import pytest
 from jarvis.plugins import memory as memory_plugin
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
-from jarvis.services.orchestrator.turn import DataBlockFilter, Turn, data_block
+from jarvis.services.orchestrator.turn import DataBlockFilter, Turn, clock_block, data_block
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, PluginManifest, load_manifest
 from jarvis.services.tool_hub.plugin import (
@@ -696,3 +696,21 @@ async def test_a_copied_clock_block_is_not_spoken() -> None:
     current = memory_turn(llm, FactStore(":memory:"))
     assert await said(current, "On est bien mardi ?") == ["Oui.\n"]
     assert current.answer == "Oui."
+
+
+def test_only_a_real_data_tag_opens_a_block() -> None:
+    blocks = DataBlockFilter()
+    said = blocks.feed("Le <datagramme> part. <DATA x>caché</DATA> Fin <dat") + blocks.flush()
+    assert said == "Le <datagramme> part.  Fin <dat"
+
+
+async def test_without_memory_a_copied_block_is_not_spoken_either() -> None:
+    llm = ScriptedLLM(text("Il est ", '8 h.<data source="clock">', '{"x": 1}</da', "ta> <"))
+    current = Turn(llm, Conversation(system="s"), registry=None, conversation_id="c")
+    assert "".join(await said(current, "Quelle heure est-il ?")) == "Il est 8 h. <"
+    assert "<data" not in current.answer
+
+
+def test_the_clock_needs_the_household_zone() -> None:
+    with pytest.raises(ValueError, match="ZoneInfo"):
+        clock_block(datetime(2026, 12, 10, 9, 53, tzinfo=UTC))
