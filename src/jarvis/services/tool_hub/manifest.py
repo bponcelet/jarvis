@@ -27,7 +27,10 @@ PLUGINS_DIR = Path(__file__).resolve().parents[4] / "plugins"
 
 SideEffect = Literal["none", "reversible", "irreversible"]
 Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
-Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+# Sent in the system prompt as is: short, one line, no tag ("<data>", review of M1-15).
+Phrase = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=80, pattern=r"^[^<>\n]+$")
+]
 
 # Two traps of Ollama 0.21 with Mistral Small 3.2, found in P-05: the call comes back
 # empty, with no text and no error.

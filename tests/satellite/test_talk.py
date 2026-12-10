@@ -315,6 +315,18 @@ async def test_the_model_is_warmed_up_before_the_first_question() -> None:
     assert harness.synthesizer.spoken == []  # nothing is said
 
 
+async def test_the_warm_up_caches_the_prompt_with_what_the_plugins_do() -> None:
+    # M1-15: the registry is built first, so the cached prompt is the one questions use.
+    harness = Harness(warm_up=True, tools=True)
+    await asyncio.sleep(0.05)
+    (warm_up,) = harness.llm.requests
+    assert "donner la météo" in warm_up[0].content
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    assert harness.llm.requests[1][0].content == warm_up[0].content
+
+
 async def test_an_unavailable_model_at_warm_up_does_not_stop_the_loop() -> None:
     synthesizer = RecordingSynthesizer()
     harness = Harness(llm=FakeLLM(available=False), synthesizer=synthesizer, warm_up=True)

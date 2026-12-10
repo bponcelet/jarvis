@@ -139,6 +139,31 @@ def test_a_plugin_left_out_is_neither_offered_nor_a_capability(plugin_dir: Path)
         ToolRegistry.load(services(), directory=plugin_dir, without={"greenhouse"})
 
 
+def test_capabilities_are_only_those_of_the_tools_offered(
+    plugin_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Review of M1-15: beyond MAX_TOOLS the model is not offered the last tools; their
+    # plugins must not be named either, until selection by similarity (M2).
+    tools = "".join(
+        f"  - name: big.tool_{letter}\n    description: x\n    category: info\n"
+        "    side_effect: none\n"
+        "    parameters: {type: object, properties: {q: {type: string}}, required: [q]}\n"
+        for letter in "abcdefgh"
+    )
+    big = (
+        "id: big\nversion: 0.1.0\nscope: household\ntransport: in-process\n"
+        "entry: tests.services.tool_hub.plugins:create_big\n"
+        "capability: {fr: faire beaucoup, en: do a lot}\ntools:\n" + tools
+    )
+    (plugin_dir / "big").mkdir()
+    (plugin_dir / "big" / "manifest.yaml").write_text(big, encoding="utf-8")
+    caplog.set_level(logging.WARNING)
+    registry_ = registry(plugin_dir)
+    assert len(registry_.specs(None)) == MAX_TOOLS
+    assert registry_.capabilities(None, "fr") == ["faire beaucoup"]
+    assert any("more than 8 tools" in record.getMessage() for record in caplog.records)
+
+
 def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> None:
     tools = registry(plugin_dir, roles={"visitor": "guest"})
     assert "kitchen_secret" not in [spec.name for spec in tools.specs("visitor")]

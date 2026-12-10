@@ -527,35 +527,41 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     # The tool-calling suite: "Je note : je vous rappellerai de sortir le gâteau dans 25
     # minutes." without the timer, then Jarvis spoke of memory instead.
     llm = ScriptedLLM(text("Je note : je vous rappellerai de sortir le gâteau dans 25 minutes."))
-    current = memory_turn(llm, FactStore(":memory:"))
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
     assert await said(current, "Rappelle-moi de sortir le gâteau dans 25 minutes") == [
         t("timer.not_started", "fr") + "\n"
     ]
 
 
+async def test_a_timer_claimed_without_the_timers_plugin_is_not_offered_back() -> None:
+    # Review of M1-15: without the plugin, "demandez-moi un minuteur" offers what is missing.
+    llm = ScriptedLLM(text("Je lance un minuteur de dix minutes pour le riz."))
+    current = memory_turn(llm, FactStore(":memory:"))  # no timer tool
+    assert await said(current, "Lance un minuteur de dix minutes.") == [
+        t("tool.unavailable", "fr") + "\n"
+    ]
+
+
 @pytest.mark.parametrize(
-    ("lang", "offer", "claim"),
+    ("lang", "sentence", "claims"),
     [
-        (
-            "fr",
-            "Souhaitez-vous que je lance un minuteur pour votre repos ?",
-            "Je lance un minuteur pour votre repos.",
-        ),
-        ("en", "Would you like me to start a timer for your rest?", "Starting a timer for you."),
+        ("fr", "Souhaitez-vous que je lance un minuteur pour votre repos ?", False),
+        ("fr", "Voulez-vous que je lance le minuteur ?", False),
+        ("fr", "Je lance un minuteur pour votre repos.", True),
+        ("fr", "Je vous confirme que je lance un minuteur de dix minutes.", True),
+        ("fr", "Bien sûr que je lance le minuteur !", True),
+        ("en", "How about starting a timer for your rest?", False),
+        ("en", "Starting a timer for you.", True),
     ],
 )
-async def test_offering_a_timer_is_not_claiming_one(lang: str, offer: str, claim: str) -> None:
+async def test_offering_a_timer_is_not_claiming_one(lang: str, sentence: str, claims: bool) -> None:
     # M1-15: told what its plugins can do, the model offers a timer to someone unwell;
     # the offer was taken for a claim and replaced by "Je n'ai lancé aucun minuteur".
-    offered = memory_turn(ScriptedLLM(text(f"Je suis navré. {offer}")), FactStore(":memory:"))
-    assert [piece async for piece in offered.reply("Ça ne va pas.", lang)] == [
-        "Je suis navré.\n",
-        f"{offer}\n",
-    ]
-    claimed = memory_turn(ScriptedLLM(text(claim)), FactStore(":memory:"))
-    assert [piece async for piece in claimed.reply("Ça ne va pas.", lang)] == [
-        t("timer.not_started", lang) + "\n"
-    ]
+    llm = ScriptedLLM(text(f"Je suis navré. {sentence}"))
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    pieces = [piece async for piece in current.reply("Ça ne va pas.", lang)]
+    expected = t("timer.not_started", lang) if claims else sentence
+    assert pieces == ["Je suis navré.\n", f"{expected}\n"]
 
 
 NOT_SAVED = t("memory.not_saved", "fr") + "\n"

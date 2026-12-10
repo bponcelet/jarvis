@@ -155,8 +155,8 @@ class _Claim:
     `tool` makes it true; `words` claim it; `after_naming` claim it too once the action is
     named in the question or the answer (`names`): "C'est fait.", "Le nom de votre chat est
     oublié."; `instead` is what Jarvis says when the tool did not succeed in the turn.
-    `offers` are longer phrases that only offer the action: "que je lance un minuteur" in
-    "Souhaitez-vous que je lance un minuteur ?" claims nothing (M1-15).
+    `offers` are longer phrases that only offer the action, as questions: "Souhaitez-vous
+    que je lance un minuteur ?" claims nothing (M1-15).
     """
 
     tool: str
@@ -398,6 +398,9 @@ class Turn:
         round. None when nothing is claimed."""
         context = " ".join((question, *before, sentence))
         for claim in _CLAIMS:
+            # Without the plugin, its message would offer what Jarvis lacks (M1-15).
+            missing = self._registry is not None and self._registry.tool(claim.tool) is None
+            instead = "tool.unavailable" if missing else claim.instead
             done = any(
                 request.name == claim.tool and outcome.status is ToolStatus.DONE
                 for request, outcome in self._calls
@@ -405,10 +408,10 @@ class Turn:
             if done:
                 continue
             if mentions(sentence, claim.words, lang, outranked_by=claim.offers or ()):
-                return claim.instead
+                return instead
             named = claim.names is not None and mentions(context, claim.names, lang)
             if named and any(mentions(sentence, key, lang) for key in claim.after_naming):
-                return claim.instead
+                return instead
         return None
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:

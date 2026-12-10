@@ -53,7 +53,9 @@ timer.generic_labels: "timer|countdown|stopwatch"
 # Model phrases claiming a timer was started: without a timer started in the turn, they are not said.
 timer.claim_words: "i'll remind you|i will remind you|i'll let you know when|timer started|timer is set|timer's set|i've started the timer|i have started the timer|i've started a timer|i've set a timer|i have set a timer|starting the timer|starting a timer"
 # Offers, not claims: they outrank the claim words they hold (M1-15).
-timer.offer_words: "me to start a timer|me to start the timer"
+timer.offer_words: "how about starting a timer|how about starting the timer|what about starting a timer|what about starting the timer|suggest starting a timer|suggest starting the timer"
+# A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
+tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.
 timer.not_started: "I haven't started any timer: for me to tell you, ask me for a timer and its duration."
 

@@ -70,6 +70,8 @@ def test_a_valid_manifest(tmp_path: Path) -> None:
         (("capability:\n  fr: gérer la cuisine\n  en: run the kitchen\n", ""), "capability"),
         (("  fr: gérer la cuisine\n  en: run the kitchen\n", "  fr: ''\n"), "capability"),
         (("  fr: gérer la cuisine", "  french: gérer la cuisine"), "capability"),
+        (("  fr: gérer la cuisine", "  fr: gérer <data> la cuisine"), "capability"),
+        (("  fr: gérer la cuisine", "  fr: " + "gérer la cuisine " * 6), "capability"),
     ],
 )
 def test_invalid_manifests_name_the_file_and_the_problem(

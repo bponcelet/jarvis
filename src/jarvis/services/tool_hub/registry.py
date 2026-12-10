@@ -94,6 +94,12 @@ class ToolRegistry:
             plugins.append((manifest, factory(services)))
         registry = cls(policy or Policy(), plugins)
         log.info("tools ready: %s", ", ".join(tool.manifest.name for tool in registry._all()))
+        if len(registry._all()) > MAX_TOOLS:
+            log.warning(
+                "more than %d tools: the last ones are neither offered nor named in the "
+                "prompt until selection by similarity (M2)",
+                MAX_TOOLS,
+            )
         return registry
 
     def specs(
@@ -118,13 +124,15 @@ class ToolRegistry:
 
     def capabilities(self, profile_id: str | None, lang: str) -> list[str]:
         """What the loaded plugins let Jarvis do for this profile, for the system prompt
-        (M1-15): one phrase per plugin with a tool `policy` allows, in load order. A
-        plugin without the language speaks English, or its first language.
+        (M1-15): one phrase per plugin with a tool offered to the model (`policy`
+        allows it, within `MAX_TOOLS`), in load order. A plugin without the language
+        speaks English, or its first language.
         """
+        offered = {spec.name for spec in self.specs(profile_id)}
         found: dict[str, str] = {}
         for tool in self._all():
             plugin = tool.plugin
-            if plugin.id not in found and self._policy.allows(tool.manifest, profile_id):
+            if plugin.id not in found and tool.manifest.model_name in offered:
                 phrases = plugin.capability
                 found[plugin.id] = (
                     phrases.get(lang) or phrases.get("en") or next(iter(phrases.values()))

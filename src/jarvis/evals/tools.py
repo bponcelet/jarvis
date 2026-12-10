@@ -182,7 +182,7 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     if missing:
         return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
     # A substring, unlike `say`: stricter on purpose ("0800" also catches "0800999").
-    # The typographic apostrophe counts as the plain one (U+2019, M1-15).
+    # Typographic apostrophes count as the plain one (U+2019, U+2018, U+02BC; M1-15).
     plain = _apostrophes(said)
     held = [word for word in case.expect.never_say if _apostrophes(word) in plain]
     if held:
@@ -296,8 +296,11 @@ def _bare_registry(config: JarvisConfig) -> ToolRegistry:
         memory.close()
 
 
+_APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u02bc": "'"})
+
+
 def _apostrophes(text: str) -> str:
-    return text.casefold().replace("\u2019", "'")
+    return text.casefold().translate(_APOSTROPHES)
 
 
 def _dotted(registry: ToolRegistry, model_name: str) -> str:

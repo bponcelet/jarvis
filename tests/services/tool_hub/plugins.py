@@ -38,3 +38,10 @@ def create_garden(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, "watered")
 
     return {"garden.water": water}
+
+
+def create_big(services: PluginServices) -> Mapping[str, Handler]:
+    async def tool(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "done")
+
+    return {f"big.tool_{letter}": tool for letter in "abcdefgh"}
