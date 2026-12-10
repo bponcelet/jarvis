@@ -18,6 +18,8 @@ OFFER = "D'accord. Je peux noter ça si tu veux."
         ("Oui, note-le.", OFFER, True),
         ("Tu le retiendras ?", "", True),  # Ben's live session (M1-07)
         ("Vous vous en souviendrez ?", "", True),
+        ("Tu le retiendras pas, de toute façon.", "", False),
+        ("Tu t'en souviendras pas.", "", False),
         ("Oui.", OFFER, True),  # a yes to Jarvis's offer
         ("Oui !", "Tu veux que je m'en souvienne ?", True),
         ("Oui.", t("memory.not_saved", "fr"), True),  # after a refused call (M1-07)

@@ -207,9 +207,14 @@ A third pull request fixes what Ben's first session with tools showed:
   - A birth date stated without asking to remember it ("Mon fils est né le…") made the model call `memory_remember`. It copied the call from earlier turns: the tool was not offered (`offered_when`).
   - The call was refused (`failed`, "tool not offered"), but the refusal went back to the model, which answered "C'est entendu, …". Nothing was stored.
   - "Tu le retiendras ?" was not a request to remember. The model answered "Les informations… ont été enregistrées." with no call, and the passive form was not in `memory.claim_words`.
-- **A refused action is never given back to the model.** When the model calls `memory_remember`, `memory_forget` or `timer_start` without it being offered, Jarvis says what it did not do (`memory.not_saved`, `memory.not_forgotten`, `timer.not_started`), once per round. The model is called again only if another tool of the round needs it. `memory.not_saved` holds "retenir", a phrase of `memory.offer_words`, so a plain "Oui." next stores the fact.
-- **More claims.** `memory.claim_words` adds the passive and plural forms: "a été enregistré", "ont bien été notées", "je les ai enregistrées", "c'est mémorisé"… A negation ("n'a été enregistrée", "je n'ai pas enregistré") stays a different phrase.
-- **More ways to ask.** `memory.remember_words` adds "tu le retiendras", "vous vous en souviendrez", "tu t'en rappelleras"…
+- **A copied call to remember is set aside.** A call to `memory_remember` that was not offered never reaches the model nor the conversation history (where it would be copied again); only the turn log keeps it, as `failed`.
+  - Alone in its round, it gets `memory.not_saved`. That message holds "retenir", a phrase of `memory.offer_words`, so a plain "Oui." next stores the fact.
+  - Beside another tool, it is left out silently and the model answers with the other tool's data.
+  - In place of the answer to that data, the model is asked once more, without tools.
+  - Only `memory_remember` is handled this way: a copied `memory_forget` or `timer_start` still goes back to the model, whose claims the guard checks.
+- **More claims.** `memory.claim_words` adds forms with an object ("je les ai enregistrées", "je l'ai notée", "c'est mémorisé"…). The passive forms ("ont été enregistrées", "a bien été notée"…, `memory.remember_done_words`) count only once remembering is named in the question or the answer, as for forgetting: "L'album a été enregistré à Londres." after a web search is a fact, not a claim.
+- **More ways to ask.** `memory.remember_words` adds "tu le retiendras", "vous vous en souviendrez", "tu t'en rappelleras"…; the spoken negations ("tu le retiendras pas", `memory.not_remember_words`) are not requests.
+- **Limit.** "Retenir" also means "hold back" ("Si le chien veut sortir, tu le retiendras ?"): the model then words no fact (3 times out of 3 with `gemma4:26b`), at the cost of one extra call.
 - **Real model.** With `gemma4:26b`, the wording of the fact after "Tu le retiendras ?", "Retiens-le." or "Vous vous en souviendrez ?" takes the fact from the previous question, 3 times out of 3 for each; "Tu retiens bien les dates ?" still finds no fact.
 
 ## P-07 — Personality core v0

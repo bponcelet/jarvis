@@ -18,8 +18,12 @@ REMEMBER_TOOL = "memory_remember"
 
 
 def asks_to_remember(question: str, lang: str, last_answer: str = "") -> bool:
-    if mentions(question, "memory.remember_words", lang, outranked_by="memory.forget_words"):
-        return True  # "ne retiens plus que…" asks to forget (M1-01b)
+    words = "memory.remember_words"
+    if mentions(question, words, lang, outranked_by="memory.forget_words") and mentions(
+        question, words, lang, outranked_by="memory.not_remember_words"
+    ):
+        # "ne retiens plus que…" asks to forget (M1-01b); "tu le retiendras pas" is no request.
+        return True
     return is_phrase(question, "intent.yes", lang) and mentions(
         last_answer, "memory.offer_words", lang
     )
