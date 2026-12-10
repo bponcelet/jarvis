@@ -393,7 +393,7 @@ The rejected options were a separate transcription process (more latency) and an
 - Text committed during the utterance becomes Whisper's prompt for the rest, which can make a made-up continuation more fluent, and more confident.
 - A misheard question can still be confident: "Combien font sur moins 40 ?" scored 0.62 and would be answered.
 - `stt.made_up` matches whole transcripts, maybe after the assistant's name: a made-up phrase inside a longer transcript, or a variant not on the list, is still answered.
-- In a noisy room, Whisper may make text up each time listening reopens. Only the first "Pardon" in a row opens the follow-up window; after a second, listening needs the key or the name again.
+- In a noisy room, Whisper may make text up each time listening reopens. A "Pardon" heard in the window another "Pardon" opened does not reopen it; listening then needs the key or the name, which start afresh. An interrupted "Pardon", or a window that closed unused, does not count.
 
 **Acceptance criteria**
 - [x] A transcript under `stt.min_confidence` is not sent to the model; Jarvis says `stt.unsure`, and the turn is logged as `unsure` with its confidence (unit tests).

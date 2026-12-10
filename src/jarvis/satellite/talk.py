@@ -174,7 +174,8 @@ class Talk:
         self._llm = llm
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
         self._min_confidence = min_confidence
-        self._unsure_in_a_row = 0
+        # The follow-up window now open came from a "Pardon": a second one will not reopen it.
+        self._pardon_opened = False
         # The household's zone: each question carries its date and time (M1-12).
         self._zone = ZoneInfo(timezone) if timezone else None
         self._synthesizer = synthesizer
@@ -182,6 +183,9 @@ class Talk:
         self._conversation = conversation
         self._out = out
         self._name = assistant_name
+        # The name before a made-up phrase ("Jarvis. Sous-titrage…"); (?!\w), not \b: a
+        # name may end in punctuation.
+        self._leading_name = re.compile(rf"^\W*{re.escape(assistant_name)}(?!\w)\W*", re.IGNORECASE)
         self._temperature = temperature
         self._memory = memory
         self._turn_log = turn_log
@@ -222,10 +226,12 @@ class Talk:
     def not_listening(self) -> None:
         """The press made no question (too short, or nothing said): timers may ring again."""
         self._listening = False
+        self._pardon_opened = False  # the window closed unused: the next start is fresh
 
     def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
         """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
         self._listening = False
+        self._pardon_opened = False
         self.interrupt()
         self._played_all = False
         text = t("wake.ack", lang)
@@ -275,6 +281,7 @@ class Talk:
             self._print(f"jarvis: speech-to-text failed: {exc}")
             return None
         timings = TurnTimings(transcript=since_release())
+        after_pardon, self._pardon_opened = self._pardon_opened, False
         if not transcript.text:
             self._print("(nothing heard)")
             return None
@@ -283,7 +290,6 @@ class Talk:
             return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
-        unsure_before, self._unsure_in_a_row = self._unsure_in_a_row, 0
         ended_at = self._clock() - timedelta(milliseconds=since_release())
         heard = TurnRecord(
             conversation_id=self._conversation_id,
@@ -322,15 +328,14 @@ class Talk:
             # Whisper may have made the question up (the name alone came back as a
             # sentence, M1-14): ask again rather than answer it. After stop and the
             # trial note, which are safe to obey.
-            self._unsure_in_a_row = unsure_before + 1
             self._print(f"(unsure: confidence {transcript.confidence:.2f})")
             reply = t("stt.unsure", lang)
             self._log(heard.model_copy(update={"kind": "unsure", "answer": reply}))
             self._print(f"jarvis: {reply}")
             played = await self._say(reply, lang)
             # In a noisy room, Whisper may make text up again each time listening reopens:
-            # only the first "Pardon" in a row opens the follow-up window.
-            self._played_all = played and self._unsure_in_a_row == 1
+            # a "Pardon" heard in the window another "Pardon" opened does not reopen it.
+            self._played_all = self._pardon_opened = played and not after_pardon
             return None
         turn = Turn(
             self._llm,
@@ -470,8 +475,7 @@ class Talk:
     def _made_up(self, text: str, lang: str) -> bool:
         """Whether `text` is only a phrase Whisper makes up on noise, maybe after the name
         (the prompt "Bonjour Jarvis." makes a leading name likely, M1-14)."""
-        name = re.compile(rf"^\W*{re.escape(self._name)}\b\W*", re.IGNORECASE)
-        return is_phrase(name.sub("", text), "stt.made_up", lang)
+        return is_phrase(self._leading_name.sub("", text), "stt.made_up", lang)
 
     async def _say(self, text: str, lang: str) -> bool:
         """Say `text`; True when it was heard to the end."""

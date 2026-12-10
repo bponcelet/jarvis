@@ -1033,27 +1033,66 @@ async def pardoned(harness: Harness, count: int) -> None:
     """Play until Jarvis asked again `count` times and finished saying it."""
     for _ in range(1000):
         await harness.play(1, sleep=0.002)
-        if harness.printed.count("(unsure:") >= count and harness.synthesizer.spoken[count - 1 :]:
+        unsure = harness.printed.count("(unsure:")
+        if unsure >= count and len(harness.synthesizer.spoken) >= count:
             await harness.play(100, sleep=0.002)  # it finishes speaking, the task completes
             return
     raise AssertionError("Jarvis did not ask again")
 
 
-async def test_after_asking_again_jarvis_listens_but_only_once_in_a_row() -> None:
-    # In a noisy room Whisper may make text up each time listening reopens (review of M1-14).
-    harness = Harness(
+def unsure_voice() -> Harness:
+    return Harness(
         heard="J'ai revu.", confidence=0.5, min_confidence=0.6,
         settings=VOICE, detector=FakeVoiceActivityDetector(),
     )  # fmt: skip
+
+
+WINDOW = "(follow-up: listening for 1 s)"
+
+
+async def test_after_asking_again_jarvis_listens_but_only_once_in_a_row() -> None:
+    # In a noisy room Whisper may make text up each time listening reopens (review of M1-14).
+    harness = unsure_voice()
     await say(harness, tap=True)
     await pardoned(harness, 1)
-    assert harness.printed.count("(follow-up: listening for 1 s)") == 1
+    assert harness.printed.count(WINDOW) == 1
 
     await say(harness, tap=False)  # the window is open: heard again, unsure again
     await pardoned(harness, 2)
+    assert harness.printed.count(WINDOW) == 1  # not reopened
+
+    await say(harness, tap=True)  # the person starts again: a fresh start
+    await pardoned(harness, 3)
     await harness.quit()
     assert harness.llm.requests == []
-    assert harness.printed.count("(follow-up: listening for 1 s)") == 1  # not reopened
+    assert harness.printed.count(WINDOW) == 2
+
+
+async def test_a_window_left_unused_does_not_count_against_the_next_pardon() -> None:
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    await pardoned(harness, 1)
+    for _ in range(60):  # 1.2 s of silence: the window closes unused
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    await harness.play(50, sleep=0.002)
+
+    await say(harness, tap=True)
+    await pardoned(harness, 2)
+    await harness.quit()
+    assert harness.printed.count(WINDOW) == 2
+
+
+async def test_an_interrupted_pardon_opens_no_window_and_counts_for_nothing() -> None:
+    harness = unsure_voice()
+    await say(harness, tap=True)
+    for _ in range(1000):
+        await harness.play(1, sleep=0.002)
+        if harness.synthesizer.spoken:
+            break
+    await say(harness, tap=True)  # the person cuts in to repeat, and is unsure again
+    await pardoned(harness, 2)
+    await harness.quit()
+    assert harness.printed.count(WINDOW) == 1  # opened by the second "Pardon" only
 
 
 async def test_a_made_up_phrase_after_the_name_is_silence_too() -> None:
