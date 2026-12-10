@@ -21,6 +21,9 @@ version: 0.1.0
 scope: household
 transport: in-process
 entry: tests.services.tool_hub.plugins:create
+capability:
+  fr: gérer la cuisine
+  en: run the kitchen
 tools:
   - name: kitchen.timer
     description: Start a timer.
@@ -50,6 +53,7 @@ def test_a_valid_manifest(tmp_path: Path) -> None:
         (),
     )
     assert tool.model_name == "kitchen_timer"  # function names cannot hold dots
+    assert manifest.capability == {"fr": "gérer la cuisine", "en": "run the kitchen"}
 
 
 @pytest.mark.parametrize(
@@ -62,6 +66,10 @@ def test_a_valid_manifest(tmp_path: Path) -> None:
         (("{label: {type: string}}", "{name: {type: string}}"), "name"),
         (("category: timers", "category: ''"), "category"),
         (("version: 0.1.0", "version: 0.1.0\ncolour: blue"), "colour"),
+        # M1-15: what the plugin lets Jarvis do, for the system prompt.
+        (("capability:\n  fr: gérer la cuisine\n  en: run the kitchen\n", ""), "capability"),
+        (("  fr: gérer la cuisine\n  en: run the kitchen\n", "  fr: ''\n"), "capability"),
+        (("  fr: gérer la cuisine", "  french: gérer la cuisine"), "capability"),
     ],
 )
 def test_invalid_manifests_name_the_file_and_the_problem(
@@ -126,6 +134,12 @@ def test_forgetting_is_irreversible_and_remembering_is_not() -> None:
         "memory.forget": ("memory", "irreversible"),
     }
     assert all(tool.egress == () for tool in memory.tools)
+
+
+def test_the_repository_plugins_say_what_they_let_jarvis_do_in_every_language() -> None:
+    # M1-15: the system prompt lists what the loaded plugins can do, and nothing else.
+    for manifest in load_manifests(PLUGINS_DIR):
+        assert set(manifest.capability) == set(available_languages()), manifest.id
 
 
 def test_offered_when_names_messages_of_every_language() -> None:

@@ -155,6 +155,8 @@ class _Claim:
     `tool` makes it true; `words` claim it; `after_naming` claim it too once the action is
     named in the question or the answer (`names`): "C'est fait.", "Le nom de votre chat est
     oublié."; `instead` is what Jarvis says when the tool did not succeed in the turn.
+    `offers` are longer phrases that only offer the action: "que je lance un minuteur" in
+    "Souhaitez-vous que je lance un minuteur ?" claims nothing (M1-15).
     """
 
     tool: str
@@ -162,11 +164,12 @@ class _Claim:
     instead: str
     names: str | None = None
     after_naming: tuple[str, ...] = ()
+    offers: str | None = None
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
 _CLAIMS = (
-    _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started"),
+    _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started", offers="timer.offer_words"),
     _Claim(
         REMEMBER_TOOL,
         "memory.claim_words",
@@ -401,7 +404,7 @@ class Turn:
             )
             if done:
                 continue
-            if mentions(sentence, claim.words, lang):
+            if mentions(sentence, claim.words, lang, outranked_by=claim.offers or ()):
                 return claim.instead
             named = claim.names is not None and mentions(context, claim.names, lang)
             if named and any(mentions(sentence, key, lang) for key in claim.after_naming):

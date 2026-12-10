@@ -31,3 +31,10 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, "message sent")
 
     return {"kitchen.timer": timer, "kitchen.broken": broken, "kitchen.secret": secret}
+
+
+def create_garden(services: PluginServices) -> Mapping[str, Handler]:
+    async def water(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "watered")
+
+    return {"garden.water": water}

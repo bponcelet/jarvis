@@ -4,6 +4,9 @@ scope: household            # personal facts come with voice recognition (M3)
 transport: in-process
 entry: jarvis.plugins.memory:create
 secrets: []
+capability:                 # what Jarvis is told it can do, per language (M1-15)
+  fr: retenir ce qu'on te demande de retenir, le redire et l'oublier
+  en: remember what you are asked to remember, tell it back and forget it
 tools:
   - name: memory.remember
     description: >-

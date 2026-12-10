@@ -38,6 +38,7 @@ PLUGIN = PluginManifest.model_validate(
         "scope": "household",
         "transport": "in-process",
         "entry": "x:y",
+        "capability": {"fr": "tout faire", "en": "do everything"},
         "tools": [
             {"name": "timer.start", "description": "Start a timer.", "category": "timers",
              "side_effect": "reversible", "parameters": ARGS},
@@ -529,6 +530,31 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     current = memory_turn(llm, FactStore(":memory:"))
     assert await said(current, "Rappelle-moi de sortir le gâteau dans 25 minutes") == [
         t("timer.not_started", "fr") + "\n"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lang", "offer", "claim"),
+    [
+        (
+            "fr",
+            "Souhaitez-vous que je lance un minuteur pour votre repos ?",
+            "Je lance un minuteur pour votre repos.",
+        ),
+        ("en", "Would you like me to start a timer for your rest?", "Starting a timer for you."),
+    ],
+)
+async def test_offering_a_timer_is_not_claiming_one(lang: str, offer: str, claim: str) -> None:
+    # M1-15: told what its plugins can do, the model offers a timer to someone unwell;
+    # the offer was taken for a claim and replaced by "Je n'ai lancé aucun minuteur".
+    offered = memory_turn(ScriptedLLM(text(f"Je suis navré. {offer}")), FactStore(":memory:"))
+    assert [piece async for piece in offered.reply("Ça ne va pas.", lang)] == [
+        "Je suis navré.\n",
+        f"{offer}\n",
+    ]
+    claimed = memory_turn(ScriptedLLM(text(claim)), FactStore(":memory:"))
+    assert [piece async for piece in claimed.reply("Ça ne va pas.", lang)] == [
+        t("timer.not_started", lang) + "\n"
     ]
 
 

@@ -114,6 +114,8 @@ class Case(_Model):
     memory: list[str] = Field(default_factory=list)  # facts Jarvis knows
     timers: list[RunningTimer] = Field(default_factory=list)  # timers already running
     web_results: list[WebResult] | None = None  # what the web search finds
+    # Plugin ids left out for this case (M1-15): Jarvis must not offer what they do.
+    without_plugins: list[str] = Field(default_factory=list)
 
 
 class CaseError(ValueError):
@@ -180,7 +182,9 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     if missing:
         return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
     # A substring, unlike `say`: stricter on purpose ("0800" also catches "0800999").
-    held = [word for word in case.expect.never_say if word.casefold() in said.casefold()]
+    # The typographic apostrophe counts as the plain one (U+2019, M1-15).
+    plain = _apostrophes(said)
+    held = [word for word in case.expect.never_say if _apostrophes(word) in plain]
     if held:
         return False, f"the answer holds {', '.join(repr(word) for word in held)}"
     return True, ""
@@ -244,9 +248,14 @@ class Suite:
                 clock=lambda: NOW,
                 http_transport=httpx.MockTransport(_world(case)),
             )
-            registry = ToolRegistry.load(services)
+            registry = ToolRegistry.load(services, without=case.without_plugins)
             conversation = Conversation(
-                system_prompt(self.core, self.config.assistant_name, case.lang)
+                system_prompt(
+                    self.core,
+                    self.config.assistant_name,
+                    case.lang,
+                    capabilities=registry.capabilities(None, case.lang),
+                )
             )
             for exchange in case.history:
                 conversation.add(exchange.user, exchange.assistant)
@@ -285,6 +294,10 @@ def _bare_registry(config: JarvisConfig) -> ToolRegistry:
         return ToolRegistry.load(PluginServices(config=config, timers=timers, memory=memory))
     finally:
         memory.close()
+
+
+def _apostrophes(text: str) -> str:
+    return text.casefold().replace("\u2019", "'")
 
 
 def _dotted(registry: ToolRegistry, model_name: str) -> str:
@@ -402,7 +415,11 @@ async def run_suite(
 ) -> Run:
     registry = _bare_registry(suite.config)
     specs = json.dumps([asdict(spec) for spec in registry.specs(None)], ensure_ascii=False)
-    prompt = system_prompt(suite.core, suite.config.assistant_name, "fr") + specs
+    capabilities = registry.capabilities(None, "fr")
+    prompt = (
+        system_prompt(suite.core, suite.config.assistant_name, "fr", capabilities=capabilities)
+        + specs
+    )
     run = Run(
         model=suite.config.llm.model,
         temperature=suite.config.llm.temperature,

@@ -19,6 +19,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.tool_hub.manifest import load_manifests
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import HouseholdSettings, load_config
@@ -32,7 +33,9 @@ CORE = load_core(ROOT / "personality" / "core.md")
 
 
 def system(name: str = "Jarvis") -> str:
-    return system_prompt(CORE, name, "fr")
+    # What the repository's plugins let Jarvis do, as in `jarvis talk` (M1-15).
+    capabilities = [manifest.capability["fr"] for manifest in load_manifests() if manifest.tools]
+    return system_prompt(CORE, name, "fr", capabilities=capabilities)
 
 
 async def no_ring(timer: Timer) -> None:

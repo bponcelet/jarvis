@@ -12,7 +12,7 @@ Constraints: single command `uv run jarvis` on Windows; Ollama installed; no Doc
 - negative and decimal temperatures: confirmed by Ben after P-04b;
 - the envelope, `assistant_name`, the written form kept, the model as configuration, the end-to-end test: unit tests and CI.
 
-Still open: the trial log by voice (not tried yet), the first-token and transcription targets of P-02b and P-03 (M1), and a fresh laptop for P-09.
+Still open: the trial log by voice (not tried yet), the transcription target of P-02b (M1), and a fresh laptop for P-09.
 
 ## P-01 — Audio I/O on Windows
 
@@ -61,7 +61,8 @@ Still open: the trial log by voice (not tried yet), the first-token and transcri
 **Scope**: `LLMClient` over the OpenAI-compatible API of Ollama (`base_url` from config), streaming tokens, tool calling.
 
 **Acceptance criteria**
-- [ ] Streams the first token in under 400 ms for a short prompt on the laptop (logged).
+- [x] Streams the first token in under 400 ms for a short prompt on the laptop (logged).
+  Gemma 4 26B since M1-04: the tool-calling suite's median to the first piece of the answer, an upper bound of the first token with the full system prompt and the tools, was 271–330 ms in every run from 2026-12-08 (`evals/results/summary.md`, column "First").
 - [x] The model name is configuration only; switching models needs no code change.
 
 ## P-04 — Speech synthesis with sentence streaming

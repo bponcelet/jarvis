@@ -9,6 +9,7 @@ out. The core comes first: it always prevails over what follows (technical spec,
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from jarvis.shared.i18n import t
@@ -25,15 +26,28 @@ def load_core(path: Path | str) -> str:
         raise ValueError(f"personality core not found: {path}") from None
 
 
-def system_prompt(core: str, assistant_name: str, lang: str) -> str:
-    """What the model is told before each conversation, in this order."""
+def system_prompt(core: str, assistant_name: str, lang: str, *, capabilities: Sequence[str]) -> str:
+    """What the model is told before each conversation, in this order.
+
+    `capabilities`: what the loaded plugins let Jarvis do (`ToolRegistry.capabilities`,
+    M1-15). The rules name nothing else, so a plugin removed is gone from the prompt.
+    """
     sections = _sections(core)
     parts = [f"## {title}\n\n{sections[title]}" for title in SENT_SECTIONS if sections.get(title)]
     notes = _style_note(sections.get(STYLE_SECTION, ""), lang)
     if notes:
         parts.append("## Style\n\n" + "\n".join(notes))
-    parts.append(t("prompt.rules", lang, name=assistant_name))
+    parts.append(t("prompt.rules", lang, name=assistant_name, can=_can(capabilities, lang)))
     return "\n\n".join(parts).replace("{assistant_name}", assistant_name)
+
+
+def _can(capabilities: Sequence[str], lang: str) -> str:
+    """ "Avec tes outils, tu peux a, b et c." """
+    if not capabilities:
+        return t("prompt.no_tools", lang)
+    *first, last = capabilities
+    listed = f"{', '.join(first)}{t('prompt.and', lang)}{last}" if first else last
+    return t("prompt.capabilities", lang, list=listed)
 
 
 def _style_note(section: str, lang: str) -> list[str]:

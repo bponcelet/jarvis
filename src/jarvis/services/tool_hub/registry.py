@@ -12,7 +12,7 @@ from __future__ import annotations
 import importlib
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,9 +73,18 @@ class ToolRegistry:
         *,
         directory: Path = PLUGINS_DIR,
         policy: Policy | None = None,
+        without: Collection[str] = (),
     ) -> ToolRegistry:
+        """The plugins of `directory`, except the ids in `without`."""
+        manifests = load_manifests(directory)
+        unknown = set(without) - {manifest.id for manifest in manifests}
+        if unknown:
+            raise ManifestError(f"no plugin {sorted(unknown)} in {directory}")
         plugins = []
-        for manifest in load_manifests(directory):
+        for manifest in manifests:
+            if manifest.id in without:
+                log.info("plugin %s left out", manifest.id)
+                continue
             if manifest.transport != "in-process":
                 log.info("plugin %s skipped: stdio plugins come with M2", manifest.id)
                 continue
@@ -106,6 +115,21 @@ class ToolRegistry:
             )
         ]
         return allowed[:MAX_TOOLS]
+
+    def capabilities(self, profile_id: str | None, lang: str) -> list[str]:
+        """What the loaded plugins let Jarvis do for this profile, for the system prompt
+        (M1-15): one phrase per plugin with a tool `policy` allows, in load order. A
+        plugin without the language speaks English, or its first language.
+        """
+        found: dict[str, str] = {}
+        for tool in self._all():
+            plugin = tool.plugin
+            if plugin.id not in found and self._policy.allows(tool.manifest, profile_id):
+                phrases = plugin.capability
+                found[plugin.id] = (
+                    phrases.get(lang) or phrases.get("en") or next(iter(phrases.values()))
+                )
+        return list(found.values())
 
     def names(self) -> list[str]:
         """Every loaded tool, by its dotted name (the evaluation suite skips the others)."""

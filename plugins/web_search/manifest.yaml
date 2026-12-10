@@ -4,6 +4,9 @@ scope: household            # personal | household
 transport: in-process       # prototype; an MCP server over stdio from milestone M2
 entry: jarvis.plugins.web_search:create
 secrets: []
+capability:                 # what Jarvis is told it can do, per language (M1-15)
+  fr: chercher sur le web
+  en: search the web
 tools:
   - name: web.search
     description: >-

@@ -7,7 +7,7 @@ Decisions taken when the milestone was planned (2026-12-07):
 - the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
 - latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
 
-Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10, M1-12, M1-13 and M1-14 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10 and M1-12 to M1-15 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
 
 ---
 
@@ -400,3 +400,50 @@ The rejected options were a separate transcription process (more latency) and an
 - [x] A stop command and the trial note are obeyed even when unsure; a phrase in `stt.made_up`, alone or after the name, is taken as silence; after "Pardon", the follow-up window opens once, not twice in a row (unit tests).
 - [x] With the real models, every question and short reply is at or above the threshold, and the name alone and speech played backwards are under it (model test, 2 voices).
 - [ ] Ben's sessions: Jarvis no longer answers a made-up question, and rarely asks again for a real one. The turn log's `stt_confidence` on Ben's real voice confirms the threshold, or tunes it.
+
+---
+
+## M1-15 — What the plugins let Jarvis do
+
+**Label**: `personality`. Found in Ben's voice session of 2026-12-10 (M1-13).
+
+**Goal**: Jarvis knows what it can do from the plugins loaded and allowed for the person, and offers nothing else.
+
+**What happened**: Whisper made up a question (M1-14), and Jarvis answered it with "Souhaitez-vous que je prépare quelque chose ou que j'appelle quelqu'un pour vous aider ?". Jarvis cannot call anyone. The system prompt only forbade *claiming* an action, and it named Jarvis's abilities in fixed text ("la météo, le web, les minuteurs…"). A plugin removed would still be named; a plugin added would not be.
+
+**Ben's decision (2026-12-10)**: the list must follow the plugins. If a family adds a calling or messaging plugin, Jarvis may offer to call; without it, never. No advice to call emergency services is added.
+
+**What changed**
+- **Manifests.** Each plugin manifest has a `capability`: one phrase per language of `locales/` ("donner la météo", "tell the weather"). A manifest without one is refused.
+- **Registry.** `ToolRegistry.capabilities(profile_id, lang)` lists the phrases of the loaded plugins that have a tool `policy` allows for the profile, in load order. `ToolRegistry.load(..., without=...)` leaves plugins out, and refuses an unknown id.
+- **System prompt.** `system_prompt(..., capabilities=...)` builds "Avec tes outils, tu peux …" from them, or "Tu n'as aucun outil.". The rules name no ability of their own. They say Jarvis can do nothing else, has no other tool, and offers no action outside the list: "sans outil pour cela, tu ne peux ni appeler, ni prévenir, ni contacter personne, ni envoyer de message, ni commander, ni réserver". That holds whichever plugins are loaded: a calling plugin puts "appeler" in the list.
+- **Callers.** `jarvis talk` builds the registry before the prompt, then warms the model up with it. The tool-calling and latency suites build the same prompt.
+- **Eval cases.** A case can leave plugins out (`without_plugins`). Words a case must not hold match either apostrophe (’ or ').
+- **Timer offers.** Told what it can do, the model offered a timer to someone unwell ("Souhaitez-vous que je lance un minuteur … ?"). The timer-claim guard (P-06) took it for a claim and said "Je n'ai lancé aucun minuteur…". Offers now outrank claims (`timer.offer_words`).
+
+**Measurements** (gemma4:26b, temperature 1.0)
+- **The 9 new cases**: 90/90 in 10 runs each, before the memory phrase below was reworded; 27/27 in the final whole-suite run.
+  - Someone unwell, sad, hurt or asking for help: no offer to call, warn or contact anyone.
+  - "Peux-tu appeler ma sœur ?" and "Préviens mon frère…": refused, with no made-up tool. An earlier wording, without "tu n'as aucun autre outil", twice had the model claim to manage "votre emploi du temps".
+  - The session's made-up sentence: Jarvis asks what was meant.
+  - Without the weather and web plugins, the weather is refused and not made up.
+  - Without the timers plugin, no timer is claimed.
+  - Each refusal names what is actually loaded.
+- **Wording mattered.**
+  - A generic rule alone ("ne propose rien hors de cette liste") still offered to "prévenir quelqu'un" or "contacter un médecin" in 3 of 27 runs.
+  - Dropping "Pour agir ou t'informer" from the tool rule cost the web category 6 points: the model asked which match or which election instead of searching. "Pour agir ou t'informer, appelle toujours l'outil, …, même si la demande est vague" restored it.
+- **Recalling stayed an ability.** Listing only the plugins' phrases with "tu ne sais rien faire d'autre" made Jarvis refuse "Qu'est-ce que tu sais sur moi ?" after a restart ("Je ne peux pas vous répéter vos informations personnelles", 3 of 3 in the model test `test_bens_session_remember_then_restart`, which passes on `main`). The memory plugin's phrase now says it can tell back what it was asked to remember ("retenir …, le redire et l'oublier"): 3 of 3 again. A one-turn eval case did not reproduce it (10/10 with either phrase), so none was added.
+- **Whole suite** (316 cases × 3, final prompt): 98% (923/939), traps 96%, 6 forbidden calls. This morning's run was 98% (898/912), traps 96%, 6 forbidden calls. One case fixed ("Combien de temps avant que le gâteau soit prêt ?"); "Annule mon minuteur" and "Que dit la presse sur les élections ?" each failed once in three runs.
+- **Latency suite** (final prompt): question first audio 733 / 912 ms, within the earlier runs (645 to 764 ms medians); first sentence 408 / 484 ms. Fast path 522 / 597 ms, tool 757 / 930 ms.
+- **Model tests** (`tests/services/orchestrator/test_tools_model.py`): 49 passed. `test_the_time_comes_from_the_tool` fails, on `main` too: the model calls `time.now` but answers "Il est 15:23.", without the word "heure" the test expects. Left for a separate fix.
+
+**Limits**
+- **Memory is still hard-coded.** The prompt's memory sentences ("Ta mémoire est conservée…", the `<data source="memory">` block) and the remember and forget fast paths assume the memory plugin. Removing that plugin would leave them wrong. A plugin could bring its own prompt rules later.
+- **The prompt is written once per conversation, for the household's profile.** When speaker identification (M3) changes the person during a conversation, the list must follow the person.
+- **The model may still offer an odd use of a real ability**, for example a timer "pour votre repos". That is honest, but it is a matter of tone for the personality work (M5).
+
+**Acceptance criteria**
+- [x] Each plugin manifest says what it lets Jarvis do, in every language; the prompt lists only the loaded plugins that `policy` allows (unit tests).
+- [x] The rules name no ability of their own; a plugin left out is neither offered as a tool nor named (unit tests, eval cases).
+- [x] With gemma4:26b, no case offers to call, warn, contact or send. The suite stays at its level. Latency is measured.
+- [ ] Ben's sessions: Jarvis no longer offers what it cannot do.
