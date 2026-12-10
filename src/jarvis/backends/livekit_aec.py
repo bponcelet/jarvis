@@ -14,7 +14,7 @@ delay), it removes 30 to 64 dB of echo after 3 s, and a person speaking over it 
 3 to 5 dB.
 
 AEC3 assumes the speaker and the microphone share a clock. Their sample counts are logged
-once a minute at DEBUG (counts only), so that drift between two devices can be seen.
+once a minute at INFO (counts only), so that drift between two devices can be seen.
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ class LiveKitEchoCanceller:
             for start in range(0, done, FRAME_SAMPLES):
                 frame = self._make(self._played[start : start + FRAME_SAMPLES])
                 self._apm.process_reverse_stream(frame)
-        except RuntimeError as exc:
+        except Exception as exc:  # any failure: the microphone must keep working
             self._warn(exc)
         self._played = self._played[done:]
 
@@ -89,7 +89,7 @@ class LiveKitEchoCanceller:
                 self._apm.process_stream(frame)
                 cleaned = np.frombuffer(bytes(frame.data), np.int16)
                 out[start : start + FRAME_SAMPLES] = cleaned.astype(np.float32) / 32767
-        except RuntimeError as exc:
+        except Exception as exc:  # any failure: the microphone must keep working
             self._warn(exc)
         self._heard = self._heard[done:]
         return np.clip(out, -1.0, 1.0)
@@ -97,7 +97,7 @@ class LiveKitEchoCanceller:
     def _make(self, samples: AudioArray) -> Any:
         return self._frame(_to_int16(samples), CAPTURE_SAMPLE_RATE, 1, FRAME_SAMPLES)
 
-    def _warn(self, exc: RuntimeError) -> None:
+    def _warn(self, exc: Exception) -> None:
         if not self._failed:
             log.warning("echo cancellation failed, the microphone goes through as heard: %s", exc)
             self._failed = True
@@ -106,9 +106,10 @@ class LiveKitEchoCanceller:
         before = self._heard_total
         self._heard_total += heard
         if before // DRIFT_LOG_SAMPLES != self._heard_total // DRIFT_LOG_SAMPLES:
-            log.debug(
-                "echo reference: %d samples played, %d heard (ratio %.6f)",
+            log.info(
+                "echo reference: %d samples played, %d heard, %+d apart (ratio %.6f)",
                 self._played_total,
                 self._heard_total,
+                self._played_total - self._heard_total,
                 self._played_total / self._heard_total,
             )

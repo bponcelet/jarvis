@@ -339,11 +339,11 @@ The rejected options were a separate transcription process (more latency) and an
 
 **Feasibility, on generated arrays** (a speech-like signal through a generated, causal room)
 - The echo drops by 30 dB (150 ms of delay) to 64 dB (300 ms) once AEC3 has converged (3 s); a person speaking over Jarvis loses 3 to 5 dB (speech-shaped noise).
-- The reference must come before its echo: given 20 ms after it, only 1.5 dB is removed; given up to 250 ms early, 63 dB. Taking it in the output callback, as the samples go to the sound card, always puts it first. Stating the delay (`set_stream_delay_ms`) made no difference.
+- The reference must come before its echo: given 20 ms after it, only 1.5 dB is removed; given up to 250 ms early, 63 dB. Taking it in the output callback, as the samples go to the sound card, puts it first as long as the output latency is longer than one output block plus about 2 ms (true of WASAPI's shared mode). Stating the delay (`set_stream_delay_ms`) made no difference.
 - With Kokoro's voice through a generated room, scored by Silero (in memory): Jarvis's echo goes from 90 % of frames heard as speech to 0 %, from the first answer. A person speaking over Jarvis is turned down too, by 9 to 12 dB (AEC3's suppressor during double talk): Silero still hears 58 to 69 % of their frames when they are as loud as the echo or louder, 18 to 25 % when quieter.
 - Through `EndOfSpeech` (Silero, the M1-08 gate, 300 ms): Jarvis alone never interrupts itself, with or without AEC. A person 1.3 to 2.6 times as loud as the echo interrupts in 475 ms with AEC, never without (the gate alone needs 3 to 4 times). Quieter than the echo, or with a very loud echo (gain 1 at 10 ms), neither interrupts: the key still does.
 - CPU: 0.14 ms per 20 ms block (0.7 % of one core) on the dev laptop. The APM releases whole 10 ms frames: with 20 ms device blocks at 48 kHz, captured audio is up to 20 ms late (8 ms on average).
-- From the review: AEC3 assumes the speaker and the microphone share a clock. With two devices that drift (100 ppm in simulation), the echo can come back for a minute or more after about 5 minutes. Sample counts are logged once a minute at DEBUG; compensation is a follow-up if it shows.
+- From the review: AEC3 assumes the speaker and the microphone share a clock. With two devices that drift (100 ppm in simulation), the echo can come back for a minute or more after about 5 minutes. Sample counts are logged once a minute at INFO; compensation is a follow-up if it shows.
 
 **Acceptance criteria**
 - [x] With the extra, the echo of a generated room (20, 100 and 300 ms of delay) drops by more than 20 dB and a person speaking over it loses less than 8 dB (`tests/backends/test_livekit_aec.py`, skipped without the extra).
