@@ -1,9 +1,13 @@
 id: time_and_timers
 version: 0.1.0
 scope: household            # personal | household
-transport: in-process       # prototype; an MCP server over stdio from milestone M2
-entry: jarvis.plugins.time_and_timers:create
+transport: stdio            # its own process, an MCP server (ADR 0018)
+command: [python, -m, jarvis.plugins.time_and_timers]
+entry: jarvis.plugins.time_and_timers:create   # the same handlers, for tests
 secrets: []
+config: [household.timezone, timers.ring_interval_s, timers.ring_timeout_s]
+events: true                # rings (M2-03)
+stop: timer.stop            # what "stop" calls, with the ring ids
 capability:                 # what Jarvis is told it can do, per language (M1-15)
   fr: gérer des minuteurs
   en: manage timers
@@ -71,5 +75,44 @@ tools:
           type: string
           description: The timer asked about, or "all".
       required: [label]
+  - name: timer.stop
+    description: Stop the timers ringing under these ring ids ("stop").
+    hidden: true            # called by Jarvis on "stop", never offered to the model
+    timeout_s: 2            # "stop" is confirmed at once, or not at all
+    category: timers        # allowed for every role, guests included
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        ring_ids:
+          type: array
+          items: {type: string}
+          description: The rings to stop.
+      required: [ring_ids]
+  - name: timer.export
+    description: The person's timers, for the right to their data (spec, section 6).
+    hidden: true            # called by the console (M6), never offered to the model
+    category: timers
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is exported.}
+      required: [profile_id]
+  - name: timer.erase
+    description: Erase the person's timers, for the right to erasure (spec, section 6).
+    hidden: true            # irreversible: `policy` asks for a confirmation (M3)
+    category: timers
+    side_effect: irreversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is erased.}
+      required: [profile_id]
 notes: >
-  Timers live in memory: a restart loses them. Labels are never logged.
+  Running timers are kept in data/plugins/time_and_timers/timers.sqlite3 and survive a
+  crash; one that ended meanwhile rings late within 10 minutes, or is reported missed.
+  Labels are never logged.

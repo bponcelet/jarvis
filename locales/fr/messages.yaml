@@ -48,6 +48,11 @@ timer.started_unnamed: "C'est parti pour {duration}."
 timer.done_unnamed: "Le minuteur est terminé."
 timer.stopped_unnamed: "Minuteur arrêté."
 timer.not_found_unnamed: "Je ne trouve pas de minuteur."
+# M2-03: a timer that ended while its plugin was down rings late, or is reported.
+timer.late: "Le minuteur {name} s'est terminé pendant que j'étais indisponible."
+timer.late_unnamed: "Le minuteur s'est terminé pendant que j'étais indisponible."
+timer.missed: "Le minuteur {name} s'est terminé pendant que j'étais indisponible, il y a plus de dix minutes."
+timer.missed_unnamed: "Un minuteur s'est terminé pendant que j'étais indisponible, il y a plus de dix minutes."
 # Noms qui veulent dire « pas de nom », séparés par | ; le premier sert de nom.
 timer.generic_labels: "minuteur|minuterie|timer|chrono|chronomètre|compte à rebours"
 # Phrases du modèle qui prétendent avoir lancé un minuteur : sans minuteur lancé dans le tour, elles ne sont pas dites.

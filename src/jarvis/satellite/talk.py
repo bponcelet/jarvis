@@ -54,7 +54,7 @@ from jarvis.services.orchestrator.turn_log import (
     TurnRecord,
     utc_now,
 )
-from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
+from jarvis.services.tool_hub.plugin import PluginEvent
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import AudioSettings, TimerSettings, WakeWordSettings
 from jarvis.shared.engines import (
@@ -68,11 +68,15 @@ from jarvis.shared.engines import (
     VoiceActivityDetector,
     WakeWordDetector,
 )
+from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import is_phrase, t
 from jarvis.shared.sentences import sentences
 from jarvis.shared.spoken import spoken_form
 
 log = logging.getLogger(__name__)
+
+MAX_NOTES = 8  # plugin messages waiting for the next answer
+MAX_STOPPED = 256  # ring ids remembered as stopped
 
 TARGET_FIRST_AUDIO_MS = 1800
 
@@ -151,6 +155,9 @@ class Talk:
 
     Answers and timer rings share the speaker, one at a time: a ring waits for the
     answer being spoken, and never plays while the key is held.
+
+    The timers live in their plugin's process (M2-03): Jarvis plays the rings it is told
+    about (`on_event`), and "stop" calls the plugin's stop tool through `policy`.
     """
 
     def __init__(
@@ -201,11 +208,55 @@ class Talk:
         self.on_finished: Callable[[], None] | None = None
         self._conversation_id = f"conv_{uuid.uuid4().hex}"
         rings = timer_settings or TimerSettings()
-        self.timers = Timers(
-            self._ring, ring_interval_s=rings.ring_interval_s, ring_timeout_s=rings.ring_timeout_s
-        )
-        self.registry: ToolRegistry | None = None
+        # A ring not heard again for this long has stopped by itself (its timeout).
+        self._ring_gone_s = max(60.0, 3 * rings.ring_interval_s)
+        self._rings: dict[str, tuple[str, float]] = {}  # ring id: plugin, last heard
+        self._stopped: set[str] = set()  # ring ids "stop" ended: a late ring is ignored
+        self._playing: dict[str, asyncio.Task[None]] = {}  # one playback per ring id
+        self._notes: list[PluginEvent] = []  # said after the next answer (`timer.missed`)
+        self._closed = False  # Jarvis is stopping: no ring starts any more
+        self._registry: ToolRegistry | None = None
         self.timings: list[TurnTimings] = []
+
+    @property
+    def registry(self) -> ToolRegistry | None:
+        return self._registry
+
+    @registry.setter
+    def registry(self, registry: ToolRegistry | None) -> None:
+        self._registry = registry
+        if registry is not None:
+            registry.on_event = self.on_event
+
+    async def on_event(self, plugin_id: str, event: PluginEvent) -> None:
+        """A plugin's event (ADR 0018): a ring is played, a message waits for the next
+        answer. Returns at once: the plugin is not held while Jarvis speaks."""
+        if self._closed:
+            return
+        if event.kind == "message":
+            if len(self._notes) < MAX_NOTES:
+                self._notes.append(event)
+            return
+        ring_id = event.ring_id or event.event_id
+        if ring_id in self._stopped:
+            return
+        self._rings[ring_id] = (plugin_id, time.monotonic())
+        if ring_id in self._playing:
+            return  # the previous ring is still playing: rings do not pile up
+        task = asyncio.create_task(self._ring(event, ring_id))
+        self._playing[ring_id] = task
+        task.add_done_callback(lambda _: self._playing.pop(ring_id, None))
+
+    async def close(self) -> None:
+        """Jarvis is stopping: silence the rings being played, and start no other."""
+        self._closed = True
+        await self._silence()
+
+    async def _silence(self) -> None:
+        tasks = list(self._playing.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     def _local_now(self) -> datetime:
         assert self._zone is not None
@@ -303,7 +354,7 @@ class Talk:
         )
         # Commands without the model; written before speaking, which a key press may cut.
         if is_stop(question, lang, self._name):
-            said = self._stop()
+            said = await self._stop(lang)
             self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
 
             async def confirmations() -> AsyncIterator[AudioChunk]:
@@ -357,6 +408,10 @@ class Talk:
                         timings.first_token = since_release()
                     yield piece
 
+        # What plugins left for the next turn (a timer missed during a crash, M2-03): said
+        # after the answer, which keeps its latency.
+        notes = list(self._notes)
+
         async def speech() -> AsyncIterator[AudioChunk]:
             async with _closing(sentences(text())) as spoken:
                 async for sentence in spoken:
@@ -371,11 +426,20 @@ class Talk:
                             if timings.first_audio is None:
                                 timings.first_audio = since_release()
                             yield chunk
+            for note in notes:
+                said = note.speech()
+                self._print(f"        {said}")
+                audio = self._synthesize(said, note.lang)
+                async with _closing(audio):
+                    async for chunk in audio:
+                        yield chunk
 
         try:
             async with self._speaking:
                 timings.interrupted = not await self._speaker.play(speech())
                 self._played_all = not timings.interrupted
+                if not timings.interrupted:
+                    self._notes = [note for note in self._notes if note not in notes]
         except asyncio.CancelledError:
             timings.interrupted = True
             self._print(timings.line())
@@ -443,29 +507,64 @@ class Talk:
                 text = t("trial.noted", lang)
         return text
 
-    def _stop(self) -> dict[str, str]:
-        """ "Stop" without the model: the speech is already cut; stop ringing timers.
+    async def _stop(self, lang: str) -> dict[str, str]:
+        """ "Stop" without the model (ADR 0018): the speech is already cut and the local
+        ring silenced; each ringing plugin's stop tool runs through `policy`.
 
         Returns what to say, with its language."""
-        stopped = self.timers.stop_ringing()
         self._print("(stop)")
-        return {timer_speech("stopped", timer.label, timer.lang): timer.lang for timer in stopped}
+        now = time.monotonic()
+        ringing: dict[str, set[str]] = {}
+        for ring_id, (plugin_id, heard) in self._rings.items():
+            if now - heard < self._ring_gone_s:  # older ones stopped at their timeout
+                ringing.setdefault(plugin_id, set()).add(ring_id)
+        self._rings.clear()
+        if len(self._stopped) > MAX_STOPPED:
+            self._stopped.clear()  # old ids: their plugins stopped ringing them long ago
+        self._stopped.update(ring_id for ids in ringing.values() for ring_id in ids)
+        await self._silence()
+        registry = self._registry
+        if registry is None or not ringing:
+            return {}
+        outcomes = await asyncio.gather(
+            *(
+                registry.stop(
+                    plugin_id,
+                    ring_ids,
+                    conversation_id=self._conversation_id,
+                    profile_id=None,  # until voices are recognised (M3)
+                    lang=lang,
+                )
+                for plugin_id, ring_ids in ringing.items()
+            )
+        )
+        said: dict[str, str] = {}
+        for outcome in outcomes:
+            if outcome is None:
+                continue
+            if outcome.status is ToolStatus.DONE:
+                if outcome.speech:
+                    said[outcome.speech] = lang
+            else:  # the plugin is down, or `policy` said no: never a silent failure
+                said[outcome.speech or t("tool.failed", lang)] = lang
+        return said
 
-    async def _ring(self, timer: Timer) -> None:
+    async def _ring(self, event: PluginEvent, ring_id: str) -> None:
         if self._listening:
             return
         async with self._speaking:
-            if self._listening:
+            if self._listening or ring_id in self._stopped:
                 return
-            self._print(f"(timer {timer.label} ringing)")
+            name = event.values.get("name")
+            self._print(f"(timer {name} ringing)" if name else "(timer ringing)")
             # The words are synthesized first, then played apart from the chime: barge-in
             # learns how loud Jarvis is from its first sound, and the chime is not speech.
             words: list[AudioChunk] = []
             with contextlib.suppress(EngineUnavailableError):  # the chime alone still rings
-                speech = self._synthesize(timer_speech("done", timer.label, timer.lang), timer.lang)
+                speech = self._synthesize(event.speech(), event.lang)
                 async with _closing(speech):
                     words = [chunk async for chunk in speech]
-            if self._listening:
+            if self._listening or ring_id in self._stopped:
                 return
             played = await self._speaker.play(_chunks([chime()]))
             if played and words and not self._listening:
@@ -513,7 +612,7 @@ async def run_talk(
     open_output: streams.OutputOpener = streams.open_output,
     out: TextIO = sys.stdout,
     warm_up: bool = True,
-    tools: Callable[[Timers], ToolRegistry] | None = None,
+    tools: Callable[[], ToolRegistry] | None = None,
     timer_settings: TimerSettings | None = None,
     temperature: float = 0.15,
     memory: FactStore | None = None,
@@ -537,7 +636,7 @@ async def run_talk(
     `personality`: the text of the personality core, sent first in the system prompt (P-07).
     `turn_log`, `trial_log`: where turns and noted failures are written (P-08).
 
-    `tools`: builds the tool registry around the timers of this conversation (P-05).
+    `tools`: builds the tool registry; its plugins' rings play here (P-05, M2-03).
     `memory`: the remembered facts, sent with each question (P-06).
     `timezone`: the household's; each question carries its local date and time (M1-12).
 
@@ -587,7 +686,7 @@ async def run_talk(
             min_confidence=min_confidence,
         )
         if tools is not None:
-            talk.registry = tools(talk.timers)
+            talk.registry = tools()
         capabilities = talk.registry.capabilities(None, languages[0]) if talk.registry else []
         conversation.system = system_prompt(
             personality, assistant_name, languages[0], capabilities=capabilities
@@ -663,7 +762,7 @@ async def run_talk(
         finally:
             talk.interrupt()
             await talk.wait()
-            await talk.timers.close()
+            await talk.close()
             if starting is not None:
                 starting.cancel()
                 await asyncio.gather(starting, return_exceptions=True)

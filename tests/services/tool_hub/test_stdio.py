@@ -24,7 +24,9 @@ from mcp_types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from jarvis.evals.tools import fixed_world
 from jarvis.evals.world import EvalPlugins, WorldServer
+from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import Policy
+from jarvis.services.scheduler.timers import Timer, TimerStore
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -36,9 +38,16 @@ from jarvis.services.tool_hub.stdio import (
     outcome_from,
     plugin_environment,
 )
-from jarvis.shared.config import JarvisConfig, LLMSettings, MemorySettings, ToolSettings
+from jarvis.shared.config import (
+    JarvisConfig,
+    LLMSettings,
+    MemorySettings,
+    TimerSettings,
+    ToolSettings,
+)
 from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
+from jarvis.shared.i18n import t
 
 from .mcp_probe import STDERR_MARK
 
@@ -203,6 +212,30 @@ async def test_a_crashed_plugin_fails_then_restarts_after_a_minute(
         await close(tools)
 
 
+async def test_a_plugin_that_rings_is_restarted_without_waiting_for_a_call(
+    plugins: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Its timers must ring after a crash while idle (M2-03), within the restart window.
+    monkeypatch.setattr("jarvis.services.tool_hub.stdio.REVIVE_POLL_S", 0.05)
+    clock = Clock()
+    tools = load(plugins, host_for(tmp_path, clock=clock), tmp_path)
+    assert tools.host is not None
+    plugin = tools.host.plugins["probe"]
+    try:
+        assert (await run(tools, "meta")).status is ToolStatus.DONE
+        assert (await run(tools, "crash")).status is ToolStatus.FAILED
+        await asyncio.sleep(0.3)
+        assert not plugin.running  # not before the window
+        clock.now += 61
+        for _ in range(200):
+            if plugin.running:
+                break
+            await asyncio.sleep(0.05)
+        assert plugin.running  # no call made it start
+    finally:
+        await close(tools)
+
+
 async def test_policy_is_checked_again_at_execution(plugins: Path, tmp_path: Path) -> None:
     host = host_for(tmp_path)
     tools = load(plugins, host, tmp_path)
@@ -308,6 +341,21 @@ def test_web_search_gets_neither_the_memory_nor_another_plugins_settings(
     process = plugin.plugins["web_search"].parameters()
     assert process.command == sys.executable  # never a Windows Store alias
     assert process.args == ["-P", "-m", "jarvis.plugins.web_search"]  # -P: not its folder
+
+
+@pytest.mark.parametrize(
+    ("db_path", "expected"),
+    [("data/memory.sqlite3", "{folder}/data/memory.sqlite3"), (":memory:", ":memory:")],
+)
+def test_the_memory_plugin_gets_the_memory_s_file_from_jarvis_s_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_path: str, expected: str
+) -> None:
+    # The plugin runs in its own folder: a relative path would open another file (M2-03).
+    monkeypatch.chdir(tmp_path)
+    memory = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
+    settings = config(tmp_path).model_copy(update={"memory": MemorySettings(db_path=db_path)})
+    sent = json.loads(plugin_environment(memory, settings)[CONFIG_ENV])
+    assert sent == {"memory": {"db_path": str(Path(expected.format(folder=tmp_path)))}}
 
 
 def test_only_python_modules_of_the_repository_are_trusted() -> None:
@@ -567,3 +615,206 @@ def test_what_a_plugin_sent_stays_out_of_the_sdks_logs(
         logging.getLogger("mcp.client.stdio").exception("Failed to parse JSONRPC message")
     (record,) = [r for r in caplog.records if r.name == "mcp.client.stdio"]
     assert STDERR_MARK not in caplog.text and "ValueError" in record.getMessage()
+
+
+# M2-03: the repository's timers plugin in its own process.
+
+
+def timers_config(tmp_path: Path) -> JarvisConfig:
+    rings = TimerSettings(ring_interval_s=2.0, ring_timeout_s=10.0)  # the shortest allowed
+    return config(tmp_path).model_copy(update={"timers": rings})
+
+
+def timers_plugin(tmp_path: Path) -> ToolRegistry:
+    return ToolRegistry.load(
+        PluginServices(config=timers_config(tmp_path)),
+        without=("memory", "weather", "web_search"),
+    )
+
+
+async def heard_events(tools: ToolRegistry) -> list[tuple[float, PluginEvent]]:
+    heard: list[tuple[float, PluginEvent]] = []
+
+    async def sink(plugin_id: str, event: PluginEvent) -> None:
+        assert plugin_id == "time_and_timers"
+        heard.append((time.monotonic(), event))
+
+    tools.on_event = sink
+    await tools.start()
+    return heard
+
+
+async def call(tools: ToolRegistry, name: str, **arguments: Any) -> ToolOutcome:
+    request = ToolCallRequest(id="c1", name=name, arguments=arguments)
+    return (await tools.run(request, conversation_id="c", profile_id=None, lang="fr"))[1]
+
+
+async def until(condition: Any, timeout_s: float) -> None:
+    deadline = time.monotonic() + timeout_s
+    while not condition() and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+
+
+async def test_the_timers_plugin_rings_repeats_and_stops_from_its_own_process(
+    tmp_path: Path,
+) -> None:
+    tools = timers_plugin(tmp_path)
+    try:
+        heard = await heard_events(tools)
+        started = await call(tools, "timer_start", label="pâtes", minutes=1 / 60)
+        assert started.status is ToolStatus.DONE
+        ends = time.monotonic() + 1.0
+        await until(lambda: len(heard) >= 2, 6.0)
+        (first, ring), (second, _) = heard[:2]
+        assert first - ends < 1.0  # within 1 s of its end
+        assert second - first == pytest.approx(2.0, abs=0.5)  # it repeats
+        assert ring.speech() == "Le minuteur pâtes est terminé."
+
+        assert ring.ring_id is not None
+        stop = await tools.stop(
+            "time_and_timers", [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"
+        )
+        assert stop is not None and stop.speech == "Minuteur pâtes arrêté."
+        count = len(heard)
+        await asyncio.sleep(2.5)
+        assert len(heard) == count  # silent after "stop"
+    finally:
+        await tools.aclose()
+
+
+SECTIONS = {"llm", "memory", "timers", "tools"}  # what the plugin needs
+TIMERS_KILLED = """
+import asyncio, json, sys
+from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.shared.config import JarvisConfig
+from jarvis.shared.engines import ToolCallRequest
+
+async def main():
+    config = JarvisConfig.model_validate(json.loads(sys.argv[1]))
+    tools = ToolRegistry.load(
+        PluginServices(config=config), without=("memory", "weather", "web_search")
+    )
+    for label, minutes in (("riz", 10), ("œufs", 1 / 60)):
+        request = ToolCallRequest(
+            id="c1", name="timer_start", arguments={"label": label, "minutes": minutes}
+        )
+        await tools.run(request, conversation_id="c", profile_id=None, lang="fr")
+    print("started", flush=True)
+    await asyncio.sleep(60)
+
+asyncio.run(main())
+"""
+
+
+async def test_timers_survive_a_crash_and_one_that_ended_meanwhile_rings_late(
+    tmp_path: Path,
+) -> None:
+    settings = timers_config(tmp_path)
+    jarvis = subprocess.Popen(
+        [sys.executable, "-c", TIMERS_KILLED, settings.model_dump_json(include=SECTIONS)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert jarvis.stdout is not None
+        line = await asyncio.wait_for(asyncio.to_thread(jarvis.stdout.readline), 30)
+        assert line.strip() == "started"
+        jarvis.kill()  # Jarvis and its plugin die: nothing is cleaned up
+        jarvis.wait(10)
+    finally:
+        if jarvis.poll() is None:
+            jarvis.kill()
+    await asyncio.sleep(1.5)  # the 1 s timer ends while the plugin is down
+
+    tools = timers_plugin(tmp_path)
+    try:
+        heard = await heard_events(tools)
+        await until(lambda: bool(heard), 5.0)
+        (_, late), *_ = heard
+        assert late.speech() == "Le minuteur œufs s'est terminé pendant que j'étais indisponible."
+        listed = await call(tools, "timer_list", label="all")
+        (rice,) = listed.data["timers"]
+        assert rice["label"] == "riz" and rice["remaining_s"] == pytest.approx(600, abs=30)
+    finally:
+        await tools.aclose()
+
+
+async def test_the_memory_plugin_writes_the_store_jarvis_reads(tmp_path: Path) -> None:
+    # ADR 0018's exception: the plugin writes the memory service's file; the recall that
+    # builds each question's context reads it in Jarvis's process.
+    settings = config(tmp_path)
+    store = FactStore(settings.memory.db_path)
+    tools = ToolRegistry.load(
+        PluginServices(config=settings), without=("time_and_timers", "weather", "web_search")
+    )
+    try:
+        saved = await call(tools, "memory_remember", fact="le chat s'appelle Moustache")
+        assert saved.status is ToolStatus.DONE
+        assert [fact.text for fact in store.all()] == ["le chat s'appelle Moustache"]
+        forgotten = await call(tools, "memory_forget", fact="le chat")
+        assert forgotten.status is ToolStatus.DONE and store.all() == []
+    finally:
+        await tools.aclose()
+        store.close()
+
+
+async def test_the_latency_suite_s_plugins_start_afresh_outside_the_household_s_files(
+    tmp_path: Path,
+) -> None:
+    plugins = EvalPlugins(config(tmp_path), set_by_case=frozenset())
+    folder = Path(plugins.config.tools.plugin_data_dir).parent
+    assert folder != tmp_path and Path(plugins.config.memory.db_path).parent == folder
+    try:
+        await plugins.open()
+        memory = plugins.memory()
+        memory.add("le chat s'appelle Moustache", "fr")
+        memory.close()
+        tools = plugins.registry(fixed_world(), timers=None, memory=None)
+        assert (await call(tools, "timer_start", label="riz", minutes=10)).status is ToolStatus.DONE
+        forgotten = await call(tools, "memory_forget", fact="le chat")
+        assert forgotten.status is ToolStatus.DONE  # the plugin's process wrote the file
+
+        await plugins.reset(tools)
+        assert (await call(tools, "timer_list", label="all")).data["timers"] == []
+        memory = plugins.memory()
+        memory.add("la lessive est le mardi", "fr")
+        memory.close()
+        memory = plugins.memory()
+        assert memory.all() == []  # emptied for each request
+        memory.close()
+    finally:
+        await plugins.aclose()
+    assert not folder.exists()
+
+
+async def test_what_the_timers_plugin_restores_is_heard_at_once(tmp_path: Path) -> None:
+    # Restored before Jarvis listens (review of M2-03): read when the listen starts, not
+    # at the next ring, 10 s later by default.
+    settings = config(tmp_path).model_copy(update={"timers": TimerSettings()})
+    store = TimerStore(Path(settings.tools.plugin_data_dir) / "time_and_timers" / "timers.sqlite3")
+    now = time.time()
+    store.save(Timer("gâteau", 60, "fr", ends_at=now - 1200))  # missed
+    store.save(Timer("œufs", 60, "fr", ends_at=now - 30))  # late
+    store.close()
+    tools = ToolRegistry.load(
+        PluginServices(config=settings), without=("memory", "weather", "web_search")
+    )
+    try:
+        heard = await heard_events(tools)
+        await until(lambda: len(heard) >= 2, 3.0)
+        said = {(event.kind, event.speech()) for _, event in heard}
+        assert said == {
+            ("message", t("timer.missed", "fr", name="gâteau")),
+            ("ring", t("timer.late", "fr", name="œufs")),
+        }
+    finally:
+        await tools.aclose()
+
+
+async def test_a_closed_plugin_does_not_start_again(plugins: Path, tmp_path: Path) -> None:
+    tools = load(plugins, host_for(tmp_path), tmp_path)
+    assert (await run(tools, "meta")).status is ToolStatus.DONE
+    await close(tools)
+    outcome = await run(tools, "meta")
+    assert outcome.status is ToolStatus.FAILED and "not running" in outcome.summary

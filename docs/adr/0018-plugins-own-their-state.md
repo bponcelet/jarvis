@@ -72,3 +72,27 @@ Out of process, internal plugins lose what they had for free. A timer rang throu
 - **Isolation is partial.** All plugins run as the same OS user, so one could still open another's file by path. OS-level isolation (another user, a sandbox) is deferred to M6 or M12.
 - **Every internal tool call crosses a process boundary.** M2-02 and M2-03 measure the cost on the tool and fast paths.
 - **`in-process` stays for tests only** (fake plugins); `plugins/` holds MCP servers.
+
+## Follow-up (M2-03)
+
+The timers and the memory now run in their own processes too.
+
+**Timers**
+- They are kept in `data/plugins/time_and_timers/timers.sqlite3`, one row per running timer, committed at each change. Jarvis stopping or crashing leaves them there.
+- At start, a timer still running goes on. One that was ringing rings again for the rest of its `ring_timeout_s`, as "done": the family heard it at least once, so it is never "late" or "missed". One that ended unheard less than 10 minutes ago rings late (`timer.late`). An older one is dropped and reported as a `message` event (`timer.missed`), said after the next answer.
+- What a plugin publishes before Jarvis listens (the restored timers) is read as soon as the listen starts. Event ids carry a per-process part: a restarted plugin's rings are not taken for repeats.
+- A plugin that sends events is restarted by Jarvis without waiting for a call, at most once per minute: after a crash while idle, its timers still ring, up to a minute late.
+- Hidden tools never count towards the tool budget nor go through the tool selection.
+- Each ring is an event with the timer's `ring_id`, repeated every `ring_interval_s` until "stop" or `ring_timeout_s`. Jarvis plays one ring at a time per ring id: repeats that arrive while one plays are dropped, so the plugin is never held by the speaker.
+- "Stop" sends the ring ids heard in the last `max(60 s, 3 × ring_interval_s)` to the plugin's `stop` tool (`timer.stop`, hidden, category `timers`) through `ToolRegistry.stop`, which goes through `policy` like any call. The model calling a hidden tool gets "unknown tool".
+
+- **Data rights.** The hidden `timer.export` and `timer.erase(profile_id)` cover the stored timers. Timers have no owner until voices are recognised (M3), so both cover the household's timers. `erase` is irreversible: `policy` asks for a confirmation, which comes with M3. Nothing calls either tool yet: who may (the person, or a parent; never a guest) comes with M3's profiles, along with that confirmation, and timers get their `profile_id` then, so that both are filtered per person. A row is deleted when its timer is stopped, cancelled or has rung to its end; while Jarvis is not running, rows stay until the next start. A damaged file is deleted, never copied.
+
+**Memory**
+- The plugin opens the memory service's file (`memory.db_path`), the only plugin allowed the `memory` section: the manifest loader refuses it to any other plugin.
+- The recall that builds each question's context stays in Jarvis's process and reads the same file.
+
+**Evaluations**
+- The tool-calling suite keeps the timers and the memory in Jarvis's process: each case sets running timers and remembered facts before it runs.
+- The latency suite runs every plugin in its own process, in a temporary folder with its own memory file, so that it measures the cost of the boundary. The memory file is emptied and the timers cancelled between requests.
+

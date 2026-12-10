@@ -94,6 +94,17 @@ async def test_an_ambiguous_forget_deletes_nothing_and_asks(
     )
 
 
+async def test_an_ambiguous_forget_of_long_facts_fits_the_result_envelope(
+    tools: dict[str, Handler], store: FactStore
+) -> None:
+    # Over stdio, a speech beyond 500 characters would be lost (review of M2-03).
+    for sport in ("le tennis", "le football", "la natation"):
+        store.add(f"ta fille aime {sport} " + "et beaucoup d'autres choses encore " * 7, "fr")
+    outcome = await call(tools, "memory.forget", fact="ta fille aime beaucoup d'autres choses")
+    assert outcome.status is ToolStatus.FAILED and outcome.speech is not None
+    assert len(outcome.speech) <= 500 and outcome.speech.count("…") == 3
+
+
 async def test_an_empty_fact_is_invalid(tools: dict[str, Handler]) -> None:
     with pytest.raises(ValidationError):
         await call(tools, "memory.remember", fact="")

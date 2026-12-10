@@ -8,16 +8,18 @@ Each manifest says, in `capability`, what the plugin lets Jarvis do, in every la
 
 A tool may give `examples`: requests it answers, per language. They are never shown to the model; with more tools than the budget of 8, they help choose the tools of a turn (ticket M2-01). Write requests a family would say, not the evaluation cases.
 
-**Each plugin is an MCP server in its own process** ([ADR 0018](../docs/adr/0018-plugins-own-their-state.md), ticket M2-02).
+**Each plugin is an MCP server in its own process** ([ADR 0018](../docs/adr/0018-plugins-own-their-state.md), tickets M2-02 and M2-03): weather, web search, the timers and the memory.
 
 - **Manifest.** `transport: stdio`, with the `command` that starts it: `[python, -m, jarvis.plugins.<id>]`. `python` is Jarvis's own interpreter.
 - **Module.** The plugin's module keeps its factory, the `entry` "module:function", which returns one handler per tool. It ends with `main("<id>", create)` from `jarvis.services.tool_hub.serve`, which serves those handlers over stdio.
-- **Tests.** They load the same `entry` in process (`ToolRegistry.load(..., in_process=True)`). `transport: in-process` stays for test plugins, and for the timers and memory until M2-03.
-- **Configuration.** `config` lists the settings the plugin receives, such as `[tools.searxng_url]`. Only those settings reach its process, through `JARVIS_PLUGIN_CONFIG`, and only from the `household`, `timers` and `tools` sections. No secret, `.env` file or Jarvis variable does. The MCP SDK adds about a dozen system variables Windows needs to start a process (PATH, SYSTEMROOT, TEMP, the user's folders).
-- **Files.** The process runs in `data/plugins/<id>/`, where it keeps its own data; that folder is not on its `sys.path` (`-P`). Its stderr goes to `stderr.log` there, never into Jarvis's logs. It logs at WARNING: never log a request's arguments or URL.
+- **Tests.** They load the same `entry` in process (`ToolRegistry.load(..., in_process=True)`). `transport: in-process` stays for test plugins only. In process, a plugin's events reach the registry's `on_event` as they would over stdio.
+- **Configuration.** `config` lists the settings the plugin receives, such as `[tools.searxng_url]`. Only those settings reach its process, through `JARVIS_PLUGIN_CONFIG`, and only from the `household`, `timers` and `tools` sections; `memory` is for the memory plugin alone. A setting ending in `_path` arrives absolute, since the plugin runs in its own folder. No secret, `.env` file or Jarvis variable does. The MCP SDK adds about a dozen system variables Windows needs to start a process (PATH, SYSTEMROOT, TEMP, the user's folders).
+- **Files.** The process runs in `data/plugins/<id>/` (`services.data_dir`), where it keeps its own data; that folder is not on its `sys.path` (`-P`). Its stderr goes to `stderr.log` there, never into Jarvis's logs. It logs at WARNING: never log a request's arguments or URL.
 - **Timeout.** `timeout_s` sets it per tool (default 10 s); a slower call answers `failed`.
 - **Hidden tools.** `hidden: true` marks a tool Jarvis calls itself, never the model: stop, export, erase.
 - **Events.** With `events: true`, the plugin tells Jarvis about a ring or a reminder through `services.publish(PluginEvent(...))`. An event names a message of the locales, never free text, and only the repository's plugins are heard.
+- **Rings and "stop".** A ring carries a `ring_id`, the same at each repeat. `stop` names the plugin's hidden tool that "stop" calls, through `policy`, with the ring ids Jarvis heard (`timer.stop`). A `message` event waits for the next answer and is said after it (`timer.missed`).
+- **Start and stop.** `services.on_start` and `services.on_stop` hold what runs when the plugin starts serving and when it stops: the timers plugin restores its timers from `timers.sqlite3`, then closes the file.
 - **HTTP client.** Build one client per plugin with `SharedClient`, not one per call: creating an `httpx.AsyncClient` costs about 150 ms on Windows.
 
 Two rules come from Ollama 0.21 with Mistral Small 3.2, which otherwise drops the call silently (no text, no error); the manifest loader enforces them:

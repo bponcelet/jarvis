@@ -48,6 +48,11 @@ timer.started_unnamed: "Starting {duration}."
 timer.done_unnamed: "The timer is done."
 timer.stopped_unnamed: "Timer stopped."
 timer.not_found_unnamed: "I can't find a timer."
+# M2-03: a timer that ended while its plugin was down rings late, or is reported.
+timer.late: "The {name} timer ended while I was unavailable."
+timer.late_unnamed: "The timer ended while I was unavailable."
+timer.missed: "The {name} timer ended while I was unavailable, more than ten minutes ago."
+timer.missed_unnamed: "A timer ended while I was unavailable, more than ten minutes ago."
 # Names that mean "no name", separated by |; the first one is used as the name.
 timer.generic_labels: "timer|countdown|stopwatch"
 # Model phrases claiming a timer was started: without a timer started in the turn, they are not said.

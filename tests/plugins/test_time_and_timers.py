@@ -1,18 +1,22 @@
-"""Time and timers plugin (ticket P-05): the model asks, the locales confirm."""
+"""Time and timers plugin (tickets P-05, M2-03): the model asks, the locales confirm."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+import sqlite3
+import time
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from jarvis.plugins.time_and_timers import create, spoken_duration
-from jarvis.services.scheduler.timers import Timer, Timers, timer_speech
-from jarvis.services.tool_hub.plugin import PluginServices, ToolContext
-from jarvis.shared.config import JarvisConfig, LLMSettings
+from jarvis.services.scheduler.timers import Timer, Timers, TimerStore, timer_speech
+from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolContext
+from jarvis.shared.config import JarvisConfig, LLMSettings, TimerSettings
 from jarvis.shared.events import ToolStatus
 
 CONTEXT = ToolContext(call_id="call_1", conversation_id="conv_1", profile_id=None, lang="fr")
@@ -126,3 +130,193 @@ async def test_listing_timers_goes_back_to_the_model(timers: Timers) -> None:
 def test_spoken_durations(seconds: int, fr: str, en: str) -> None:
     assert spoken_duration(seconds, "fr") == fr
     assert spoken_duration(seconds, "en") == en
+
+
+# M2-03: the plugin's own timers, as in its process: rings are events, kept in SQLite.
+
+FAST = TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=10.0)
+
+
+class Published:
+    def __init__(self) -> None:
+        self.events: list[PluginEvent] = []
+
+    async def __call__(self, event: PluginEvent) -> None:
+        self.events.append(event)
+
+
+async def until(condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    """Wait for `condition`, a bounded time: CI machines are slow (SQLite commits)."""
+    deadline = time.monotonic() + timeout_s
+    while not condition() and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+
+
+async def own(tmp_path: Path, published: Published) -> tuple[dict[str, Any], PluginServices]:
+    config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
+    services = PluginServices(config=config, publish=published, data_dir=tmp_path)
+    tools = dict(create(services))
+    for start in services.on_start:
+        await start()
+    return tools, services
+
+
+async def stopped(services: PluginServices) -> None:
+    for stop in services.on_stop:
+        await stop()
+
+
+async def test_a_ring_is_an_event_and_stop_names_its_ring_id(tmp_path: Path) -> None:
+    published = Published()
+    tools, services = await own(tmp_path, published)
+    try:
+        await tools["timer.start"]({"label": "pâtes", "minutes": 0.01}, CONTEXT)
+        assert published.events == []
+        await until(lambda: len(published.events) >= 2)  # after 1 s, every 50 ms
+        rings = [event for event in published.events if event.kind == "ring"]
+        assert len(rings) >= 2 and len({event.event_id for event in rings}) == len(rings)
+        ring = rings[0]
+        assert (ring.message, ring.values, ring.lang) == ("timer.done", {"name": "pâtes"}, "fr")
+        assert ring.speech() == "Le minuteur pâtes est terminé."
+
+        other = await tools["timer.stop"]({"ring_ids": ["timer_unknown"]}, CONTEXT)
+        assert other.status is ToolStatus.DONE and other.speech is None  # nothing to say
+        outcome = await tools["timer.stop"]({"ring_ids": [ring.ring_id]}, CONTEXT)
+        assert outcome.status is ToolStatus.DONE and outcome.speech == "Minuteur pâtes arrêté."
+        count = len(published.events)
+        await asyncio.sleep(0.15)
+        assert len(published.events) == count
+        store = TimerStore(tmp_path / "timers.sqlite3")
+        assert store.all() == []
+        store.close()
+    finally:
+        await stopped(services)
+
+
+async def test_running_timers_survive_the_plugin_s_restart(tmp_path: Path) -> None:
+    tools, services = await own(tmp_path, Published())
+    await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+    await stopped(services)  # a crash keeps the file as it is: each change is committed
+
+    tools, services = await own(tmp_path, Published())
+    try:
+        listed = await tools["timer.list"]({}, CONTEXT)
+        (timer,) = listed.data["timers"]
+        assert timer["label"] == "riz" and timer["remaining_s"] == pytest.approx(720, abs=3)
+    finally:
+        await stopped(services)
+
+
+async def test_a_timer_that_ended_meanwhile_rings_late_or_is_reported_missed(
+    tmp_path: Path,
+) -> None:
+    store = TimerStore(tmp_path / "timers.sqlite3")
+    now = time.time()
+    store.save(Timer("œufs", 60, "fr", ends_at=now - 60))  # 1 min ago: rings late
+    store.save(Timer("minuteur", 60, "fr", ends_at=now - 1200))  # 20 min ago: missed
+    store.close()
+    published = Published()
+    _, services = await own(tmp_path, published)
+    try:
+        await until(lambda: len({event.kind for event in published.events}) == 2)
+        said = {(event.kind, event.speech()) for event in published.events}
+        assert ("ring", "Le minuteur œufs s'est terminé pendant que j'étais indisponible.") in said
+        assert (
+            "message",
+            "Un minuteur s'est terminé pendant que j'étais indisponible, il y a plus de dix "
+            "minutes.",
+        ) in said
+    finally:
+        await stopped(services)
+
+
+def test_in_this_process_the_plugin_needs_timers_or_events() -> None:
+    with pytest.raises(ValueError, match="events"):
+        create(PluginServices(config=JarvisConfig(llm=LLMSettings(model="m"))))
+
+
+async def test_after_a_restart_a_ringing_timer_rings_on_under_new_event_ids(
+    tmp_path: Path,
+) -> None:
+    # Jarvis drops repeated event ids: a restarted process must not reuse them, and a
+    # timer it was ringing goes on, as "done", not "late" (review of M2-03).
+    first = Published()
+    tools, services = await own(tmp_path, first)
+    await tools["timer.start"]({"label": "pâtes", "minutes": 0.01}, CONTEXT)
+    await until(lambda: bool(first.events))  # it rings after 1 s
+    await stopped(services)
+    second = Published()
+    _, services = await own(tmp_path, second)
+    try:
+        await until(lambda: bool(second.events))
+        assert first.events and second.events
+        assert {e.event_id for e in first.events}.isdisjoint(e.event_id for e in second.events)
+        assert {e.ring_id for e in second.events} == {first.events[0].ring_id}
+        assert {e.message for e in second.events} == {"timer.done"}
+    finally:
+        await stopped(services)
+
+
+async def test_export_and_erase_cover_the_household_s_timers(tmp_path: Path) -> None:
+    tools, services = await own(tmp_path, Published())
+    try:
+        await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+        exported = await tools["timer.export"]({"profile_id": "p_1"}, CONTEXT)
+        ((timer,),) = [exported.data["timers"]]
+        assert (timer["label"], timer["lang"]) == ("riz", "fr") and timer["ends_at"].endswith(
+            "+00:00"
+        )
+        erased = await tools["timer.erase"]({"profile_id": "p_1"}, CONTEXT)
+        assert erased.status is ToolStatus.DONE
+        assert (await tools["timer.list"]({}, CONTEXT)).data["timers"] == []
+        store = TimerStore(tmp_path / "timers.sqlite3")
+        assert store.all() == []
+        store.close()
+    finally:
+        await stopped(services)
+
+
+@pytest.mark.parametrize(
+    "content", [b"not a database at all" * 100, b"SQLite format 3\x00" + b"\xff" * 4000]
+)
+async def test_a_damaged_timers_file_is_deleted_and_the_timers_still_work(
+    tmp_path: Path, content: bytes
+) -> None:
+    (tmp_path / "timers.sqlite3").write_bytes(content)
+    tools, services = await own(tmp_path, Published())
+    try:
+        started = await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+        assert started.status is ToolStatus.DONE
+        assert [path.name for path in tmp_path.iterdir()] == ["timers.sqlite3"]  # no copy
+    finally:
+        await stopped(services)
+
+
+async def test_stopping_many_timers_fits_the_result_envelope(timers: Timers) -> None:
+    tools = handlers(timers)
+    ids = set()
+    for index in range(30):
+        ids.add(timers.start(f"minuteur numéro {index} de la cuisine", 0.01, "fr").id)
+    await asyncio.sleep(0.05)
+    outcome = await tools["timer.stop"]({"ring_ids": sorted(ids)}, CONTEXT)
+    assert outcome.status is ToolStatus.DONE and outcome.speech is not None
+    assert len(outcome.speech) <= 500 and len(outcome.data["stopped"]) == 30
+
+
+async def test_a_file_from_before_rang_at_is_migrated_and_keeps_its_timers(tmp_path: Path) -> None:
+    db = sqlite3.connect(tmp_path / "timers.sqlite3")
+    with db:
+        db.execute(
+            "CREATE TABLE timer (id TEXT PRIMARY KEY, label TEXT NOT NULL, lang TEXT NOT NULL, "
+            "duration_s REAL NOT NULL, ends_at REAL NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO timer VALUES ('timer_old', 'riz', 'fr', 720, ?)", (time.time() + 600,)
+        )
+    db.close()
+    tools, services = await own(tmp_path, Published())
+    try:
+        (timer,) = (await tools["timer.list"]({}, CONTEXT)).data["timers"]
+        assert timer["label"] == "riz"
+    finally:
+        await stopped(services)

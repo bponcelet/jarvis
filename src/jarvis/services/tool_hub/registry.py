@@ -12,9 +12,11 @@ arguments, which may be personal (a search, a timer label).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import importlib
 import logging
 import time
+import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,11 +36,12 @@ from jarvis.services.tool_hub.manifest import (
 from jarvis.services.tool_hub.plugin import (
     Factory,
     Handler,
+    PluginEvent,
     PluginServices,
     ToolContext,
     ToolOutcome,
 )
-from jarvis.services.tool_hub.stdio import PluginHost
+from jarvis.services.tool_hub.stdio import EventSink, PluginHost
 from jarvis.shared.engines import (
     Embedder,
     EngineUnavailableError,
@@ -73,6 +76,8 @@ class ToolRegistry:
         self._policy = policy
         self.host = host  # the stdio plugins' processes (M2-02)
         self._owns_host = False  # `aclose` stops only a host this registry made
+        self._services: PluginServices | None = None  # in-process plugins' start/stop hooks
+        self._on_event: EventSink | None = None
         self._embedder = embedder
         self._max = max_per_turn
         self._vectors: dict[str, npt.NDArray[np.float32]] = {}  # per tool, once
@@ -101,15 +106,20 @@ class ToolRegistry:
         embedder: Embedder | None = None,
         max_per_turn: int = MAX_TOOLS,
         host: PluginHost | None = None,
-        in_process: bool = False,
+        in_process: bool | Collection[str] = False,
     ) -> ToolRegistry:
         """The plugins of `directory`, except the ids in `without`.
 
         Stdio plugins run in `host`'s processes, started at the first call or with
         `start()`. Without a host, the registry makes its own, closed by `aclose()`.
-        `in_process=True` (tests only) runs a stdio plugin's `entry` in this process.
+        `in_process=True` (tests only) runs a stdio plugin's `entry` in this process; a
+        collection of ids does it for those plugins only (the evaluations' timers and
+        memory, whose state each case sets).
         """
+        if isinstance(in_process, str):
+            raise TypeError("in_process: a bool or a collection of plugin ids, not a string")
         owned = False
+        sinks: list[ToolRegistry] = []  # the registry, once built: in-process events go to it
         manifests = load_manifests(directory)
         unknown = set(without) - {manifest.id for manifest in manifests}
         if unknown:
@@ -119,7 +129,10 @@ class ToolRegistry:
             if manifest.id in without:
                 log.info("plugin %s left out", manifest.id)
                 continue
-            if manifest.transport == "stdio" and not (in_process and manifest.entry):
+            here = in_process is True or (
+                not isinstance(in_process, bool) and manifest.id in in_process
+            )
+            if manifest.transport == "stdio" and not (here and manifest.entry):
                 if host is None:
                     host, owned = PluginHost(services.config), True
                 plugins.append((manifest, host.handlers(manifest)))
@@ -127,11 +140,17 @@ class ToolRegistry:
             assert manifest.entry is not None  # checked by the manifest
             module_name, _, function = manifest.entry.partition(":")
             factory: Factory = getattr(importlib.import_module(module_name), function)
-            plugins.append((manifest, factory(services)))
+            own = services
+            if manifest.events and services.publish is None:
+                # Its events reach `on_event` as a stdio plugin's do (M2-03).
+                own = dataclasses.replace(services, publish=_Publisher(sinks, manifest.id))
+            plugins.append((manifest, factory(own)))
         registry = cls(
             policy or Policy(), plugins, embedder=embedder, max_per_turn=max_per_turn, host=host
         )
+        sinks.append(registry)
         registry._owns_host = owned
+        registry._services = services
         log.info("tools ready: %s", ", ".join(tool.manifest.name for tool in registry._all()))
         return registry
 
@@ -194,24 +213,80 @@ class ToolRegistry:
     def chooses(self) -> bool:
         """Whether turns choose their tools: more loaded tools than the budget, and an
         embedder to choose with."""
-        return self._embedder is not None and len(self._tools) > self._max
+        offerable = [tool for tool in self._all() if not tool.manifest.hidden]
+        return self._embedder is not None and len(offerable) > self._max
 
     async def start(self) -> None:
-        """Start the stdio plugins now, not at their first call (M2-02)."""
+        """Start the stdio plugins now, not at their first call (M2-02), and run the
+        in-process plugins' start hooks (M2-03)."""
+        if self._services is not None:
+            hooks, self._services.on_start[:] = list(self._services.on_start), []
+            for hook in hooks:  # once: a second `start` must not restore twice
+                await hook()
         if self.host is not None:
             await self.host.start()
 
     async def aclose(self) -> None:
-        """Stop the stdio plugins' processes, if this registry started its own host."""
+        """Stop the stdio plugins' processes, if this registry started its own host, and
+        run the in-process plugins' stop hooks."""
+        if self._services is not None:
+            hooks, self._services.on_stop[:] = list(self._services.on_stop), []
+            for hook in hooks:
+                try:
+                    await hook()
+                except Exception as exc:
+                    log.warning("a plugin did not stop cleanly (%s)", type(exc).__name__)
         if self.host is not None and self._owns_host:
             await self.host.aclose()
+
+    @property
+    def on_event(self) -> EventSink | None:
+        """Where the plugins' events go (a ring, ADR 0018), in process or not."""
+        return self._on_event
+
+    @on_event.setter
+    def on_event(self, sink: EventSink | None) -> None:
+        self._on_event = sink
+        if self.host is not None:
+            self.host.on_event = sink
+
+    def stop_tools(self) -> dict[str, str]:
+        """Each loaded plugin's tool that stops its rings ("stop", ADR 0018)."""
+        return {
+            tool.plugin.id: tool.plugin.stop for tool in self._all() if tool.plugin.stop is not None
+        }
+
+    async def stop(
+        self,
+        plugin_id: str,
+        ring_ids: Collection[str],
+        *,
+        conversation_id: str,
+        profile_id: str | None,
+        lang: str,
+    ) -> ToolOutcome | None:
+        """ "Stop" for one plugin's rings, through `policy` like any call (ADR 0018)."""
+        name = self.stop_tools().get(plugin_id)
+        if name is None:
+            return None
+        request = ToolCallRequest(
+            id=f"stop_{uuid.uuid4().hex[:12]}",
+            name=name.replace(".", "_"),
+            arguments={"ring_ids": sorted(ring_ids)},
+        )
+        _, outcome = await self._run(
+            request, conversation_id=conversation_id, profile_id=profile_id, lang=lang
+        )
+        return outcome
 
     async def warm_up(self) -> None:
         """Embed every tool now, not during the first turn that needs it. A model that
         cannot load is logged here, and turns fall back to the first tools."""
         if self.chooses:
             try:
-                await self._passages(list(self._tools))
+                await self._passages(
+                    [name for name, tool in self._tools.items() if not tool.manifest.hidden]
+                )
             except EngineUnavailableError as exc:
                 self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
 
@@ -349,7 +424,24 @@ class ToolRegistry:
         profile_id: str | None,
         lang: str,
     ) -> tuple[ToolManifest | None, ToolOutcome]:
-        """Submit the model's request to `policy`, then execute it if allowed."""
+        """Submit the model's request to `policy`, then execute it if allowed. A hidden
+        tool is not the model's to call: it is unknown to it."""
+        found = self._tools.get(request.name)
+        if found is not None and found.manifest.hidden:
+            log.warning("the model called a hidden tool", extra={"tool": request.name[:64]})
+            return None, _failed(f"unknown tool {request.name!r}")
+        return await self._run(
+            request, conversation_id=conversation_id, profile_id=profile_id, lang=lang
+        )
+
+    async def _run(
+        self,
+        request: ToolCallRequest,
+        *,
+        conversation_id: str,
+        profile_id: str | None,
+        lang: str,
+    ) -> tuple[ToolManifest | None, ToolOutcome]:
         tool = self._tools.get(request.name)
         if tool is None:
             log.warning("the model called an unknown tool", extra={"tool": request.name[:64]})
@@ -374,6 +466,19 @@ class ToolRegistry:
 
     def _all(self) -> list[_Tool]:
         return list(self._tools.values())
+
+
+class _Publisher:
+    """An in-process plugin's `publish`: its events go to the registry's `on_event`."""
+
+    def __init__(self, sinks: list[ToolRegistry], plugin_id: str) -> None:
+        self._sinks = sinks
+        self._plugin_id = plugin_id
+
+    async def __call__(self, event: PluginEvent) -> None:
+        for registry in self._sinks:
+            if registry.on_event is not None:
+                await registry.on_event(self._plugin_id, event)
 
 
 def _failed(summary: str, speech: str | None = None) -> ToolOutcome:

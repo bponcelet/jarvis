@@ -29,6 +29,7 @@ from jarvis.shared.config import (
     LLMSettings,
     MemorySettings,
     PersonalitySettings,
+    ToolSettings,
     TrialLogSettings,
     TurnLogSettings,
 )
@@ -111,6 +112,8 @@ def configuration(folder: Path, mode: str = "push_to_talk") -> JarvisConfig:
         memory=MemorySettings(db_path=str(folder / "memory.sqlite3")),
         turn_log=TurnLogSettings(path=str(folder / "turns.jsonl")),
         trial_log=TrialLogSettings(path=str(folder / "trial-log.md")),
+        # The plugins' own folders (ADR 0018), never the repository's `data/`.
+        tools=ToolSettings(plugin_data_dir=str(folder / "plugins")),
     )
 
 
