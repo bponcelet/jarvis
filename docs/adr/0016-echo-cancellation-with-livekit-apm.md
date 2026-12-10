@@ -30,7 +30,7 @@ LiveKit's build script for Windows (`webrtc-sys/libwebrtc/build_windows.cmd`) se
 
 ## Consequences
 
-- On generated arrays (a speech-like signal through a generated room, 20 to 300 ms of delay), the echo drops by 30 to 64 dB after 3 s, and a person speaking over Jarvis loses 3 to 5 dB. Real rooms and speakers are judged in Ben's session.
+- On generated arrays (a speech-like signal through a generated room, 20 to 300 ms of delay), the echo drops by 30 to 64 dB after 3 s, and a person speaking over Jarvis loses 3 to 5 dB. With Kokoro's voices instead, scored by Silero, the echo is no longer heard as speech at all, but a person speaking over Jarvis loses 9 to 12 dB (AEC3's suppressor during double talk): barge-in by voice then needs them about as loud as the echo at the microphone (1.3 times in simulation), against 3 to 4 times for the level gate alone. Real rooms and speakers are judged in Ben's session.
 - The wheel adds 24 MB and a WebRTC stack of which only the APM is used. If freedesktop's library gets trustworthy Windows wheels, it can replace this one behind the same contract.
 - The license check reads PyPI's metadata (Apache-2.0) and cannot see the bundled FFmpeg: this ADR and the allowlist note are the record. A LiveKit release that builds FFmpeg with GPL parts would need this decision again; the check of bundled libraries (M1-11) applies on each upgrade.
 - AEC adds a few milliseconds of CPU per 10 ms frame on the satellite, and up to 10 ms of delay on the captured audio (whole frames only).
