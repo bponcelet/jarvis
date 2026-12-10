@@ -238,7 +238,13 @@ class Turn:
                 yield piece
             return
         messages = self._conversation.messages(question, self._context(question, lang))
-        specs = self._registry.specs(self._profile_id, question, lang) if self._registry else []
+        specs = (
+            await self._registry.offered(
+                self._profile_id, question, lang, keep=self._conversation.recent_tools()
+            )
+            if self._registry
+            else []
+        )
         checked = False
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []

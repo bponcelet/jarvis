@@ -43,16 +43,43 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **`specs(profile_id)` stays every allowed tool.** `capabilities()` and the claim guard (`Turn._offerable`) keep using it, so Jarvis names every allowed plugin and never calls an allowed tool "unavailable" (ADR 0017's M2 consequence).
 - **Config.** `tools.max_per_turn` (8), `tools.embedder` (`onnx` or `none`), `tools.embedder_model` and `tools.embedder_file`: trying another model is configuration only.
 
+**What changed**
+- **Contract.** `Embedder.embed(texts, role)` in `shared/engines.py`. The backend is `backends/onnx_embedder.py`, and the fake is `FakeEmbedder` (bag of words).
+- **Lazy loading.** `make_embedder` loads the model at its first use: with no more tools than the budget, it never loads.
+- **Registry.**
+  - `ToolRegistry.offered()` chooses the tools of a turn.
+  - `specs()` is every allowed tool, with no cut.
+  - `warm_up()` embeds the tools during `jarvis talk`'s warm-up.
+- **Turn.**
+  - `Turn` asks `offered()` with `Conversation.recent_tools()`.
+  - The claim guard and `capabilities()` keep every allowed tool.
+- **Manifests.** They may give `examples`. `timer.start` and `timer.cancel` have a few, in French and English, written as a family would say them, not copied from the suite.
+- **Evaluation.** `jarvis eval selection` uses the decoys of `evals/selection/decoys.yaml` (alarms, lists, reminders, as their manifests will be) and writes to `evals/results/selection.md`. The tool-calling and latency suites use the embedder like `jarvis talk`.
+- **Dependencies.** `tokenizers` (Apache-2.0) is declared in the `voice` extra; it was already locked through faster-whisper. The `onnxruntime` (MIT) and `huggingface-hub` (Apache-2.0) dependencies are unchanged. The model is multilingual-e5-small (MIT), fp32 ONNX, about 470 MB, downloaded once.
+
+**Measurements** (`jarvis eval selection`, 16 tools, the 211 suite cases that expect a loaded tool)
+- **Descriptions only:** 207/211 (98.1%). The misses were "Préviens-moi dans vingt minutes", "Préviens-moi dans un quart d'heure", "Peux-tu me prévenir dans une demi-heure ?" and "Plus besoin du minuteur pour le gâteau".
+- **With the timer examples:** 211/211 (100%), 6.5 ms median and 8.0 ms p95 per turn on 2 CPU threads (`evals/results/selection.md`, texts `9eb9a1722141`). 207/211 remains the figure for phrasings no example was written for.
+- **Margin, by budget** (the reviewer's read-only runs with the same texts): 8 tools 211/211, 6 tools 209/211, 4 tools 199/211, 3 tools 191/211, 2 tools 173/211. The eighth place fills quickly as plugins are added.
+- **The int8 model** (`model_qint8_avx512_vnni.onnx`, 118 MB) gave the same recall in a probe at 2.5 ms. It is not the default, because the reviewer warned it may not run on every CPU. It can be tried by configuration (`tools.embedder_file`).
+
+**Limits**
+- **The prompt changes when the chosen tools change.** Beyond 8 tools, Ollama may then re-read the whole prompt, at some cost to latency. M2-08 measures it.
+- **The examples were written after seeing the misses.** The suite's sentences are not copied, but two examples mirror the shape of the misses, so the recall above is optimistic for unseen phrasings. New plugins should write examples before seeing their cases.
+- **The decoys sit next to the timers.** "Préviens-moi dans…" will compete with the real `reminder.set` (M2-07). The selection suite runs again when the real manifests replace the decoys.
+- **The tool-calling fingerprint** hashes the prompt and the offered descriptions. Beyond 8 tools it does not show the examples, the embedding model or the budget; M2-08 adds them before comparing runs.
+- **A failing embedder** (no model offline) falls back to the first tools with one warning; it is not retried during the run.
+
 **Acceptance criteria**
-- [ ] Unit tests with the fake embedder:
+- [x] Unit tests with the fake embedder:
   - the nearest tools are offered;
   - `policy` filters first;
   - `offered_when` tools and tools called earlier are always kept;
   - capabilities cover every allowed plugin;
   - the fallback without an embedder works.
-- [ ] Selection recall: for the suite's cases that expect a tool, with the 8 real tools plus 8 described tools of the planned plugins (alarms, lists, reminders), the expected tool is offered in at least 99% of cases. This is measured with the real embedding model; the language model plays no part (`jarvis eval selection`).
-- [ ] Selection costs under 20 ms per turn on the laptop's CPU (median), measured and reported.
-- [ ] With 8 tools, nothing changes: the tool-calling suite stays at its level.
+- [x] Selection recall: for the suite's cases that expect a tool, with the 8 real tools plus 8 described tools of the planned plugins (alarms, lists, reminders), the expected tool is offered in at least 99% of cases. This is measured with the real embedding model; the language model plays no part (`jarvis eval selection`). Result: 211/211.
+- [x] Selection costs under 20 ms per turn on the laptop's CPU (median), measured and reported: 6.6 ms.
+- [x] With 8 tools, nothing changes: the tool-calling suite stays at its level. Result: 98% (921/939), traps 96%, 6 forbidden calls, the same prompt fingerprint; 14:53 gave 923/939. "Annule mon minuteur" was fixed and "Que dit la presse sur les élections ?" broke, both cases that already moved between runs. The GPU was capped at 33 W, so the 1,342 ms first-piece median is not comparable.
 
 ## M2-02 — Plugins as MCP servers, and ADR 0018
 

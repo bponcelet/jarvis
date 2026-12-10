@@ -30,6 +30,7 @@ from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
     EchoCanceller,
+    Embedder,
     LLMClient,
     Synthesizer,
     Transcriber,
@@ -46,6 +47,7 @@ class Engines:
     detector: VoiceActivityDetector | None = None  # ends questions in audio.mode: voice
     wake_word: WakeWordDetector | None = None  # opens questions when enabled (M1-07)
     echo: EchoCanceller | None = None  # on loudspeakers (M1-13)
+    embedder: Embedder | None = None  # chooses the tools of a turn (M2-01)
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,9 @@ async def run_jarvis(
 
     def tools(timers: Timers) -> ToolRegistry:
         services = PluginServices(config=config, timers=timers, memory=ready.memory)
-        return ToolRegistry.load(services)
+        return ToolRegistry.load(
+            services, embedder=engines.embedder, max_per_turn=config.tools.max_per_turn
+        )
 
     return await run_talk(
         config.audio,

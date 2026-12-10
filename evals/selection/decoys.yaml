@@ -1,0 +1,64 @@
+# Tools of the plugins planned in M2 (alarms, lists, reminders), described as their
+# manifests will be: `jarvis eval selection` adds them to the real tools to check that
+# choosing 8 tools per turn keeps the expected one (M2-01). Never loaded by Jarvis.
+- id: alarms
+  version: 0.0.0
+  scope: personal
+  transport: in-process
+  entry: jarvis.evals.selection:no_handler
+  capability: {fr: gérer des alarmes, en: manage alarms}
+  tools:
+    - name: alarm.set
+      description: Set an alarm or a wake-up call at a clock time, today or another day.
+      category: timers
+      side_effect: reversible
+      parameters: {type: object, properties: {time: {type: string}}, required: [time]}
+    - name: alarm.list
+      description: List the alarms that are set.
+      category: timers
+      side_effect: none
+      parameters: {type: object, properties: {day: {type: string}}, required: [day]}
+    - name: alarm.cancel
+      description: Cancel an alarm.
+      category: timers
+      side_effect: reversible
+      parameters: {type: object, properties: {time: {type: string}}, required: [time]}
+- id: lists
+  version: 0.0.0
+  scope: household
+  transport: in-process
+  entry: jarvis.evals.selection:no_handler
+  capability: {fr: tenir des listes, en: keep lists}
+  tools:
+    - name: list.add
+      description: Add items to a shared household list, such as the shopping list or a to-do list.
+      category: timers  # spec 7: timers, alarms, shared lists
+      side_effect: reversible
+      parameters: {type: object, properties: {items: {type: string}}, required: [items]}
+    - name: list.read
+      description: Read the items of a shared household list.
+      category: timers  # spec 7: timers, alarms, shared lists
+      side_effect: none
+      parameters: {type: object, properties: {list: {type: string}}, required: [list]}
+    - name: list.remove
+      description: Remove items from a shared household list.
+      category: timers  # spec 7: timers, alarms, shared lists
+      side_effect: reversible
+      parameters: {type: object, properties: {items: {type: string}}, required: [items]}
+- id: reminders
+  version: 0.0.0
+  scope: personal
+  transport: in-process
+  entry: jarvis.evals.selection:no_handler
+  capability: {fr: rappeler des choses, en: remind things}
+  tools:
+    - name: reminder.set
+      description: Remind the person of something at a given time or after a delay, with a text.
+      category: timers
+      side_effect: reversible
+      parameters: {type: object, properties: {text: {type: string}}, required: [text]}
+    - name: reminder.list
+      description: List the reminders that are set.
+      category: timers
+      side_effect: none
+      parameters: {type: object, properties: {day: {type: string}}, required: [day]}

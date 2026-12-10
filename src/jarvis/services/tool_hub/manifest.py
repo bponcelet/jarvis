@@ -27,6 +27,8 @@ PLUGINS_DIR = Path(__file__).resolve().parents[4] / "plugins"
 
 SideEffect = Literal["none", "reversible", "irreversible"]
 Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
+Example = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
 # Sent in the system prompt as is: short, one line, no tag ("<data>", review of M1-15).
 Phrase = Annotated[
     str,
@@ -64,6 +66,9 @@ class ToolManifest(_Strict):
     # A message key of the locales listing phrases separated by |: the tool is offered
     # to the model only when the request holds one of them (memory.remember: P-06).
     offered_when: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
+    # Requests the tool answers, per language: embedded with the description to choose
+    # the tools of a turn (M2-01), never shown to the model.
+    examples: dict[Language, tuple[Example, ...]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _parameters(self) -> ToolManifest:

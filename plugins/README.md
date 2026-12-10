@@ -6,6 +6,8 @@ One folder per plugin: an MCP server plus a `manifest.yaml` (technical spec, sec
 
 Each manifest says, in `capability`, what the plugin lets Jarvis do, in every language of `locales/` ("donner la météo", "tell the weather"). The system prompt lists these phrases for the loaded plugins that `policy` allows, and nothing else: Jarvis does not offer what no plugin does, and a plugin added or removed changes what it says it can do (ticket M1-15).
 
+A tool may give `examples`: requests it answers, per language. They are never shown to the model; with more tools than the budget of 8, they help choose the tools of a turn (ticket M2-01). Write requests a family would say, not the evaluation cases.
+
 **Prototype (ticket P-05).** Plugins run inside the Jarvis process: `transport: in-process`, with an `entry` "module:function" that returns one handler per tool. MCP servers over stdio come with milestone M2; until then `tool-hub` skips stdio manifests.
 
 Two rules come from Ollama 0.21 with Mistral Small 3.2, which otherwise drops the call silently (no text, no error); the manifest loader enforces them:

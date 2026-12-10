@@ -46,7 +46,7 @@ from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import HouseholdSettings, JarvisConfig
-from jarvis.shared.engines import LLMClient
+from jarvis.shared.engines import Embedder, LLMClient
 
 CASES = Path("evals/tool_calling/fr/cases.jsonl")
 RESULTS = Path("evals/results")
@@ -224,6 +224,7 @@ class Suite:
     llm: LLMClient
     core: str
     clock: Callable[[], float] = time.perf_counter
+    embedder: Embedder | None = None  # chooses the tools of a turn, as `jarvis talk` (M2-01)
     available: set[str] = field(init=False, default_factory=set)  # tools loaded today
 
     def __post_init__(self) -> None:
@@ -248,7 +249,12 @@ class Suite:
                 clock=lambda: NOW,
                 http_transport=httpx.MockTransport(_world(case)),
             )
-            registry = ToolRegistry.load(services, without=case.without_plugins)
+            registry = ToolRegistry.load(
+                services,
+                without=case.without_plugins,
+                embedder=self.embedder,
+                max_per_turn=self.config.tools.max_per_turn,
+            )
             conversation = Conversation(
                 system_prompt(
                     self.core,

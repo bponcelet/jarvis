@@ -81,6 +81,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | Echo cancellation (optional) | WebRTC APM (AEC3) through LiveKit's `livekit` | Apache-2.0; bundles FFmpeg under LGPL-2.1, statically linked ([ADR 0016](adr/0016-echo-cancellation-with-livekit-apm.md)) | A headset; the M1-08 level gate | Removes Jarvis's own voice from the microphone on loudspeakers (M1-13) |
 | Wake word | Our own small network over Google's speech_embedding (converted to ONNX by us), trained on Kokoro voices and Common Voice FR ([ADR 0012](adr/0012-own-wake-word-from-the-start.md)) | Apache 2.0 (extractor, Kokoro); CC0 (Common Voice) | microWakeWord (Apache 2.0) | No openWakeWord code or model: its bundled models are CC BY-NC-SA and its ONNX extractor files have no confirmed license |
 | Speaker identification | SpeechBrain ECAPA-TDNN | Apache 2.0 | pyannote | 192-value embedding, cosine similarity |
+| Text embeddings | multilingual-e5-small, ONNX on the CPU | MIT | Any model behind `Embedder` (configuration) | Chooses the tools of a turn (M2-01), about 7 ms; may serve memory in M5 |
 | Speech synthesis | Kokoro | Apache 2.0 | Piper (GPL-3.0, separate service only) | More natural than Piper; sentence-level streaming |
 | Web search | Self-hosted SearXNG | AGPL-3.0 | — | Separate, unmodified service |
 | Encyclopedia | Kiwix-serve, Wikipedia | GPL-3.0 | — | Separate service |
@@ -350,7 +351,7 @@ tools:
     egress: [www.googleapis.com]
 ```
 
-`capability` is what the plugin lets Jarvis do. The system prompt lists the phrases of the loaded plugins with a tool that `policy` allows for the person (until M2, within the tool budget), and nothing else: Jarvis never offers an action outside that list (calling someone, sending a message) and says so when asked. Adding a plugin adds its phrase; removing it removes it (M1-15, ADR 0017). The phrase is per plugin while `policy` decides per tool: it must stay true for any allowed subset of the plugin's tools.
+`capability` is what the plugin lets Jarvis do. The system prompt lists the phrases of the loaded plugins with a tool that `policy` allows for the person, whether or not a turn offers it, and nothing else: Jarvis never offers an action outside that list (calling someone, sending a message) and says so when asked. Adding a plugin adds its phrase; removing it removes it (M1-15, ADR 0017). The phrase is per plugin while `policy` decides per tool: it must stay true for any allowed subset of the plugin's tools.
 
 **Normalised tool response**:
 
@@ -366,7 +367,7 @@ tools:
 
 `status` is `done`, `unverified` or `failed`. Jarvis only announces success on `done`. All external content (web page, event text, email) is passed to the model as tagged data, never as instructions.
 
-**Tool budget**: the model receives at most 8 tools per turn, chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list.
+**Tool budget**: the model receives at most 8 tools per turn (`tools.max_per_turn`), chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list. Since M2-01, an `Embedder` (multilingual-e5-small in ONNX on the CPU, about 7 ms per turn) embeds each tool once, from its description plus the optional `examples` of its manifest, and each request. Always offered: the tools whose `offered_when` phrase the request holds, and those called in the conversation's kept turns ("et annule-le"). The offered tools keep their load order. `jarvis eval selection` checks that the expected tool is offered for every case of the tool-calling suite, with the decoys of the planned plugins added.
 
 **V1 plugins**
 

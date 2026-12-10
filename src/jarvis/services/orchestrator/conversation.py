@@ -35,6 +35,20 @@ class Conversation:
             ChatMessage(role="user", content=asked),
         ]
 
+    def recent_tools(self) -> tuple[str, ...]:
+        """The tools called in the turns still sent to the model, first called first.
+
+        They stay offered when tools are chosen per turn (M2-01): "Et annule-le." names
+        no timer, yet answers one.
+        """
+        names = [
+            call.name
+            for turn in self.turns[-HISTORY_TURNS:]
+            for message in turn
+            for call in message.tool_calls
+        ]
+        return tuple(dict.fromkeys(names))
+
     def last_answer(self) -> str:
         """What Jarvis said last, "" at the start."""
         return self.last_exchange()[1]

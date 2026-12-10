@@ -301,9 +301,23 @@ class TimerSettings(_Section):
 
 
 class ToolSettings(_Section):
-    """Tools of the prototype (ticket P-05)."""
+    """Tools (tickets P-05, M2-01)."""
 
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
+    # The model is offered at most this many tools per turn, chosen by similarity among
+    # those `policy` allows (ADR 0004): small local models err less with a short list.
+    max_per_turn: int = Field(default=8, ge=1, le=32)
+    # "none": the first tools in load order, and a warning, beyond `max_per_turn`.
+    embedder: Literal["onnx", "none"] = "onnx"
+    # multilingual-e5-small (MIT) in ONNX, from Hugging Face; fp32 runs on any CPU.
+    embedder_model: str = "intfloat/multilingual-e5-small"
+    embedder_file: str = "onnx/model.onnx"
+    embedder_tokenizer: str = "onnx/tokenizer.json"
+    embedder_query_prefix: str = "query: "
+    embedder_passage_prefix: str = "passage: "
+    embedder_dir: str | None = None  # None: the Hugging Face cache
+    # Few threads: the wake word and the voice detector run on the CPU at the same time.
+    embedder_threads: int = Field(default=2, ge=1, le=16)
 
 
 class TurnLogSettings(_Section):

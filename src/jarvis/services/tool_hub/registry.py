@@ -1,14 +1,16 @@
 """The tool registry of the prototype: `tool-hub` in the Jarvis process (ticket P-05).
 
 It loads the plugins of `plugins/*/manifest.yaml`, offers the model the tools `policy`
-allows for the profile (at most 8), and runs a call only with an `allowed` decision for
-that very call, checked again at execution (AGENTS rule 3). Every outcome uses the
+allows for the profile (at most 8, the nearest to the request: M2-01), and runs a call
+only with an `allowed` decision for that very call, checked again at execution (AGENTS
+rule 3). Every outcome uses the
 normalised envelope. Logs hold ids, tool names, decisions and statuses: never the
 arguments, which may be personal (a search, a timer label).
 """
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
 import time
@@ -16,6 +18,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+import numpy.typing as npt
 from pydantic import ValidationError
 
 from jarvis.services.policy.policy import Policy
@@ -33,7 +37,12 @@ from jarvis.services.tool_hub.plugin import (
     ToolContext,
     ToolOutcome,
 )
-from jarvis.shared.engines import ToolCallRequest, ToolSpec
+from jarvis.shared.engines import (
+    Embedder,
+    EngineUnavailableError,
+    ToolCallRequest,
+    ToolSpec,
+)
 from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
 from jarvis.shared.i18n import mentions, t
 
@@ -51,9 +60,19 @@ class _Tool:
 
 class ToolRegistry:
     def __init__(
-        self, policy: Policy, plugins: Sequence[tuple[PluginManifest, Mapping[str, Handler]]]
+        self,
+        policy: Policy,
+        plugins: Sequence[tuple[PluginManifest, Mapping[str, Handler]]],
+        *,
+        embedder: Embedder | None = None,
+        max_per_turn: int = MAX_TOOLS,
     ) -> None:
         self._policy = policy
+        self._embedder = embedder
+        self._max = max_per_turn
+        self._vectors: dict[str, npt.NDArray[np.float32]] = {}  # per tool, once
+        self._embedding = asyncio.Lock()
+        self._warned = False
         self._tools: dict[str, _Tool] = {}
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
@@ -74,6 +93,8 @@ class ToolRegistry:
         directory: Path = PLUGINS_DIR,
         policy: Policy | None = None,
         without: Collection[str] = (),
+        embedder: Embedder | None = None,
+        max_per_turn: int = MAX_TOOLS,
     ) -> ToolRegistry:
         """The plugins of `directory`, except the ids in `without`."""
         manifests = load_manifests(directory)
@@ -92,23 +113,18 @@ class ToolRegistry:
             module_name, _, function = manifest.entry.partition(":")
             factory: Factory = getattr(importlib.import_module(module_name), function)
             plugins.append((manifest, factory(services)))
-        registry = cls(policy or Policy(), plugins)
+        registry = cls(policy or Policy(), plugins, embedder=embedder, max_per_turn=max_per_turn)
         log.info("tools ready: %s", ", ".join(tool.manifest.name for tool in registry._all()))
-        if len(registry._all()) > MAX_TOOLS:
-            log.warning(
-                "more than %d tools: the last ones are neither offered nor named in the "
-                "prompt until selection by similarity (M2)",
-                MAX_TOOLS,
-            )
         return registry
 
     def specs(
         self, profile_id: str | None, request: str | None = None, lang: str = "fr"
     ) -> list[ToolSpec]:
-        """The tools offered to the model for this profile (selection by similarity: M2).
+        """Every tool `policy` allows for this profile, in load order: what Jarvis can do.
 
-        With `request`, a tool with `offered_when` is offered only if the request holds
-        one of its phrases: the model cannot call it on its own initiative.
+        With `request`, a tool with `offered_when` is kept only if the request holds one
+        of its phrases: the model cannot call it on its own initiative. What one turn
+        offers the model is `offered`, at most `max_per_turn` of these.
         """
         allowed = [
             ToolSpec(tool.manifest.model_name, tool.manifest.description, tool.manifest.parameters)
@@ -120,13 +136,96 @@ class ToolRegistry:
                 or mentions(request, tool.manifest.offered_when, lang)
             )
         ]
-        return allowed[:MAX_TOOLS]
+        return allowed
+
+    async def offered(
+        self,
+        profile_id: str | None,
+        request: str,
+        lang: str,
+        *,
+        keep: Collection[str] = (),
+    ) -> list[ToolSpec]:
+        """The tools of one turn (M2-01): every allowed one within the budget, otherwise
+        the nearest to `request`.
+
+        Always among them, first: the tools whose `offered_when` phrase the request holds,
+        then those in `keep` (called in the conversation's kept turns: "et annule-le").
+        They count within the budget. The result keeps the load order, so the prompt
+        changes as little as possible from one turn to the next.
+        """
+        allowed = self.specs(profile_id, request, lang)
+        if len(allowed) <= self._max:
+            return allowed
+        names = [spec.name for spec in allowed]
+        asked = [n for n in names if self._tools[n].manifest.offered_when is not None]
+        chosen = list(dict.fromkeys([*asked, *(n for n in keep if n in names)]))[: self._max]
+        rest = [n for n in names if n not in chosen]
+        room = self._max - len(chosen)
+        if room > 0:
+            chosen += await self._nearest(request, rest, room)
+        kept = set(chosen)
+        return [spec for spec in allowed if spec.name in kept]
+
+    @property
+    def max_per_turn(self) -> int:
+        return self._max
+
+    @property
+    def chooses(self) -> bool:
+        """Whether turns choose their tools: more loaded tools than the budget, and an
+        embedder to choose with."""
+        return self._embedder is not None and len(self._tools) > self._max
+
+    async def warm_up(self) -> None:
+        """Embed every tool now, not during the first turn that needs it. A model that
+        cannot load is logged here, and turns fall back to the first tools."""
+        if self.chooses:
+            try:
+                await self._passages(list(self._tools))
+            except EngineUnavailableError as exc:
+                self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
+
+    async def _nearest(self, request: str, names: list[str], count: int) -> list[str]:
+        """The `count` tools of `names` nearest to `request`; the first ones without an
+        embedder, or when it fails (review of M2-01: never every turn failing)."""
+        if self._embedder is None:
+            self._fall_back("no embedder")
+            return names[:count]
+        try:
+            vectors = await self._passages(names)
+            query = (await self._embedder.embed([request], "query"))[0]
+        except EngineUnavailableError as exc:
+            self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
+            return names[:count]
+        scores = np.stack([vectors[n] for n in names]) @ query
+        return [names[int(i)] for i in np.argsort(-scores, kind="stable")[:count]]
+
+    def _fall_back(self, why: str) -> None:
+        if not self._warned:
+            log.warning("%s: beyond %d tools, the first ones are offered", why, self._max)
+            self._warned = True
+
+    async def _passages(self, names: Sequence[str]) -> dict[str, npt.NDArray[np.float32]]:
+        assert self._embedder is not None
+        async with self._embedding:
+            missing = [n for n in names if n not in self._vectors]
+            if missing:
+                rows = await self._embedder.embed([self.passage(n) for n in missing], "passage")
+                self._vectors.update(zip(missing, rows, strict=True))
+        return self._vectors
+
+    def passage(self, model_name: str) -> str:
+        """A tool as embedded: its description, then its examples in every language."""
+        manifest = self._tools[model_name].manifest
+        examples = [text for texts in manifest.examples.values() for text in texts]
+        return " ".join([manifest.description, *examples])
 
     def capabilities(self, profile_id: str | None, lang: str) -> list[str]:
         """What the loaded plugins let Jarvis do for this profile, for the system prompt
-        (M1-15): one phrase per plugin with a tool offered to the model (`policy`
-        allows it, within `MAX_TOOLS`), in load order. A plugin without the language
-        speaks English, or its first language.
+        (M1-15): one phrase per plugin with a tool `policy` allows, in load order, whether
+        or not a turn offers it (ADR 0017). A plugin without the language speaks English,
+        or its first language.
         """
         offered = {spec.name for spec in self.specs(profile_id)}
         found: dict[str, str] = {}

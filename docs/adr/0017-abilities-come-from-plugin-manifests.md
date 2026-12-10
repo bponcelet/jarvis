@@ -25,3 +25,7 @@ Ben's decision: what Jarvis knows it can do, and offers, must follow the plugins
 - **Adding a calling or messaging plugin needs a new measurement.** The refusal examples ("ni appeler…") then sit next to "tu peux … appeler".
 - **Once tools are selected per turn (M2), the list must cover every allowed tool, not the first eight.** Otherwise Jarvis would not know of abilities it can use.
 - **Guards follow the same rule.** When the tool of a claimed action is not offered to the person, Jarvis says it cannot do that (`tool.unavailable`), and does not offer what is missing.
+
+## Follow-up
+
+- 2026-12-10 (M2-01): tools are chosen per turn by similarity. The prompt names every plugin with a tool `policy` allows, whether or not a turn offers it, and the claim guard calls a tool unavailable only when `policy` does not allow it.

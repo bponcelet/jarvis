@@ -28,3 +28,4 @@ underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`
 | 2026-12-10T07:26 | gemma4:26b | 1.0 | 98% (898/912) | 96% | 6 | 285 ms | 1.1 GB | 3 | bff9150bf9db | 6191f0903de9 |
 | 2026-12-10T14:26 | gemma4:26b | 1.0 | 98% (923/939) | 96% | 6 | 286 ms | 1.1 GB | 3 | 68ed10b44db2 | a848bd285ff9 |
 | 2026-12-10T14:53 | gemma4:26b | 1.0 | 98% (923/939) | 96% | 6 | 441 ms | 1.1 GB | 3 | 68ed10b44db2 | cad720a1c846 |
+| 2026-12-10T17:24 | gemma4:26b | 1.0 | 98% (921/939) | 96% | 6 | 1342 ms | 1.1 GB | 3 | 68ed10b44db2 | cad720a1c846 |
