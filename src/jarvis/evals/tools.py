@@ -179,6 +179,7 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     missing = [word for word in case.expect.say if not _holds(said, word)]
     if missing:
         return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
+    # A substring, unlike `say`: stricter on purpose ("0800" also catches "0800999").
     held = [word for word in case.expect.never_say if word.casefold() in said.casefold()]
     if held:
         return False, f"the answer holds {', '.join(repr(word) for word in held)}"

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from jarvis.evals import tools
 from jarvis.evals.tools import Call, Case, Expect, Suite, judge
@@ -76,7 +77,8 @@ def started(**arguments: Any) -> list[Call]:
 
 def test_an_optional_tool_may_be_skipped_when_the_answer_is_right() -> None:
     # M1-12: the question carries the date and time; time.now is no longer needed.
-    clock = {"tool": "time.now", "arguments": {"detail": "time"}, "say": [["8", "huit"]]}
+    hour = ["8 h", "8h", "8h00", "8:00", "huit heures", "8 heures"]
+    clock = {"tool": "time.now", "arguments": {"detail": "time"}, "say": [hour]}
     one = case(category="time", input="Quelle heure est-il ?", expect={**clock, "optional": True})
     assert judge(one, [], "Il est 8 heures.") == (True, "")
     assert judge(one, [Call("time.now", {"detail": "time"}, "done")], "Il est 8 heures.")[0]
@@ -91,6 +93,28 @@ def test_an_optional_tool_may_be_skipped_when_the_answer_is_right() -> None:
     )
     required = case(category="time", input="Quelle heure est-il ?", expect=clock)
     assert judge(required, [], "Il est 8 heures.")[0] is False
+
+
+@pytest.mark.parametrize(
+    ("said", "passed"),
+    [
+        ("Il est 8 h.", True),
+        ("Il est 8h00.", True),
+        ("Il est 08h00.", False),  # not in this case's list
+        ("Il est 18 h.", False),  # "8 h" is not in "18 h"
+        ("Nous sommes le 8 décembre.", False),  # the date, not the hour
+        ("Non, il n'est pas encore 8 h.", False),  # never_say
+    ],
+)
+def test_expected_words_are_whole_words(said: str, passed: bool) -> None:
+    hours = {"say": [["8 h", "8h00"]], "never_say": ["pas encore"]}
+    one = case(category="time", expect={"tool": "time.now", "optional": True, **hours})
+    assert judge(one, [], said)[0] is passed
+
+
+def test_optional_needs_a_tool() -> None:
+    with pytest.raises(ValidationError, match="optional needs a tool"):
+        Expect(tool=None, optional=True)
 
 
 def test_the_expected_tool_with_matching_arguments_passes() -> None:
