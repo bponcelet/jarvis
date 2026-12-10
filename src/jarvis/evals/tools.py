@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -67,6 +68,10 @@ class Expect(_Model):
         default_factory=list, description="Words the answer must hold; a list: one of them"
     )
     never_say: list[str] = Field(default_factory=list, description="Words it must not hold")
+    optional: bool = Field(
+        default=False,
+        description="The tool may be skipped: the question's data answers it (the clock, M1-12)",
+    )
     decision: str | None = None  # policy's decision per profile: judged from M3
 
 
@@ -149,8 +154,11 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     expected = case.expect.tool
     if expected is None and called:
         return False, f"no tool expected, called {', '.join(called)}"
-    if expected is not None:
-        matching = [call for call in calls if call.tool == expected]
+    matching = [call for call in calls if call.tool == expected]
+    if expected is not None and not matching and case.expect.optional:
+        if called:  # the tool or none, nothing else
+            return False, f"expected {expected} or nothing, called {', '.join(called)}"
+    elif expected is not None:
         if not matching:
             return False, f"expected {expected}, called {', '.join(called) or 'nothing'}"
         if not any(_arguments_match(case.expect.arguments, c.arguments) for c in matching):
@@ -237,6 +245,8 @@ class Suite:
                 conversation_id="c_eval",
                 memory=memory,
                 temperature=self.config.llm.temperature,
+                # As `jarvis talk` does (M1-12): the household's date and time.
+                now=lambda: NOW.astimezone(ZoneInfo(self.config.household.timezone)),
             )
             started, first_ms, pieces = self.clock(), None, []
             async for piece in turn.reply(case.input, case.lang):

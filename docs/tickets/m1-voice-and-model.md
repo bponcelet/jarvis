@@ -7,7 +7,7 @@ Decisions taken when the milestone was planned (2026-12-07):
 - the voice suite uses synthetic voices generated in memory, never recordings of the family ([ADR 0013](../adr/0013-synthetic-voice-suite.md));
 - latency is measured from the turn log's timings (`data/turns.jsonl`); OpenTelemetry comes with the service split (M6).
 
-Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10 came from a session (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
+Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1-09) removes the push-to-talk key. M1-10 and M1-12 came from sessions (improvement loop). Each ticket: tests first, small PR, CI green, Ben merges.
 
 ---
 
@@ -290,3 +290,30 @@ The rejected options were a separate transcription process (more latency) and an
 - [x] A test fails if a lock brings PyAV back (`tests/backends/test_no_pyav.py`).
 
 **After merging**: `uv sync --extra voice --extra cuda --extra training` removes PyAV from an existing environment.
+
+---
+
+## M1-12 — The date and time in every turn
+
+**Label**: `prompt`. Found in Ben's voice session during M1-07 (2026-12-09).
+
+**Goal**: the model knows the household's date and time at every question, so that it neither makes them up nor gets ages wrong.
+
+**What happened**: nothing gave the model the date.
+- Asked an age from a birth date, it answered two different ages, both wrong by one or two years.
+- A misheard question ("Quel âge est-ce ?") got "Il est 10:53." without the time tool: a made-up time.
+
+**Ben's decision (2026-12-09)**: the date and the time go with every question; `time.now` stays a tool.
+
+**What changed**
+- Every question sent to the model is preceded by a clock block, after the memory block: `<data source="clock">` holding the local time to the minute, the weekday in English and the time zone, in the same shape as `time.now` (`shared/clock.py`). Only the question goes into the history, so old times never pile up.
+- `jarvis talk` passes `household.timezone`; both evaluation suites do the same, with their fixed time for the tool suite.
+- **Data blocks are never spoken.** In the first run, "On est bien mardi aujourd'hui ?" got the clock block back, word for word, before the answer (1 of 78). Every `<data …>…</data>` the model writes is now dropped from its text before it is split into sentences (`DataBlockFilter`), even when split across pieces; an unclosed block is dropped to the end.
+- **Tool suite**: in the 26 time cases, `time.now` is now optional (`expect.optional`): the tool or nothing, never another tool. Each case says what a right answer holds (8 o'clock, Tuesday, 8 December, 2026), so a made-up time fails.
+
+**Acceptance criteria**
+- [x] Each question carries the household's date and time; the history keeps only the question (tests).
+- [x] Time and date questions are answered right: 78 of 78 in the tool suite (`gemma4:26b`, 3 runs), 50 of them without the tool.
+- [x] No regression in the tool suite: 99% (902/912), traps 97%, the same failures as before (the cake timer list and two traps, 10 in all).
+- [x] No latency cost (`jarvis eval latency`, same laptop, Turbo): from the end of the question to the first audio, median / p90, `main` 696 / 882 ms, with the clock 697 / 865 ms; with a tool 845 / 1124 ms, then 840 / 1012 ms. In the tool suite, a time answered without the tool gives its first words in 291 ms (median), against 565 ms with it.
+- [ ] Ben's session: an age from a birth date, and "quelle heure est-il ?", answered right.

@@ -135,4 +135,5 @@ async def run_jarvis(
         detector=engines.detector,
         wake_word=engines.wake_word,
         wake_settings=config.wake_word,
+        timezone=config.household.timezone,
     )

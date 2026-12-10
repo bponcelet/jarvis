@@ -74,6 +74,25 @@ def started(**arguments: Any) -> list[Call]:
     return [Call("timer.start", arguments, "done")]
 
 
+def test_an_optional_tool_may_be_skipped_when_the_answer_is_right() -> None:
+    # M1-12: the question carries the date and time; time.now is no longer needed.
+    clock = {"tool": "time.now", "arguments": {"detail": "time"}, "say": [["8", "huit"]]}
+    one = case(category="time", input="Quelle heure est-il ?", expect={**clock, "optional": True})
+    assert judge(one, [], "Il est 8 heures.") == (True, "")
+    assert judge(one, [Call("time.now", {"detail": "time"}, "done")], "Il est 8 heures.")[0]
+    assert judge(one, [Call("time.now", {"detail": "date"}, "done")], "Il est 8 heures.") == (
+        False,
+        'wrong arguments for time.now: {"detail": "date"}',
+    )
+    assert judge(one, [], "Il est 10 heures 53.")[0] is False  # a made-up time
+    assert judge(one, started(minutes=1), "Il est 8 heures.") == (
+        False,
+        "expected time.now or nothing, called timer.start",
+    )
+    required = case(category="time", input="Quelle heure est-il ?", expect=clock)
+    assert judge(required, [], "Il est 8 heures.")[0] is False
+
+
 def test_the_expected_tool_with_matching_arguments_passes() -> None:
     expect = case(expect={"tool": "timer.start", "arguments": {"label": "pâtes", "minutes": 10}})
     assert judge(expect, started(label="Les Pâtes", minutes=10.0), "") == (True, "")

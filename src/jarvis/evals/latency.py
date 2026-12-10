@@ -188,6 +188,7 @@ class Suite:
             timer_settings=self.config.timers,
             temperature=self.config.llm.temperature,
             memory=memory,
+            timezone=self.config.household.timezone,  # as `jarvis talk` (M1-12)
         )
         talk.registry = ToolRegistry.load(
             PluginServices(

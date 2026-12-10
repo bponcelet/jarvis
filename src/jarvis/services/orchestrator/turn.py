@@ -19,7 +19,8 @@ summary, without the data) for the conversation history.
 With `memory`, the facts most related to the question go with it, in a `<data>` block
 too (empty when Jarvis knows nothing). Requests to remember or to forget are carried out
 by the orchestrator itself, through the registry; the model only words the fact to
-remember (ticket P-06).
+remember (ticket P-06). With `now`, the household's date and time follow, in a clock block
+(M1-12). A data block the model copies into its answer is never spoken.
 
 With memory, the model's text is checked sentence by sentence before it is spoken. A
 sentence that claims to remember ("Je m'en souviendrai.", `memory.claim_words`) when
@@ -37,8 +38,10 @@ gets the same message; given back to the model, it got "C'est entendu, …" (M1-
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.remember import (
@@ -52,6 +55,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import mentions, t
@@ -68,6 +72,62 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
         content["data"] = outcome.data
     body = json.dumps(content, ensure_ascii=False).replace("</data", "<\\/data")
     return f'<data source="{source}" status="{outcome.status}" untrusted="true">\n{body}\n</data>'
+
+
+class DataBlockFilter:
+    """Drops the data blocks the model copies into its answer: they are never spoken.
+
+    The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
+    the clock block back, word for word, before the answer. Text that may begin a block
+    ("<", "<da") waits for the next piece.
+    """
+
+    OPEN, CLOSE = "<data", "</data>"
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._inside = False
+
+    def feed(self, text: str) -> str:
+        """The text to say now, without any data block."""
+        rest, self._held, said = self._held + text, "", []
+        while rest:
+            if self._inside:
+                end = rest.find(self.CLOSE)
+                if end == -1:
+                    self._held = rest[-(len(self.CLOSE) - 1) :]  # maybe a split "</data>"
+                    break
+                rest, self._inside = rest[end + len(self.CLOSE) :], False
+                continue
+            start = rest.find(self.OPEN)
+            if start == -1:
+                keep = next(
+                    (n for n in range(len(self.OPEN) - 1, 0, -1) if rest.endswith(self.OPEN[:n])),
+                    0,
+                )
+                said.append(rest[: len(rest) - keep])
+                self._held = rest[len(rest) - keep :]
+                break
+            said.append(rest[:start])
+            rest, self._inside = rest[start + len(self.OPEN) :], True
+        return "".join(said)
+
+    def flush(self) -> str:
+        """What was held back at the end of the answer; nothing of an unclosed block."""
+        held = "" if self._inside else self._held
+        self._held, self._inside = "", False
+        return held
+
+
+def clock_block(now: datetime) -> str:
+    """The household's date and time, as data, in the shape of the `time.now` tool.
+
+    `now` carries the household's zone. Ben's voice session (M1-07): without the date, the
+    model gave ages off by one or two years and said "Il est 10:53." without the tool.
+    """
+    zone = now.tzinfo if isinstance(now.tzinfo, ZoneInfo) else ZoneInfo("UTC")
+    body = json.dumps(local_time(now, zone), ensure_ascii=False)
+    return f'<data source="clock">\n{body}\n</data>'
 
 
 TIMER_TOOL = "timer_start"
@@ -121,7 +181,10 @@ class Turn:
         memory: FactStore | None = None,
         max_rounds: int = MAX_ROUNDS,
         temperature: float = TEMPERATURE,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
+        """`now`: the household's local time, sent with the question (M1-12)."""
+        self._now = now
         self._llm = llm
         self._conversation = conversation
         self._registry = registry
@@ -166,15 +229,16 @@ class Turn:
             # With memory, whole sentences only, each checked for a false claim.
             splitter = SentenceSplitter() if self._memory is not None else None
             claimed: str | None = None  # what to say instead of a false claim
+            blocks = DataBlockFilter()
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
-                    if delta.text:
+                    if delta.text and (piece := blocks.feed(delta.text)):
                         if splitter is None:
-                            round_text.append(delta.text)
-                            yield self._say(delta.text)
+                            round_text.append(piece)
+                            yield self._say(piece)
                             continue
-                        for sentence in splitter.feed(delta.text):
+                        for sentence in splitter.feed(piece):
                             if claimed := self._claim(sentence, question, round_text, lang):
                                 break
                             round_text.append(f"{sentence}\n")
@@ -189,7 +253,12 @@ class Turn:
                 aclose = getattr(stream, "aclose", None)
                 if aclose is not None:
                     await aclose()
-            for sentence in splitter.flush() if splitter is not None and not claimed else []:
+            rest = "" if claimed else blocks.flush()
+            if splitter is None and rest:
+                round_text.append(rest)
+                yield self._say(rest)
+            last = [] if splitter is None or claimed else [*splitter.feed(rest), *splitter.flush()]
+            for sentence in last:
                 if claimed := self._claim(sentence, question, round_text, lang):
                     break
                 round_text.append(f"{sentence}\n")
@@ -350,14 +419,18 @@ class Turn:
             yield self._say(self._apart(speech))
 
     def _context(self, question: str, lang: str) -> str:
-        """The remembered facts most related to the question, as data; "" without memory.
+        """The remembered facts most related to the question, then the date and time, as
+        data; "" without memory nor clock. Only the question goes into the history.
 
-        Even empty, the block is sent: without it, the model looked for a tool to read
+        Even empty, the facts block is sent: without it, the model looked for a tool to read
         its memory, then wrote a block of its own, which Jarvis read aloud (P-06).
         """
-        if self._memory is None:
-            return ""
-        return facts_block(recall(self._memory.all(), question, lang))
+        blocks = []
+        if self._memory is not None:
+            blocks.append(facts_block(recall(self._memory.all(), question, lang)))
+        if self._now is not None:
+            blocks.append(clock_block(self._now()))
+        return "\n\n".join(blocks)
 
     def _apart(self, message: str) -> str:
         """A fixed message as a sentence of its own, even after unfinished model text."""
