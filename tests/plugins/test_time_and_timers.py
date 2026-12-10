@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -144,6 +144,13 @@ class Published:
         self.events.append(event)
 
 
+async def until(condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
+    """Wait for `condition`, a bounded time: CI machines are slow (SQLite commits)."""
+    deadline = time.monotonic() + timeout_s
+    while not condition() and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+
+
 async def own(tmp_path: Path, published: Published) -> tuple[dict[str, Any], PluginServices]:
     config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
     services = PluginServices(config=config, publish=published, data_dir=tmp_path)
@@ -164,7 +171,7 @@ async def test_a_ring_is_an_event_and_stop_names_its_ring_id(tmp_path: Path) -> 
     try:
         await tools["timer.start"]({"label": "pâtes", "minutes": 0.01}, CONTEXT)
         assert published.events == []
-        await asyncio.sleep(1.2)  # rings after 1 s (the shortest), every 50 ms
+        await until(lambda: len(published.events) >= 2)  # after 1 s, every 50 ms
         rings = [event for event in published.events if event.kind == "ring"]
         assert len(rings) >= 2 and len({event.event_id for event in rings}) == len(rings)
         ring = rings[0]
@@ -210,7 +217,7 @@ async def test_a_timer_that_ended_meanwhile_rings_late_or_is_reported_missed(
     published = Published()
     _, services = await own(tmp_path, published)
     try:
-        await asyncio.sleep(0.1)
+        await until(lambda: len({event.kind for event in published.events}) == 2)
         said = {(event.kind, event.speech()) for event in published.events}
         assert ("ring", "Le minuteur œufs s'est terminé pendant que j'étais indisponible.") in said
         assert (
@@ -235,12 +242,12 @@ async def test_after_a_restart_a_ringing_timer_rings_on_under_new_event_ids(
     first = Published()
     tools, services = await own(tmp_path, first)
     await tools["timer.start"]({"label": "pâtes", "minutes": 0.01}, CONTEXT)
-    await asyncio.sleep(1.15)
+    await until(lambda: bool(first.events))  # it rings after 1 s
     await stopped(services)
     second = Published()
     _, services = await own(tmp_path, second)
     try:
-        await asyncio.sleep(0.1)
+        await until(lambda: bool(second.events))
         assert first.events and second.events
         assert {e.event_id for e in first.events}.isdisjoint(e.event_id for e in second.events)
         assert {e.ring_id for e in second.events} == {first.events[0].ring_id}
