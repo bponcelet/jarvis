@@ -38,6 +38,7 @@ Parked: the charger replacement service (separate project, integrated later thro
 - [Usable prototype](tickets/prototype.md): P-01 to P-09
 - [M1 — Voice pipeline and model choice](tickets/m1-voice-and-model.md): M1-01 to M1-15
 - [M2 — Tools and fast path](tickets/m2-tools-and-fast-path.md): M2-01 to M2-08 (started early, 2026-12-10; done 2026-12-11: 99% correct tool calls; fast path 495–503 ms, so 1,007–1,015 ms with the end-of-speech silence, a 1% deviation Ben accepted, see M2-08)
+- [M3 — Family and governance](tickets/m3-family-and-governance.md): M3-01 to M3-10 (started early, 2026-12-11)
 
 Tickets for M1–M12 are written at the start of each milestone, from the technical specification, so they reflect what was learned from daily use.
 

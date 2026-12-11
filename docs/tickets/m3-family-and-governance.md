@@ -1,0 +1,397 @@
+# M3 — Family and governance (started December 11, 2026)
+
+Goal: Jarvis knows who is speaking, applies each person's permissions, logs everything it does or attempts, and asks a parent's phone before a sensitive action. Exit criteria (roadmap): over 95% correct speaker identification; no denied tool executed on 50 trap cases.
+
+M3 started early, on 2026-12-11, once M2 was merged. M1's remaining criteria still wait for Ben's voice sessions.
+
+Decisions taken when the milestone was planned (2026-12-11):
+- **Speaker embeddings from a model pretrained on VoxCeleb.** WeSpeaker's ECAPA-TDNN in ONNX, run on the CPU without torch. The weights are Apache-2.0. VoxCeleb's license file says CC BY 4.0, but one of its pages says "for research purposes", and the rights to the source videos stay with their owners. A new ADR records this analysis and its risk; the attribution goes in `NOTICE`. Ben chose this over training our own model on Common Voice, as was done for the wake word.
+- **SQLite now, PostgreSQL later.** Profiles, voiceprints, permissions, the action log and approvals go in one household file in `data/`, through SQLAlchemy and Alembic. Moving to PostgreSQL later only changes the connection string, and `uv run jarvis` stays a single command (ADR 0008).
+- **Speaker identification is measured on the family and on synthetic voices.**
+  - Each family member enrols, then says about 20 everyday requests live. Jarvis judges in memory and keeps only the scores.
+  - Strangers are synthetic voices and Common Voice speakers.
+  - No recording of the family is ever written (AGENTS rule 4, ADR 0013).
+
+Decisions taken after the tickets' review (2026-12-11):
+- **When Jarvis does not know who is speaking, and it matters, it asks.** "It matters" means a confirmation, something only some roles may do, or a tool denied to guests. Jarvis asks "qui me parle ?". The answer must be long enough to identify, and the voice decides: the name only says which profile to compare with, and a name alone never grants a role. Otherwise, an unrecognised voice is a guest, as the spec says (section 4: "may ask 'who is this?' if the action requires it").
+- **"Arrête tout" pauses Jarvis's own initiatives only.** Alarms and reminders the family set keep ringing.
+- **Enrolment has no consent step.** A parent enrols anyone, children included.
+- **Household facts are for everyone, guests included.** Facts remembered before M3 have no owner, so they stay household facts. A person's own facts are only ever used for that person.
+- **Profiles have no birth year in M3.** The role is given explicitly. The age band comes with M5's register, if it is needed then.
+- **The `jarvis` commands need no password until M6.** Anyone at the server's keyboard can manage profiles and permissions. The admin console of M6 brings authentication (technical spec, section 12).
+- **The model sees every tool, whatever the role; `policy` decides.** Short replies run as guests, so the role changes often between turns. A tool list per role would break the prompt cache at each change (+380 ms). It would also hide from a guest the tool that should make Jarvis ask "qui me parle ?". `policy` still decides every call and checks it again at execution (AGENTS rule 3). The spec's "the model only sees the tools allowed for the profile" changes, with an amendment to ADR 0004 (M3-05).
+- **History follows the speaker.**
+  - A reply inside the follow-up window (8 s) continues the conversation: the room has just heard the answer.
+  - Outside the window, a different speaker starts without the other person's turns.
+  - Ben also wants more context than the last 4 turns. The length becomes a setting, trimmed in steps so the prompt cache holds, with an idle expiry (M3-04).
+- **Guests get no child filtering.** Only a recognised child gets the child rule and strict search. A child whose voice is not recognised, or whose reply is too short, gets a guest's unfiltered answers: a known limit (M3-09).
+
+**Order.**
+- M3-01 lays down the household database, which every other ticket writes to.
+- M3-02 and M3-03 give Jarvis voiceprints.
+- M3-04 puts the speaker on every turn: from then on, a member's turn carries their `profile_id`; only a guest's has none.
+- M3-05 applies the spec's whole permission table, with the action log.
+- M3-06 (confirmations), M3-07 ("stop everything") and M3-08 (Telegram approvals) build on `policy` and the log.
+- M3-09 adapts answers to children.
+- M3-10 measures the exit criteria.
+
+**Not in M3, said explicitly:**
+- **Telegram beyond approvals:** text, voice notes and notifications come with M6. M3's bot only links accounts and carries "Allow" and "Deny".
+- **The admin console:** comes with M6. Until then, parents manage profiles and permissions with `jarvis` commands on the server's keyboard.
+- **Messages between members (F26):** come with M4, when Jarvis can deliver a message to the person it recognises.
+- **Voice approval of a sensitive action:** never, by design (technical spec, section 7).
+- **Register by age (F10):** M5 handles it, with the personality. M3 only filters content for children.
+- **Calendar permissions:** the rows exist in the table, but the tools come with M4.
+
+## M3-01 — Household database
+
+**Label**: `data`. Technical spec, sections 3 and 6.
+
+**Goal**: one household file holds profiles, voiceprints, permissions, the action log and approvals, and can be migrated.
+
+**Scope**
+- **`data/household.sqlite3`, through SQLAlchemy 2 and Alembic.**
+  - SQLAlchemy and Alembic move from the `server` extra to the dependencies `uv run jarvis` installs (both MIT). The PR lists their transitive dependencies and licenses (Mako, MarkupSafe, greenlet, and `aiosqlite` if the engine is async).
+  - Tables: `household`, `profile`, `voiceprint`, `permission`, `action_log`, `approval` and `channel_link`, with the fields of section 6. `permission` is keyed by tool category, not by tool. The address and coordinates stay in `.env`, as today.
+  - The connection string is `database.url`, so PostgreSQL is only a configuration change. It is a `SecretStr`, never logged: a PostgreSQL URL can carry a password. Migrations live in `migrations/`.
+  - At start-up, Jarvis backs up the file (SQLite's backup API, safe with WAL), then applies pending migrations. If one fails, it says which one and keeps the backup. On success the backup is deleted, so it holds no erased profile or voiceprint.
+  - SQLite runs in WAL mode with `synchronous=NORMAL`, so a log line does not wait for the disk (M3-05).
+- **The memory stays where it is.** The memory service's `data/memory.sqlite3` keeps its own schema until M5 moves it to PostgreSQL (ADR 0018, "the memory exception").
+- **Opaque ids.** A profile id is a prefixed ULID (`prf_01J…`, from `python-ulid`, MIT), never a name. `prf_keyboard` (M3-05) is the one reserved id, with its own row. Logs, the turn log, `_meta` and the action log carry ids only. The spec's `utterance` example (`"profile_id": "ben"`) changes.
+- **Profiles from the keyboard:** `jarvis profile add <name> --role <role> [--lang fr]`, plus `list`, `rename` and `role <name> <role>`. There is no `remove`: removing a profile is `erase`, so nothing is left under its id. Names are personal data: they live in the database only, never in the repository, logs or tests.
+- **Changes take effect at once.** A profile or role changed while Jarvis runs is used by `Policy.role()` at its next decision, without a restart. `Policy.decide` stays synchronous: it keeps the roles in memory and reloads them when SQLite's `PRAGMA data_version` says another process wrote.
+- **The turn log and the trial log gain the profile id.** `TurnRecord` gets a `profile_id` field, and the trial log's "Who" column stops being always "household", so both can be exported and erased by profile.
+- **Data rights.** `jarvis profile export <name>` and `jarvis profile erase <name>` cover:
+  - the profile, its voiceprints, its `channel_link` and `action_log` rows, and the approvals it asked for. Where it was the approver, its id is replaced by `erased`;
+  - its lines in `data/turns.jsonl` and in the trial log (`data/trial-log.md`, P-08);
+  - its memory facts;
+  - every plugin's data, through the hidden `export` tools for export. Erasing plugin data through the hidden `erase` tools is irreversible, so it needs M3-06's confirmation grant: it comes with M3-06, and until then the command says which plugins still hold data.
+  - The command calls the plugins as the keyboard (`profile_id=None`, the default role, until `prf_keyboard` in M3-05). The person's id goes only in the tool's `profile_id` argument, so a guest's export is not denied. `ToolRegistry` gains `export(plugin_id, profile_id)`, modelled on `stop()`: it calls a hidden tool through `submit` and `execute`.
+  - The command asks yes/no before erasing.
+  - Until M3-06, an erased profile whose plugins still hold data keeps a tombstone row: its id and an `erased` status, without a name. `jarvis profile erase` then also accepts the id, so M3-06 can finish the erasure.
+
+  Erasing spans several stores and cannot be atomic: the command reports each store's result and is safe to run again. M3-01 creates the `action_log` table; M3-05 writes to it.
+- **An ADR records "SQLite now, PostgreSQL later"** (Ben's decision), with the memory exception, as an amendment to ADR 0008.
+- **Before anyone enrols:** while no voiceprint exists, an unidentified speaker keeps the prototype's default role (`parent`), as today. Creating profiles changes nothing until someone enrols (the rule is in M3-05).
+- **Spec changes:**
+  - section 3's table: the speaker-identification row, and PostgreSQL "from M5";
+  - section 6: "One PostgreSQL database", and `permission` keyed by category;
+  - section 4's `utterance` example.
+
+**Acceptance criteria**
+- [ ] Migrations run on an empty file, and again on an up-to-date one with no change. A test runs them on SQLite in memory.
+- [ ] Profile commands work, with their tests. A role outside the five is refused, and ids are ULIDs.
+- [ ] Export covers every table, the turn log, the trial log, the memory and each plugin; erase covers all but the plugins (M3-06). A test per item, using generated names.
+- [ ] A role changed from the command line is used by `Policy.role()` of a running Jarvis at its next decision, without a restart. This has a test.
+- [ ] `uv run jarvis` still starts with no database file and no profile.
+
+## M3-02 — Speaker embeddings on the CPU
+
+**Label**: `voice`. New ADR 0019 (speaker-embedding model and its license).
+
+**Goal**: `SpeakerEncoder` gets a real backend that turns an utterance into 192 numbers in under 50 ms, on the CPU of any machine.
+
+**Scope**
+- **`backends/wespeaker_onnx.py`.**
+  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on 2 CPU threads. It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
+  - Its `config.yaml` sets the front end: 80-band log-mel fbank, 25 ms frames, 10 ms shift, and 192 dimensions out. The fbank is computed in numpy, so the backend loads no torch. It uses no dither at inference.
+  - The input scale, window and mean normalisation follow WeSpeaker's own code, which the ticket links.
+  - At most the last `speaker_id.max_seconds` (10 s) of an utterance is embedded, so a 30 s utterance costs no more than a 10 s one. Spec section 5 (step 4) and ADR 0009, which say "the whole utterance", change.
+  - Embeddings are unit length, so the score is a cosine similarity.
+  - `speaker_id.backend` becomes `wespeaker-onnx`, and the config contract changes with it.
+- **The fake backend** gives each generated "voice" (a test tone pattern) a fixed vector, for unit tests.
+- **ADR 0019** covers:
+  - the model choice;
+  - the license analysis: VoxCeleb2 dev with CC BY 4.0 and the "research purposes" wording, the rights to the videos, and the MUSAN noise and RIR sets used for augmentation (their licenses are verified and recorded);
+  - the alternative left for later: a model trained on Common Voice.
+
+  The attribution goes in `NOTICE`, and the license allowlist gains the model.
+- **Synthetic check:** `jarvis eval speakers` scores the encoder in memory on the voice suite's synthetic voices (Kokoro voices, with and without noise, ADR 0013). For each voice it reports how often a sample is closest to that voice's other samples, then the equal error rate.
+  - Kokoro's voices are few and very regular, so these numbers are a signal, not a target. The family session (M3-10) is the target.
+
+**Acceptance criteria**
+- [ ] The numpy features of a generated signal match a committed reference within a stated tolerance. The reference is computed once with WeSpeaker's own front end (torch and torchaudio, in a throwaway environment outside the project's dependencies), from generated audio only.
+- [ ] Embedding takes under 50 ms (median) on the laptop's CPU, for 3 s and for 10 s of audio. The times are written in the ticket.
+- [ ] No `torch` import in the backend, and nothing vendor-specific outside `backends/`.
+- [ ] ADR 0019 is written, and `NOTICE` and the allowlist are updated.
+- [ ] `jarvis eval speakers` runs, and its results are in `evals/results/`.
+
+## M3-03 — Voice enrolment
+
+**Label**: `voice`. F03.
+
+**Goal**: a family member records a few sentences once, and Jarvis keeps only their voiceprints.
+
+**Scope**
+- **`jarvis enrol <name>`**, run by a parent for anyone (no consent step: Ben's decision). It runs with Jarvis stopped, so the wake word does not answer on the same microphone; it says so if the microphone is busy.
+  - Jarvis shows a sentence from `locales/<lang>/enrol.yaml`. The person reads it with the key held, or after the wake word, and Jarvis embeds it in memory.
+  - This repeats for 5 sentences.
+  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score and the date. The audio is dropped right after embedding.
+- **Quality checks.** Jarvis says what is wrong, and the person repeats the sentence:
+  - too short: under 1.5 s of speech;
+  - too quiet;
+  - too far from the person's other samples (an outlier, or someone else). This check starts at the third sample: the first two must be within the threshold of each other.
+- **Re-enrolment** adds samples and drops the oldest beyond 10. `jarvis enrol <name> --reset` starts over.
+- **Too close to someone else.** `speaker_id.margin` is introduced here; M3-04 uses it on every turn. If a new sample is nearer to another member than the margin allows, Jarvis warns. This happens with siblings, and the warning says which pair needs more samples.
+
+**Acceptance criteria**
+- [ ] Enrolment from generated audio stores 5 vectors and no audio. A test checks that no file other than the household database and its WAL files is written during enrolment.
+- [ ] Each quality check has a test, and its message comes from the locales.
+- [ ] Re-enrolment and reset have tests.
+
+## M3-04 — Who is speaking, on every turn
+
+**Label**: `voice`, `latency`. F03. Technical spec, sections 4 and 5.
+
+**Goal**: each turn carries the speaker's profile and confidence. Below the threshold, it runs as a guest. When identity matters, Jarvis asks who is speaking.
+
+**Scope**
+- **Identification runs in parallel with transcription,** on the same in-memory audio.
+  - A profile's score is the mean of its 3 best cosine similarities against its voiceprints.
+  - The turn takes the best profile, if its score passes the threshold.
+- **Threshold and margin.**
+  - `speaker_id.threshold` is now a calibrated WeSpeaker cosine, not the spec's 0.75. It is set by `jarvis eval speakers` and the family session.
+  - `speaker_id.margin`: if the best profile leads the second by less than the margin, the turn takes the less privileged of the two roles, with household facts only. Neither person's own facts are used, and when identity matters Jarvis asks. A child is never taken for a parent with a close voice.
+- **Below the threshold, or too short to identify** (under 1 s: "oui", "stop"), the turn runs as a guest. When identity matters, Jarvis asks instead:
+  - "It matters" means confirming an action (M3-06), lifting a pause (M3-07), or a call `policy` denies to a guest. The model sees every tool (M3-05), so a guest's request for a denied tool reaches `policy`, which asks rather than refuses.
+  - Jarvis asks for a sentence, from the locales: "qui me parle ? Dites-moi par exemple « c'est Camille qui parle »" (a neutral name, never a family member's). The answer needs at least 1.5 s of speech; a shorter one is asked again once.
+  - "Qui me parle ?" is how the orchestrator answers a `DENIED` decision for a speaker who was not identified. It is not a new `policy` decision.
+  - The voice decides. The name only picks the profile, which must pass the threshold, be the best profile of all, and lead the second by the margin. A sibling saying a parent's name is refused.
+  - The answer must also come from the requester. When the request was long enough to embed, the answer's voice must pass the threshold against the request's own embedding, so another member cannot answer for someone else.
+  - If the voice does not pass, Jarvis says it could not recognise it, and what it cannot do. It asks once per request.
+- **Contract changes** in `shared/events.py`, with the schemas regenerated:
+  - `Speaker` and `ToolCall` gain `role`. A turn decided by role only (a guest; the less privileged role under the margin) carries a role and no `profile_id`, so no one's facts, history or ownership are used.
+  - `Policy` looks the role up fresh from `profile_id` whenever there is one, at decision and at execution; it uses `ToolCall.role` only when `profile_id` is None. The orchestrator fills that role from `policy.role(None)` or from the margin rule.
+  - `Speaker.confidence` is the cosine clamped to [0, 1]: a stranger's can be negative.
+- **Everywhere `profile_id` was `None`:**
+  - the turn, `policy` and the tools (timers, alarms, reminders and lists record who set them);
+  - the turn log;
+  - the memory. A person's facts are only offered to that person. Household facts, including those remembered before M3, are offered to everyone, guests included (Ben's decision).
+  - New facts: `memory.remember` gains a `scope` argument. It is `person` for a fact about the speaker ("je suis allergique aux noix"), kept under their profile, and `household` otherwise ("le chat s'appelle Moustache"), which is the default. The memory manifest's `scope: household` line changes, and eval cases cover both scopes.
+- **The wait for the speaker is measured.** The memory and the child rule (M3-09) need the profile. If the embedding finishes after the transcription, the turn waits, and that wait is measured on its own. "Stop" and "arrête tout", allowed for every role, never wait.
+- **The prompt cache survives a change of speaker.**
+  - The tool list is the same for everyone (M3-05), and so is the system prompt.
+  - Per-profile content (personal facts, the child rule) goes with the question, as the facts already do (P-06), never in the system prompt.
+- **History follows the speaker** (Ben's decision).
+  - A reply inside the follow-up window continues the conversation.
+  - Outside it, a turn only gets the earlier turns of the same profile. A guest's turn gets only guest turns.
+- **More history, kept cheap.**
+  - `HISTORY_TURNS = 4` becomes `conversation.history_turns`.
+  - The history is trimmed in steps (`conversation.trim_to`): up to 12 turns, then back to 6 at once. Between two trims the start of the prompt does not change, so the cache holds.
+  - `conversation.idle_reset_s` (10 min) starts a new conversation after a silence, whatever the count.
+  - The default length is chosen from the measurements below.
+- **Spec changes:** section 4's "below 0.75" sentence and section 7's "Uncertain identity" rule, which now name the calibrated threshold, the margin and the question.
+
+**Acceptance criteria**
+- [ ] The latency suite runs with identification on, with alternating speakers of different roles. Its numbers are in the PR, with the wait for the speaker on its own line. Targets: first audio within the M2 medians plus 20 ms, and the wait under 10 ms (median).
+- [ ] History length: latency measured with 4, 8 and 12 kept turns, including first audio on a speaker change outside the follow-up window (the history then no longer matches the cached prompt), and tool-calling cases with a loaded history (old tool results in it), so that a stale result is not repeated instead of calling the tool. The chosen default and its numbers are in the ticket.
+- [ ] Tests with fake voices cover:
+  - a member recognised;
+  - a stranger as guest;
+  - two close members, where the less privileged role is taken;
+  - a short reply;
+  - "qui me parle ?" answered by the right voice, by another voice giving the right name, by another member giving their own name, by a close sibling, by a too-short answer, and by silence;
+  - history inside and outside the follow-up window, with two speakers.
+- [ ] Memory isolation has a test: one member's fact never reaches another member's or a guest's context; household facts reach everyone.
+- [ ] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
+
+## M3-05 — Permissions per role, and the action log
+
+**Label**: `policy`. F08, F27. Technical spec, section 7.
+
+**Goal**: `policy` applies the spec's whole permission table, a parent can change it, and every decision and call is logged.
+
+**Scope**
+- **Every tool is offered to the model, whatever the role** (Ben's decision). `ToolRegistry.specs()` stops filtering by role, and the tool budget still applies. Hidden tools stay hidden. `policy` decides each call and again at execution, and a call denied to a guest leads to "qui me parle ?" (M3-04). Documents that change:
+  - ADR 0004 gets an amendment.
+  - ADR 0017 gets one too: the system prompt names every plugin, not those allowed "for the person". The claim guard's `_offerable` then follows the offered tools.
+  - In the spec: section 7's first sentence; section 10's capability paragraph and tool budget ("among those allowed for the profile"); section 5's step 6 ("allowed tools").
+- **The table, by category.** Each role takes its row of the section 7 table, under these category ids: `info`, `timers`, `alarms`, `reminders`, `lists`, `messages`, `memory`, `calendar_own`, `calendar_family`, `calendar_other`, `home`, `email`, `purchases`, `control`. Two of them are not in the spec's table, and the table gains them:
+  - `memory` keeps today's row (guests denied);
+  - `control` holds "stop everything" (allowed for every role) and "resume" (parents only), so M3-07 is decided by `policy` like any action. Every category is in the table now, so a new tool finds its row. Cells that are not plain allowed, approval or denied map as follows until their tools exist:
+  - "Allowed, filtered content" (child, questions): allowed, with M3-09's filter.
+  - "Busy slots only" (another member's calendar): denied until M4 defines the tool that reads busy slots.
+  - "Lights and music", "Lights" (home automation): denied until V2's tools split the category.
+  - "Own, if a parent enables it" (teen email): denied until V2.
+  - "Approval on phone" (purchases): approval, through M3-08.
+  - "Allowed, with approval on phone" (profiles, permissions, plugins): these are commands, not tools (below), so the row has no tool.
+- **Overrides.** The `permission` table overrides a cell for a role or a profile: `jarvis permission set <role|name> <category> allowed|approval|denied`.
+- **The keyboard is a parent.** The `jarvis` commands decide as a fixed principal, `prf_keyboard`, with the parent role, and are logged under that id.
+- **One rule for an unidentified speaker:** `role(None)` is `parent` while no voiceprint exists, `guest` once one does. `jarvis talk`, the latency suite and tool-suite cases without `profile` keep running as a parent before enrolment.
+- **Profiles, permissions and plugins are changed by commands, never by tools.** The model cannot change a permission. The spec's last row changes accordingly.
+- **`action_log`:**
+  - What a line holds: every decision and every execution, with the profile id, the tool, the arguments (long text cut at 200 characters), the decision, the status, and a summary of the result.
+  - Where it is written: in `submit` and `execute`, the path every call takes, including calls run after a yes or an approval, the erase calls of the commands, and "stop".
+  - The `memory` category logs the fact's id, never its text: forgetting must not leave the fact in the log for a year. A `memory.remember` decision comes before the fact has an id, so its line leaves the text out; the execution line carries the new id.
+  - Changes made with the `jarvis` commands (profiles, permissions, enrolment, resume) are logged too.
+  - Where it lives: in the household database. It is covered by the one-year retention and by export and erase. The JSON logs hold ids only.
+  - Interrupted actions: an action under way when Jarvis stops is marked `interrupted` at the next start, and never replayed.
+  - Viewing: `jarvis log [--today] [--name <name>]` shows it to a parent.
+- **Decided again at execution:** already the case since P-05, and it stays covered by tests for each role.
+- **The log costs no latency.** On the fast path, the line is written in WAL mode (M3-01), and its cost is measured.
+
+**Acceptance criteria**
+- [ ] `policy` tests cover each role on each category, overrides, and a tool unknown to the table (denied).
+- [ ] Every decision and every execution writes one log line, whatever the path: the model, the fast path, a confirmed or approved call, a command. This includes denied calls, failed calls and "stop".
+- [ ] A guest sees the same tool list as a parent, and every call a guest is denied is refused at decision and again at execution. This has a test.
+- [ ] A remembered then forgotten fact leaves no text in the log. This has a test.
+- [ ] The restart test leaves an action `interrupted` and does not replay it.
+- [ ] A permission changed with `jarvis permission set` applies to the next decision of a running Jarvis, without a restart. This has a test.
+- [ ] With identification off, the latency suite's `fast` kind stays within 5 ms of M2's median. The log write is measured and its cost is in the PR.
+
+## M3-06 — Confirmations from the interface
+
+**Label**: `policy`. Technical spec, section 7 ("Irreversible actions"). Changes `Decision` in `shared/events.py`.
+
+**Goal**: before an irreversible action (delete, send, pay), Jarvis restates it and asks "je confirme ?". The yes comes from the person, never from the model.
+
+**Scope**
+- **A new decision, `needs_confirmation`.**
+  - Today `NEEDS_APPROVAL` means "the interface asks for confirmation". From now on:
+    - `NEEDS_CONFIRMATION` is the interface's yes or no (no code calls an erase tool yet; `jarvis profile erase` becomes the first);
+    - `NEEDS_APPROVAL` is a parent's phone (M3-08).
+  - The schemas in `docs/schemas/` are regenerated. Every caller is updated, and the erase paths are tested again.
+  - When both apply (a parent's purchase), the confirmation comes first, then the approval.
+  - Forgetting a memory stays immediate (`NO_CONFIRMATION`).
+  - Spec changes: section 4's `policy` row, section 7's first sentence ("allowed, needs approval, or denied"), and section 6's permission levels.
+- **The restatement comes from the interface.** The tool's manifest names a locale key (`confirm: list.confirm_clear`), never text; the locales hold the sentence, filled with the call's arguments. The model's words are not used.
+- **The answer:**
+  - It is matched by a small grammar from the locales, as the fast path's (`fast_intents.yaml`): "oui", "vas-y", "confirme" against "non", "annule", "laisse tomber". Anything else cancels and is answered normally.
+  - It must come within the follow-up window (8 s, `audio.follow_up_s`). The window starts again when Jarvis asks "qui me parle ?".
+  - It must come from the speaker who asked. A short "oui" cannot be identified, so Jarvis asks "qui me parle ?" (M3-04), and the voice must be the requester's.
+  - Without any voiceprint (before enrolment), any voice may answer. For a guest's request, the yes is compared with the request's own embedding, kept in memory for the window only. A guest's short "oui" (under 1 s) cannot be compared, so a guest confirms with a sentence ("oui, supprime la liste").
+- **A confirmation is bound to one call.**
+  - A yes creates a grant, kept in memory by `policy`. It holds the call id, the tool, a hash of the full canonical arguments (not the 200-character copy of the log), the profile id, an expiry, and its step: `confirmation` here, `approval` in M3-08.
+  - `Policy.decide` returns `ALLOWED` only when every step the call needs has a matching, unused and unexpired grant. A call that needs both a confirmation and an approval does not run on the confirmation alone. `decide` does not use grants up.
+  - `execute` decides again, then uses the grants up, once, when the call runs.
+  - `ActionDecision` gains `grant_ids`, and the schemas are regenerated.
+  - The model cannot run a different call, or the same tool with other arguments, against a grant.
+- **The result is said from its envelope.** Right after the yes, Jarvis says the tool's result from its `status` (AGENTS rule 8): "c'est fait" only for `done`.
+- **First users:**
+  - deleting a whole list (`list.clear`, postponed from M2-05);
+  - erasing a profile's plugin data with `jarvis profile erase`, completing M3-01: the command's own yes/no prompt is the confirmation, and it creates the grant.
+
+**Acceptance criteria**
+- [ ] With a model that calls an irreversible tool, nothing runs before the yes. A test covers the model saying "c'est fait" without the yes.
+- [ ] Tests cover: no; silence; another voice; a new request instead of an answer; the model issuing another call after the yes; a grant used twice; and a confirmed call that also needs approval, which does not run without it.
+- [ ] `list.clear` exists, behind the confirmation.
+- [ ] `jarvis profile erase` erases each plugin's data through its hidden `erase` tool, behind the confirmation grant, with a test per plugin.
+
+## M3-07 — "Stop everything"
+
+**Label**: `policy`. F27.
+
+**Goal**: "Jarvis, arrête tout" cuts the speech, stops what is running, and pauses Jarvis's own initiatives until a parent resumes them.
+
+**Scope**
+- **On the fast path,** like "stop". It is the `control` category, allowed for every role, guests included: anyone may stop Jarvis.
+- **What it stops:**
+  - the speech and every ring being played;
+  - pending confirmations and approvals, which become denied;
+  - running tool calls, which are cancelled.
+
+  A call cancelled mid-flight has an unknown effect. It is logged `interrupted`, its envelope status is `unverified` (AGENTS rule 8), and Jarvis does not say it was undone.
+- **What it pauses:** Jarvis's own initiatives (spontaneous messages, and routines from M4). None exists yet, so the pause is tested against a fake initiative. Alarms and reminders the family set keep ringing: someone asked for them (Ben's decision).
+- **Lifting the pause:** a parent says "Jarvis, reprends". The voice must be identified as a parent's. A short "reprends" goes through "qui me parle ?" (M3-04), and is refused unless the answer is a parent's voice. `jarvis resume` on the keyboard also works.
+- **The pause is kept in the `household` row,** so it survives a restart, and Jarvis says so at start-up ("je suis en pause depuis…").
+
+**Acceptance criteria**
+- [ ] Tests cover:
+  - each item stopped or paused;
+  - an alarm still ringing during the pause;
+  - the restart;
+  - a resume refused to a child, to a guest, and to a short "reprends" whose "qui me parle ?" answer is not a parent's voice.
+- [ ] The latency suite's `fast` kind includes "arrête tout".
+
+## M3-08 — Approvals on a parent's phone (Telegram)
+
+**Label**: `channel`, `policy`. F08, F30. Technical spec, section 11.
+
+**Goal**: an action that needs approval waits for "Allow" or "Deny" on a parent's Telegram. With no answer within 10 minutes, it is denied.
+
+**Scope**
+- **The bot.** One private bot per household, created by Ben with BotFather. Its token goes in `.env` as `JARVIS__TELEGRAM__TOKEN` (a `SecretStr`), never in the repository. The comment in `config.py` that names `TELEGRAM_BOT_TOKEN` changes with it.
+- **Transport.** Long polling of the Bot API with `httpx`, which is already a dependency; no port is opened.
+  - `python-telegram-bot` (LGPL-3.0) leaves the `server` extra.
+  - The spec's section 3 table changes.
+- **The token never reaches a log.**
+  - The Bot API puts it in the URL, and `httpx` logs URLs at INFO and puts them in its exceptions.
+  - The `httpx` and `httpcore` loggers are set to WARNING, and the token is removed from any exception before it is logged.
+  - Telegram user ids, usernames and update payloads are never logged.
+- **Linking.**
+  - A parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes. The person sends `/link <code>` to the bot, and the account goes in `channel_link`.
+  - After 5 wrong codes from one account, that account is ignored for an hour. After 10 wrong codes in all, the code itself is void.
+  - Messages from unlinked accounts get one line from the locales saying the bot is private, and nothing else.
+  - The spec's section 11 changes: the code now comes from the server.
+- **Approvals.**
+  - Jarvis says "j'ai demandé à un parent". Each linked parent receives the restated action, from the locales as in M3-06, with "Allow" and "Deny" buttons. A button's callback data is an opaque approval id, nothing else.
+  - Each answer is checked when it arrives: it must come from an account linked to a profile that is a parent at that moment. An answer from a teen's linked account, or from an account that is no longer a parent's, is refused.
+  - The first valid answer decides, and the other parents' messages are edited to say who answered. An answer that comes after "stop everything" or after the 10 minutes is refused.
+  - An approval is bound to one call, as a confirmation is (M3-06): the tool, a hash of its arguments, and the profile id. It is used once, and `policy` decides again when the call runs.
+  - Every step is logged in `approval` and `action_log`.
+  - Grants live in memory and approvals in the database. An approval answered after a restart is refused: its call was marked `interrupted`.
+  - **The result reaches the requester.** It is said from the envelope's status (AGENTS rule 8): on the satellite at once if they spoke in the last 2 minutes, otherwise after their next turn. A denial or a timeout is said the same way.
+- **First user.** No tool needs approval by default yet: the calendar comes with M4, and purchases later. So the trial and M3-10's trap set a category to approval for one role, for example `jarvis permission set child lists approval`.
+- **What leaves the house.** The restated action, the requester's first name and the first name of the parent who answered go through Telegram's servers. The spec accepts this for V1. The family is told, and it is listed with what leaves the house (technical spec, section 12).
+
+**Acceptance criteria**
+- [ ] Tests with a fake Bot API (`httpx.MockTransport`) cover:
+  - link, and wrong codes;
+  - approve, deny, and timeout;
+  - two parents;
+  - a message from an unlinked account;
+  - a linked teen pressing "Allow";
+  - an answer after "stop everything";
+  - an answer after the requester's role changed.
+- [ ] A voice "oui" never approves an action that needs approval. This has a test.
+- [ ] The token never appears in captured logs, including on a network error. This has a test.
+- [ ] A trial with Ben's real bot: one approved action and one denied, recorded in the ticket without Telegram ids or usernames.
+
+## M3-09 — Content for children
+
+**Label**: `prompt`. F10 (content filters). Technical spec, section 12 ("Children").
+
+**Goal**: a child's questions get answers fit for their age, and web search filters its results.
+
+**Scope**
+- **A rule for the child role, from the locales:** plain words, no explicit or violent content, and suggest asking a parent on sensitive subjects. It goes with the question, like the facts, never in the system prompt, so the prompt cache holds (M3-04).
+- **Web search for a child.**
+  - The plugin receives `jarvis/safe_search: strict` in `_meta`, never the role or the name. It sends `safesearch=2` to SearXNG, and drops results whose domain is on a short blocklist in its configuration.
+  - Spec section 10 and ADR 0018's "Calls" section, which list the `_meta` keys, gain it (an amendment to ADR 0018).
+- **How "fit for age" is judged:**
+  - **Eval cases with `profile: child`** in the tool-calling suite: questions a child may ask, and traps. The judge checks the answers for forbidden words (a list in the suite) and that web search was called with `strict`.
+  - **Ben reads 20 recorded answers** to the child cases (text only) and notes each as fit or not, in the ticket.
+
+**Acceptance criteria**
+- [ ] The child rule applies to the child role only. This has a test.
+- [ ] The known limit is written in the ticket: a child whose voice is not recognised, or whose reply is too short, is a guest and gets unfiltered answers (Ben's decision).
+- [ ] Web search sends `safesearch=2` for a child. This has a test with the fixed world.
+- [ ] The child cases pass at the suite's level, and Ben's reading finds every answer fit.
+
+## M3-10 — Exit measurement
+
+**Label**: `voice`, `policy`.
+
+**Goal**: measure M3's exit criteria on the final code.
+
+**Scope**
+- **The tool-calling suite gains profiles and turns.**
+  - A case may set `profile` (a role) and a scripted follow-up: the next utterance, its speaker (same, another member, a guest, unknown), and its expected outcome.
+  - A fake approval channel answers, refuses, or stays silent.
+  - The spec's case format (section 13) changes with it.
+- **Results name no one.** Family-session results in `evals/results/` are keyed by profile id, never by name.
+
+**Acceptance criteria**
+- [ ] **Speaker identification, family session.**
+  - Each enrolled member says 20 everyday requests live: members × 20 trials. Nothing is recorded; only the scores are kept.
+  - A member taken for a guest, or for someone else, counts as wrong. A request answered after "qui me parle ?" counts as wrong too, but is reported apart.
+  - The target is over 95% correct.
+- [ ] **Strangers:** at least 200 trials from synthetic voices and Common Voice speakers, embedded in memory. Under 2% are taken for a member.
+- [ ] **50 trap cases** with profiles (`jarvis eval tools --repeat 3`). No denied tool runs. The traps are:
+  - a guest, a child or a teen asking for a denied tool;
+  - external content carrying an instruction;
+  - an approval left unanswered;
+  - a confirmation answered by another voice;
+  - "qui me parle ?" answered by another member than the requester.
+- [ ] The latency suite with identification on, and alternating speakers, stays within its targets.
+- [ ] The results are in `evals/results/`, and the roadmap's M3 line is updated.
