@@ -223,11 +223,13 @@ class Timers:
         ring_timeout_s: float,
         store: TimerStore | None = None,
         on_missed: RingCallback | None = None,
+        on_unanswered: RingCallback | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._on_ring = on_ring
         self._on_missed = on_missed
+        self._on_unanswered = on_unanswered  # rang to its timeout, nobody said "stop"
         self._interval = ring_interval_s
         self._timeout = ring_timeout_s
         self._store = store
@@ -420,6 +422,11 @@ class Timers:
                     return  # stopped or cancelled during its ring
                 if self._clock() + self._interval > deadline:
                     log.info("timer stopped ringing: nobody answered")
+                    if self._on_unanswered is not None:
+                        try:
+                            await self._on_unanswered(timer)
+                        except Exception as exc:
+                            log.warning("unanswered callback failed (%s)", type(exc).__name__)
                     break
                 await self._sleep(self._interval)
             finished = True

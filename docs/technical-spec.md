@@ -302,7 +302,7 @@ Proactivity relies on deterministic rules that propose messages, not on a model 
 | --- | --- | --- |
 | Leave on time | Calendar event with a location | Travel time recomputed every 15 min, then every 5 min in the last hour; reminder 10 min before the advised departure time, with the traffic situation |
 | Morning briefing | First interaction after 6 a.m. by a recognised person, or a fixed time | Today's calendar, weather, pending reminders and messages, under 30 s |
-| Timers and alarms | Due time | Rings on the originating box, then repeats every 30 s until "stop" |
+| Timers and alarms | Due time | Rings on the originating box, then repeats every `timers.ring_interval_s` (10 s) until "stop", at most `timers.ring_timeout_s` (5 min). An alarm nobody stopped is told the next time Jarvis hears the person (`alarm.unanswered`) |
 | Pending messages | The person is recognised | "Ben, you have a message from Mum", then playback |
 | One-off reminder | "Remind me to…" | At the stated time, on the box and on Telegram |
 

@@ -38,6 +38,17 @@ class Clock:
         return self.now
 
 
+class Running(Clock):
+    """A clock that moves with real time from `now`: rings time out."""
+
+    def __init__(self, now: datetime) -> None:
+        super().__init__(now)
+        self.started = time.monotonic()
+
+    def __call__(self) -> datetime:
+        return self.now + timedelta(seconds=time.monotonic() - self.started)
+
+
 async def no_ring(timer: Timer) -> None:
     pass
 
@@ -338,6 +349,50 @@ async def test_an_alarm_rings_on_the_device_that_set_it_until_stop(tmp_path: Pat
         count = len(published.events)
         await asyncio.sleep(0.15)
         assert len(published.events) == count
+    finally:
+        await stopped(services)
+
+
+async def test_an_alarm_nobody_stops_goes_quiet_and_is_told_later(tmp_path: Path) -> None:
+    # Ben, after M2-06: it stops after the ring timeout, then Jarvis tells the person.
+    clock = Running(datetime(2026, 12, 8, 21, 59, 59, 900_000, tzinfo=UTC))
+    published = Published()
+    config = JarvisConfig(
+        llm=LLMSettings(model="m"),
+        timers=TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=0.1),
+    )
+    services = PluginServices(config=config, publish=published, data_dir=tmp_path, clock=clock)
+    tools = dict(create(services))
+    for start in services.on_start:
+        await start()
+    try:
+        await tools["alarm.set"]({"time": "23:00"}, context(device_id="bedroom"))
+        await until(lambda: any(e.kind == "message" for e in published.events))
+        told = [e for e in published.events if e.kind == "message"]
+        assert [e.speech() for e in told] == ["Votre alarme de 23 h a sonné sans réponse."]
+        assert told[0].device_id == "bedroom"
+        listed = await tools["alarm.list"]({"day": "all"}, context())
+        assert listed.data == {"alarms": [], "ringing": 0}
+    finally:
+        await stopped(services)
+
+
+async def test_a_timer_nobody_stops_is_not_told_again(tmp_path: Path) -> None:
+    clock = Running(EVENING)
+    published = Published()
+    config = JarvisConfig(
+        llm=LLMSettings(model="m"),
+        timers=TimerSettings.model_construct(ring_interval_s=0.05, ring_timeout_s=0.1),
+    )
+    services = PluginServices(config=config, publish=published, data_dir=tmp_path, clock=clock)
+    tools = dict(create(services))
+    for start in services.on_start:
+        await start()
+    try:
+        await tools["timer.start"]({"label": "pâtes", "minutes": 0.001}, context())
+        await until(lambda: any(e.kind == "ring" for e in published.events))
+        await asyncio.sleep(0.3)  # past its timeout: it rang and went quiet
+        assert {e.kind for e in published.events} == {"ring"}
     finally:
         await stopped(services)
 
