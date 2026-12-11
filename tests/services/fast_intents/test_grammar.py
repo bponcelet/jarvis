@@ -340,7 +340,10 @@ def test_french_list_add(question: str, arguments: dict[str, Any]) -> None:
         ("Lis-moi la liste des courses.", "courses"),
         ("Jarvis, relis-moi la liste des tâches", "tâches"),
         ("Qu'est-ce qu'il y a sur ma liste de courses ?", "courses"),
-        ("Qu'est-ce qu'il y a sur la liste de choses à faire ?", "choses à faire"),
+        (
+            "Qu'est-ce qu'il y a sur la liste de choses à faire ?",
+            "tâches",
+        ),  # one list, whatever its name
     ],
 )
 def test_french_list_read(question: str, name: str) -> None:
@@ -395,6 +398,15 @@ def test_french_list_read(question: str, name: str) -> None:
         "Ajoute du lait sur la liste des achats.",
         "Ajoute du lait à la liste Leclerc.",
         "Ajoute du lait à la liste de courses pour samedi.",
+        # Third review: inflected placeholders and numbers beyond ten.
+        "Ajoute les deux premiers à la liste de courses.",
+        "Ajoute les dernières à la liste de courses.",
+        "Ajoute les suivants à la liste de courses.",
+        "Ajoute les tiens à la liste de courses.",
+        "Ajoute le nécessaire à la liste de courses.",
+        "Ajoute les quinze à la liste de courses.",
+        "Ajoute onze à la liste de courses.",
+        "Ajoute 100 à la liste de courses.",
     ],
 )
 def test_list_near_misses_go_to_the_model(question: str) -> None:
@@ -425,7 +437,12 @@ def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> N
      "Add everything to the shopping list.", "Add something to the shopping list.",
      "Add the rest to the shopping list.", "Add both to the shopping list.",
      "Add the first one to the shopping list.", "Add the ingredients to the shopping list.",
-     "Add yes to the shopping list.", "Add Paris to my bucket list."],
+     "Add yes to the shopping list.", "Add Paris to my bucket list.",
+     "Add the others to the shopping list.", "Add all three to the shopping list.",
+     "Add mine to the shopping list.", "Add the usual to the shopping list.",
+     "Add one more to the shopping list.", "Add a few to the shopping list.",
+     "Add the red ones to the shopping list.", "Add 15 to the shopping list.",
+     "Add fifteen to the shopping list."],
 )  # fmt: skip
 def test_english_list_near_misses(question: str) -> None:
     assert call(question, "en") is None
@@ -450,3 +467,16 @@ def test_the_fast_path_and_the_lists_plugin_drop_the_same_determiners(lang: str)
     assert grammar is not None
     plugin = {tuple(words(phrase)) for phrase in t("list.determiners", lang).split("|")}
     assert set(grammar.names["item"].determiners) == plugin
+
+
+@pytest.mark.parametrize(
+    ("question", "lang", "name"),
+    [("Ajoute du lait à la liste des commissions.", "fr", "courses"),
+     ("Ajoute du lait à la liste de course.", "fr", "courses"),
+     ("Ajoute du pain à la liste des choses à faire.", "fr", "tâches"),
+     ("Add milk to the groceries list.", "en", "shopping")],
+)  # fmt: skip
+def test_a_list_said_another_way_is_the_same_list(question: str, lang: str, name: str) -> None:
+    """Third review of M2-05: "commissions" made a list apart from "courses"."""
+    found = call(question, lang)
+    assert found is not None and found[1]["list"] == name

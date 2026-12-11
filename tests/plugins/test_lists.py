@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -410,3 +411,63 @@ def test_a_damaged_file_stops_the_plugin_and_is_kept(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.DatabaseError):
         create(PluginServices(config=CONFIG, data_dir=tmp_path))
     assert (tmp_path / "lists.sqlite3").read_bytes() == damaged
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [("6 œufs", "les œufs"), ("six œufs", "les œufs"), ("2 litres de lait", "le lait"),
+     ("paquet de pâtes", "les pâtes")],
+)  # fmt: skip
+async def test_a_quantity_is_not_the_main_word(lists: Lists, stored: str, asked: str) -> None:
+    """Third review of M2-05: "Enlève les œufs" asked "Vouliez-vous dire 6 œufs ?"."""
+    await lists.add(stored)
+    outcome = await lists.remove(asked)
+    assert outcome.status is ToolStatus.DONE and await lists.items() == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [("lait de coco", "le lait"), ("pommes de terre", "les pommes"), ("pâte à tarte", "les pâtes")],
+)  # fmt: skip
+async def test_a_complement_makes_another_thing(lists: Lists, stored: str, asked: str) -> None:
+    """Third review of M2-05: "Enlève le lait" removed "lait de coco"."""
+    await lists.add(stored)
+    outcome = await lists.remove(asked)
+    assert outcome.status is ToolStatus.FAILED and stored in (outcome.speech or "")
+    assert await lists.items() == [stored]
+    outcome = await lists.remove(stored)
+    assert outcome.status is ToolStatus.DONE
+
+
+async def test_a_complement_beside_a_sure_item_is_asked_about(lists: Lists) -> None:
+    await lists.add("lait demi-écrémé")
+    await lists.add("lait d'amande")
+    outcome = await lists.remove("le lait")
+    assert outcome.status is ToolStatus.FAILED and len(await lists.items()) == 2
+
+
+async def test_guesses_on_several_lists_are_all_asked_about(lists: Lists) -> None:
+    """Third review of M2-05: "Je ne trouve lait sur aucune liste." was said."""
+    await lists.add("chocolat au lait")
+    await lists.add("acheter du lait", "tâches")
+    outcome = await lists.remove("le lait", "la liste")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == (
+        "Je ne trouve pas lait tel quel. Vouliez-vous dire chocolat au lait ou acheter du lait ?"
+    )
+
+
+async def test_decomposed_accents_are_the_same_item(lists: Lists) -> None:
+    """Third review of M2-05: "crème" in NFD was a second "crème"."""
+    await lists.add("crème")
+    outcome = await lists.add(unicodedata.normalize("NFD", "crème"))
+    assert outcome.summary == "already on the list"
+    assert (await lists.remove(unicodedata.normalize("NFD", "la crème"))).status is ToolStatus.DONE
+
+
+async def test_a_name_read_back_is_the_same_list(lists: Lists) -> None:
+    """Third review of M2-05: "la liste de la pharmacie" was stored as "la pharmacie"."""
+    await lists.add("pansements", "la liste de la pharmacie")
+    (name,) = (await lists.read("la liste")).data["lists"]
+    assert name == "pharmacie"
+    assert (await lists.read(name)).data["items"] == ["pansements"]

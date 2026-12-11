@@ -148,6 +148,12 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
                 guessed = _guessed(store, text, lang)
                 if len(guessed) == 1:
                     (named, found), tier = guessed[0], UNSURE
+                elif guessed:  # guesses on several lists: all asked about, none removed
+                    choices = spoken_list(
+                        [entry.text for _, hits in guessed for entry in hits], lang, "or"
+                    )
+                    said = t("list.did_you_mean_anywhere", lang, item=text, choices=choices)
+                    return _failed("unsure: nothing removed", said)
         if named is None:
             return _failed("not found", t("list.not_found_anywhere", lang, item=text))
         if not found:
@@ -255,19 +261,23 @@ def _strip(text: str, lang: str, *, prefixes: str, suffixes: str | None = None) 
 
 
 def list_name(said: str, lang: str) -> str:
-    """ "la liste de courses" is "courses"; "the shopping list" is "shopping"."""
-    return _strip(said, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
+    """ "la liste de courses" is "courses"; "the shopping list" is "shopping". The same
+    once more ("la liste de la pharmacie" is "pharmacie"), so a name read back from the
+    lists is that list again."""
+    said = unicodedata.normalize("NFC", said)
+    once = _strip(said, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
+    return _strip(once, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
 
 
 def item_text(said: str, lang: str) -> str:
     """ "du lait" is "lait": the item as said, without its determiner."""
-    return _strip(said, lang, prefixes="list.determiners")
+    return _strip(unicodedata.normalize("NFC", said), lang, prefixes="list.determiners")
 
 
 def key(text: str) -> str:
     """How items are compared: case, ligatures and plurals aside ("Œufs" is "oeuf"). Not
     accents: "pâté" is not "pâtes" (review of M2-05)."""
-    words = (word for word, *_ in _words(text.translate(_LIGATURES)))
+    words = (word for word, *_ in _words(unicodedata.normalize("NFC", text).translate(_LIGATURES)))
     return " ".join(word[:-1] if len(word) > 3 and word[-1] in "sx" else word for word in words)
 
 
@@ -295,9 +305,10 @@ def matches(entries: Iterable[Entry], text: str, lang: str) -> tuple[int, list[E
         return SAME, same
     asked = set(wanted.split())
     holding = [entry for entry in entries if asked <= set(entry.key.split())]
-    sure = [entry for entry in holding if _main_word(entry.key, lang) in asked]
-    if sure:
-        return SURE, sure
+    about = [entry for entry in holding if _main_word(entry.key, lang) in asked]
+    if any(not _qualified(entry.key, asked, lang) for entry in about):
+        # "lait demi-écrémé" is sure; with "lait d'amande" beside it, both are asked about.
+        return SURE, about
     guesses = [
         entry
         for entry in entries
@@ -310,9 +321,29 @@ def matches(entries: Iterable[Entry], text: str, lang: str) -> tuple[int, list[E
 
 def _main_word(item_key: str, lang: str) -> str:
     """The word an item is about: the first in French ("lait demi-écrémé"), the last in
-    English ("whole milk"), as `list.main_word` says."""
+    English ("whole milk"), as `list.main_word` says; a quantity before it aside ("6 œufs",
+    "2 litres de lait", "paquet de pâtes")."""
     words = item_key.split()
-    return words[-1] if t("list.main_word", lang) == "last" else words[0]
+    if t("list.main_word", lang) == "last":
+        return words[-1]
+    quantities = _key_words("list.quantities", lang)
+    rest = [w for w in words if not (w[0].isdigit() or w in quantities)] or words
+    return rest[0] if words[0][0].isdigit() or words[0] in quantities else words[0]
+
+
+def _qualified(item_key: str, asked: set[str], lang: str) -> bool:
+    """A complement after the main word the request did not say: "lait de coco",
+    "pommes de terre", "pâte à tarte" are other things than "lait", "pommes", "pâtes"
+    (French; English puts it first, "almond milk", which this does not catch)."""
+    words = item_key.split()
+    main = words.index(_main_word(item_key, lang))
+    links = _key_words("list.complements", lang)
+    after = words[main + 1 :]
+    return any(w in links for w in after) and not asked & {w for w in after if w not in links}
+
+
+def _key_words(message: str, lang: str) -> frozenset[str]:
+    return frozenset(key(word) for word in t(message, lang).split("|") if word.strip())
 
 
 # --- Storage ----------------------------------------------------------------------------

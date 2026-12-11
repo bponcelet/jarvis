@@ -26,16 +26,17 @@ labels:
 
 lists:
   determiners: "the|my|our"
-  only: "shopping|grocery|groceries|to do|todo|chores"   # others go to the model
+  only:                     # each to the list it stands for; others go to the model
+    shopping: "shopping|grocery|groceries"
+    to do: "to do|todo|chores"
   not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|of|too|also|and|or|waiting|black|reading|play"
   not_last: "for|and|or|the|a|an"
   max_words: 3
 
 items:
   determiners: "some more|some|more|a|an|the|my|our"     # as list.determiners in messages.yaml
-  not_words: "i|i'|you|you'|it|it'|that|this|these|those|we|they|me|us|them|and|or|list|when|if|no|not|never|none|your|his|her|its|their|him|what|everything|anything|something|stuff|thing|things|item|items|rest|same|both|another|other|first|second|last|yes|thanks|ingredients|ingredient|recipe"
-  not_last: "of|for|to|and|or|with|the|a|an"
-  not_alone: "one|two|three|four|five|six|seven|eight|nine|ten|twelve|1|2|3|4|5|6|7|8|9|10|12"
+  not_words: "i|i'|you|you'|it|it'|that|this|these|those|we|they|me|us|them|and|or|list|when|if|no|not|never|none|your|his|her|its|their|him|what|everything|anything|something|stuff|thing|things|item|items|rest|same|both|another|other|first|second|last|yes|thanks|ingredients|ingredient|recipe|others|ones|one|all|mine|yours|hers|ours|theirs|whatever|usual|remaining|lot|few|couple|several|next"
+  not_last: "of|for|to|and|or|with|the|a|an|more"
   max_words: 4
   figures: true
 

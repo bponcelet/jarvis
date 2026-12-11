@@ -184,8 +184,10 @@ class EvalPlugins:
             for label in [*labels, *listed.data.get("ringing", [])]:
                 await _call(registry, "timer_cancel", {"label": label})
         if "lists" not in self.set_by_case:  # every item off: an emptied list goes (M2-05)
-            for name in (await _call(registry, "list_read", {"list": "la liste"})).data["lists"]:
-                for item in (await _call(registry, "list_read", {"list": name})).data["items"]:
+            everything = await _call(registry, "list_read", {"list": "la liste"})
+            for name in everything.data.get("lists", []):
+                listed = await _call(registry, "list_read", {"list": name})
+                for item in listed.data.get("items", []):
                     await _call(registry, "list_remove", {"list": name, "item": item})
 
     async def fill_lists(

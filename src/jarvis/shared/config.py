@@ -306,8 +306,9 @@ class ToolSettings(_Section):
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
     weather_url: HttpUrl = "https://api.open-meteo.com/v1/forecast"  # evals: a local world
     # The model is offered at most this many tools per turn, chosen by similarity among
-    # those `policy` allows (ADR 0004): small local models err less with a short list.
-    max_per_turn: int = Field(default=8, ge=1, le=32)
+    # those `policy` allows (ADR 0004): small local models err less with a short list. Up
+    # to it every tool is offered, so the prompt and the model's cache stay (M2-05).
+    max_per_turn: int = Field(default=16, ge=1, le=32)
     # "none": beyond `max_per_turn`, the tools sharing the most words with the request
     # (M2-05), and a warning.
     embedder: Literal["onnx", "none"] = "onnx"

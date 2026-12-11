@@ -205,7 +205,6 @@ class Suite:
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
         )
-        await self.plugins.fill_lists(talk.registry, request.lists, request.lang)
         conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
             self.core,
             self.config.assistant_name,
@@ -213,6 +212,7 @@ class Suite:
             capabilities=talk.registry.capabilities(None, request.lang),
         )
         try:
+            await self.plugins.fill_lists(talk.registry, request.lists, request.lang)
             session = _Heard(self.transcriber.open_session([request.lang]))
             recording = await self._say(audio, session)
             talk.answer(recording, session)

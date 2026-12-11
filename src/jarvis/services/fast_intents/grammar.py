@@ -75,8 +75,8 @@ class NameRules:
     not_last: frozenset[str] = frozenset()
     max_words: int = 3
     figures: bool = False  # "6 œufs" is an item; a timer's label holds no figure
-    only: frozenset[tuple[str, ...]] = frozenset()  # when set, no other name (M2-05)
-    not_alone: frozenset[str] = frozenset()  # "les deux": a number alone names nothing
+    # When set, the only names, each to the one it stands for: "commissions" is "courses".
+    only: Mapping[tuple[str, ...], str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -137,14 +137,17 @@ def _arguments(
         arguments["minutes"] = seconds / 60
     for slot in NAMES:
         if slots.get(slot) is not None:
-            name = _name(str(slots[slot]).split(), grammar.names.get(slot, NameRules()))
+            rules = grammar.names.get(slot, NameRules())
+            name = _name(str(slots[slot]).split(), rules, grammar.numbers)
             if name is None:
                 return None
             arguments[slot] = name
     return arguments
 
 
-def _name(said: list[str], rules: NameRules) -> str | None:
+def _name(
+    said: list[str], rules: NameRules, numbers: Mapping[tuple[str, ...], float] | None = None
+) -> str | None:
     """A timer's label, a list or an item: "les pâtes" is "pâtes". None for what reads as
     a sentence."""
     for determiner in rules.determiners:
@@ -159,10 +162,10 @@ def _name(said: list[str], rules: NameRules) -> str | None:
         return None
     if said[-1] in rules.not_last:
         return None
-    if len(said) == 1 and said[0] in rules.not_alone:
-        return None
-    if rules.only and tuple(said) not in rules.only:
-        return None
+    if len(said) == 1 and (said[0][0].isdigit() or (said[0],) in (numbers or {})):
+        return None  # "les deux", "15": a number alone stands for something said before
+    if rules.only:
+        return rules.only.get(tuple(said))
     return " ".join(said).replace("' ", "'")
 
 
@@ -321,8 +324,11 @@ def _name_rules(rules: Mapping[str, Any]) -> NameRules:
         not_last=single("not_last"),
         max_words=int(rules.get("max_words", 3)),
         figures=bool(rules.get("figures", False)),
-        only=frozenset(_phrases(rules.get("only", ""))),
-        not_alone=single("not_alone"),
+        only={
+            phrase: str(name)
+            for name, phrases in (rules.get("only") or {}).items()
+            for phrase in _phrases(phrases)
+        },
     )
 
 

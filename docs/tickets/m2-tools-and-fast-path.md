@@ -381,9 +381,17 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **An item is sure by its main word**: the first in French ("lait demi-écrémé"), the last in English ("whole milk"), as `list.main_word` says. "Enlève le lait" with only "chocolat au lait" asks, and so does "le vélo" for "réparer le vélo". A guess on another list is asked about too, never removed.
 - **English "the list"**, "my list" and "list" are the unnamed list, not a list named "list".
 - **A fast-path action done without a word stays done**: only a read whose data cannot be said goes to the model, so an action never runs twice. The forgotten read is logged, since the turn log does not list it.
-- **Smaller fixes.** A list name may be 80 characters as said ("la liste des choses à faire pour le week-end"). `list.read` without a name and several lists says "which list?" to the model. A damaged lists file has a test. The latency suite has four list requests (two adds, two reads, with lists set up per request) in place of four timer and stop requests, and empties the lists after each request.
+- **Smaller fixes (second review).** A list name may be 80 characters as said ("la liste des choses à faire pour le week-end"). `list.read` without a name and several lists says "which list?" to the model. A damaged lists file has a test. The latency suite has four list requests (two adds, two reads, with lists set up per request) in place of four timer and stop requests, and empties the lists after each request.
 - **Later (M3).** Once voices are recognised, the items added before (no known author) should not be part of one person's erasure: give them to the household, or leave them out.
 - **Later.** The fast path stores items in lower case, without hyphens ("piles aa"); and a list is said without its "de" ("la liste courses").
+
+**Third review**
+- **More placeholders and numbers go to the model**: the plural and feminine forms ("les deux premiers", "les suivantes", "les tiens", "le nécessaire"; "the others", "all three", "mine", "the usual", "a few", "one more"), and any number alone, in figures or in words ("les quinze", "onze", "15", "fifteen"), now checked against the grammar's own number words.
+- **One list, however it is said.** The grammar's `lists.only` maps each name to the list it stands for: "commissions" and "course" are "courses", "choses à faire" is "tâches", "groceries" is "shopping".
+- **The main word skips a quantity** ("6 œufs", "2 litres de lait", "paquet de pâtes" are about œufs, lait, pâtes; `list.quantities`), and **a complement makes another thing**: "lait de coco", "pommes de terre", "pâte à tarte" are asked about when "le lait", "les pommes", "les pâtes" is to be removed (`list.complements`). Beside a sure item ("lait demi-écrémé" and "lait d'amande"), both are asked about. English puts the complement first ("almond milk"); that is not caught.
+- **Guesses on several lists** are all asked about ("Vouliez-vous dire chocolat au lait ou acheter du lait ?"), instead of "on no list".
+- **Text is compared in one Unicode form** (NFC), and a list name read back is the same list ("la liste de la pharmacie" is "pharmacie", not "la pharmacie"). English "the lists" is the unnamed list. "s'il te plait" without its circumflex is a filler.
+- **The tool budget is 16** (ADR 0004 amended, Ben's decision): with 11 tools, choosing 8 per turn changed the prompt from turn to turn and defeated Ollama's cache, about +380 ms on every turn through the model. See the measurements.
 
 **Measurements** (`gemma4:26b`, 3 runs each; the GPU was limited to 33 W, which slows the answers, not what they are)
 - **Before review**, whole suite with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Lists 98%: the model passed "la liste" as a name (now handled), and two traps got a web search for a recipe or gift ideas, which is fine (they now forbid only the list tools).
@@ -394,7 +402,21 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Lists after these changes**: 99% (92/93), traps 100%; the one failure, "Il n'y a rien sur la liste des courses.", is a right answer the case now accepts. 21 of the 93 runs answered without the model.
 - **Lists after the second review** (33 cases, GPU uncapped): 100% (99/99), traps 100%; 21 of the 99 runs answered without the model. On the way, "Supprime le vélo de la liste" became a question ("Vouliez-vous dire réparer le vélo ?"), which the case now expects.
 - **Tool selection** (`jarvis eval selection`, with the new examples): 234/234 (100%); choosing the tools takes 6.7 ms median, 8.6 ms p95, per model turn.
-- **Latency.** Not measured: the GPU is limited to 33 W.
+- **Whole suite with all 11 tools offered** (1 run, GPU uncapped): 99% (343/346), traps 98%; the three failures are those `main` already had (two chat traps, "Combien de temps pour le gâteau ?").
+- **Lists after the third review**: 100% (99/99), traps 100%; 21 of the 99 runs answered without the model.
+- **Latency** (`jarvis eval latency`, 50 requests, four of them lists; Turbo, lowest GPU power limit 90 W). Medians from the end of speech, first token / first audio:
+
+  | Run | Question | Tool | Fast (first audio) |
+  | --- | --- | --- | --- |
+  | `main`, 2026-12-10 (three runs) | 387–408 / 645–733 ms | 677–840 ms first audio | 451–522 ms |
+  | Branch, budget 8: 8 of 11 tools chosen per turn (two runs) | 768–776 / 1044–1072 ms | 994–1062 ms | 454–471 ms |
+  | Branch, all 11 tools offered | 384 / 677 ms | 652 ms | 505 ms |
+  | Branch, budget 16 (final) | 382 / 652 ms | 620 ms | 460 ms |
+
+  - Choosing the tools costs 7 ms; the +380 ms came from the prompt changing from turn to turn, so Ollama recomputed it all. With the budget of 16, every turn gets the same 11 tools.
+  - The fast path with lists: first sentence 159 ms, against 155 ms for the memory requests (+3 ms; M2-04 allows 50). The list requests ran over stdio, answered without the model.
+  - The synthetic voice's "Ajoute du lait" was heard "Ajoute du l'air", and "l'air" was added: a transcription error the fast path cannot see. To watch in real sessions.
+  - `main` was not run again today (its worktree lacks the voice extras); its rows are from 2026-12-10, the same suite with four timer and stop requests in place of the lists.
 
 **Acceptance criteria**
 - [x] Unit tests (`tests/plugins/test_lists.py`):
