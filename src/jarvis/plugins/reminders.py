@@ -220,8 +220,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
                     "text": reminder.label,
                     "lang": reminder.lang,
                     "at": datetime.fromtimestamp(reminder.ends_at, UTC).isoformat(),
+                    "profile_id": reminder.profile_id,  # None: the household's
                 }
-                for reminder in timers.owned_by(args.profile_id)
+                for reminder in timers.stored_for(args.profile_id)
                 if reminder.kind == KIND
             ]
         }

@@ -18,6 +18,13 @@ dependencies = [
     # Every plugin is an MCP server over stdio (ADR 0004, M2-02); MIT, as its dependencies
     # (BSD-3, Apache-2.0, PSF for pywin32): see the M2-02 PR.
     "mcp>=2.3",
+    # The household database (M3-01): SQLite now, PostgreSQL later by its connection
+    # string. SQLAlchemy and Alembic are MIT (Mako MIT, MarkupSafe BSD-3;
+    # greenlet is only an optional extra of SQLAlchemy 2.1 and not installed);
+    # python-ulid (MIT) makes the opaque profile ids.
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "python-ulid>=3.0",
 ]
 
 [project.optional-dependencies]
@@ -55,8 +62,6 @@ cuda = [
 server = [
     "fastapi",
     "uvicorn[standard]",
-    "sqlalchemy>=2.0",
-    "alembic",
     "aiosqlite",
     "asyncpg",
     "valkey",

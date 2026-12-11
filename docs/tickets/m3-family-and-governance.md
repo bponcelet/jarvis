@@ -79,11 +79,18 @@ Decisions taken after the tickets' review (2026-12-11):
   - section 4's `utterance` example.
 
 **Acceptance criteria**
-- [ ] Migrations run on an empty file, and again on an up-to-date one with no change. A test runs them on SQLite in memory.
-- [ ] Profile commands work, with their tests. A role outside the five is refused, and ids are ULIDs.
-- [ ] Export covers every table, the turn log, the trial log, the memory and each plugin; erase covers all but the plugins (M3-06). A test per item, using generated names.
-- [ ] A role changed from the command line is used by `Policy.role()` of a running Jarvis at its next decision, without a restart. This has a test.
-- [ ] `uv run jarvis` still starts with no database file and no profile.
+- [x] Migrations run on an empty file, and again on an up-to-date one with no change. A test runs them on SQLite in memory.
+- [x] Profile commands work, with their tests. A role outside the five is refused, and ids are ULIDs.
+- [x] Export covers every table, the turn log, the trial log, the memory and each plugin; erase covers all but the plugins (M3-06). A test per item, using generated names.
+- [x] A role changed from the command line is used by `Policy.role()` of a running Jarvis at its next decision, without a restart. This has a test.
+- [x] `uv run jarvis` still starts with no database file and no profile.
+
+**Done** (notes from the implementation)
+- The decision is [ADR 0019](../adr/0019-sqlite-now-postgresql-later.md), which amends ADR 0008: accepted ADRs are immutable.
+- The export and erase commands start the plugins in a *data-only* mode (`JARVIS_PLUGIN_DATA_ONLY`): they may run beside Jarvis, or while it is stopped, so a plugin restores, rings and reports nothing. The timers and reminders exports read their stored file. Without this, an export run while Jarvis is stopped would delete a missed alarm and report it to nobody.
+- Exported plugin records carry their owner (`profile_id` or `added_by`). Erasure waits for a plugin only for records of the person; the household's (no owner) stay everyone's.
+- An export is written to `data/exports/<id>-<time>.json`, not to the console: Windows PowerShell 5.1 would write a redirection in UTF-16.
+- `prf_keyboard` and its row come with M3-05, which uses it. Section 3's speaker-identification row changes with M3-02, which chooses the model.
 
 ## M3-02 — Speaker embeddings on the CPU
 

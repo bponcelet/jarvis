@@ -98,6 +98,17 @@ class FactStore:
             for fact_id, scope, profile_id, text, lang, created_at in rows
         ]
 
+    def of_person(self, profile_id: str) -> list[Fact]:
+        """The person's own facts, for the right to their data (M3-01). Household facts
+        belong to no one and stay."""
+        return [fact for fact in self.all() if fact.profile_id == profile_id]
+
+    def erase_person(self, profile_id: str) -> int:
+        """Delete the person's own facts for good; returns how many (M3-01)."""
+        with self._db:
+            cursor = self._db.execute("DELETE FROM memory_fact WHERE profile_id = ?", (profile_id,))
+        return cursor.rowcount
+
     def delete(self, fact_id: str) -> bool:
         """Delete a fact for good; False if there was none with this id."""
         with self._db:

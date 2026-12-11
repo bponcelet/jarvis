@@ -85,7 +85,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | Speech synthesis | Kokoro | Apache 2.0 | Piper (GPL-3.0, separate service only) | More natural than Piper; sentence-level streaming |
 | Web search | Self-hosted SearXNG | AGPL-3.0 | — | Separate, unmodified service |
 | Encyclopedia | Kiwix-serve, Wikipedia | GPL-3.0 | — | Separate service |
-| Database | PostgreSQL 16 + pgvector | PostgreSQL, MIT | SQLite + sqlite-vec | Profiles, memory, log, vectors |
+| Database | SQLite through SQLAlchemy 2 and Alembic (M3); PostgreSQL 16 + pgvector from M5 ([ADR 0019](adr/0019-sqlite-now-postgresql-later.md)) | Public domain (SQLite), MIT; PostgreSQL, MIT | sqlite-vec | Profiles, permissions, action log, approvals; memory and vectors from M5. Moving is a change of `database.url` |
 | Event bus | Valkey Streams | BSD-3 | NATS (Apache 2.0) | Open-source Redis fork, same API |
 | API and orchestrator | FastAPI + Pydantic | MIT | — | REST and WebSocket |
 | Tools | Model Context Protocol (Python SDK) | MIT | — | Each plugin is an MCP server |
@@ -140,7 +140,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
   "room": "living_room",
   "text": "Jarvis, à quelle heure je dois partir pour le dentiste ?",
   "lang": "fr",
-  "speaker": {"profile_id": "ben", "confidence": 0.91},
+  "speaker": {"profile_id": "prf_01J9...", "confidence": 0.91},
   "started_at": "2026-12-02T08:41:12.300Z",
   "ended_at": "2026-12-02T08:41:15.020Z",
   "conversation_id": "conv_01J9...",
@@ -203,7 +203,7 @@ Each household names its assistant; "Jarvis" is only the default. The name is bo
 
 ## 6. Data model
 
-One PostgreSQL database per household, with pgvector for semantic search. Secrets (tokens of connected accounts) are encrypted at rest with a household-specific key. Migrations are managed with Alembic.
+One database per household: `data/household.sqlite3` from M3, then PostgreSQL with pgvector for semantic search from M5, by its connection string (`database.url`, a secret) alone. SQLite runs in WAL mode with `synchronous=NORMAL`. Migrations are managed with Alembic, in `migrations/`; Jarvis backs the file up and applies them at start-up. Until M5 the memory service keeps its own `data/memory.sqlite3` ([ADR 0018](adr/0018-plugins-own-their-state.md), "the memory exception"). Ids are opaque and prefixed (`prf_` + ULID for a profile), never a name. Secrets (tokens of connected accounts) are encrypted at rest with a household-specific key.
 
 | Table | Main fields | Purpose |
 | --- | --- | --- |
@@ -213,7 +213,7 @@ One PostgreSQL database per household, with pgvector for semantic search. Secret
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
 | `channel_link` | id, profile\_id, channel (telegram), external id | Links a Telegram account to a profile |
 | `account_link` | id, profile\_id or household, provider (Google, Microsoft, Apple), encrypted token, scopes | Connected accounts |
-| `permission` | id, role or profile\_id, tool, level (allowed, needs approval, denied) | Per-tool permissions |
+| `permission` | id, role or profile\_id, tool category, level (allowed, needs approval, denied) | Permissions per tool category, not per tool |
 | `conversation` | id, device\_id or channel, start, end | An exchange session |
 | `turn` | id, conversation\_id, profile\_id, lang, input text, output text, latencies | Conversation turns (text only, never audio) |
 | `memory_fact` | id, scope (person or household), profile\_id, category, text, vector, strength, last used, superseded by | Memories |
@@ -225,7 +225,7 @@ One PostgreSQL database per household, with pgvector for semantic search. Secret
 | `action_log` | id, timestamp, profile\_id, tool, arguments, decision, status, summarised result | Log of everything Jarvis did or attempted |
 | `approval` | id, action\_log\_id, asked of, status, answered at | Parental approvals |
 
-**Retention**: conversation turns are kept 30 days, then deleted once memories have been extracted. The action log is kept 1 year. Each profile can export or erase its data.
+**Retention**: conversation turns are kept 30 days, then deleted once memories have been extracted. The action log is kept 1 year. Each profile can export or erase its data (`jarvis profile export` and `erase`, M3-01): the household tables, the turn log, the trial log, the memory and each plugin's data. An erased profile whose plugins still hold data stays as a tombstone (its id and an `erased` status, no name) until they are erased.
 
 **Plugin state** ([ADR 0018](adr/0018-plugins-own-their-state.md)): each plugin keeps its own data in `data/plugins/<id>/` (SQLite), never in the household database. Lists, timers, alarms and reminders live there. Every plugin with state offers hidden `export` and `erase` tools, so export and erasure cover them; backups include `data/plugins/`. Memory is the exception: the memory service owns `memory_fact`, and the memory plugin only inserts and deletes the rows of the person it is called for.
 

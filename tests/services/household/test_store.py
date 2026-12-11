@@ -1,0 +1,131 @@
+"""Profiles and the roles `policy` reads (ticket M3-01). Names are generated."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from sqlalchemy import insert
+
+from jarvis.services.household import schema
+from jarvis.services.household.store import Household, ProfileError
+from jarvis.services.policy.policy import Policy
+
+
+def household() -> Household:
+    opened, _ = Household.open("sqlite:///:memory:")
+    return opened
+
+
+def test_a_profile_has_an_opaque_id_and_its_role() -> None:
+    home = household()
+    added = home.add("  Alpha   Test ", "teen", "fr")
+    assert added.id.startswith("prf_") and len(added.id) == 30
+    assert added.name == "Alpha Test" and added.role == "teen"
+    assert home.find("alpha test") == added and home.find(added.id) == added
+    assert [p.id for p in home.profiles()] == [added.id]
+
+
+@pytest.mark.parametrize(("name", "role"), [("Beta", "boss"), ("", "adult"), ("x" * 81, "adult")])
+def test_a_bad_role_or_name_is_refused(name: str, role: str) -> None:
+    with pytest.raises(ProfileError):
+        household().add(name, role, "fr")
+
+
+def test_two_profiles_cannot_share_a_name() -> None:
+    home = household()
+    home.add("Gamma", "adult", "fr")
+    with pytest.raises(ProfileError, match="already"):
+        home.add("gamma", "child", "fr")
+    other = home.add("Delta", "child", "fr")
+    with pytest.raises(ProfileError, match="already"):
+        home.rename(other.id, "GAMMA")
+    assert home.rename("delta", "Epsilon").name == "Epsilon"
+
+
+def test_policy_sees_a_role_change_at_its_next_decision() -> None:
+    home = household()
+    child = home.add("Zeta", "child", "fr")
+    policy = Policy(roles=home.roles())
+    assert policy.role(child.id) == "child"
+    home.set_role("zeta", "parent")
+    assert policy.role(child.id) == "parent"
+
+
+def test_a_role_changed_by_another_process_is_seen_without_a_restart(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    running, _ = Household.open(url)  # Jarvis
+    command, _ = Household.open(url)  # `jarvis profile role`, another connection
+    try:
+        teen = command.add("Eta", "teen", "fr")
+        policy = Policy(roles=running.roles())
+        assert policy.role(teen.id) == "teen"
+        command.set_role(teen.id, "adult")
+        assert policy.role(teen.id) == "adult"
+    finally:
+        running.close()
+        command.close()
+
+
+def test_export_holds_the_profile_s_rows_and_erase_removes_them() -> None:
+    home = household()
+    kept = home.add("Theta", "adult", "fr")
+    gone = home.add("Iota", "child", "fr")
+    with home.engine.begin() as connection:
+        connection.execute(
+            insert(schema.voiceprint).values(
+                id="vp_1",
+                profile_id=gone.id,
+                vector=np.ones(192, np.float32).tobytes(),
+                dimension=192,
+                duration_s=3.0,
+                quality=0.9,
+                created_at="2026-12-11T10:00:00+00:00",
+            )
+        )
+        for log_id, who in (("act_1", gone.id), ("act_2", kept.id)):
+            connection.execute(
+                insert(schema.action_log).values(
+                    id=log_id,
+                    at="2026-12-11T10:00:00+00:00",
+                    profile_id=who,
+                    tool="list_add",
+                    arguments="{}",
+                    decision="allowed",
+                    status="done",
+                    summary="",
+                )
+            )
+        connection.execute(
+            insert(schema.approval).values(
+                id="apr_1",
+                action_log_id="act_2",
+                requested_by=kept.id,
+                answered_by=gone.id,
+                status="allowed",
+                created_at="2026-12-11T10:00:00+00:00",
+            )
+        )
+    exported = home.export(gone.id)
+    assert exported["profile"][0]["name"] == "Iota"
+    assert exported["voiceprint"][0]["vector"][:2] == [1.0, 1.0]
+    assert [row["id"] for row in exported["action_log"]] == ["act_1"]
+
+    home.erase(gone.id, tombstone=False)
+    assert home.find(gone.id) is None
+    after = home.export(gone.id)
+    assert all(rows == [] for rows in after.values())
+    # The approval it gave for someone else stays, without its id.
+    assert home.export(kept.id)["approval"][0]["answered_by"] == "erased"
+
+
+def test_a_tombstone_keeps_the_id_without_the_name() -> None:
+    home = household()
+    gone = home.add("Kappa", "teen", "fr")
+    home.erase(gone.id, tombstone=True)
+    stone = home.find(gone.id)
+    assert stone is not None and stone.name is None and stone.status == "erased"
+    assert home.profiles() == [] and gone.id not in home.roles()
+    with pytest.raises(ProfileError):
+        home.set_role(gone.id, "adult")

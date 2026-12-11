@@ -16,14 +16,19 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TextIO
 
+from sqlalchemy import make_url
+
 from jarvis.satellite import streams
 from jarvis.satellite.devices import DeviceTable
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.talk import TurnTimings, run_talk
+from jarvis.services.household.database import where
+from jarvis.services.household.store import Household
 from jarvis.services.memory.personality import load_core
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
+from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
@@ -67,17 +72,32 @@ class Prepared:
     memory: FactStore
     turn_log: TurnLog
     trial_log: TrialLog
+    household: Household  # profiles and their roles, for `policy` (M3-01)
 
 
 @contextmanager
 def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prepared]:
-    """Open the personality core, the memory and the logs; close the memory at the end.
+    """Open the personality core, the memory, the logs and the household database
+    (migrated first); close the databases at the end.
 
-    Raises `ValueError` if the personality core is missing (P-07).
+    Raises `ValueError` if the personality core is missing (P-07), `MigrationError` if a
+    migration fails (M3-01).
     """
     personality = load_core(config.personality.core_path)
     print(f"Personality: {config.personality.core_path}", file=out, flush=True)
-    memory = FactStore(config.memory.db_path)
+    url = config.database.url.get_secret_value()
+    household, migrated = Household.open(url)
+    applied = f", {len(migrated.applied)} migrations applied" if migrated.applied else ""
+    print(
+        f"Household: {len(household.profiles())} profiles in {where(make_url(url))}{applied}",
+        file=out,
+        flush=True,
+    )
+    try:
+        memory = FactStore(config.memory.db_path)
+    except BaseException:
+        household.close()
+        raise
     try:
         print(f"Memory: {len(memory.all())} facts in {config.memory.db_path}", file=out, flush=True)
         turn_log = TurnLog(
@@ -95,9 +115,10 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
             file=out,
             flush=True,
         )
-        yield Prepared(personality, memory, turn_log, TrialLog(config.trial_log.path))
+        yield Prepared(personality, memory, turn_log, TrialLog(config.trial_log.path), household)
     finally:
         memory.close()
+        household.close()
 
 
 async def run_jarvis(
@@ -114,8 +135,13 @@ async def run_jarvis(
     def tools() -> ToolRegistry:
         # Every plugin runs in its own process (ADR 0018); the timers and the memory too.
         services = PluginServices(config=config)
+        # The roles come from the household database; a change made from the keyboard
+        # is used at the next decision (M3-01).
         return ToolRegistry.load(
-            services, embedder=engines.embedder, max_per_turn=config.tools.max_per_turn
+            services,
+            policy=Policy(roles=ready.household.roles()),
+            embedder=engines.embedder,
+            max_per_turn=config.tools.max_per_turn,
         )
 
     return await run_talk(

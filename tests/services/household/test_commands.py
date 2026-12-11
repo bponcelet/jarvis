@@ -1,0 +1,169 @@
+"""`jarvis profile` (ticket M3-01). Names are generated; no plugin process starts."""
+
+from __future__ import annotations
+
+import io
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+
+from jarvis.services.household import commands
+from jarvis.services.household.store import Household
+from jarvis.services.policy.policy import Policy
+from jarvis.shared.config import (
+    DatabaseSettings,
+    JarvisConfig,
+    LLMSettings,
+    MemorySettings,
+    TrialLogSettings,
+    TurnLogSettings,
+)
+
+
+def configuration(folder: Path) -> JarvisConfig:
+    return JarvisConfig(
+        llm=LLMSettings(model="m"),
+        languages=["fr", "en"],
+        memory=MemorySettings(db_path=str(folder / "memory.sqlite3")),
+        turn_log=TurnLogSettings(path=str(folder / "turns.jsonl")),
+        trial_log=TrialLogSettings(path=str(folder / "trial-log.md")),
+        database=DatabaseSettings(url=f"sqlite:///{(folder / 'household.sqlite3').as_posix()}"),  # type: ignore[arg-type]
+    )
+
+
+@asynccontextmanager
+async def no_plugins(config: JarvisConfig) -> AsyncIterator[None]:
+    yield None
+
+
+@asynccontextmanager
+async def empty_plugins(config: JarvisConfig) -> AsyncIterator[object]:
+    class Empty:
+        def export_tools(self) -> dict[str, str]:
+            return {}
+
+    yield Empty()
+
+
+async def run(
+    config: JarvisConfig,
+    *words: str,
+    answer: str = "y",
+    plugins: object = empty_plugins,
+    **options: str,
+) -> tuple[int, str]:
+    out = io.StringIO()
+    code = await commands.profile_command(
+        config,
+        words,
+        out=out,
+        ask=lambda _: answer,
+        plugins=plugins,
+        **options,  # type: ignore[arg-type]
+    )
+    return code, out.getvalue()
+
+
+async def test_add_list_rename_and_role(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    code, printed = await run(config, "add", "Alpha", "Test", role="teen")
+    assert code == 0 and "prf_" in printed and "Alpha" not in printed
+    assert (await run(config, "add", "Beta", role="child", lang="en"))[0] == 0
+    code, listed = await run(config, "list")
+    assert code == 0 and "teen    fr  Alpha Test" in listed and "child   en  Beta" in listed
+    assert (await run(config, "rename", "alpha test", "Gamma"))[0] == 0
+    assert (await run(config, "role", "Gamma", "adult"))[0] == 0
+    assert "adult   fr  Gamma" in (await run(config, "list"))[1]
+
+
+@pytest.mark.parametrize(
+    ("words", "options"),
+    [
+        (("add", "Delta"), {"role": "boss"}),  # a role outside the five
+        (("add", "Delta"), {"role": "adult", "lang": "de"}),  # not a household language
+        (("role", "Nobody", "adult"), {}),
+        (("rename", "Nobody", "Other"), {}),
+        (("export", "Nobody"), {}),
+    ],
+)
+async def test_a_wrong_command_is_refused_and_changes_nothing(
+    tmp_path: Path, words: tuple[str, ...], options: dict[str, str]
+) -> None:
+    config = configuration(tmp_path)
+    code, _ = await run(config, *words, **options)
+    assert code == 2
+    assert "No profile yet" in (await run(config, "list"))[1]
+
+
+@pytest.mark.parametrize("words", [(), ("add", "Delta"), ("remove", "Delta"), ("list", "x")])
+async def test_a_command_without_its_arguments_shows_the_usage(
+    tmp_path: Path, words: tuple[str, ...]
+) -> None:
+    assert (await run(configuration(tmp_path), *words))[0] == 2
+
+
+async def test_a_role_changed_from_the_command_line_reaches_a_running_jarvis(
+    tmp_path: Path,
+) -> None:
+    config = configuration(tmp_path)
+    await run(config, "add", "Epsilon", role="child")
+    running, _ = Household.open(config.database.url.get_secret_value())  # Jarvis
+    try:
+        policy = Policy(roles=running.roles())
+        (profile,) = running.profiles()
+        assert policy.role(profile.id) == "child"
+        assert (await run(config, "role", "Epsilon", "parent"))[0] == 0
+        assert policy.role(profile.id) == "parent"  # its next decision, no restart
+    finally:
+        running.close()
+
+
+async def test_export_writes_a_file_with_the_person_s_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "EXPORTS", tmp_path / "exports")
+    config = configuration(tmp_path)
+    await run(config, "add", "Zeta", role="adult")
+    code, printed = await run(config, "export", "zeta")
+    assert code == 0 and "household: done, 1" in printed
+    (path,) = (tmp_path / "exports").glob("prf_*.json")
+    data = json.loads(path.read_text("utf-8"))
+    assert data["household"]["profile"][0]["name"] == "Zeta"
+    assert set(data) == {"household", "turns", "trials", "memory", "plugins"}
+
+
+async def test_export_without_plugins_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "EXPORTS", tmp_path / "exports")
+    config = configuration(tmp_path)
+    await run(config, "add", "Eta", role="adult")
+    code, printed = await run(config, "export", "Eta", plugins=no_plugins)
+    assert code == 1 and "plugins: failed" in printed
+
+
+async def test_erase_asks_first(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    await run(config, "add", "Theta", role="teen")
+    code, printed = await run(config, "erase", "Theta", answer="n")
+    assert code == 1 and "Nothing erased" in printed
+    assert "Theta" in (await run(config, "list"))[1]
+    code, printed = await run(config, "erase", "Theta", answer="\ufeffy\r")  # piped in PowerShell
+    assert code == 0 and "everywhere" in printed
+    assert "No profile yet" in (await run(config, "list"))[1]
+
+
+async def test_an_erasure_left_unfinished_can_be_run_again_by_id(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    await run(config, "add", "Iota", role="teen")
+    home, _ = Household.open(config.database.url.get_secret_value())
+    (profile,) = home.profiles()
+    home.close()
+    code, printed = await run(config, "erase", "Iota", plugins=no_plugins)
+    assert code == 1 and f"erase {profile.id}" in printed
+    assert (await run(config, "erase", "Iota"))[0] == 2  # the name is gone
+    code, _ = await run(config, "erase", profile.id)
+    assert code == 0

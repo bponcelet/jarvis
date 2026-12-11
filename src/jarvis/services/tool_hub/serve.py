@@ -49,6 +49,7 @@ from jarvis.shared.events import ToolStatus
 log = logging.getLogger(__name__)
 
 CONFIG_ENV = "JARVIS_PLUGIN_CONFIG"
+DATA_ONLY_ENV = "JARVIS_PLUGIN_DATA_ONLY"  # "1": started by a data command (M3-01)
 EVENTS_URI = "jarvis://events"
 META = "jarvis/"  # the prefix of Jarvis's `_meta` keys
 
@@ -75,17 +76,31 @@ def serve(manifest: PluginManifest, create: Factory) -> None:
 
 
 async def serve_stdio(manifest: PluginManifest, create: Factory) -> None:
-    server = PluginServer(manifest, create, plugin_config(os.environ.get(CONFIG_ENV, "")))
+    server = PluginServer(
+        manifest,
+        create,
+        plugin_config(os.environ.get(CONFIG_ENV, "")),
+        data_only=os.environ.get(DATA_ONLY_ENV) == "1",
+    )
     async with stdio_server() as (read, write):
         await server.server.run(read, write, server.server.create_initialization_options())
 
 
 class PluginServer:
-    def __init__(self, manifest: PluginManifest, create: Factory, config: JarvisConfig) -> None:
+    def __init__(
+        self,
+        manifest: PluginManifest,
+        create: Factory,
+        config: JarvisConfig,
+        *,
+        data_only: bool = False,
+    ) -> None:
         self._manifest = manifest
         self._bus = InMemorySubscriptionBus()
         self._pending: dict[str, PluginEvent] = {}
-        self._services = PluginServices(config=config, publish=self.publish, data_dir=Path.cwd())
+        self._services = PluginServices(
+            config=config, publish=self.publish, data_dir=Path.cwd(), data_only=data_only
+        )
         self._handlers: Mapping[str, Handler] = create(self._services)
         self._tools = [
             types.Tool(name=tool.name, description=tool.description, input_schema=tool.parameters)
@@ -104,7 +119,8 @@ class PluginServer:
 
     @contextlib.asynccontextmanager
     async def _lifespan(self, server: Server[Any]) -> AsyncIterator[None]:
-        for start in self._services.on_start:
+        # A data command's plugin restores nothing: the running Jarvis's does (M3-01).
+        for start in [] if self._services.data_only else self._services.on_start:
             await start()
         try:
             yield None

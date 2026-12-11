@@ -1,0 +1,177 @@
+"""Export and erasure across every store (ticket M3-01). Names are generated."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from jarvis.services.household import rights
+from jarvis.services.household.store import Household
+from jarvis.services.memory.store import FactStore
+from jarvis.services.orchestrator.trial_log import TrialLog
+from jarvis.services.orchestrator.turn_log import TurnLog, TurnRecord
+from jarvis.services.tool_hub.plugin import ToolOutcome
+from jarvis.shared.events import ToolStatus
+
+WHEN = datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
+
+
+class Plugins:
+    """Stands for `ToolRegistry`: the two methods the rights use."""
+
+    def __init__(self, data: dict[str, dict[str, Any] | None]) -> None:
+        self.data = data
+        self.calls: list[tuple[str, str]] = []
+
+    def export_tools(self) -> dict[str, str]:
+        return {plugin_id: f"{plugin_id}_export" for plugin_id in self.data}
+
+    async def export(self, plugin_id: str, profile_id: str, *, lang: str) -> ToolOutcome:
+        self.calls.append((plugin_id, profile_id))
+        found = self.data[plugin_id]
+        if found is None:
+            return ToolOutcome(ToolStatus.FAILED, "plugin not running")
+        return ToolOutcome(ToolStatus.DONE, "", found)
+
+
+def stores(tmp_path: Path, plugins: Plugins | None) -> rights.Stores:
+    home, _ = Household.open("sqlite:///:memory:")
+    return rights.Stores(
+        home,
+        TurnLog(tmp_path / "turns.jsonl"),
+        TrialLog(tmp_path / "trial-log.md"),
+        FactStore(":memory:"),
+        plugins,  # type: ignore[arg-type]
+    )
+
+
+def fill(world: rights.Stores, mine: str, other: str) -> None:
+    for who, question in ((mine, "Question one"), (other, "Question two"), (None, "Three")):
+        turn = world.turn_log.append(
+            TurnRecord(
+                conversation_id="c_1", ended_at=WHEN, lang="fr", question=question, profile_id=who
+            )
+        )
+        world.trial_log.add(turn)
+    world.memory.add("likes tea", "en", scope="person", profile_id=mine)
+    world.memory.add("likes coffee", "en", scope="person", profile_id=other)
+    world.memory.add("the bins go out on Monday", "en")
+
+
+async def test_export_holds_the_person_s_data_in_every_store_and_no_one_else_s(
+    tmp_path: Path,
+) -> None:
+    plugins = Plugins({"lists": {"items": [{"item": "milk", "added_by": None}]}})
+    world = stores(tmp_path, plugins)
+    mine = world.household.add("Alpha", "teen", "fr")
+    other = world.household.add("Beta", "adult", "fr")
+    fill(world, mine.id, other.id)
+
+    data, report = await rights.export(mine, world, lang="fr")
+
+    assert data["household"]["profile"][0]["id"] == mine.id
+    assert [turn["question"] for turn in data["turns"]] == ["Question one"]
+    assert len(data["trials"]) == 1 and "Question one" in data["trials"][0]
+    assert [fact["text"] for fact in data["memory"]] == ["likes tea"]
+    assert data["plugins"] == {"lists": {"items": [{"item": "milk", "added_by": None}]}}
+    assert plugins.calls == [("lists", mine.id)]  # the person goes in the argument only
+    assert report.complete
+    assert {result.store for result in report.results} == {
+        "household",
+        "turn log",
+        "trial log",
+        "memory",
+        "plugin lists",
+    }
+
+
+async def test_a_plugin_that_fails_is_reported_not_hidden(tmp_path: Path) -> None:
+    world = stores(tmp_path, Plugins({"lists": None}))
+    mine = world.household.add("Gamma", "adult", "fr")
+    data, report = await rights.export(mine, world, lang="fr")
+    assert "lists" not in data["plugins"] and not report.complete
+    assert ("plugin lists", "failed") in {(r.store, r.status) for r in report.results}
+
+
+async def test_erase_removes_the_person_everywhere_and_keeps_the_others(
+    tmp_path: Path,
+) -> None:
+    # Household records (no owner) are everyone's: they stay, and leave no tombstone.
+    plugins = Plugins({"lists": {"items": [{"item": "milk", "added_by": None}]}})
+    world = stores(tmp_path, plugins)
+    mine = world.household.add("Delta", "child", "fr")
+    other = world.household.add("Epsilon", "parent", "fr")
+    fill(world, mine.id, other.id)
+
+    report = await rights.erase(mine, world, lang="fr")
+
+    assert report.complete
+    assert world.household.find(mine.id) is None
+    assert world.turn_log.of_person(mine.id) == [] and len(world.turn_log) == 2
+    assert world.trial_log.of_person(mine.id) == []
+    assert len(world.trial_log.of_person(other.id)) == 1
+    assert world.memory.of_person(mine.id) == []
+    assert {fact.text for fact in world.memory.all()} == {
+        "likes coffee",
+        "the bins go out on Monday",
+    }
+    assert world.household.find(other.id) is not None
+
+
+async def test_plugin_data_of_the_person_keeps_a_tombstone_until_it_is_gone(
+    tmp_path: Path,
+) -> None:
+    plugins = Plugins({"time_and_timers": None, "lists": None})
+    world = stores(tmp_path, plugins)
+    mine = world.household.add("Zeta", "teen", "fr")
+    plugins.data["lists"] = {"items": [{"item": "milk", "added_by": mine.id}]}
+    plugins.data["time_and_timers"] = {"timers": [{"label": "x", "profile_id": None}]}
+
+    report = await rights.erase(mine, world, lang="fr")
+
+    assert not report.complete
+    waiting = [r for r in report.results if r.status == "waiting"]
+    assert [(r.store, r.count) for r in waiting] == [("plugin lists", 1)]
+    assert ("plugin time_and_timers", "done", 0) in {
+        (r.store, r.status, r.count) for r in report.results
+    }  # nothing of the person's: nothing to wait for
+    stone = world.household.find(mine.id)
+    assert stone is not None and stone.name is None and stone.status == "erased"
+
+    plugins.data["lists"] = {"items": []}  # M3-06 erased it
+    again = await rights.erase(stone, world, lang="fr")  # safe to run again, by id
+    assert again.complete and world.household.find(mine.id) is None
+
+
+async def test_without_plugins_the_erasure_keeps_the_id(tmp_path: Path) -> None:
+    plugins = Plugins({"lists": None})  # could not be read
+    world = stores(tmp_path, plugins)
+    mine = world.household.add("Eta", "adult", "fr")
+    report = await rights.erase(mine, world, lang="fr")
+    assert not report.complete
+    assert world.household.find(mine.id) is not None
+
+
+def test_the_trial_log_names_the_speaker_by_id_and_the_household_otherwise(
+    tmp_path: Path,
+) -> None:
+    log = TrialLog(tmp_path / "trial-log.md")
+    for who in ("prf_01TEST", None):
+        log.add(
+            TurnRecord(conversation_id="c", ended_at=WHEN, lang="fr", question="q", profile_id=who)
+        )
+    rows = (tmp_path / "trial-log.md").read_text("utf-8").splitlines()[-2:]
+    assert rows[0].split(" | ")[1] == "prf_01TEST" and rows[1].split(" | ")[1] == "household"
+    assert log.of_person("prf_01TEST") == [rows[0]]
+
+
+async def test_plugins_that_did_not_load_keep_the_id_and_fail_the_export(
+    tmp_path: Path,
+) -> None:
+    world = stores(tmp_path, None)
+    mine = world.household.add("Kappa", "adult", "fr")
+    _, exported = await rights.export(mine, world, lang="fr")
+    assert not exported.complete
+    erased = await rights.erase(mine, world, lang="fr")
+    assert not erased.complete and world.household.find(mine.id) is not None
