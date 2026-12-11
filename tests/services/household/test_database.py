@@ -92,3 +92,51 @@ def test_where_never_shows_a_password() -> None:
     url = make_url("postgresql://jarvis:secret@localhost/jarvis")
     assert "secret" not in database.where(url) and "jarvis" in database.where(url)
     assert database.where(make_url("sqlite:///data/household.sqlite3")) == "data/household.sqlite3"
+
+
+def _half_done(config: object, revision: str) -> None:
+    """A migration that fails after its first statement."""
+    connection = config.attributes["connection"]  # type: ignore[attr-defined]
+    connection.exec_driver_sql("CREATE TABLE half_done (x INTEGER)")
+    raise RuntimeError("disk full")
+
+
+def test_a_first_migration_that_fails_halfway_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    monkeypatch.setattr(database.command, "upgrade", _half_done)
+    with pytest.raises(database.MigrationError, match="migration 0001 failed"):
+        database.migrate(engine)
+    assert "half_done" not in inspect(engine).get_table_names()
+    monkeypatch.undo()
+    assert database.migrate(engine).applied == ("0001",)  # the next start works
+    engine.dispose()
+
+
+def test_a_retry_never_overwrites_the_backup_kept_by_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    with sqlite3.connect(path) as raw:
+        raw.execute("UPDATE alembic_version SET version_num = 'old'")
+
+    class Revision:
+        revision = "0002"
+
+    monkeypatch.setattr(
+        database.ScriptDirectory, "iterate_revisions", lambda self, upper, lower: [Revision()]
+    )
+    monkeypatch.setattr(database.command, "upgrade", _half_done)
+    with pytest.raises(database.MigrationError, match="migration 0002 failed"):
+        database.migrate(engine)
+    assert "half_done" not in inspect(engine).get_table_names()  # rolled back
+    backup = tmp_path / "household.before-old.sqlite3"
+    kept = backup.read_bytes()
+    with pytest.raises(database.MigrationError, match="kept from a failed migration"):
+        database.migrate(engine)
+    assert backup.read_bytes() == kept
+    engine.dispose()

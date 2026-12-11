@@ -6,18 +6,24 @@ or tests. Everything else refers to a profile by its opaque id (`prf_` + ULID).
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
+import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast, get_args
 
-from sqlalchemy import Engine, delete, insert, select, update
+from sqlalchemy import Engine, delete, insert, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
 from jarvis.services.household import schema
 from jarvis.services.household.database import Migrated, migrate, open_engine
 from jarvis.services.policy.policy import Role
+
+log = logging.getLogger(__name__)
 
 HOUSEHOLD_ID = "hh_1"  # one database per household (technical spec, section 6)
 NAME_MAX = 80
@@ -143,13 +149,17 @@ class Household:
         """Delete everything about the profile; returns the rows deleted. With
         `tombstone`, the profile row stays, without a name, so the data plugins still
         hold under its id can be erased later (M3-06)."""
-        count = 0
+        logged = select(schema.action_log.c.id).where(schema.action_log.c.profile_id == profile_id)
         with self.engine.begin() as connection:
-            approvals = connection.execute(
-                select(schema.approval.c.id).where(schema.approval.c.requested_by == profile_id)
-            ).all()
-            # The approvals it asked for go with their action-log lines (cascade).
-            count += len(approvals)
+            # The approvals it asked for, and those of its own action-log lines.
+            count = connection.execute(
+                delete(schema.approval).where(
+                    or_(
+                        schema.approval.c.requested_by == profile_id,
+                        schema.approval.c.action_log_id.in_(logged),
+                    )
+                )
+            ).rowcount
             for table, column in (
                 (schema.action_log, schema.action_log.c.profile_id),
                 (schema.channel_link, schema.channel_link.c.profile_id),
@@ -157,24 +167,22 @@ class Household:
                 (schema.voiceprint, schema.voiceprint.c.profile_id),
             ):
                 count += connection.execute(delete(table).where(column == profile_id)).rowcount
-            connection.execute(
-                delete(schema.approval).where(schema.approval.c.requested_by == profile_id)
-            )
             # Where it answered for someone else, the line stays without its id.
             connection.execute(
                 update(schema.approval)
                 .where(schema.approval.c.answered_by == profile_id)
                 .values(answered_by="erased")
             )
+            row = schema.profile.c.id == profile_id
             if tombstone:
-                connection.execute(
-                    update(schema.profile)
-                    .where(schema.profile.c.id == profile_id)
-                    .values(name=None, status="erased")
-                )
+                change = update(schema.profile).where(row).values(name=None, status="erased")
+                connection.execute(change)  # its row stays: not counted
             else:
-                connection.execute(delete(schema.profile).where(schema.profile.c.id == profile_id))
-            count += 1
+                count += connection.execute(delete(schema.profile).where(row)).rowcount
+        if self.engine.dialect.name == "sqlite":
+            # Out of the write-ahead log too, not only out of the tables.
+            with self.engine.connect() as connection:
+                connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
         self._roles.invalidate()
         return count
 
@@ -210,40 +218,58 @@ class LiveRoles(Mapping[str, Role]):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._connection = engine.connect()
+        self._lock = threading.Lock()  # one connection: one reader at a time
         self._version: int | None = None
         self._roles: dict[str, Role] = {}
+        self._failing = False
 
     def invalidate(self) -> None:
         self._version = None
 
     def close(self) -> None:
-        self._connection.close()
+        with self._lock:
+            self._connection.close()
 
-    def _fresh(self) -> dict[str, Role]:
-        try:
-            if self._engine.dialect.name == "sqlite":
-                version = self._connection.exec_driver_sql("PRAGMA data_version").scalar()
-                if version == self._version:
-                    return self._roles
-                self._version = cast(int, version)
-            rows = self._connection.execute(
-                select(schema.profile.c.id, schema.profile.c.role).where(
-                    schema.profile.c.status == "active"
-                )
-            ).all()
+    def _fresh(self) -> dict[str, Role] | None:
+        """The roles; None if the database cannot be read (logged once)."""
+        with self._lock:
+            try:
+                version = None
+                if self._engine.dialect.name == "sqlite":
+                    version = self._connection.exec_driver_sql("PRAGMA data_version").scalar()
+                    if version is not None and version == self._version:
+                        return self._roles
+                rows = self._connection.execute(
+                    select(schema.profile.c.id, schema.profile.c.role).where(
+                        schema.profile.c.status == "active"
+                    )
+                ).all()
+            except SQLAlchemyError as exc:
+                if not self._failing:
+                    log.warning(
+                        "roles unreadable (%s): every profile is a guest", type(exc).__name__
+                    )
+                self._failing, self._version = True, None  # read again next time
+                return None
+            finally:
+                with contextlib.suppress(SQLAlchemyError):
+                    self._connection.rollback()  # end the read: the next sees new commits
             self._roles = {row.id: cast(Role, row.role) for row in rows}
+            self._version = cast(int | None, version)  # only once the roles are loaded
+            self._failing = False
             return self._roles
-        finally:
-            self._connection.rollback()  # end the read: the next one sees new commits
 
     def __getitem__(self, profile_id: str) -> Role:
-        return self._fresh()[profile_id]
+        roles = self._fresh()
+        if roles is None:
+            return "guest"  # fail closed: never more rights than a guest's
+        return roles[profile_id]
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._fresh())
+        return iter(self._fresh() or self._roles)
 
     def __len__(self) -> int:
-        return len(self._fresh())
+        return len(self._fresh() or self._roles)
 
 
 def _profile(row: Any) -> Profile:

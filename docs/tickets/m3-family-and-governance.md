@@ -89,12 +89,13 @@ Decisions taken after the tickets' review (2026-12-11):
 - The decision is [ADR 0019](../adr/0019-sqlite-now-postgresql-later.md), which amends ADR 0008: accepted ADRs are immutable.
 - The export and erase commands start the plugins in a *data-only* mode (`JARVIS_PLUGIN_DATA_ONLY`): they may run beside Jarvis, or while it is stopped, so a plugin restores, rings and reports nothing. The timers and reminders exports read their stored file. Without this, an export run while Jarvis is stopped would delete a missed alarm and report it to nobody.
 - Exported plugin records carry their owner (`profile_id` or `added_by`). Erasure waits for a plugin only for records of the person; the household's (no owner) stay everyone's.
-- An export is written to `data/exports/<id>-<time>.json`, not to the console: Windows PowerShell 5.1 would write a redirection in UTF-16.
+- An export is written to `database.exports_dir` (`data/exports/<id>-<time>.json`), not to the console: Windows PowerShell 5.1 would write a redirection in UTF-16. `erase` deletes the person's export files too.
+- Migrations run in one transaction with SQLite's DDL included (SQLAlchemy's pysqlite recipe), and a backup kept by a failure is never overwritten. The household database and the memory use `secure_delete`. If the roles cannot be read, every profile is a guest (fail closed) until they can.
 - `prf_keyboard` and its row come with M3-05, which uses it. Section 3's speaker-identification row changes with M3-02, which chooses the model.
 
 ## M3-02 — Speaker embeddings on the CPU
 
-**Label**: `voice`. New ADR 0019 (speaker-embedding model and its license).
+**Label**: `voice`. New ADR 0020 (speaker-embedding model and its license).
 
 **Goal**: `SpeakerEncoder` gets a real backend that turns an utterance into 192 numbers in under 50 ms, on the CPU of any machine.
 
@@ -107,7 +108,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - Embeddings are unit length, so the score is a cosine similarity.
   - `speaker_id.backend` becomes `wespeaker-onnx`, and the config contract changes with it.
 - **The fake backend** gives each generated "voice" (a test tone pattern) a fixed vector, for unit tests.
-- **ADR 0019** covers:
+- **ADR 0020** covers:
   - the model choice;
   - the license analysis: VoxCeleb2 dev with CC BY 4.0 and the "research purposes" wording, the rights to the videos, and the MUSAN noise and RIR sets used for augmentation (their licenses are verified and recorded);
   - the alternative left for later: a model trained on Common Voice.
@@ -120,7 +121,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - [ ] The numpy features of a generated signal match a committed reference within a stated tolerance. The reference is computed once with WeSpeaker's own front end (torch and torchaudio, in a throwaway environment outside the project's dependencies), from generated audio only.
 - [ ] Embedding takes under 50 ms (median) on the laptop's CPU, for 3 s and for 10 s of audio. The times are written in the ticket.
 - [ ] No `torch` import in the backend, and nothing vendor-specific outside `backends/`.
-- [ ] ADR 0019 is written, and `NOTICE` and the allowlist are updated.
+- [ ] ADR 0020 is written, and `NOTICE` and the allowlist are updated.
 - [ ] `jarvis eval speakers` runs, and its results are in `evals/results/`.
 
 ## M3-03 — Voice enrolment

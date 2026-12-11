@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from sqlalchemy import insert
+from sqlalchemy.exc import OperationalError
 
 from jarvis.services.household import schema
 from jarvis.services.household.store import Household, ProfileError
@@ -129,3 +130,29 @@ def test_a_tombstone_keeps_the_id_without_the_name() -> None:
     assert home.profiles() == [] and gone.id not in home.roles()
     with pytest.raises(ProfileError):
         home.set_role(gone.id, "adult")
+
+
+def test_unreadable_roles_make_everyone_a_guest_until_they_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    running, _ = Household.open(url)
+    command, _ = Household.open(url)
+    try:
+        teen = command.add("Omicron", "teen", "fr")
+        roles = running.roles()
+        policy = Policy(roles=roles)
+        assert policy.role(teen.id) == "teen"
+        real = roles._connection.execute
+
+        def locked(*args: object, **kwargs: object) -> object:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+        command.set_role(teen.id, "child")  # a demotion, then a failed reload
+        monkeypatch.setattr(roles._connection, "execute", locked)
+        assert policy.role(teen.id) == "guest"  # fail closed, not the default parent
+        monkeypatch.setattr(roles._connection, "execute", real)
+        assert policy.role(teen.id) == "child"  # not the stale role
+    finally:
+        running.close()
+        command.close()

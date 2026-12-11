@@ -13,7 +13,9 @@ finish the erasure.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from jarvis.services.household.store import Household, Profile
@@ -50,6 +52,11 @@ class Stores:
     trial_log: TrialLog
     memory: FactStore
     plugins: ToolRegistry | None  # None: the plugins could not start
+    exports: Path  # where `export` writes its files: `erase` deletes the person's
+
+
+def export_files(exports: Path, profile_id: str) -> list[Path]:
+    return sorted(exports.glob(f"{profile_id}-*.json"))
 
 
 async def export(profile: Profile, stores: Stores, *, lang: str) -> tuple[dict[str, Any], Report]:
@@ -85,12 +92,18 @@ async def export(profile: Profile, stores: Stores, *, lang: str) -> tuple[dict[s
 async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
     """Erase the person everywhere this ticket can; report the rest."""
     report = Report()
-    report.results.append(StoreResult("turn log", "done", stores.turn_log.erase_person(profile.id)))
-    report.results.append(
-        StoreResult("trial log", "done", stores.trial_log.erase_person(profile.id))
-    )
-    report.results.append(StoreResult("memory", "done", stores.memory.erase_person(profile.id)))
-    left = []
+    left: list[str] = []
+    steps: list[tuple[str, Callable[[], int]]] = [
+        ("turn log", lambda: stores.turn_log.erase_person(profile.id)),
+        ("trial log", lambda: stores.trial_log.erase_person(profile.id)),
+        ("memory", lambda: stores.memory.erase_person(profile.id)),
+        ("exports", lambda: _delete(export_files(stores.exports, profile.id))),
+    ]
+    for name, step in steps:
+        result = _attempt(name, step)
+        report.results.append(result)
+        if result.status != "done":
+            left.append(name)  # a file Jarvis held open: run the command again
     if stores.plugins is None:
         # Unknown: keep the id, so that the erasure can be finished.
         left.append("plugins")
@@ -124,6 +137,20 @@ async def _plugin_exports(profile: Profile, stores: Stores, *, lang: str) -> lis
         (plugin_id, await stores.plugins.export(plugin_id, profile.id, lang=lang))
         for plugin_id in sorted(stores.plugins.export_tools())
     ]
+
+
+def _attempt(store: str, step: Callable[[], int]) -> StoreResult:
+    """One store's erasure; a failure is reported, and the others go on."""
+    try:
+        return StoreResult(store, "done", step())
+    except OSError as exc:  # e.g. Windows: the running Jarvis has the file open
+        return StoreResult(store, "failed", detail=type(exc).__name__)
+
+
+def _delete(paths: list[Path]) -> int:
+    for path in paths:
+        path.unlink(missing_ok=True)
+    return len(paths)
 
 
 def _rows(tables: dict[str, list[Any]]) -> int:

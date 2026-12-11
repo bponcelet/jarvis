@@ -307,7 +307,9 @@ class StdioPlugin:
     async def _run(self, ready: asyncio.Future[None]) -> None:
         self._folder.mkdir(parents=True, exist_ok=True)
         try:
-            with _stderr_file(self._folder / "stderr.log") as errlog:
+            # A data command's plugin keeps its own file: the running one's stays whole.
+            name = "stderr-data.log" if self._data_only else "stderr.log"
+            with _stderr_file(self._folder / name) as errlog:
                 transport = stdio_client(self.parameters(), errlog=errlog)
                 async with Client(transport, cache=None) as client:
                     listed = (await client.list_tools()).tools

@@ -30,7 +30,10 @@ def configuration(folder: Path) -> JarvisConfig:
         memory=MemorySettings(db_path=str(folder / "memory.sqlite3")),
         turn_log=TurnLogSettings(path=str(folder / "turns.jsonl")),
         trial_log=TrialLogSettings(path=str(folder / "trial-log.md")),
-        database=DatabaseSettings(url=f"sqlite:///{(folder / 'household.sqlite3').as_posix()}"),  # type: ignore[arg-type]
+        database=DatabaseSettings(
+            url=f"sqlite:///{(folder / 'household.sqlite3').as_posix()}",  # type: ignore[arg-type]
+            exports_dir=str(folder / "exports"),
+        ),
     )
 
 
@@ -121,10 +124,7 @@ async def test_a_role_changed_from_the_command_line_reaches_a_running_jarvis(
         running.close()
 
 
-async def test_export_writes_a_file_with_the_person_s_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(commands, "EXPORTS", tmp_path / "exports")
+async def test_export_writes_a_file_that_erase_deletes(tmp_path: Path) -> None:
     config = configuration(tmp_path)
     await run(config, "add", "Zeta", role="adult")
     code, printed = await run(config, "export", "zeta")
@@ -133,12 +133,12 @@ async def test_export_writes_a_file_with_the_person_s_data(
     data = json.loads(path.read_text("utf-8"))
     assert data["household"]["profile"][0]["name"] == "Zeta"
     assert set(data) == {"household", "turns", "trials", "memory", "plugins"}
+    code, printed = await run(config, "erase", "Zeta")
+    assert code == 0 and "exports: done, 1" in printed
+    assert list((tmp_path / "exports").iterdir()) == []
 
 
-async def test_export_without_plugins_says_so(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(commands, "EXPORTS", tmp_path / "exports")
+async def test_export_without_plugins_says_so(tmp_path: Path) -> None:
     config = configuration(tmp_path)
     await run(config, "add", "Eta", role="adult")
     code, printed = await run(config, "export", "Eta", plugins=no_plugins)
@@ -150,6 +150,13 @@ async def test_erase_asks_first(tmp_path: Path) -> None:
     await run(config, "add", "Theta", role="teen")
     code, printed = await run(config, "erase", "Theta", answer="n")
     assert code == 1 and "Nothing erased" in printed
+
+    def closed(prompt: str) -> str:
+        raise EOFError  # no console
+
+    out = io.StringIO()
+    code = await commands.profile_command(config, ["erase", "Theta"], out=out, ask=closed)
+    assert code == 1 and "Nothing erased" in out.getvalue()
     assert "Theta" in (await run(config, "list"))[1]
     code, printed = await run(config, "erase", "Theta", answer="\ufeffy\r")  # piped in PowerShell
     assert code == 0 and "everywhere" in printed

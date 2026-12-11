@@ -207,8 +207,8 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 
 | Table | Main fields | Purpose |
 | --- | --- | --- |
-| `household` | id, name, time zone, address (for weather and routing), quiet hours, enabled languages, assistant name | The household |
-| `profile` | id, household\_id, first name, role (parent, adult, teen, child, guest), age band, language, preferred style | A family member |
+| `household` | id, created at; name, time zone, address, quiet hours, enabled languages and assistant name stay in the configuration and `.env` until the console edits them (M6) | The household |
+| `profile` | id (`prf_` + ULID), household\_id, first name (none once erased), role (parent, adult, teen, child, guest), language, status (active, erased); age band and preferred style come with the ticket that uses them | A family member |
 | `voiceprint` | id, profile\_id, vector (192), quality, enrolment date | Voice embeddings, several per person |
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
 | `channel_link` | id, profile\_id, channel (telegram), external id | Links a Telegram account to a profile |
@@ -223,7 +223,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 | `timer` / `alarm` | id, profile\_id, name, due time or recurrence, device\_id | Timers and alarms, in the timers plugin's own file (ADR 0018) |
 | `routine` | id, scope, trigger (time, event), condition, action, active | Routines and proactive rules |
 | `action_log` | id, timestamp, profile\_id, tool, arguments, decision, status, summarised result | Log of everything Jarvis did or attempted |
-| `approval` | id, action\_log\_id, asked of, status, answered at | Parental approvals |
+| `approval` | id, action\_log\_id, requested by (the profile the action is for), answered by (the parent; `erased` once erased), status, created at, answered at | Parental approvals |
 
 **Retention**: conversation turns are kept 30 days, then deleted once memories have been extracted. The action log is kept 1 year. Each profile can export or erase its data (`jarvis profile export` and `erase`, M3-01): the household tables, the turn log, the trial log, the memory and each plugin's data. An erased profile whose plugins still hold data stays as a tombstone (its id and an `erased` status, no name) until they are erased.
 

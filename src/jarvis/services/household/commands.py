@@ -30,7 +30,6 @@ from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
 
-EXPORTS = Path("data/exports")  # data/ is never committed
 USAGE = (
     "use `profile add <name> --role <role> [--lang fr]`, `profile list`, "
     "`profile rename <name> <new name>`, `profile role <name> <role>`, "
@@ -122,12 +121,15 @@ async def profile_command(
 class _Stores:
     def __init__(self, config: JarvisConfig, home: Household) -> None:
         self.household = home
+        self.exports = Path(config.database.exports_dir)  # data/ is never committed
         self.turn_log = TurnLog(config.turn_log.path)
         self.trial_log = TrialLog(config.trial_log.path)
         self.memory = FactStore(config.memory.db_path)
 
     def with_plugins(self, registry: ToolRegistry | None) -> rights.Stores:
-        return rights.Stores(self.household, self.turn_log, self.trial_log, self.memory, registry)
+        return rights.Stores(
+            self.household, self.turn_log, self.trial_log, self.memory, registry, self.exports
+        )
 
 
 def _list(home: Household, out: TextIO) -> None:
@@ -146,9 +148,9 @@ async def _export(
             profile, stores.with_plugins(registry), lang=profile.lang
         )
     _report(report, out)
-    EXPORTS.mkdir(parents=True, exist_ok=True)
+    stores.exports.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    path = EXPORTS / f"{profile.id}-{stamp}.json"
+    path = stores.exports / f"{profile.id}-{stamp}.json"
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Exported to {path}", file=out)
     return 0 if report.complete else 1
@@ -163,7 +165,10 @@ async def _erase(
     ask: Callable[[str], str],
 ) -> int:
     who = profile.name or profile.id
-    answer = ask(f"Erase everything about {who} ({profile.id})? This cannot be undone. [y/N] ")
+    try:
+        answer = ask(f"Erase everything about {who} ({profile.id})? This cannot be undone. [y/N] ")
+    except EOFError:  # no console to answer: nothing is erased
+        answer = ""
     # Windows PowerShell 5.1 starts piped text with a byte order mark ("y" | jarvis ...).
     if answer.replace("\ufeff", "").strip().casefold() not in ("y", "yes", "o", "oui"):
         print("Nothing erased.", file=out)

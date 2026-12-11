@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from jarvis.services.household import rights
 from jarvis.services.household.store import Household
 from jarvis.services.memory.store import FactStore
@@ -43,6 +45,7 @@ def stores(tmp_path: Path, plugins: Plugins | None) -> rights.Stores:
         TrialLog(tmp_path / "trial-log.md"),
         FactStore(":memory:"),
         plugins,  # type: ignore[arg-type]
+        tmp_path / "exports",
     )
 
 
@@ -117,6 +120,34 @@ async def test_erase_removes_the_person_everywhere_and_keeps_the_others(
         "the bins go out on Monday",
     }
     assert world.household.find(other.id) is not None
+
+
+async def test_erase_deletes_the_person_s_export_files(tmp_path: Path) -> None:
+    world = stores(tmp_path, Plugins({}))
+    mine = world.household.add("Lambda", "adult", "fr")
+    other = world.household.add("Mu", "adult", "fr")
+    world.exports.mkdir()
+    for name in (f"{mine.id}-20261211T100000Z.json", f"{other.id}-20261211T100000Z.json"):
+        (world.exports / name).write_text("{}", encoding="utf-8")
+    report = await rights.erase(mine, world, lang="fr")
+    assert ("exports", "done", 1) in {(r.store, r.status, r.count) for r in report.results}
+    assert [path.name for path in world.exports.iterdir()] == [f"{other.id}-20261211T100000Z.json"]
+
+
+async def test_a_store_that_cannot_be_written_keeps_the_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = stores(tmp_path, Plugins({}))
+    mine = world.household.add("Nu", "adult", "fr")
+
+    def locked(profile_id: str) -> int:
+        raise PermissionError("in use")  # Windows: Jarvis has the file open
+
+    monkeypatch.setattr(world.turn_log, "erase_person", locked)
+    report = await rights.erase(mine, world, lang="fr")
+    assert ("turn log", "failed") in {(r.store, r.status) for r in report.results}
+    assert world.memory.of_person(mine.id) == []  # the others went on
+    assert world.household.find(mine.id) is not None  # run it again
 
 
 async def test_plugin_data_of_the_person_keeps_a_tombstone_until_it_is_gone(

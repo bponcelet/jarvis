@@ -57,6 +57,8 @@ class FactStore:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path)
+        # A forgotten or erased fact is overwritten, not left in free pages (M3-01).
+        self._db.execute("PRAGMA secure_delete = ON")
         self._clock = clock
         with self._db:
             self._db.execute(_SCHEMA)

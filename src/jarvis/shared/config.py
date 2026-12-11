@@ -374,6 +374,8 @@ class DatabaseSettings(_Section):
     SQLite path is relative to the folder Jarvis runs from; data/ is never committed."""
 
     url: SecretStr = SecretStr("sqlite:///data/household.sqlite3")
+    # Where `jarvis profile export` writes; `erase` deletes the person's files there.
+    exports_dir: str = Field(default="data/exports", min_length=1)
 
 
 class JarvisConfig(BaseSettings):

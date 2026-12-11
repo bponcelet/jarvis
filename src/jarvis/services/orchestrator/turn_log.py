@@ -155,7 +155,7 @@ class TurnLog:
 
     def _write(self, lines: list[str]) -> None:
         temporary = self.path.with_suffix(".tmp")
-        temporary.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+        temporary.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
         os.replace(temporary, self.path)
 
     def __len__(self) -> int:

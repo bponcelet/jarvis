@@ -47,7 +47,9 @@ class TrialLog:
         kept = [line for line in lines if _who(line) != profile_id]
         if len(kept) < len(lines):
             temporary = self.path.with_suffix(".tmp")
-            temporary.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8")
+            temporary.write_text(
+                "".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n"
+            )
             os.replace(temporary, self.path)
         return len(lines) - len(kept)
 
