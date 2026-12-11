@@ -66,6 +66,9 @@ Decisions taken after the tickets' review (2026-12-11):
   - its lines in `data/turns.jsonl` and in the trial log (`data/trial-log.md`, P-08);
   - its memory facts;
   - every plugin's data, through the hidden `export` tools for export. Erasing plugin data through the hidden `erase` tools is irreversible, so it needs M3-06's confirmation grant: it comes with M3-06, and until then the command says which plugins still hold data.
+  - The command calls the plugins as the keyboard (`profile_id=None`, the default role, until `prf_keyboard` in M3-05). The person's id goes only in the tool's `profile_id` argument, so a guest's export is not denied. `ToolRegistry` gains `export(plugin_id, profile_id)`, modelled on `stop()`: it calls a hidden tool through `submit` and `execute`.
+  - The command asks yes/no before erasing.
+  - Until M3-06, an erased profile whose plugins still hold data keeps a tombstone row: its id and an `erased` status, without a name. `jarvis profile erase` then also accepts the id, so M3-06 can finish the erasure.
 
   Erasing spans several stores and cannot be atomic: the command reports each store's result and is safe to run again. M3-01 creates the `action_log` table; M3-05 writes to it.
 - **An ADR records "SQLite now, PostgreSQL later"** (Ben's decision), with the memory exception, as an amendment to ADR 0008.
