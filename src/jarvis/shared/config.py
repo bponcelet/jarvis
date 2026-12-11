@@ -417,6 +417,9 @@ def load_config(path: str | Path | None = None) -> JarvisConfig:
     file = Path(
         path or os.environ.get("JARVIS_CONFIG") or dotenv.get("JARVIS_CONFIG") or DEFAULT_CONFIG
     )
+    if "JARVIS__QUIET_HOURS" in os.environ or "JARVIS__QUIET_HOURS" in dotenv:
+        # Moved under household in M2-07: never silently ignored.
+        raise ConfigError("JARVIS__QUIET_HOURS is now JARVIS__HOUSEHOLD__QUIET_HOURS")
 
     try:
         text = file.read_text(encoding="utf-8")

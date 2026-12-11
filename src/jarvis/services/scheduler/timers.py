@@ -437,12 +437,13 @@ class Timers:
                 # not told a third time at the restart (review of M2-07).
                 since = self._clock() - timer.rang_at
                 wait = -since % self._interval
-                if self._clock() + wait > deadline:
+                await self._sleep(wait)  # the next beat, or the end of the last one's grace
+                if self._ringing.get(timer.key) is not timer:
+                    return
+                if self._clock() > deadline:
+                    log.info("timer stopped ringing: nobody answered")
                     await _report(self._on_unanswered, timer, "unanswered")
                     finished = True
-                    return
-                await self._sleep(wait)
-                if self._ringing.get(timer.key) is not timer:
                     return
             while True:
                 try:

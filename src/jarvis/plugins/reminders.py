@@ -152,6 +152,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         moved = not args.exact and after_quiet_hours(at, household.quiet_hours) != at
         if moved:
             at = after_quiet_hours(at, household.quiet_hours)
+            if (at.date() - now().date()).days > MAX_DAYS:  # moved past the seventh day
+                said = t("reminder.too_far", lang)
+                return ToolOutcome(ToolStatus.FAILED, "reminder refused: too_far", speech=said)
         _, new = timers.set_at(
             at.timestamp(),
             lang,

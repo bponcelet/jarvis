@@ -128,6 +128,14 @@ def test_quiet_hours_set_twice_are_rejected(isolated: Path) -> None:
     assert "quiet_hours is set twice" in message
 
 
+def test_the_old_quiet_hours_variable_is_not_ignored(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__QUIET_HOURS", '["22:00", "07:00"]')
+    message = _error(isolated, MINIMAL)
+    assert "JARVIS__HOUSEHOLD__QUIET_HOURS" in message
+
+
 def test_a_reminder_repeat_beyond_an_hour_is_rejected(isolated: Path) -> None:
     # A plugin event is answerable for an hour at most: beyond, no reminder would be said.
     message = _error(isolated, MINIMAL + "timers: {reminder_repeat_s: 4000}\n")

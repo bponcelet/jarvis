@@ -459,8 +459,7 @@ async def test_c_est_note_two_minutes_after_a_reminder_spares_the_second_telling
     llm = reminder_call()
     harness = Harness(llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True)
     await harness.ask()
-    await harness.play(100, sleep=0.005)  # set, then said after 0.2 s
-    assert ("Rappel : appeler le garage.", "fr") in harness.synthesizer.spoken
+    await told(harness)  # set, then said after 0.2 s
     monkeypatch.setattr(talk_module, "time", Later(120))  # beyond a timer's 60 s
     harness.transcriber.text = "C'est noté."
     await harness.ask()
@@ -486,10 +485,12 @@ async def test_c_est_note_after_the_reminder_s_window_is_a_remark_for_the_model(
 
 
 async def told(harness: Harness) -> None:
-    """Play until the reminder was said."""
+    """Play until the reminder was said, to its end: a key press before then interrupts
+    it, and an interrupted reminder is not acknowledged."""
     for _ in range(1000):
         await harness.play(1, sleep=0.005)
         if ("Rappel : appeler le garage.", "fr") in harness.synthesizer.spoken:
+            await harness.play(100, sleep=0.005)
             return
     raise AssertionError("the reminder was not said")
 
@@ -558,6 +559,70 @@ async def test_after_a_reminder_a_bare_merci_is_heard_without_a_tap() -> None:
         await harness.play(1, sleep=0.005)
         if ("C'est noté.", "fr") in harness.synthesizer.spoken:
             break
+    await harness.quit()
+    assert ("C'est noté.", "fr") in harness.synthesizer.spoken
+    assert len(llm.requests) == 1
+
+
+async def test_two_reminders_due_together_are_both_said() -> None:
+    # Second review of M2-07: the first one's follow-up window must not silence the next.
+    calls = [
+        ToolCallRequest(id=f"c{i}", name="reminder_set", arguments={"text": text, "minutes": 0.003})
+        for i, text in enumerate(["appeler le garage", "sortir le linge"])
+    ]
+    llm = FakeLLM(tool_calls=calls)
+    harness = Harness(
+        llm=llm,
+        heard="Rappelle-moi le garage et le linge.",
+        tools=True,
+        settings=VOICE,
+        detector=FakeVoiceActivityDetector(),
+    )
+    await say(harness, tap=True)
+    wanted = {("Rappel : appeler le garage.", "fr"), ("Rappel : sortir le linge.", "fr")}
+    deadline = time.monotonic() + 15  # a loaded machine runs fewer rounds per second
+    while time.monotonic() < deadline:
+        harness.input.feed(np.zeros((960, 4), np.float32))  # silence: the window closes
+        await harness.play(1, sleep=0.005)
+        if wanted <= set(harness.synthesizer.spoken):
+            break
+    await harness.quit()
+    assert wanted <= set(harness.synthesizer.spoken)
+
+
+async def test_merci_after_another_turn_does_not_spare_the_second_telling() -> None:
+    # Second review of M2-07: "merci" is always "stop", but not the reminder's "merci"
+    # once another question was answered.
+    llm = reminder_call()
+    harness = Harness(llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True)
+    await harness.ask()
+    await told(harness)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    harness.transcriber.text = "Merci."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    assert ("C'est noté.", "fr") not in harness.synthesizer.spoken
+
+
+async def test_c_est_note_after_a_pardon_still_answers_the_reminder() -> None:
+    # Second review of M2-07: asking again is not a turn that moves on.
+    llm = reminder_call()
+    harness = Harness(
+        llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True, min_confidence=0.6
+    )
+    await harness.ask()
+    await told(harness)
+    harness.transcriber.confidence = 0.3  # noise: "Pardon ?"
+    harness.transcriber.text = "Cette note."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    harness.transcriber.confidence = 1.0
+    harness.transcriber.text = "C'est noté."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
     await harness.quit()
     assert ("C'est noté.", "fr") in harness.synthesizer.spoken
     assert len(llm.requests) == 1

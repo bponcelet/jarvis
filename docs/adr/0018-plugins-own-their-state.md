@@ -103,4 +103,4 @@ Ben decided that a reminder asked for a precise time is said at that time, even 
 
 - The quiet-hours check is made by the reminders plugin when the reminder is set, not by the scheduler when it fires: the moment said back to the person ("je vous le rappellerai demain à 7 h") is then the true one. The plugin reads `household.quiet_hours` from its configuration.
 - A reminder event therefore passes the filter as an alarm does. The rest of the usefulness filter (already said, "stop" within the hour, the quota) does not apply to what the person asked for; it comes with M4 for Jarvis's own initiatives.
-- A reminder stays answerable for `answerable_s` (`PluginEvent`), until its second telling: "merci" or "c'est noté" heard before the next turn spares the second telling.
+- A reminder stays answerable for `answerable_s` (`PluginEvent`), until its second telling: "merci" or "c'est noté" heard after its words were played and before the next turn spares the second telling. A reminder waits for a quiet moment to be said (the person speaking, an answer in progress), as a ring does not: it is said twice, not every 10 seconds.

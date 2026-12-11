@@ -75,6 +75,7 @@ from jarvis.shared.spoken import spoken_form
 
 log = logging.getLogger(__name__)
 
+QUIET_POLL_S = 0.05  # how often a waiting reminder looks again (M2-07)
 MAX_NOTES = 8  # plugin messages waiting for the next answer
 MAX_STOPPED = 256  # ring ids remembered as stopped
 
@@ -126,6 +127,17 @@ class WatchedPlayback:
 
     def stop(self) -> None:
         self._playback.stop()
+
+
+@dataclass
+class _Ring:
+    """A ring Jarvis heard of: a timer's or an alarm's, or a reminder's telling (M2-07)."""
+
+    plugin_id: str
+    heard: float  # when its event came (monotonic)
+    # A reminder: how long after its telling "merci" still answers it; 0 for a ring.
+    answerable: float = 0.0
+    told: float | None = None  # when its words began to play: never, if skipped
 
 
 @dataclass
@@ -210,8 +222,7 @@ class Talk:
         rings = timer_settings or TimerSettings()
         # A ring not heard again for this long has stopped by itself (its timeout).
         self._ring_gone_s = max(60.0, 3 * rings.ring_interval_s)
-        # ring id: plugin, last heard, how long it may answer an acknowledgement (M2-07)
-        self._rings: dict[str, tuple[str, float, float]] = {}
+        self._rings: dict[str, _Ring] = {}
         # When the last turn other than "stop" began: a reminder told before it is no
         # longer what "merci" or "d'accord" answer (review of M2-07).
         self._last_turn = float("-inf")
@@ -246,7 +257,7 @@ class Talk:
         ring_id = event.ring_id or event.event_id
         if ring_id in self._stopped:
             return
-        self._rings[ring_id] = (plugin_id, time.monotonic(), event.answerable_s or 0.0)
+        self._rings[ring_id] = _Ring(plugin_id, time.monotonic(), event.answerable_s or 0.0)
         if ring_id in self._playing:
             return  # the previous ring is still playing: rings do not pile up
         task = asyncio.create_task(self._ring(event, ring_id))
@@ -384,8 +395,8 @@ class Talk:
                     self._played_all = bool(said) and await self._speaker.play(confirmations())
             self._print(timings.line())
             return timings
-        self._last_turn = time.monotonic()
         if self._trial_log is not None and is_trial(question, lang, self._name):
+            self._last_turn = time.monotonic()
             reply = self._note_trial(lang)
             self._log(heard.model_copy(update={"kind": "trial", "answer": reply}))
             self._played_all = await self._say(reply, lang)
@@ -402,7 +413,8 @@ class Talk:
             # In a noisy room, Whisper may make text up again each time listening reopens:
             # a "Pardon" heard in the window another "Pardon" opened does not reopen it.
             self._played_all = self._pardon_opened = played and not after_pardon
-            return None
+            return None  # a "Pardon ?": the repeated "c'est noté" still answers a reminder
+        self._last_turn = time.monotonic()
         turn = Turn(
             self._llm,
             self._conversation,
@@ -523,18 +535,25 @@ class Talk:
         return text
 
     def _ringing(self) -> bool:
-        """Whether a ring was heard recently enough to be still ringing."""
-        now = time.monotonic()
-        return any(now - heard < self._ring_gone_s for _, heard, _ in self._rings.values())
+        """Whether a timer or an alarm was heard recently enough to be still ringing."""
+        return any(self._rings_now(ring) for ring in self._rings.values())
 
     def _answerable(self) -> bool:
         """Whether a reminder told since the last turn still waits for its "merci"."""
-        return any(
-            self._acknowledges(heard, answerable) for _, heard, answerable in self._rings.values()
-        )
+        return any(self._acknowledges(ring) for ring in self._rings.values())
 
-    def _acknowledges(self, heard: float, answerable: float) -> bool:
-        return heard > self._last_turn and time.monotonic() - heard < answerable
+    def _rings_now(self, ring: _Ring) -> bool:
+        return not ring.answerable and time.monotonic() - ring.heard < self._ring_gone_s
+
+    def _acknowledges(self, ring: _Ring) -> bool:
+        """A reminder whose words were played, with no turn since (review of M2-07): a
+        "merci" to another answer, or to a reminder never said, answers nothing."""
+        told = ring.told
+        return (
+            told is not None
+            and told > self._last_turn
+            and time.monotonic() - told < ring.answerable
+        )
 
     async def _stop(self, lang: str) -> dict[str, str]:
         """ "Stop" without the model (ADR 0018): the speech is already cut and the local
@@ -542,12 +561,11 @@ class Talk:
 
         Returns what to say, with its language."""
         self._print("(stop)")
-        now = time.monotonic()
         ringing: dict[str, set[str]] = {}
-        for ring_id, (plugin_id, heard, answerable) in self._rings.items():
-            # Older ones stopped at their timeout; a reminder waits for its "merci".
-            if now - heard < self._ring_gone_s or self._acknowledges(heard, answerable):
-                ringing.setdefault(plugin_id, set()).add(ring_id)
+        for ring_id, ring in self._rings.items():
+            # Older rings stopped at their timeout; a reminder waits for its "merci".
+            if self._rings_now(ring) or self._acknowledges(ring):
+                ringing.setdefault(ring.plugin_id, set()).add(ring_id)
         self._rings.clear()
         if len(self._stopped) > MAX_STOPPED:
             self._stopped.clear()  # old ids: their plugins stopped ringing them long ago
@@ -580,6 +598,11 @@ class Talk:
         return said
 
     async def _ring(self, event: PluginEvent, ring_id: str) -> None:
+        if event.answerable_s:
+            # A reminder is said twice, not every 10 s as a ring: it waits for the person
+            # to finish (key held, follow-up window, an answer), until its second telling
+            # (second review of M2-07).
+            await self._quiet(event.answerable_s)
         if self._listening:
             return
         async with self._speaking:
@@ -598,10 +621,26 @@ class Talk:
                 return
             played = await self._speaker.play(_chunks([chime()]))
             if played and words and not self._listening:
+                ring = self._rings.get(ring_id)
+                if ring is not None:
+                    ring.told = time.monotonic()
                 heard = await self._speaker.play(_chunks(words))
-                # A reminder heard to the end: a bare "merci" answers it (M2-07).
-                if heard and event.answerable_s and self.on_finished is not None:
-                    self.on_finished()
+                # A reminder heard to the end: a bare "merci" answers it (M2-07). Not while
+                # another ring waits to be said, or a question to be answered: listening
+                # would silence them (review of M2-07).
+                others = any(other != ring_id for other in self._playing)
+                replying = self._reply is not None and not self._reply.done()
+                follow_up = self.on_finished
+                if heard and event.answerable_s and not (others or replying) and follow_up:
+                    follow_up()
+
+    async def _quiet(self, at_most_s: float) -> None:
+        """Wait until Jarvis neither listens nor answers, for `at_most_s` at most."""
+        deadline = time.monotonic() + at_most_s
+        while time.monotonic() < deadline and (
+            self._listening or (self._reply is not None and not self._reply.done())
+        ):
+            await asyncio.sleep(QUIET_POLL_S)
 
     async def _apologize(self, lang: str) -> bool:
         return await self._say(t("error.engine_unavailable", lang), lang)
