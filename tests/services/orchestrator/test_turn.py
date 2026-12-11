@@ -535,9 +535,16 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     ]
 
 
-async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth() -> None:
-    # Second review of M2-06: "je vous réveillerai à 7 h" without `alarm.set`.
-    llm = ScriptedLLM(text("C'est noté, je vous réveillerai à 7 h."))
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "C'est noté, je vous réveillerai à 7 h.",  # second review of M2-06
+        "C'est entendu.\nJe règle votre réveil pour demain à 6:00.",  # M2-08's suite
+    ],
+)
+async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth(answer: str) -> None:
+    # Without `alarm.set`, the claim is replaced by the truth.
+    llm = ScriptedLLM(text(answer))
     timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
     services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
     manifest = load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml")
@@ -547,9 +554,10 @@ async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth() -> 
         llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory
     )
     try:
-        assert await said(current, "Tu pourras me réveiller demain vers 7 h ?") == [
-            t("alarm.not_set", "fr") + "\n"
-        ]
+        spoken = await said(current, "Tu pourras me réveiller demain vers 7 h ?")
+        # Sentence by sentence: what came before the claim is already said.
+        assert spoken[-1] == t("alarm.not_set", "fr") + "\n"
+        assert not any("réveil" in s or "réveillerai" in s for s in spoken[:-1])
     finally:
         await timers.close()
 
