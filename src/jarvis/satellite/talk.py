@@ -616,6 +616,15 @@ class Talk:
         return said
 
     async def _ring(self, event: PluginEvent, ring_id: str) -> None:
+        try:
+            await self._ring_until_told(event, ring_id)
+        finally:
+            # At once, not in a done callback: a ring arriving in between would be taken
+            # for this one still playing, and dropped (review of M2-08).
+            if self._playing.get(ring_id) is asyncio.current_task():
+                del self._playing[ring_id]
+
+    async def _ring_until_told(self, event: PluginEvent, ring_id: str) -> None:
         if not event.answerable_s:
             await self._ring_once(event, ring_id)  # a ring comes again in 10 s if skipped
             return
@@ -631,24 +640,18 @@ class Talk:
             ring = self._rings.get(ring_id)
             return ring.heard + ring.answerable if ring is not None and ring.answerable else first
 
-        try:
-            while time.monotonic() < deadline():
-                await self._quiet(deadline() - time.monotonic())
-                if await self._ring_once(event, ring_id):
-                    return
-                await asyncio.sleep(QUIET_POLL_S)
-            ring = self._rings.get(ring_id)
-            if ring is not None and ring.told is None:
-                del self._rings[ring_id]  # nothing to acknowledge: it was never said
-            if ring_id not in self._stopped and len(self._notes) < MAX_NOTES:
-                self._notes.append(
-                    event.model_copy(update={"kind": "message", "message": "reminder.after"})
-                )
-        finally:
-            # At once, not in a done callback: a telling arriving in between would be
-            # taken for this one still playing.
-            if self._playing.get(ring_id) is asyncio.current_task():
-                del self._playing[ring_id]
+        while time.monotonic() < deadline():
+            await self._quiet(deadline() - time.monotonic())
+            if await self._ring_once(event, ring_id):
+                return
+            await asyncio.sleep(QUIET_POLL_S)
+        ring = self._rings.get(ring_id)
+        if ring is not None and ring.told is None:
+            del self._rings[ring_id]  # nothing to acknowledge: it was never said
+        if ring_id not in self._stopped and len(self._notes) < MAX_NOTES:
+            self._notes.append(
+                event.model_copy(update={"kind": "message", "message": "reminder.after"})
+            )
 
     async def _ring_once(self, event: PluginEvent, ring_id: str) -> bool:
         """Ring once; False when skipped because the person is speaking."""

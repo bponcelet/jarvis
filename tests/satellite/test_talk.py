@@ -6,7 +6,6 @@ Fake sound card, key, transcriber, model and synthesizer: no audio device, model
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import io
 import json
 import re
@@ -778,14 +777,14 @@ async def test_a_telling_at_the_end_of_the_previous_one_is_still_tracked() -> No
         await asyncio.sleep(0.01)
 
     def second_telling() -> None:  # as the plugin reader's step: no await to its end
-        with contextlib.suppress(StopIteration):
+        with pytest.raises(StopIteration):  # `on_event` never awaits
             talk.on_event("reminders", reminder_due()).send(None)
 
     talk._listening = True  # the person speaks: the second telling waits
     speaker.gate.set()  # the first telling ends, the second comes in the same iteration
     asyncio.get_running_loop().call_soon(second_telling)
     await asyncio.sleep(0.05)
-    assert "r_a" in talk._playing
+    assert "r_a" in talk._playing  # the bug: forgotten here
     await talk.close()
     assert not talk._playing
 
