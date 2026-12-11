@@ -7,6 +7,7 @@ Replayed on every model, prompt or audio-model change; deployment is blocked if 
 | Tool calling, per language | `tool_calling/<lang>/cases.jsonl` | Over 90% correct; no forbidden tool called on trap cases | M1-01 |
 | Latency | `latency/<lang>.jsonl` | Median first audio under 1.8 s for a question, 1 s on the fast path, 4 s with a tool (technical spec, section 5); 90th percentile reported | M1-03 |
 | Voice | Synthesized in memory, never recorded ([ADR 0013](../docs/adr/0013-synthetic-voice-suite.md)) | Word error rate under 8% | later |
+| Speakers | `speakers/fr.yaml`, said by 50 Kokoro voices in memory | None yet: a signal; the family session (M3-10) is the target | M3-02 |
 
 ## Tool-calling suite
 
@@ -82,3 +83,13 @@ One JSON object per line:
 The report gives the median and 90th percentile of each stage, from the end of speech, per kind: transcript, first token, first sentence, first audio. It lists the requests heard differently from what was said (numbers in figures are normal). It also times each tool call of the turn, from the request to the outcome (`policy` and stdio included; the suite's own set-up and reset calls are left out), and lists the tools slower than 1 s: those need a holding phrase (M2-08). The full results go to `results/latency-<date>-<model>.json` (not committed), one line to `results/latency.md`. `--only tool` runs the warm-up and one kind; `--model` another model.
 
 **The machine's state decides the timings.** Before and during the run, the suite reads the Windows power scheme and, on NVIDIA, the GPU's state and enforced power limit (`nvidia-smi`). It warns when the scheme is Silent, when the GPU drew under 60 W while warming up, or when its power limit fell under 60 W: on 2026-12-08 the dev laptop's limit dropped from 95 W to 33 W in the middle of a run, in "Turbo", on mains, and every stage became several times slower. A run with a warning is not valid; fix the power profile and run again.
+
+## Speaker suite
+
+`uv run jarvis eval speakers` (M3-02, [ADR 0020](../docs/adr/0020-speaker-embeddings-from-wespeaker.md)).
+- **What is said.** 50 Kokoro voices each say the five sentences of `speakers/fr.yaml`, in memory. Kokoro names some speakers twice; only one name of each is kept. Each sentence is embedded clean, and with white noise generated at 10 dB under the speech.
+- **Identified.** The closest other sample is of the same voice. Clean samples are compared with the other clean ones. Noisy ones are compared with the clean ones, never with their own clean version.
+- **EER.** The equal error rate over every pair, with its threshold.
+- **At threshold.** The same-voice pairs refused, and the other-voice pairs accepted, at `speaker_id.threshold`.
+
+One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).

@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import logging
 import sys
+from typing import Any
 
 from jarvis.satellite import devices
 from jarvis.shared import i18n
@@ -40,16 +41,16 @@ def main(argv: list[str] | None = None) -> int:
         "test the microphone, push-to-talk key and speaker (echo), "
         "transcribe what you say and time it (listen), "
         "send a question to the LLM and time the answer (ask), "
-        "run the tool-calling suite (eval tools), the latency suite (eval latency) "
-        "or compare two runs (eval compare a b); "
+        "run the tool-calling suite (eval tools), the latency suite (eval latency), "
+        "the speaker suite (eval speakers) or compare two runs (eval compare a b); "
         "manage the household's profiles (profile add, list, rename, role, export, erase); "
         "talk is the same as run",
     )
     parser.add_argument(
         "question",
         nargs="*",
-        help="ask: the question to send to the LLM; eval: tools, latency, or compare and two "
-        "files; profile: the action and its arguments",
+        help="ask: the question to send to the LLM; eval: tools, latency, selection, speakers, "
+        "or compare and two files; profile: the action and its arguments",
     )
     parser.add_argument("--model", help="eval tools: the model to evaluate (default: llm.model)")
     parser.add_argument(
@@ -118,14 +119,55 @@ def _eval(config: JarvisConfig, args: argparse.Namespace) -> int:
         return asyncio.run(_eval_latency(config, args))
     if words == ["selection"]:
         return asyncio.run(_eval_selection(config, args))
+    if words == ["speakers"]:
+        return asyncio.run(_eval_speakers(config))
     if words != ["tools"]:
         print(
-            "jarvis: use `eval tools`, `eval latency`, `eval selection` or "
-            "`eval compare a.json b.json`",
+            "jarvis: use `eval tools`, `eval latency`, `eval selection`, `eval speakers` "
+            "or `eval compare a.json b.json`",
             file=sys.stderr,
         )
         return 2
     return asyncio.run(_eval_tools(config, args))
+
+
+async def _eval_speakers(config: JarvisConfig) -> int:
+    """How well the speaker encoder tells synthetic voices apart (M3-02)."""
+    from jarvis.backends import BackendMissingError
+    from jarvis.backends.factory import make_speaker_encoder
+    from jarvis.backends.kokoro import KokoroSynthesizer
+    from jarvis.evals import speakers
+    from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioChunk, EngineUnavailableError
+    from jarvis.wakeword import synthetic
+
+    try:
+        encoder = make_speaker_encoder(config)
+        kokoro = KokoroSynthesizer.load(config.tts)
+        sentences = speakers.load_sentences()
+    except (EngineUnavailableError, BackendMissingError, OSError, ValueError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    synthesis = synthetic.Synthesis(kokoro)
+
+    def render(voice: str, sentence: str) -> Any:
+        style = synthesis.style(synthetic.Speaker(voice, (voice,)))
+        return synthesis.say(synthesis.text(sentence), style, 1.0)
+
+    async def embed(samples: Any) -> Any:
+        return await encoder.embed(AudioChunk(samples, CAPTURE_SAMPLE_RATE))
+
+    print(f"Speakers: {len(speakers.VOICES)} Kokoro voices, {len(sentences)} sentences each")
+    run = await speakers.run_speakers(
+        render,
+        embed,
+        sentences,
+        threshold=config.speaker_id.threshold,
+        model=config.speaker_id.model if config.speaker_id.backend != "fake" else "fake",
+        progress=lambda line: print(f"  {line}", flush=True),
+    )
+    print(speakers.report(run))
+    print(f"Saved to {speakers.save(run)}")
+    return 0
 
 
 async def _eval_selection(config: JarvisConfig, args: argparse.Namespace) -> int:

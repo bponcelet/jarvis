@@ -1,0 +1,8 @@
+# Sentences each synthetic voice says for `jarvis eval speakers` (ticket M3-02). Ordinary
+# household requests of two to four seconds; never a family member's words or names.
+sentences:
+  - Quel temps fera-t-il demain matin à la maison ?
+  - Ajoute du lait et des œufs à la liste des courses, s'il te plaît.
+  - Mets un minuteur de dix minutes pour les pâtes.
+  - Rappelle-moi d'appeler le garage jeudi après-midi.
+  - Qu'est-ce qu'on mange ce soir, tu as une idée ?
