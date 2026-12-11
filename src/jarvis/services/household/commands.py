@@ -14,12 +14,15 @@ operator's console, and never logged.
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from jarvis.services.household import rights
 from jarvis.services.household.database import MigrationError, where
@@ -82,6 +85,9 @@ async def profile_command(
     except MigrationError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
+    except SQLAlchemyError as exc:
+        print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
+        return 1
     try:
         if action == "add" and rest and role:
             if lang is not None and lang not in config.languages:
@@ -113,6 +119,9 @@ async def profile_command(
     except ProfileError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    except (SQLAlchemyError, sqlite3.Error) as exc:  # e.g. locked: run it again
+        print(f"jarvis: the database could not be used ({type(exc).__name__})", file=sys.stderr)
+        return 1
     finally:
         home.close()
     return 0

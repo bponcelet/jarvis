@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import numpy as np
@@ -151,8 +152,38 @@ def test_unreadable_roles_make_everyone_a_guest_until_they_load(
         command.set_role(teen.id, "child")  # a demotion, then a failed reload
         monkeypatch.setattr(roles._connection, "execute", locked)
         assert policy.role(teen.id) == "guest"  # fail closed, not the default parent
+        assert teen.id not in roles and list(roles) == []
         monkeypatch.setattr(roles._connection, "execute", real)
         assert policy.role(teen.id) == "child"  # not the stale role
     finally:
         running.close()
         command.close()
+
+
+def test_a_write_holds_the_write_lock_from_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A deferred transaction that read first fails at once ("database is locked") when
+    # another process commits before it writes; an immediate one waits (review of M3-01).
+    path = tmp_path / "household.sqlite3"
+    home, _ = Household.open(f"sqlite:///{path.as_posix()}")
+    locked: list[bool] = []
+    real = Household._ensure_household
+
+    def check(connection: object) -> None:
+        other = sqlite3.connect(path, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            locked.append(False)
+        except sqlite3.OperationalError:
+            locked.append(True)
+        finally:
+            other.close()
+        real(connection)
+
+    monkeypatch.setattr(Household, "_ensure_household", staticmethod(check))
+    try:
+        home.add("Pi", "adult", "fr")
+    finally:
+        home.close()
+    assert locked == [True]

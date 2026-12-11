@@ -209,9 +209,9 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 | --- | --- | --- |
 | `household` | id, created at; name, time zone, address, quiet hours, enabled languages and assistant name stay in the configuration and `.env` until the console edits them (M6) | The household |
 | `profile` | id (`prf_` + ULID), household\_id, first name (none once erased), role (parent, adult, teen, child, guest), language, status (active, erased); age band and preferred style come with the ticket that uses them | A family member |
-| `voiceprint` | id, profile\_id, vector (192), quality, enrolment date | Voice embeddings, several per person |
+| `voiceprint` | id, profile\_id, vector (float32, never audio), dimension (192 for ECAPA-TDNN), duration, quality, created at (the enrolment date) | Voice embeddings, several per person |
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
-| `channel_link` | id, profile\_id, channel (telegram), external id | Links a Telegram account to a profile |
+| `channel_link` | id, profile\_id, channel (telegram), external id, created at | Links a Telegram account to a profile |
 | `account_link` | id, profile\_id or household, provider (Google, Microsoft, Apple), encrypted token, scopes | Connected accounts |
 | `permission` | id, role or profile\_id, tool category, level (allowed, needs approval, denied) | Permissions per tool category, not per tool |
 | `conversation` | id, device\_id or channel, start, end | An exchange session |

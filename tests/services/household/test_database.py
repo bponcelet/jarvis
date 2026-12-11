@@ -140,3 +140,54 @@ def test_a_retry_never_overwrites_the_backup_kept_by_a_failure(
         database.migrate(engine)
     assert backup.read_bytes() == kept
     engine.dispose()
+
+
+def test_foreign_keys_are_off_while_migrating_and_a_broken_reference_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A table rebuilt by `batch_alter_table` is dropped: with foreign keys on, the drop
+    # would cascade to its children inside the migration (review of M3-01).
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    with sqlite3.connect(path) as raw:
+        raw.execute("UPDATE alembic_version SET version_num = 'old'")
+
+    class Revision:
+        revision = "0002"
+
+    seen: list[int] = []
+
+    def dangling(config: object, revision: str) -> None:
+        connection = config.attributes["connection"]  # type: ignore[attr-defined]
+        seen.append(connection.exec_driver_sql("PRAGMA foreign_keys").scalar())
+        connection.exec_driver_sql(
+            "INSERT INTO voiceprint VALUES ('vp_1', 'prf_gone', x'00', 1, 1.0, 1.0, 'now')"
+        )
+
+    monkeypatch.setattr(
+        database.ScriptDirectory, "iterate_revisions", lambda self, upper, lower: [Revision()]
+    )
+    monkeypatch.setattr(database.command, "upgrade", dangling)
+    with pytest.raises(database.MigrationError, match="breaks a reference in voiceprint"):
+        database.migrate(engine)
+    assert seen == [0]
+    with engine.connect() as connection:  # rolled back, and foreign keys on again
+        assert connection.exec_driver_sql("SELECT count(*) FROM voiceprint").scalar() == 0
+    raw_connection = engine.raw_connection()
+    try:
+        assert raw_connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
+    finally:
+        raw_connection.close()
+    engine.dispose()
+
+
+def test_a_database_from_a_newer_jarvis_is_named_not_a_traceback(tmp_path: Path) -> None:
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    with sqlite3.connect(path) as raw:
+        raw.execute("UPDATE alembic_version SET version_num = 'from_the_future'")
+    with pytest.raises(database.MigrationError, match="from_the_future, unknown"):
+        database.migrate(engine)
+    engine.dispose()

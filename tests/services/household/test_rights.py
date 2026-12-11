@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -206,3 +207,19 @@ async def test_plugins_that_did_not_load_keep_the_id_and_fail_the_export(
     assert not exported.complete
     erased = await rights.erase(mine, world, lang="fr")
     assert not erased.complete and world.household.find(mine.id) is not None
+
+
+async def test_a_locked_database_is_reported_and_the_erasure_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = stores(tmp_path, Plugins({}))
+    mine = world.household.add("Rho", "adult", "fr")
+
+    def busy(*args: object, **kwargs: object) -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(world.memory, "erase_person", busy)
+    monkeypatch.setattr(world.household, "erase", busy)
+    report = await rights.erase(mine, world, lang="fr")
+    failed = {r.store for r in report.results if r.status == "failed"}
+    assert failed == {"memory", "household"} and not report.complete

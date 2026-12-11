@@ -16,6 +16,8 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from alembic.script.revision import RevisionError
+from alembic.util.exc import CommandError
 from sqlalchemy import URL, Engine, create_engine, event, make_url
 from sqlalchemy.pool import StaticPool
 
@@ -69,7 +71,10 @@ def open_engine(url: str) -> Engine:
 
     @event.listens_for(engine, "begin")
     def _begin(connection: Any) -> None:
-        connection.exec_driver_sql("BEGIN")
+        # A write takes the write lock at once (`sqlite_begin="IMMEDIATE"`), so it waits
+        # for another process instead of failing when its read snapshot goes stale.
+        mode = connection.get_execution_options().get("sqlite_begin", "DEFERRED")
+        connection.exec_driver_sql(f"BEGIN {mode}")
 
     return engine
 
@@ -99,31 +104,62 @@ def migrate(engine: Engine) -> Migrated:
     """Apply pending migrations, in one transaction: on SQLite too, a failure rolls back
     every statement. A SQLite file is backed up first (SQLite's backup API, safe with WAL);
     the backup is deleted on success, so it keeps no erased profile, and kept if a
-    migration fails. A backup kept from an earlier failure is never overwritten."""
+    migration fails. A backup kept from an earlier failure is never overwritten.
+
+    On SQLite the transaction is `BEGIN IMMEDIATE` (one migrating process at a time, the
+    revision read inside it), and foreign keys are off while it runs, as SQLite requires
+    for a table rebuilt by `batch_alter_table`: otherwise dropping the old table would
+    cascade to its children. `PRAGMA foreign_key_check` must then find nothing broken.
+    """
     config = _config()
     script = ScriptDirectory.from_config(config)
     head = script.get_current_head()
     assert head is not None  # the repository ships at least one migration
+    sqlite = engine.dialect.name == "sqlite"
+    backup: Path | None = None
     with engine.connect() as connection:
-        current = MigrationContext.configure(connection).get_current_revision()
-    if current == head:
-        return Migrated((), head)
-    pending = [rev.revision for rev in script.iterate_revisions(head, current or "base")][::-1]
-    backup = _backup(engine, current) if current is not None else None
-    # One transaction for all of them: a failure leaves the file as it was, as its backup.
-    with engine.connect() as connection, connection.begin():
-        config.attributes["connection"] = connection
-        for revision in pending:
-            try:
-                command.upgrade(config, revision)
-            except Exception as exc:
+        connection.execution_options(sqlite_begin="IMMEDIATE")
+        raw: Any = connection.connection.dbapi_connection
+        if sqlite:
+            raw.execute("PRAGMA foreign_keys=OFF")  # outside a transaction, or ignored
+        try:
+            with connection.begin():
+                current = MigrationContext.configure(connection).get_current_revision()
+                if current == head:
+                    return Migrated((), head)
+                try:
+                    revisions = script.iterate_revisions(head, current or "base")
+                    pending = [rev.revision for rev in revisions][::-1]
+                except (CommandError, RevisionError) as exc:
+                    raise MigrationError(
+                        f"the database is at revision {current}, unknown to this version "
+                        "of Jarvis: was it started by a newer one?"
+                    ) from exc
+                backup = _backup(engine, current) if current is not None else None
                 kept = f"; the database before it is kept in {backup}" if backup else ""
-                raise MigrationError(
-                    f"migration {revision} failed ({type(exc).__name__}: {exc}){kept}"
-                ) from exc
-    config.attributes.pop("connection", None)
+                config.attributes["connection"] = connection
+                for revision in pending:
+                    try:
+                        command.upgrade(config, revision)
+                    except Exception as exc:
+                        raise MigrationError(
+                            f"migration {revision} failed ({type(exc).__name__}: {exc}){kept}"
+                        ) from exc
+                if sqlite:
+                    broken = connection.exec_driver_sql("PRAGMA foreign_key_check").first()
+                    if broken is not None:
+                        raise MigrationError(
+                            f"migration {pending[-1]} breaks a reference in {broken[0]}{kept}"
+                        )
+        finally:
+            config.attributes.pop("connection", None)
+            if sqlite:
+                raw.execute("PRAGMA foreign_keys=ON")
     if backup is not None:
-        backup.unlink(missing_ok=True)
+        try:
+            backup.unlink(missing_ok=True)
+        except OSError as exc:  # Windows: another program holds it
+            log.warning("could not delete %s (%s): delete it by hand", backup, type(exc).__name__)
     log.info("household database migrated to %s (%d applied)", head, len(pending))
     return Migrated(tuple(pending), head)
 

@@ -125,7 +125,9 @@ class TurnLog:
         return [turn for turn in self._read() if turn.profile_id == profile_id]
 
     def erase_person(self, profile_id: str) -> int:
-        """Remove the person's turns; returns how many (M3-01)."""
+        """Remove the person's turns; returns how many (M3-01). A turn Jarvis appends
+        between the read and the replace would be lost: `jarvis profile erase` is run when
+        the person is not talking, and a rerun finds nothing left to remove."""
         if not self.path.exists():
             return 0
         kept, removed = [], 0

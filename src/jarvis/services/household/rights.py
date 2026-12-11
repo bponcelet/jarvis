@@ -13,10 +13,13 @@ finish the erasure.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from jarvis.services.household.store import Household, Profile
 from jarvis.services.memory.store import FactStore
@@ -125,8 +128,10 @@ async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
             )
         else:
             report.results.append(StoreResult(f"plugin {plugin_id}", "done", 0))
-    rows = stores.household.erase(profile.id, tombstone=bool(left))
-    report.results.insert(0, StoreResult("household", "done", rows))
+    household = _attempt(
+        "household", lambda: stores.household.erase(profile.id, tombstone=bool(left))
+    )
+    report.results.insert(0, household)
     return report
 
 
@@ -143,7 +148,8 @@ def _attempt(store: str, step: Callable[[], int]) -> StoreResult:
     """One store's erasure; a failure is reported, and the others go on."""
     try:
         return StoreResult(store, "done", step())
-    except OSError as exc:  # e.g. Windows: the running Jarvis has the file open
+    # Windows: the running Jarvis has the file open; SQLite: "database is locked".
+    except (OSError, sqlite3.Error, SQLAlchemyError) as exc:
         return StoreResult(store, "failed", detail=type(exc).__name__)
 
 

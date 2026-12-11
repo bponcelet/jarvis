@@ -42,7 +42,8 @@ class TrialLog:
         return [line for line in self._lines() if _who(line) == profile_id]
 
     def erase_person(self, profile_id: str) -> int:
-        """Remove the person's rows; returns how many (M3-01)."""
+        """Remove the person's rows; returns how many (M3-01). As the turn log's: a row
+        Jarvis appends between the read and the replace would be lost."""
         lines = self._lines()
         kept = [line for line in lines if _who(line) != profile_id]
         if len(kept) < len(lines):

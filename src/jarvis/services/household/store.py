@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast, get_args
 
-from sqlalchemy import Engine, delete, insert, or_, select, update
+from sqlalchemy import Connection, Engine, delete, insert, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
@@ -68,6 +68,14 @@ class Household:
         self._roles.close()
         self.engine.dispose()
 
+    @contextlib.contextmanager
+    def _writing(self) -> Iterator[Connection]:
+        """A write transaction that holds the write lock from its start (SQLite)."""
+        with self.engine.connect() as connection:
+            connection.execution_options(sqlite_begin="IMMEDIATE")
+            with connection.begin():
+                yield connection
+
     # Profiles
 
     def profiles(self, *, erased: bool = False) -> list[Profile]:
@@ -91,7 +99,7 @@ class Household:
         if self.find(name) is not None:
             raise ProfileError("a profile already has this name")
         created = Profile(new_id("prf"), name, cast(Role, role), lang, "active", _now())
-        with self.engine.begin() as connection:
+        with self._writing() as connection:
             self._ensure_household(connection)
             connection.execute(
                 insert(schema.profile).values(
@@ -150,7 +158,7 @@ class Household:
         `tombstone`, the profile row stays, without a name, so the data plugins still
         hold under its id can be erased later (M3-06)."""
         logged = select(schema.action_log.c.id).where(schema.action_log.c.profile_id == profile_id)
-        with self.engine.begin() as connection:
+        with self._writing() as connection:
             # The approvals it asked for, and those of its own action-log lines.
             count = connection.execute(
                 delete(schema.approval).where(
@@ -182,7 +190,9 @@ class Household:
         if self.engine.dialect.name == "sqlite":
             # Out of the write-ahead log too, not only out of the tables.
             with self.engine.connect() as connection:
-                connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+                busy = connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").scalar()
+            if busy:
+                log.warning("erased rows wait in the write-ahead log: a reader is open")
         self._roles.invalidate()
         return count
 
@@ -193,7 +203,7 @@ class Household:
         return found
 
     def _set(self, profile_id: str, **values: str) -> None:
-        with self.engine.begin() as connection:
+        with self._writing() as connection:
             connection.execute(
                 update(schema.profile).where(schema.profile.c.id == profile_id).values(**values)
             )
@@ -217,7 +227,7 @@ class LiveRoles(Mapping[str, Role]):
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._connection = engine.connect()
+        self._connection = engine.connect()  # reads only: deferred transactions
         self._lock = threading.Lock()  # one connection: one reader at a time
         self._version: int | None = None
         self._roles: dict[str, Role] = {}
@@ -265,11 +275,15 @@ class LiveRoles(Mapping[str, Role]):
             return "guest"  # fail closed: never more rights than a guest's
         return roles[profile_id]
 
+    def __contains__(self, profile_id: object) -> bool:
+        roles = self._fresh()
+        return roles is not None and profile_id in roles
+
     def __iter__(self) -> Iterator[str]:
-        return iter(self._fresh() or self._roles)
+        return iter(self._fresh() or {})  # nothing known while unreadable
 
     def __len__(self) -> int:
-        return len(self._fresh() or self._roles)
+        return len(self._fresh() or {})
 
 
 def _profile(row: Any) -> Profile:
