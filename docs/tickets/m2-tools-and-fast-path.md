@@ -312,19 +312,22 @@ Decisions taken when the milestone was planned (2026-12-10):
   - time: 100% (78/78).
   - chat: 98% (252/258), the same as `main` measured just before (252/258, with the same six model-path failures).
 - **Grammar coverage.** On the French cases, 73 are answered without the model, all with the expected arguments. The rest are date questions and near misses.
-- **Latency.** Two runs, both with the GPU limited to 33 W, so their timings are not valid. Their stage breakdown:
-  - grammar plus the tool call over stdio: 6 ms (memory requests: 8 ms);
-  - synthesis to first audio: about 310 ms;
-  - the rest is transcription, which the limit slows down.
-  - A valid run is still needed.
+- **Latency.** A valid run on 2026-12-11 (Turbo, lowest GPU power limit 90 W; 50 requests, `gemma4:26b`, `large-v3-turbo`, `ff_siwis`). Medians from the end of speech:
+  - the `fast` kind: first audio 445 ms (p90 535 ms), under the 500 ms target;
+  - the grammar requests (8 timers, 2 times): first sentence 155 ms, first audio 406 ms (highest 560 ms);
+  - the memory requests: first sentence 155 ms, first audio 447 ms;
+  - grammar over memory, on the first sentence: +1 ms, within the 50 ms allowed.
+  - All ten grammar requests were answered without the model, including those the transcription wrote in figures ("5 minutes").
+  - Two earlier runs with the GPU limited to 33 W are not counted. Their stage breakdown still holds: grammar plus the tool call over stdio 6 ms, synthesis to first audio about 310 ms.
 - **Deviation.** The ticket's reference, the run's `stop` cases, cannot be measured: nothing rings in the suite, so a stop says nothing. The memory requests ("Oublie…") take its place. They are the fast path from before M2-04: a tool, then a fixed confirmation.
 
 **Acceptance criteria**
 - [x] Grammar tests in fr and en: durations in figures and words ("une demi-heure", "1 h 30"), labels, cancel and list, the time. Near misses go to the model.
 - [x] A timer refused by `policy` is not started on the fast path (`tests/services/orchestrator/test_turn_fast_path.py`).
-- [ ] The latency suite's `fast` kind includes a timer and the time. It counts from the end of the audio, as the suite does, so the 500 ms end-of-speech silence comes on top:
+- [x] The latency suite's `fast` kind includes a timer and the time. It counts from the end of the audio, as the suite does, so the 500 ms end-of-speech silence comes on top:
   - median first audio under 500 ms, so under 1,000 ms with the silence;
   - no more than 50 ms above the same run's `stop` cases.
+  - Result: 445 ms; the grammar is 1 ms above the memory requests (see the deviation).
   - Risk: the `fast` kind's median was 451–587 ms in the last five runs, so `stop` itself is around the 1,000 ms target once the silence is added. M2-04 may need work on the time to first audio (synthesis start, playback) beyond the grammar.
 - [x] The tool-calling suite does not lose points (the model still handles what the grammar leaves). Result: timers 98%, time 100%, chat as on `main`.
 
