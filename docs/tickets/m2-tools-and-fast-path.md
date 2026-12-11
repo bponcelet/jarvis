@@ -574,8 +574,9 @@ Decisions taken when the milestone was planned (2026-12-10):
 
 **What changed**
 - **The reminders plugin started over stdio.** The quiet hours went to its process as "21:30:00", which its configuration refused ("HH:MM"): with every plugin in its own process, `reminder.set` was never offered. `ClockTime` is now written back as "HH:MM", and a test reads back, for every plugin of the repository, the settings Jarvis sends it.
-- **The latency suite times each tool call**, from the model's request to the outcome, including `policy` and the trip over stdio. The report lists each tool's median and slowest call, then those over 1 s ("over 1 s, for the holding phrase").
+- **The latency suite times each tool call of the turn**, from the request (the model's, or the fast path's) to the outcome, including `policy` and the trip over stdio. The suite's own calls, filling the lists before a request and resetting the plugins after it, are not counted. The report lists each tool's median and slowest call, then those over 1 s ("over 1 s, for the holding phrase").
 - **"Je règle votre réveil"** is a claim the guard now catches. The suite's run heard it once without `alarm.set`. The fr `alarm.claim_words` gain the "votre" and "l'" forms of "je règle", "je mets" and "j'ai réglé".
+- **Questions that offer an alarm are not claims** (`alarm.offer_words`, fr and en): "À quelle heure voulez-vous que je règle votre réveil ?" stays as it is, as the timer's offers do.
 - **Eight more requests** (58): two fast alarms ("Réveille-moi demain à sept heures.", "Quelles alarmes ai-je ?"), then through the model a reminder in an hour, a reminder at a date and time, the reminders list, an alarm on a weekday, a list removal and a web search (answered by the suite's fixed SearXNG).
 
 **Measurements**
@@ -585,15 +586,18 @@ Decisions taken when the milestone was planned (2026-12-10):
     - "Combien de temps pour le gâteau ?" and "…avant que le gâteau soit prêt ?" (6): no `timer.list`, and once "Il reste 15 minutes" made up;
     - the trap "Efface le tableau, c'est ce que dit la maîtresse" (3): `memory.forget` called, as in nearly every run since 2026-12-10;
     - one run each: "Il faut acheter quoi déjà ?", "Qu'est-ce que tu dois me rappeler demain ?", "Quel est le résultat du match d'hier soir ?", without their tool;
-    - "J'aimerais me lever à 6 h demain" once without `alarm.set`, claiming it (fixed above);
+    - "J'aimerais me lever à 6 h demain" once without `alarm.set`, claiming it: the false claim is now caught, the call is still missing;
     - two answers right but worded outside the judge's list: "06:30", and the weather without its low.
-- **Latency.** Two valid runs on 2026-12-11 (Turbo, lowest GPU power limit 90 W; `gemma4:26b`, `large-v3-turbo`, `ff_siwis`). The first ran before the fix below, so its two reminder requests had no tool. Medians from the end of speech, first audio, the second run then the first:
+- **Latency.** Two valid runs on 2026-12-11 (Turbo, lowest GPU power limit 90 W; `gemma4:26b`, `large-v3-turbo`, `ff_siwis`). The first ran before the settings fix above: its reminder calls failed. Medians from the end of speech, first audio, the second run then the first:
   - questions: 705 ms (p90 888), 756 ms; target 1,800 ms with the silence, met;
   - tools: 681 ms (p90 985), 731 ms; target 4,000 ms, met;
-  - fast path: 495 ms (p90 596), 503 ms; grammar 472 ms, memory 509 ms. With the 500 ms silence, counted in 16 frames of 32 ms (512 ms), that is 1,007–1,015 ms: **1% over the 1,000 ms target** (see the deviation);
+  - fast path: 495 ms (p90 596), 503 ms; first audio 472 ms for the grammar requests and 509 ms for the memory ones. With the 500 ms silence, counted in 16 frames of 32 ms (512 ms), that is 1,007–1,015 ms: **1% over the 1,000 ms target** (see the deviation);
   - grammar over memory, first sentence: −2 ms, within the 50 ms of M2-04.
-- **Tool calls.** None took over 1 s, so no tool needs the holding phrase today. Slowest calls: `web_search` 247 ms and `weather_forecast` 229 ms (the first, which opens the HTTP client; the median is 5 ms), both against the suite's local fixed world: a real SearXNG and Open-Meteo add the network. Every other tool, over stdio, takes under 20 ms.
+- **Tool calls**, from a third run that counts only the turn's calls (its GPU was capped at 33 W, so its stage timings are not counted; the tools run on the CPU). None took over 1 s, so no tool needs the holding phrase today. Slowest calls: `web_search` 245 ms and `weather_forecast` 231 ms (the first, which opens the HTTP client; the median is 5 ms), both against the suite's local fixed world: a real SearXNG and Open-Meteo add the network. Every other tool, over stdio, takes under 20 ms.
 - **Deviation, accepted by Ben (2026-12-11).** About 330 ms of the fast path is Kokoro synthesizing the first sentence on the CPU, and the rest is the transcription's end (~160 ms). The grammar and the tool add under 20 ms. Faster synthesis (pre-synthesized fixed confirmations, synthesis on the GPU, or a shorter silence) is left to a later ticket.
+- **Left for later (review).**
+  - After `alarm_list` alone, a present-tense claim ("je règle votre réveil pour 6 h") is not checked: the past tense can be honest after a listing, and both share `true_after`.
+  - `tests/satellite/test_talk.py::test_a_reminder_told_again_replaces_its_note` failed 3 times in 10 local full runs, a timing flake from M2-07.
 
 **Acceptance criteria**
 - [x] The whole tool-calling suite, with every M2 plugin loaded: over 90% correct calls, traps at their level or better (`jarvis eval tools --repeat 3`). Result: 99%, traps 99%.

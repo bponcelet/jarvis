@@ -212,7 +212,7 @@ class Suite:
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
         )
-        calls = _time_calls(talk.registry)
+        calls: list[tuple[str, float]] = []
         conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
             self.core,
             self.config.assistant_name,
@@ -221,6 +221,7 @@ class Suite:
         )
         try:
             await self.plugins.fill_lists(talk.registry, request.lists, request.lang)
+            calls = _time_calls(talk.registry)  # the turn's calls, not the suite's own
             session = _Heard(self.transcriber.open_session([request.lang]))
             recording = await self._say(audio, session)
             talk.answer(recording, session)
@@ -228,6 +229,7 @@ class Suite:
         finally:
             await talk.close()
             if talk.registry is not None:
+                vars(talk.registry).pop("run", None)  # the reset is not the turn's
                 await self.plugins.reset(talk.registry)
                 await talk.registry.aclose()
             memory.close()

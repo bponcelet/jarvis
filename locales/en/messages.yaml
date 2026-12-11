@@ -77,6 +77,8 @@ fast.no_timer: "No timer is running."
 # Alarms (M2-06). {when}: "tomorrow at 7 AM"; {time}: "7 AM"; {day}: "tomorrow".
 alarm.set: "Alarm set for {when}."
 alarm.claim_words: "i'll wake you|i will wake you|i've set an alarm|i have set an alarm|i set an alarm|i've set your alarm|i'm setting an alarm|i'll set an alarm"
+# Questions that only offer an alarm: not a claim that one is set (review of M2-08).
+alarm.offer_words: "shall i set an alarm|should i set an alarm|do you want me to set an alarm|would you like me to set an alarm|want me to set an alarm|shall i set your alarm|would you like me to set your alarm"
 alarm.not_set: "I haven't set any alarm: ask me for an alarm with its time."
 alarm.moved: "Alarm moved to {when}."
 alarm.already: "An alarm is already set for {when}."

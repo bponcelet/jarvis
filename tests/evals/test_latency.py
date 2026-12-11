@@ -140,6 +140,19 @@ async def test_each_request_is_spoken_in_real_time_then_answered() -> None:
     assert sleeps.waits.count(latency.PAUSE_S) == len(REQUESTS)
 
 
+async def test_only_the_turn_s_tool_calls_are_timed_not_the_lists_set_up_before() -> None:
+    # Review of M2-08: the suite's own `list_add` calls were counted as the turn's.
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="fast", input="Lis-moi la liste de courses.", lists={"courses": ["lait"]}),
+    ]
+    run = await latency.run_suite(
+        suite([r.input for r in requests], Sleeps()), requests, requests_text="x"
+    )
+    (read,) = run.measures
+    assert [name for name, _ in read.tools] == ["list_read"] and "lait" in read.answer
+
+
 async def test_the_requests_are_synthesized_at_the_capture_rate_before_measuring() -> None:
     sleeps = Sleeps()
     tested = suite([r.input for r in REQUESTS], sleeps)

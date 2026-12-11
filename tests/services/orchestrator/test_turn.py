@@ -535,15 +535,29 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     ]
 
 
+NOT_SET = t("alarm.not_set", "fr") + "\n"
+
+
 @pytest.mark.parametrize(
-    "answer",
+    ("answer", "expected"),
     [
-        "C'est noté, je vous réveillerai à 7 h.",  # second review of M2-06
-        "C'est entendu.\nJe règle votre réveil pour demain à 6:00.",  # M2-08's suite
+        # Second review of M2-06: a claim without `alarm.set` is replaced by the truth.
+        ("C'est noté, je vous réveillerai à 7 h.", [NOT_SET]),
+        # M2-08's suite: sentence by sentence, what came before the claim is already said.
+        (
+            "C'est entendu.\nJe règle votre réveil pour demain à 6:00.",
+            ["C'est entendu.\n", NOT_SET],
+        ),
+        # Review of M2-08: a question that only offers the alarm is not a claim.
+        (
+            "À quelle heure voulez-vous que je règle votre réveil ?",
+            ["À quelle heure voulez-vous que je règle votre réveil ?\n"],
+        ),
     ],
 )
-async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth(answer: str) -> None:
-    # Without `alarm.set`, the claim is replaced by the truth.
+async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth(
+    answer: str, expected: list[str]
+) -> None:
     llm = ScriptedLLM(text(answer))
     timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
     services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
@@ -554,10 +568,7 @@ async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth(answe
         llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory
     )
     try:
-        spoken = await said(current, "Tu pourras me réveiller demain vers 7 h ?")
-        # Sentence by sentence: what came before the claim is already said.
-        assert spoken[-1] == t("alarm.not_set", "fr") + "\n"
-        assert not any("réveil" in s or "réveillerai" in s for s in spoken[:-1])
+        assert await said(current, "Tu pourras me réveiller demain vers 7 h ?") == expected
     finally:
         await timers.close()
 
