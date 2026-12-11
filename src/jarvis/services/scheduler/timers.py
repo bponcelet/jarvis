@@ -1,13 +1,15 @@
 """Named timers, and alarms, that ring until "stop" (tickets P-05, M2-03, M2-06).
 
 A finished timer calls `on_ring` every `ring_interval_s` until it is stopped, or by
-itself after `ring_timeout_s` when nobody answers.
+itself after `ring_timeout_s` when nobody answers. One more interval is left to answer
+the last ring; then `on_unanswered` is called (an alarm is told later, M2-06).
 
 Since M2-03 the timers live in the timers plugin's process (ADR 0018), and with a
 `TimerStore` they survive a crash. At start, `restore()` brings them back:
 - a timer still running goes on;
 - one that was ringing rings again for the rest of its `ring_timeout_s`, then is
-  dropped: the family heard it at least once;
+  dropped: the family heard it at least once. Past its window, `on_unanswered` reports
+  it: rows of stopped timers are deleted, so nobody answered it;
 - one that ended unheard less than `LATE_S` ago rings late, saying so;
 - an older one is dropped, and `on_missed` reports it.
 
@@ -223,11 +225,13 @@ class Timers:
         ring_timeout_s: float,
         store: TimerStore | None = None,
         on_missed: RingCallback | None = None,
+        on_unanswered: RingCallback | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._on_ring = on_ring
         self._on_missed = on_missed
+        self._on_unanswered = on_unanswered  # rang to its timeout, nobody said "stop"
         self._interval = ring_interval_s
         self._timeout = ring_timeout_s
         self._store = store
@@ -303,7 +307,8 @@ class Timers:
                 if now < timer.rang_at + self._timeout:
                     self._schedule(timer)  # it was ringing: the rest of its ring window
                 else:
-                    self._store.delete(timer.id)  # heard, and rang to its end
+                    self._store.delete(timer.id)  # rang to its end, and nobody stopped it
+                    await _report(self._on_unanswered, timer, "unanswered")
                 continue
             if timer.ends_at > now - LATE_S:
                 timer.late = timer.ends_at <= now
@@ -311,11 +316,7 @@ class Timers:
                 continue
             self._store.delete(timer.id)
             log.info("timer missed during a stop of %.0f s", now - timer.ends_at)
-            if self._on_missed is not None:
-                try:
-                    await self._on_missed(timer)
-                except Exception as exc:
-                    log.warning("missed timer not reported (%s)", type(exc).__name__)
+            await _report(self._on_missed, timer, "missed")
 
     def cancel(self, label: str) -> Timer | None:
         """Cancel the timer `label` (running or ringing); None if there is none."""
@@ -419,7 +420,11 @@ class Timers:
                 if self._ringing.get(timer.key) is not timer:
                     return  # stopped or cancelled during its ring
                 if self._clock() + self._interval > deadline:
+                    await self._sleep(self._interval)  # time to answer the last ring
+                    if self._ringing.get(timer.key) is not timer:
+                        return  # stopped after its last ring
                     log.info("timer stopped ringing: nobody answered")
+                    await _report(self._on_unanswered, timer, "unanswered")
                     break
                 await self._sleep(self._interval)
             finished = True
@@ -432,3 +437,13 @@ class Timers:
                 # crash): kept for the next start.
                 if finished and self._store is not None:
                     self._store.delete(timer.id)
+
+
+async def _report(callback: RingCallback | None, timer: Timer, what: str) -> None:
+    """Call `on_missed` or `on_unanswered`; a failure never stops the timers."""
+    if callback is None:
+        return
+    try:
+        await callback(timer)
+    except Exception as exc:
+        log.warning("%s timer not reported (%s)", what, type(exc).__name__)

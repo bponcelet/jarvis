@@ -404,9 +404,19 @@ def _own_timers(services: PluginServices) -> Timers:
             )
         )
 
+    async def unanswered(timer: Timer) -> None:
+        """An alarm nobody stopped goes quiet after `ring_timeout_s`; Jarvis tells the person
+        the next time it hears them (Ben, after M2-06). A timer's ring was enough."""
+        if timer.kind == "alarm":
+            await tell(timer, "unanswered")
+
     async def missed(timer: Timer) -> None:
-        message, values = said("missed", timer)
-        event_id = f"{timer.id}_{process}_missed"
+        await tell(timer, "missed")
+
+    async def tell(timer: Timer, key: str) -> None:
+        """A message said after the person's next answer: not a ring."""
+        message, values = said(key, timer)
+        event_id = f"{timer.id}_{process}_{key}"
         await publish(
             PluginEvent(
                 event_id=event_id,
@@ -427,6 +437,7 @@ def _own_timers(services: PluginServices) -> Timers:
         ring_timeout_s=settings.ring_timeout_s,
         store=store,
         on_missed=missed,
+        on_unanswered=unanswered,
         clock=lambda: services.clock().timestamp(),  # one clock for the tools and the rings
     )
     services.on_start.append(timers.restore)

@@ -471,7 +471,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - "Du matin" and "du soir" apply to the hour said, before "moins le quart" moves it ("12 h moins le quart de l'après-midi" is 11:45). "Midi et demie", "minuit et quart" are read; "0 h du soir" is refused. The pattern without a verb needs "une" ("mon réveil pour demain à 7 h ?" may be a question).
 - Tests: erasure in the file across a restart, a time the autumn change repeats, the case field `alarms`.
 - Moving an alarm: `alarm.set` takes `replaces`, the old time, and cancels that alarm once the new one is set. A description asking the model to cancel the old one made it cancel and stop, leaving no alarm (full suite run, below); one call cannot do that.
-- Open: alarms stop ringing after `timers.ring_timeout_s` (300 s), as timers do, where the spec says "until stop".
+- Ringing "until stop" (Ben, after merge): an alarm stops after `timers.ring_timeout_s` (5 min), as timers do; Jarvis then tells the person the next time it hears them (`alarm.unanswered`, a `message` event said after the next answer); telling them when it sees them waits for presence. One interval is left to answer the last ring first, and an alarm that timed out while Jarvis was down is reported at the next start. The spec says so now.
 
 **Second review**
 - "Coupe le réveil", "arrête l'alarme", "turn off the alarm" (`intent.stop_alarm`) are "stop" only while something rings. With nothing ringing they mean "cancel it" and reach the model; before, Jarvis said nothing and tomorrow's alarm stayed.
