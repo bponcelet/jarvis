@@ -199,7 +199,14 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         )
 
         def progress(measure: latency.Measure) -> None:
-            print("." if measure.transcript_ms is not None else "x", end="", flush=True)
+            mark = (
+                "x"
+                if measure.transcript_ms is None
+                else "!"
+                if latency.unanswered(measure)
+                else "."
+            )
+            print(mark, end="", flush=True)
 
         run = await latency.run_suite(
             suite,
@@ -214,6 +221,9 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         return 1
     print()
     print(latency.report(run))
+    if latency.answer_warnings(run.measures):  # not a measure of Jarvis: not kept
+        print("jarvis: results not saved: the model did not answer", file=sys.stderr)
+        return 1
     print(f"Results: {latency.save(run)}")
     return 0
 

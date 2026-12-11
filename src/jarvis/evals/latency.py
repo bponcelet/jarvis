@@ -337,17 +337,27 @@ def machine_warnings(
     return warnings
 
 
+def asks_the_model(measure: Measure) -> bool:
+    """A request heard by transcription that the model must answer: not the fast path,
+    which needs no model; a request not heard has its own mark ("x")."""
+    return measure.kind != "fast" and measure.transcript_ms is not None
+
+
+def unanswered(measure: Measure) -> bool:
+    """Heard, for the model, and nothing said: the model's server was down, or it gave no
+    text (on 2026-12-11 a whole run went by without a word from it, unnoticed)."""
+    return asks_the_model(measure) and measure.first_token_ms is None
+
+
 def answer_warnings(measures: Sequence[Measure]) -> list[str]:
-    """Requests heard but never answered by the model: its server was down, and their
-    timings are missing (on 2026-12-11 a whole run went by without a word of it). The fast
-    path needs no model, and a request not heard has its own mark ("x")."""
-    asked = [m for m in measures if m.kind != "fast" and m.transcript_ms is not None]
-    silent = [m for m in asked if m.first_token_ms is None]
+    asked = [m for m in measures if asks_the_model(m)]
+    silent = [m for m in asked if unanswered(m)]
     if not silent:
         return []
     return [
-        f"{len(silent)} of {len(asked)} requests for the model got no answer: is the model "
-        "server running? Their timings are missing"
+        f"{len(silent)} of {len(asked)} requests got no answer from the model (is its "
+        "server running?): the medians leave them out, and their kinds get no verdict; "
+        "the run is not saved"
     ]
 
 
@@ -448,9 +458,10 @@ def report(run: LatencyRun) -> str:
     for kind in KINDS:
         cells = [f"{_ms(s['median'])} / {_ms(s['p90'])}" for s in stats[kind].values()]
         lines.append(f"  {kind:<9} {cells[0]:>12} {cells[1]:>12} {cells[2]:>15} {cells[3]:>12}")
+    silent = {m.kind for m in run.measures if unanswered(m)}
     for kind in KINDS:
         median = stats[kind]["first_audio"]["median"]
-        if median is None:
+        if median is None or kind in silent:  # a verdict on the requests left: misleading
             continue
         verdict = "met" if median < TARGETS_MS[kind] else "not met"
         lines.append(
