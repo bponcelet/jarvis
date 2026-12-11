@@ -16,7 +16,8 @@ tools:
     description: >-
       Remind the person of something: Jarvis says the text at the moment, in the next 7
       days. Give `minutes` for a delay ("dans une heure": 60), or `time` with `day` or
-      `date` for a moment. For a countdown with nothing to say ("préviens-moi dans 10
+      `date` for a moment. "N'oublie pas de me rappeler ce soir de…" is a reminder, not a
+      fact to remember. For a countdown with nothing to say ("préviens-moi dans 10
       minutes", "minuteur pour les pâtes"), use a timer instead.
     examples:
       fr: [Rappelle-moi demain à 9 h d'appeler le garage, Rappelle-moi dans une heure de sortir le linge, N'oublie pas de me rappeler ce soir de prendre mes médicaments]
@@ -64,7 +65,7 @@ tools:
         day:
           type: string
           enum: [all, today, tomorrow]
-          description: The reminders of that day, or "all".
+          description: '"all", unless the user asks about today or tomorrow only.'
       required: [day]
   - name: reminder.cancel
     description: >-

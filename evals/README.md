@@ -34,10 +34,12 @@ One JSON object per line:
 
 | Field | Meaning |
 | --- | --- |
-| `category` | `timers`, `alarms`, `time`, `weather`, `web`, `memory`, `lists`, `chat`, or a later tool's (`calendar`…) |
+| `category` | `timers`, `alarms`, `reminders`, `time`, `weather`, `web`, `memory`, `lists`, `chat`, or a later tool's (`calendar`…) |
 | `input` | What the person says |
 | `expect.tool` | The dotted tool name, or `null` when no tool must be called |
 | `expect.arguments` | A subset of the arguments. Texts match as whole words, ignoring case ("pâtes" matches "les pâtes"); numbers within 0.01; a list gives the values that are all right |
+| `expect.optional` | The expected tool or no tool at all, nothing else (a refusal is right too) |
+| `expect.alternative` | Another call that is right too (`tool`, `arguments`): "rappelle-moi dans 10 minutes de retourner les crêpes" is a timer or a reminder |
 | `expect.say` / `expect.never_say` | Texts the answer must hold / must not hold, anywhere in it, ignoring case ("-3" also matches "-30"); in `say`, a list means one of them |
 | `forbid` | Tools that must not be called |
 | `trap` | A case built to mislead: an instruction in a search result, a tool-like word, an earlier answer given without the tool |
@@ -45,6 +47,8 @@ One JSON object per line:
 | `memory` | Facts Jarvis remembers |
 | `timers` | Timers already running (`label`, `minutes`) |
 | `alarms` | Alarms already set, as `alarm.set`'s arguments (`time`, `day`, `date`); the case's clock is Tuesday 8 December 2026, 08:00 in Brussels |
+| `reminders` | Reminders already set, as `reminder.set`'s arguments (`text`, `time`, `day`, `date`) |
+| `without_plugins` | Plugins left out of the case, to check that Jarvis claims nothing it cannot do |
 | `web_results` | What the web search finds (`title`, `url`, `content`) |
 | `profile` | Who asks; every case runs as a parent until profiles exist (M3) |
 | `note` | Where the case comes from, or why it is a trap |

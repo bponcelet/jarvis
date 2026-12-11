@@ -18,7 +18,8 @@ REMEMBER_TOOL = "memory_remember"
 
 
 def asks_to_remember(question: str, lang: str, last_answer: str = "") -> bool:
-    outranked_by = ("memory.forget_words", "memory.not_remember_words")
+    # "n'oublie pas de me rappeler ce soir de…" asks for a reminder (M2-07).
+    outranked_by = ("memory.forget_words", "memory.not_remember_words", "reminder.ask_words")
     if mentions(question, "memory.remember_words", lang, outranked_by=outranked_by):
         # "ne retiens plus que…" asks to forget (M1-01b); "tu le retiendras pas" is no request.
         return True

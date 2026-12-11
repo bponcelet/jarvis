@@ -107,9 +107,14 @@ async def test_a_reminder_at_a_time_and_a_day(morning: Reminders) -> None:
     [({"time": "09:00", "date": "2026-12-07"},
       "Ce moment est passé : je ne peux pas y mettre de rappel."),
      ({"time": "09:00", "date": "2026-12-28"},
-      "Je prévois les rappels pour les sept prochains jours seulement.")],
+      "Je prévois les rappels pour les sept prochains jours seulement."),
+     ({"minutes": 21 * 24 * 60},
+      "Je prévois les rappels pour les sept prochains jours seulement."),
+     ({"date": "2027-01-05"}, "Je prévois les rappels pour les sept prochains jours seulement."),
+     ({"date": "2026-12-07"}, "Ce moment est passé : je ne peux pas y mettre de rappel."),
+     ({"day": "tomorrow"}, "À quelle heure dois-je vous le rappeler ?")],
 )  # fmt: skip
-async def test_a_past_or_far_moment_is_refused(
+async def test_a_past_far_or_unclear_moment_is_refused(
     morning: Reminders, arguments: dict[str, Any], speech: str
 ) -> None:
     outcome = await morning("reminder.set", text=GARAGE, **arguments)

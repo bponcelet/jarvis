@@ -238,8 +238,15 @@ def test_offered_when_names_messages_of_every_language() -> None:
         "memory.remember": "memory.remember_words",
         "memory.forget": "memory.forget_words",
     }
+    outranked = {
+        tool.name: tool.outranked_by
+        for manifest in load_manifests(PLUGINS_DIR)
+        for tool in manifest.tools
+        if tool.outranked_by
+    }
+    assert outranked == {"memory.remember": "reminder.ask_words"}  # M2-07
     for lang in available_languages():
-        assert set(keys.values()) <= load_catalog(lang).keys(), lang
+        assert {*keys.values(), *outranked.values()} <= load_catalog(lang).keys(), lang
 
 
 def test_a_stop_tool_must_be_one_of_the_plugin_s_hidden_tools(tmp_path: Path) -> None:

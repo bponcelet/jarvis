@@ -57,7 +57,8 @@ TEXT_MAX = 200
 
 class _Set(BaseModel):
     text: str = Field(min_length=1, max_length=TEXT_MAX)
-    minutes: float | None = Field(default=None, gt=0, le=MAX_DAYS * 24 * 60)
+    # Beyond seven days, refused in words (`reminder.too_far`), not by validation.
+    minutes: float | None = Field(default=None, gt=0, le=366 * 24 * 60)
     time: str | None = Field(default=None, pattern=r"^\d{1,2}:\d{2}$")
     day: Day | None = None
     on: date | None = Field(default=None, alias="date")  # not `date`: the type
@@ -80,8 +81,10 @@ class _Set(BaseModel):
 
     @model_validator(mode="after")
     def _one_moment(self) -> _Set:
-        if (self.minutes is None) == (self.time is None):
+        if self.minutes is not None and self.time is not None:
             raise ValueError("give `minutes` or `time`")
+        if self.minutes is None and self.time is None and self.day is None and self.on is None:
+            raise ValueError("give `minutes` or `time`")  # a day alone: asked its time
         if self.minutes is not None and (self.day is not None or self.on is not None):
             raise ValueError("`day` and `date` go with `time`")
         if self.day is not None and self.on is not None:
@@ -122,6 +125,17 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
     async def reminder_set(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         args = _Set.model_validate(arguments)
         lang = context.lang
+        if args.minutes is not None and args.minutes > MAX_DAYS * 24 * 60:
+            said = t("reminder.too_far", lang)
+            return ToolOutcome(ToolStatus.FAILED, "reminder refused: too_far", speech=said)
+        if args.minutes is None and args.time is None:  # "le 5 janvier": at what time?
+            reason = "what_time"
+            if args.on is not None and args.on < now().date():
+                reason = "past"
+            elif args.on is not None and (args.on - now().date()).days > MAX_DAYS:
+                reason = "too_far"
+            said = t(f"reminder.{reason}", lang)
+            return ToolOutcome(ToolStatus.FAILED, f"reminder refused: {reason}", speech=said)
         if args.minutes is not None:
             at = now() + timedelta(minutes=args.minutes)
         else:

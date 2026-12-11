@@ -71,6 +71,9 @@ class ToolManifest(_Strict):
     # A message key of the locales listing phrases separated by |: the tool is offered
     # to the model only when the request holds one of them (memory.remember: P-06).
     offered_when: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
+    # Another such key: a phrase of `offered_when` found only inside one of its longer
+    # phrases does not count ("n'oublie pas" in "n'oublie pas de me rappeler": M2-07).
+    outranked_by: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
     # Requests the tool answers, per language: embedded with the description to choose
     # the tools of a turn (M2-01), never shown to the model.
     examples: dict[Language, tuple[Example, ...]] = Field(default_factory=dict)

@@ -261,6 +261,22 @@ async def test_a_tool_asked_by_its_words_is_kept_beyond_the_budget(plugin_dir: P
     assert "rooms_light_k" not in without
 
 
+def test_remembering_is_not_offered_for_a_reminder_request() -> None:
+    # M2-07: "n'oublie pas" inside "n'oublie pas de me rappeler" asks for a reminder.
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    memory = PluginServices(config=config, memory=FactStore(":memory:"))
+    tools = ToolRegistry.load(memory, in_process=True)
+
+    def offers(request: str) -> bool:
+        return "memory_remember" in [s.name for s in tools.specs(None, request, "fr")]
+
+    assert not offers("N'oublie pas de me rappeler ce soir de prendre mes médicaments")
+    assert offers("N'oublie pas que mon frère arrive demain")
+    assert offers(
+        "Rappelle-toi que je dois prendre mes médicaments, et n'oublie pas de me rappeler"
+    )
+
+
 async def test_forced_tools_are_cut_at_the_budget_without_embedding(plugin_dir: Path) -> None:
     embedder = FakeEmbedder()
     tools = ToolRegistry.load(

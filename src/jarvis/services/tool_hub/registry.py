@@ -174,7 +174,12 @@ class ToolRegistry:
             and (
                 request is None
                 or tool.manifest.offered_when is None
-                or mentions(request, tool.manifest.offered_when, lang)
+                or mentions(
+                    request,
+                    tool.manifest.offered_when,
+                    lang,
+                    outranked_by=tool.manifest.outranked_by or (),
+                )
             )
         ]
         return allowed

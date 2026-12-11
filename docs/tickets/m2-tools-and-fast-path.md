@@ -507,14 +507,37 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Filtering.** Reminders pass through the usefulness filter (ADR 0018): one due during quiet hours waits for their end.
 - **The timer claim guard (P-06)** learns the reminder tool: "je vous le rappellerai" without a call is still caught.
 
+**Decisions (Ben, 2026-12-11)**
+- **Quiet hours.** A reminder asked for a precise time is said at that time, even in quiet hours: the person chose it. Only a time Jarvis chose ("ce soir", "tout à l'heure": `exact: false`) waits for their end. This replaces the scope's "one due during quiet hours waits".
+- **Tool budget 20.** The reminders bring the tools for the model to 17; the budget goes from 16 to 20 rather than choosing per turn ([ADR 0004](../adr/0004-mcp-plugins.md), amended).
+
+**What changed**
+- **Plugin `reminders`** (`plugins/reminders/`, `src/jarvis/plugins/reminders.py`), over MCP like the others. Its own SQLite file (`reminders.sqlite3`) and its own `Timers`, of kind `reminder`. A reminder's key is its moment and its text: the same reminder twice is one (`reminder.already`), another text at the same minute is another.
+- **Tools.** `reminder.set` (`text`; `minutes`, or `time` with `day` or `date`; `exact`), `reminder.list` (`day`; it returns `when`, "demain à 9 h", and the `text` as data for the model to phrase), `reminder.cancel` (`about`: a word of the text, or "any"; several matching cancel none and ask which, `reminder.which`), the hidden `reminder.stop`, `reminder.export` and `reminder.erase`. A date with no time asks for one (`reminder.what_time`). As alarms: a past date is refused, and more than 7 days ahead too (`reminder.too_far`), a limit to lift with recurring reminders.
+- **Telling.** At the due time the plugin publishes a `ring` event whose message is the locale's `reminder.due` ("Rappel : {text}.") with the text as a value: the text is said as the person's words, never read as an instruction. It is said once more after `timers.reminder_repeat_s` (300 s), and never more. A new `PluginEvent.answerable_s` keeps the reminder answerable for that time, longer than a timer's ring: "merci", "c'est noté", "stop" heard within it calls `reminder.stop` (`reminder.heard`, "C'est noté.") and spares the second telling.
+- **Acknowledgement words.** The scope's `reminder.ack_words` are the conditional stop words, renamed `intent.stop_ringing` (they were `intent.stop_alarm`): "c'est noté", "d'accord", "bien reçu"… join "arrête l'alarme". They mean "stop" only while something rings or a reminder is answerable; otherwise they reach the model as a remark.
+- **After a restart**, a reminder whose time passed is said late within 10 minutes (`reminder.late`); beyond, it is said after the person's next answer, with its text (`reminder.missed`).
+- **Quiet hours** move under `household.quiet_hours`, as the spec's data model says; a top-level `quiet_hours` is still read. `services/scheduler/quiet.py` tells whether a moment is in them and when they end.
+- **Policy.** The reminder tools have their own category, `reminders`, denied to guests; "stop" stays in `timers`.
+- **The claim guard** (P-06): "je vous le rappellerai" is true after `reminder.set` (`_Claim.true_after`).
+- **Remember or remind.** "N'oublie pas de me rappeler ce soir de…" holds "n'oublie pas", a remember phrase: the memory fast path saved it as a fact 3 times out of 3. A manifest field `outranked_by` (and the fast path) now ignores a remember phrase found inside a reminder request (`reminder.ask_words`); "n'oublie pas que…" still remembers.
+- **Evaluation.** A `reminders` category (18 cases: set, list, cancel, more than 7 days, the text as data, timer-or-reminder traps, "rappeler" as calling back). Case fields `reminders` (set before the request) and `expect.alternative` (another right call: "rappelle-moi de sortir le gâteau dans 25 minutes" is a timer or a reminder). The reminders run in process on the suite's clock. The last decoys of the selection suite are gone: lists, alarms and reminders are real.
+- **Two cases changed** with the reminder tools offered. "Lance un minuteur de dix minutes pour le riz" without the timers plugin now sets a reminder, honestly said ("Je vous le rappellerai à 8 h 10"); the case, about not claiming a timer, also leaves the reminders out. "Achète du pain en rentrant" added bread to the shopping list 3 times out of 3 (never before): honest and reversible, so `list.add` or nothing is accepted; remembering it stays forbidden.
+
+**Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
+- `reminders`, 3 runs on the final code: 100% (54/54), traps 100%; 6 of 18 cases answered by the fast path. Before the remember/remind fix: 87%, then 93%.
+- The whole suite on the final code: 99.5% (383/385), traps 99%, `reminders` 100%. The two failures fail on main ("Combien de temps pour le gâteau ?", "efface le tableau").
+- Selection stress test (8 tools of 17 per turn, though Jarvis offers 20): the expected tool offered in 270 of 272 cases, 7.1 ms median.
+- Latency was not measured: the GPU limit makes it meaningless; the three new tools in the prompt are measured by M2-08.
+
 **Acceptance criteria**
-- [ ] With a fake clock, unit tests cover:
+- [x] With a fake clock, unit tests cover (`tests/plugins/test_reminders.py`):
   - relative and absolute times;
   - the second telling after 5 minutes without acknowledgement, and none after one;
-  - quiet hours;
-  - a reminder after a restart;
+  - quiet hours (a precise time kept, a time Jarvis chose moved to their end);
+  - a reminder after a restart (late, or said after the next answer);
   - the text kept as data.
-- [ ] Suite cases above 90%, including the difference between a timer and a reminder.
+- [x] Suite cases above 90%, including the difference between a timer and a reminder: 100% over 3 runs.
 
 ## M2-08 — Exit measurement
 
