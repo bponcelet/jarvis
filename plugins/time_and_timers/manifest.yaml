@@ -86,10 +86,11 @@ tools:
       Set an alarm, a wake-up, at a time of day: today, tomorrow or a date in the next 7
       days. A time already past today is set for tomorrow. Not for a duration ("in 10
       minutes": that is a timer), nor for something said about an alarm that already rang.
+      To move an alarm, cancel the old one too.
     examples:
       fr: [Réveille-moi à 7 h, Mets une alarme demain à 6 h 30, Programme le réveil pour jeudi à 8 h]
       en: [Wake me up at 7, Set an alarm for 6:30 tomorrow]
-    category: timers
+    category: alarms
     side_effect: reversible
     egress: []
     parameters:
@@ -113,7 +114,7 @@ tools:
     examples:
       fr: [Quelles alarmes ai-je, À quelle heure sonne mon réveil]
       en: [What alarms do I have, When is my alarm]
-    category: timers
+    category: alarms
     side_effect: none
     egress: []
     parameters:
@@ -131,7 +132,7 @@ tools:
     examples:
       fr: [Annule l'alarme de demain, Supprime mon réveil de 7 h]
       en: [Cancel tomorrow's alarm, Turn off my 7 o'clock alarm]
-    category: timers
+    category: alarms
     side_effect: reversible
     egress: []
     parameters:

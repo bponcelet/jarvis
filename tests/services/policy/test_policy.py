@@ -41,6 +41,8 @@ def test_the_prototype_household_member_is_a_parent() -> None:
         ("guest", "memory", Decision.DENIED),  # the family's memory is not for visitors
         ("child", "lists", Decision.ALLOWED),  # shared lists: the whole family (M2-05)
         ("guest", "lists", Decision.DENIED),  # guests: timers only (spec, section 7)
+        ("child", "alarms", Decision.ALLOWED),
+        ("guest", "alarms", Decision.DENIED),  # nor someone's wake-up (M2-06)
     ],
 )
 def test_the_permission_table(role: str, category: str, expected: Decision) -> None:

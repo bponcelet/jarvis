@@ -145,7 +145,7 @@ async def test_cancelling_the_only_alarm(alarms: Alarms) -> None:
     assert none.status is ToolStatus.FAILED and none.speech == "Aucune alarme n'est réglée."
     await alarms("alarm.set", time="07:00")
     outcome = await alarms("alarm.cancel", time="any")
-    assert outcome.status is ToolStatus.DONE and outcome.speech == "Alarme de demain à 7 h annulée."
+    assert outcome.status is ToolStatus.DONE and outcome.speech == "Alarme annulée : demain à 7 h."
     assert alarms.moments() == []
 
 
@@ -163,9 +163,31 @@ async def test_cancelling_by_day_or_time_and_asking_between_several(alarms: Alar
         missing.status is ToolStatus.FAILED and missing.speech == "Je ne trouve pas cette alarme."
     )
     outcome = await alarms("alarm.cancel", time="any", day="tomorrow")
-    assert outcome.speech == "Alarme de demain à 7 h annulée."
+    assert outcome.speech == "Alarme annulée : demain à 7 h."
     outcome = await alarms("alarm.cancel", time="08:00")
-    assert outcome.speech == "Alarme de jeudi à 8 h annulée."
+    assert outcome.speech == "Alarme annulée : jeudi à 8 h."
+
+
+async def test_an_alarm_a_week_ahead_is_next_weekday(alarms: Alarms) -> None:
+    outcome = await alarms("alarm.set", time="08:00", date="2026-12-15")  # Tuesday again
+    assert outcome.speech == "Alarme réglée pour mardi prochain à 8 h."
+
+
+async def test_cancelling_while_one_rings_cancels_that_one(alarms: Alarms) -> None:
+    alarms.clock.now = datetime(2026, 12, 8, 21, 59, 59, tzinfo=UTC)
+    await alarms("alarm.set", time="23:00")  # rings in a second
+    await alarms("alarm.set", time="07:00")  # tomorrow
+    ringing = alarms.timers.every("alarm")[0]
+    alarms.timers._ringing[ringing.id] = ringing  # as when it rings (`_ring` sets it)
+    outcome = await alarms("alarm.cancel", time="any")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "Alarme annulée : aujourd'hui à 23 h."
+    assert alarms.moments() == [datetime(2026, 12, 9, 7, 0, tzinfo=BRUSSELS)]
+
+
+async def test_a_bad_time_to_cancel_is_refused(alarms: Alarms) -> None:
+    with pytest.raises((ValidationError, ValueError)):
+        await alarms("alarm.cancel", time="25:00")
 
 
 async def test_english_alarms_use_a_12_hour_clock(alarms: Alarms) -> None:
@@ -188,6 +210,12 @@ def test_an_alarm_across_the_autumn_change_keeps_its_local_time() -> None:
     saturday_night = datetime(2027, 10, 30, 21, 0, tzinfo=UTC)  # 23:00 CEST
     moment = alarm_moment(saturday_night, BRUSSELS, 7, 0)
     assert moment.astimezone(UTC) == datetime(2027, 10, 31, 6, 0, tzinfo=UTC)  # CET
+
+
+def test_a_time_the_clocks_repeat_rings_the_first_time() -> None:
+    saturday_night = datetime(2027, 10, 30, 21, 0, tzinfo=UTC)
+    moment = alarm_moment(saturday_night, BRUSSELS, 2, 30)
+    assert moment.astimezone(UTC) == datetime(2027, 10, 31, 0, 30, tzinfo=UTC)  # CEST
 
 
 def test_a_time_the_clocks_skip_rings_just_after_the_jump() -> None:
@@ -272,7 +300,7 @@ async def test_an_alarm_rings_on_the_device_that_set_it_until_stop(tmp_path: Pat
         await until(lambda: len(published.events) >= 2)  # it rings again, every 50 ms
         ring = published.events[0]
         assert (ring.kind, ring.device_id, ring.profile_id) == ("ring", "bedroom", "p_parent")
-        assert ring.speech() == "Il est 23 h : c'est l'heure de votre alarme."
+        assert ring.speech() == "C'est l'heure de votre alarme de 23 h."
         stop = await tools["timer.stop"]({"ring_ids": [ring.ring_id]}, context())
         assert stop.speech == "Alarme arrêtée."
         count = len(published.events)
@@ -284,6 +312,21 @@ async def test_an_alarm_rings_on_the_device_that_set_it_until_stop(tmp_path: Pat
 
 # Data rights (M2-03, M2-06): alarms keep their owner; erasure covers the person's own and
 # those without an owner (everything, until voices are recognised in M3).
+
+
+async def test_erasure_keeps_another_person_s_alarms_in_the_file(tmp_path: Path) -> None:
+    clock = Clock(EVENING)
+    tools, services = await own(tmp_path, clock, Published())
+    await tools["alarm.set"]({"time": "07:00"}, context(profile_id="p_parent"))
+    await tools["alarm.set"]({"time": "06:00"}, context(profile_id="p_child"))
+    await tools["timer.erase"]({"profile_id": "p_parent"}, context())
+    await stopped(services)
+    tools, services = await own(tmp_path, clock, Published())
+    try:
+        listed = await tools["alarm.list"]({"day": "all"}, context())
+        assert [a["when"] for a in listed.data["alarms"]] == ["demain à 6 h"]
+    finally:
+        await stopped(services)
 
 
 async def test_export_and_erase_cover_a_person_s_alarms_and_timers(alarms: Alarms) -> None:

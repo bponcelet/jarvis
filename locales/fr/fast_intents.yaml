@@ -27,7 +27,7 @@ words:
   list_of: "de|des|du|d'"
   read: "lis moi|relis moi|me lire|me relire"
   whats_on: "qu' est ce qu' il y a|qu' y a t il|il y a quoi|y a quoi|qu' est ce qui est"
-  # Alarmes (M2-06). « Arrête l'alarme » n'y est pas : c'est « stop », pas une annulation.
+  # Alarms (M2-06). "Arrête l'alarme" is not here: it is "stop" (`intent.stop`), not a cancellation.
   alarm: "alarme|réveil|réveille matin"
   alarms: "alarmes|réveils"
   wake: "réveille moi|réveillez moi|réveille nous|réveillez nous|tu me réveilles|vous me réveillez|me réveiller|nous réveiller"
@@ -73,7 +73,7 @@ items:
 # A time of day, for alarms (M2-06): "7 h", "sept heures et demie", "midi", "6 h du soir".
 clock:
   hour_words: "h|heure|heures"
-  named: {midi: "12:00", minuit: "00:00", "midi et demi": "12:30", "minuit et demi": "00:30"}
+  named: {midi: "12:00", minuit: "00:00"}   # then "et demie", "moins le quart"…
   minutes: {"et demie": 30, "et demi": 30, "et quart": 15, "moins le quart": -15, "moins quart": -15}
   morning: "du matin"
   evening: "du soir|de l' après midi|de l' aprèm"
@@ -178,7 +178,7 @@ intents:
       - "[{can}] {set} {an} {alarm} [pour] [{day}] à {clock}"
       - "[{can}] {set} {an} {alarm} [pour] à {clock} {day}"
       - "[{can}] {set} {an} {alarm} pour [{day}] {clock}"
-      - "{an} {alarm} pour [{day}] à {clock}"
+      - "(une|un) {alarm} pour [{day}] à {clock}"
   alarm.list:
     arguments: {day: all}
     patterns:

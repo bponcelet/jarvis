@@ -88,6 +88,14 @@ class _Alarm(BaseModel):
 
 class _Which(BaseModel):
     time: str = Field(default="any", pattern=r"^(\d{1,2}:\d{2}|any)$")
+
+    @field_validator("time")
+    @classmethod
+    def _a_time_of_day(cls, value: str) -> str:
+        if value != "any":
+            parse_clock(value)
+        return value
+
     day: Day | None = None
     on: date | None = Field(default=None, alias="date")  # not `date`: the type
 
@@ -240,6 +248,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         alarms = timers.every("alarm")
         if not alarms:
             return ToolOutcome(ToolStatus.FAILED, "no alarm", speech=t("alarm.none", lang))
+        ringing = timers.ringing("alarm")
+        if args.time == "any" and day is None and len(ringing) == 1:
+            alarms = ringing  # "coupe l'alarme" while it rings: that one, not tomorrow's
         found = [
             alarm
             for alarm in alarms

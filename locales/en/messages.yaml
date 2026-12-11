@@ -77,11 +77,11 @@ fast.no_timer: "No timer is running."
 # Alarms (M2-06). {when}: "tomorrow at 7 AM"; {time}: "7 AM"; {day}: "tomorrow".
 alarm.set: "Alarm set for {when}."
 alarm.already: "An alarm is already set for {when}."
-alarm.ring: "It's {time}: time for your alarm."
+alarm.ring: "Time for your {time} alarm."
 alarm.late: "Your {time} alarm was due while I was unavailable."
 alarm.missed: "Your {time} alarm did not ring: I was unavailable, more than ten minutes ago."
 alarm.stopped: "Alarm stopped."
-alarm.cancelled: "Alarm for {when} cancelled."
+alarm.cancelled: "Alarm cancelled: {when}."
 alarm.not_found: "I can't find that alarm."
 alarm.none: "No alarm is set."
 alarm.which: "You have alarms {choices}. Which one should I cancel?"
@@ -100,6 +100,7 @@ alarm.pm: "PM"
 alarm.today: "today"
 alarm.tomorrow: "tomorrow"
 alarm.weekdays: "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
+alarm.next_week: "next {day}"
 
 # Shared lists (M2-05). {list}: the list's name ("shopping"); {item}: the item.
 list.added: "Added to the {list} list: {item}."
@@ -147,7 +148,7 @@ duration.and: "{first} and {second}"
 # Fast path without the model: words that stop a ringing timer, separated by |.
 # A plain yes (an answer to an offer from Jarvis), separated by |.
 intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes thanks"
-intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
+intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you|stop the alarm|turn off the alarm|turn the alarm off"
 # Trial-log command (P-08): the whole utterance, with or without the name, separated by |.
 trial.words: "note that that didn't work|note that didn't work|that didn't work|that did not work|it didn't work|that's not what i expected|that is not what i expected"
 trial.noted: "Noted in the trial log."

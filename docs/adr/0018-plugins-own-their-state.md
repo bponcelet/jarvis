@@ -87,6 +87,7 @@ The timers and the memory now run in their own processes too.
 - "Stop" sends the ring ids heard in the last `max(60 s, 3 × ring_interval_s)` to the plugin's `stop` tool (`timer.stop`, hidden, category `timers`) through `ToolRegistry.stop`, which goes through `policy` like any call. The model calling a hidden tool gets "unknown tool".
 
 - **Data rights.** The hidden `timer.export` and `timer.erase(profile_id)` cover the stored timers. Timers have no owner until voices are recognised (M3), so both cover the household's timers. `erase` is irreversible: `policy` asks for a confirmation, which comes with M3. Nothing calls either tool yet: who may (the person, or a parent; never a guest) comes with M3's profiles, along with that confirmation, and timers get their `profile_id` then, so that both are filtered per person. A row is deleted when its timer is stopped, cancelled or has rung to its end; while Jarvis is not running, rows stay until the next start. A damaged file is deleted, never copied.
+- **Owners, earlier than planned (M2-06).** Timers and alarms store their `profile_id` and `device_id` from M2-06, which adds alarms to the same file. `export` and `erase(profile_id)` cover the person's own and those without an owner; until M3 every call has none, so both still cover the household's.
 
 **Memory**
 - The plugin opens the memory service's file (`memory.db_path`), the only plugin allowed the `memory` section: the manifest loader refuses it to any other plugin.

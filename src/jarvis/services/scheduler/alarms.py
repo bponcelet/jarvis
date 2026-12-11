@@ -88,13 +88,14 @@ def spoken_clock(hour: int, minute: int, lang: str) -> str:
 
 
 def spoken_day(day: date, today: date, lang: str) -> str:
-    """ "aujourd'hui", "demain", or the weekday ("jeudi")."""
+    """ "aujourd'hui", "demain", the weekday ("jeudi"), or "jeudi prochain" a week ahead."""
     offset = (day - today).days
     if offset == 0:
         return t("alarm.today", lang)
     if offset == 1:
         return t("alarm.tomorrow", lang)
-    return t("alarm.weekdays", lang).split("|")[day.weekday()].strip()
+    weekday = t("alarm.weekdays", lang).split("|")[day.weekday()].strip()
+    return t("alarm.next_week", lang, day=weekday) if offset >= 7 else weekday
 
 
 def spoken_when(moment: datetime, today: date, lang: str) -> str:

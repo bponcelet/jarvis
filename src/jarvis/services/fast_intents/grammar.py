@@ -250,8 +250,8 @@ def _clock(said: list[str], grammar: Grammar) -> str | None:
     "seven thirty pm"), or None when it is not one."""
     rules = grammar.clock
     if tuple(said) in rules.named:
-        hour, minute = rules.named[tuple(said)]
-        return f"{hour:02d}:{minute:02d}"
+        named_hour, named_minute = rules.named[tuple(said)]
+        return f"{named_hour:02d}:{named_minute:02d}"
     half = None
     for name, phrases in (("am", rules.morning), ("pm", rules.evening)):
         for phrase in phrases:
@@ -260,14 +260,17 @@ def _clock(said: list[str], grammar: Grammar) -> str | None:
                 break
         if half:
             break
-    hour_value, i = _number(said, 0, grammar)
-    if hour_value is None or hour_value != int(hour_value) or not 0 <= hour_value <= 23:
+    hour, i = _hour(said, grammar)
+    if hour is None:
         return None
-    hour, minute = int(hour_value), 0
-    for phrase in rules.hour_words:
-        if tuple(said[i : i + len(phrase)]) == phrase:
-            i += len(phrase)
-            break
+    # "du matin", "du soir" qualify the hour as said, before "moins le quart" moves it.
+    if half == "pm" and 1 <= hour < 12:
+        hour += 12
+    elif half == "am" and hour == 12:
+        hour = 0
+    elif half and (hour > 12 or (half == "pm" and hour == 0)):  # "18 h du matin", "0 pm"
+        return None
+    minute = 0
     rest = said[i:]
     if tuple(rest) in rules.minutes:
         minute = rules.minutes[tuple(rest)]
@@ -278,13 +281,23 @@ def _clock(said: list[str], grammar: Grammar) -> str | None:
         if value is None or end != len(rest) or value != int(value) or not 0 <= value <= 59:
             return None
         minute = int(value)
-    if half == "pm" and hour < 12:
-        hour += 12
-    elif half == "am" and hour == 12:
-        hour = 0
-    elif half and hour > 12:  # "18 h du matin"
-        return None
     return f"{hour:02d}:{minute:02d}"
+
+
+def _hour(said: list[str], grammar: Grammar) -> tuple[int | None, int]:
+    """The hour said first ("7 h", "sept heures", "midi") and where the rest starts."""
+    rules = grammar.clock
+    for phrase, (hour, minute) in rules.named.items():  # "midi et demie": "midi", then
+        if minute == 0 and tuple(said[: len(phrase)]) == phrase:
+            return hour, len(phrase)
+    value, i = _number(said, 0, grammar)
+    if value is None or value != int(value) or not 0 <= value <= 23:
+        return None, 0
+    for phrase in rules.hour_words:
+        if tuple(said[i : i + len(phrase)]) == phrase:
+            i += len(phrase)
+            break
+    return int(value), i
 
 
 def _number(said: list[str], i: int, grammar: Grammar) -> tuple[float | None, int]:

@@ -541,6 +541,11 @@ def test_list_synonyms_are_the_plugins(lang: str) -> None:
         ("Mets une alarme à dix-sept heures", {"time": "17:00"}),
         ("Mets une alarme à minuit et demi", {"time": "00:30"}),
         ("Une alarme pour demain à 8 h", {"time": "08:00", "day": "tomorrow"}),
+        ("Mets une alarme à midi et demie", {"time": "12:30"}),
+        ("Mets une alarme à midi moins le quart", {"time": "11:45"}),
+        ("Mets une alarme à minuit et quart", {"time": "00:15"}),
+        ("Réveille-moi à 7 h moins le quart du soir", {"time": "18:45"}),
+        ("Mets une alarme à 12 h moins le quart de l'après-midi", {"time": "11:45"}),
     ],
 )
 def test_setting_an_alarm(question: str, arguments: dict[str, Any]) -> None:
@@ -570,7 +575,9 @@ def test_listing_and_cancelling_alarms(question: str, expected: tuple[str, Any])
      "Réveille-moi à 7 h pour aller courir.", "Mets une alarme lundi à 7 h.",
      "Réveille-moi demain soir à 7 h.", "Réveille-moi vers 7 h.",
      "Réveille-moi à 7 h ou 8 h.", "Mets une alarme à 7.5 h.",
-     "Ne me réveille pas à 7 h.", "Mets une alarme à quelle heure ?"],
+     "Ne me réveille pas à 7 h.", "Mets une alarme à quelle heure ?",
+     "Réveille-moi à 13 h moins le quart du matin.", "Réveille-moi à 0 h du soir.",
+     "Mon réveil pour demain à 7 h ?"],
 )  # fmt: skip
 def test_alarm_near_misses_go_to_the_model(question: str) -> None:
     found = call(question)
@@ -599,7 +606,8 @@ def test_english_alarms(question: str, expected: tuple[str, Any]) -> None:
 @pytest.mark.parametrize(
     "question",
     ["The alarm went off at 7.", "Stop the alarm.", "Wake me up in 10 minutes.",
-     "Set an alarm for 13 pm.", "Wake me up at 7 every day.", "Don't wake me up at 7."],
+     "Set an alarm for 13 pm.", "Wake me up at 7 every day.", "Don't wake me up at 7.",
+     "Wake me up at 0 pm."],
 )  # fmt: skip
 def test_english_alarm_near_misses(question: str) -> None:
     found = call(question, "en")
