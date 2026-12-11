@@ -129,7 +129,7 @@ class WespeakerEncoder:
             raise
         except Exception as exc:  # download or cache
             raise EngineUnavailableError(f"speaker model unavailable: {exc}") from exc
-        if _sha256(Path(path)) != settings.model_sha256:
+        if _sha256(Path(path)) != settings.model_sha256.lower():
             raise EngineUnavailableError(
                 f"speaker model {settings.model_file}: not the expected file (sha256); "
                 f"delete {path} to download it again, or check speaker_id.model_sha256"
@@ -141,7 +141,7 @@ class WespeakerEncoder:
                 f"onnxruntime is not installed: run `{INSTALL_HINT}`"
             ) from exc
         options = onnxruntime.SessionOptions()
-        options.intra_op_num_threads = min(settings.threads, os.cpu_count() or 1)
+        options.intra_op_num_threads = min(settings.threads, _usable_cpus())
         options.inter_op_num_threads = 1
         # Idle threads sleep instead of spinning next to the wake word and the VAD.
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
@@ -181,6 +181,13 @@ class WespeakerEncoder:
         if not math.isfinite(norm) or norm == 0.0:
             raise EngineUnavailableError("speaker model gave an empty embedding")
         return (vector / norm).astype(np.float32)
+
+
+def _usable_cpus() -> int:
+    """The CPUs this process may run on (affinity, as in a container), else all of them."""
+    if hasattr(os, "sched_getaffinity"):  # Linux
+        return max(1, len(os.sched_getaffinity(0)))
+    return os.cpu_count() or 1
 
 
 def _sha256(path: Path) -> str:

@@ -145,7 +145,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **For M3-04: the threshold is wrong for this model.** At the configured 0.75 no other voice is accepted, but 34% of clean same-voice pairs are refused, and 100% of noisy ones.
   - M3-04 must set the threshold from enrolment and the family session, not keep 0.75.
   - The scores here are raw cosines; WeSpeaker's own scoring maps them to (cos + 1) / 2.
-- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk; Ben's confirmation of the ShareAlike point is pending.
+- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk. RIRS_NOISES, Apache-2.0 as a package, holds RWCP impulse responses (research and development use only) and REVERB 2014 ones (LDC challenge licence, unread). Ben's confirmation of both points is pending; ADR 0020 stays Proposed until then.
 - **Configuration.** `ecapa-onnx`, the backend's earlier name, is still read, so existing configuration files keep working.
 
 ## M3-03 — Voice enrolment
@@ -158,7 +158,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **`jarvis enrol <name>`**, run by a parent for anyone (no consent step: Ben's decision). It runs with Jarvis stopped, so the wake word does not answer on the same microphone; it says so if the microphone is busy.
   - Jarvis shows a sentence from `locales/<lang>/enrol.yaml`. The person reads it with the key held, or after the wake word, and Jarvis embeds it in memory.
   - This repeats for 5 sentences.
-  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score, the date and the model it came from (`speaker_id.model_sha256`, ADR 0020). The audio is dropped right after embedding. Voiceprints of another model are never compared; Jarvis says who must enrol again.
+  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score, the date and the model it came from (`speaker_id.model_sha256` and the speaker backend's front-end version, ADR 0020). The audio is dropped right after embedding. Voiceprints of another model are never compared; Jarvis says who must enrol again.
 - **Quality checks.** Jarvis says what is wrong, and the person repeats the sentence:
   - too short: under 1.5 s of speech;
   - too quiet;

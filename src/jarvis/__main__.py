@@ -170,7 +170,11 @@ async def _eval_speakers(config: JarvisConfig) -> int:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
     print(speakers.report(run))
-    print(f"Saved to {speakers.save(run)}")
+    try:
+        print(f"Saved to {speakers.save(run)}")
+    except OSError as exc:
+        print(f"jarvis: results not saved: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

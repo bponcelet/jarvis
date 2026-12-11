@@ -1,6 +1,6 @@
 # 0020. Speaker embeddings from WeSpeaker's ECAPA-TDNN, pretrained on VoxCeleb
 
-- Status: Accepted
+- Status: Proposed (Ben's confirmation of the training data's licences is pending)
 - Date: 2026-12-11
 
 ## Context
@@ -34,9 +34,9 @@ Ben chose the pretrained model. Training our own encoder is a project in itself,
 | WeSpeaker's documentation (`docs/pretrained.md`) | "The pretrained model in WeNet follows the license of it's corresponding dataset": for VoxCeleb, CC BY 4.0, citing mm.kaist.ac.kr | Attribution is owed: `NOTICE`. |
 | VoxCeleb2 (Oxford VGG's page, `vox2.html`) | "The provided VoxCeleb2 metadata is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License." The audio and video are no longer distributed; they were YouTube videos, whose rights stay with their owners. A privacy notice covers the people in them. The pages read on 2026-12-11 have no "research purposes only" wording; M3's planning was told older copies of the dataset terms had it, which we did not find again | See the risk below. |
 | MUSAN (OpenSLR 17), noise used in training | CC BY 4.0 | Attribution: `NOTICE`. |
-| RIRS_NOISES (OpenSLR 28), reverberation used in training | Apache-2.0, as OpenSLR publishes the whole package. It gathers the RWCP, REVERB 2014 and AIR impulse responses, and noises taken from MUSAN; the licences of those parts were not checked one by one | Attribution: `NOTICE`. Low risk: training data of a model we download, never shipped by Jarvis. |
+| RIRS_NOISES (OpenSLR 28), reverberation used in training | Apache-2.0, as OpenSLR publishes the whole package. Its parts have their own terms: the AIR impulse responses are MIT (RWTH Aachen's page); the RWCP Sound Scene Database is "research and development use only" (OpenSLR 13); the REVERB 2014 data was given to participants under LDC's challenge licence, whose text we could not read | Attribution: `NOTICE`. RWCP's terms, and REVERB's unknown ones, apply to training data, not to anything Jarvis ships or runs; whether they reach the weights is the same open question as for VoxCeleb. Pending Ben's decision. |
 
-**The risk.** Ben accepted a VoxCeleb-pretrained model in M3's planning, on WeSpeaker's CC BY 4.0. The ShareAlike wording on Oxford's page was found afterwards, in M3-02: **Ben's confirmation is pending**, and this ADR is amended if he decides otherwise.
+**The risk.** Ben accepted a VoxCeleb-pretrained model in M3's planning, on WeSpeaker's CC BY 4.0. Two findings came afterwards, in M3-02: the ShareAlike wording on Oxford's page, and the research-only (RWCP) or unknown (REVERB) terms of part of the reverberation data. **Ben's confirmation is pending**; this ADR stays Proposed until then and is amended if he decides otherwise.
 - The two sources disagree. WeSpeaker says CC BY 4.0, while Oxford's page says CC BY-SA 4.0, and only for the metadata.
 - Whether model weights are an "adaptation" of the data that trained them is unsettled.
 - If they were, ShareAlike would apply to whoever redistributes the weights. Jarvis does not: each household downloads them from Hugging Face.
@@ -49,8 +49,7 @@ The fallback is our own encoder, trained on Common Voice (CC0), the same way as 
 
 ## Consequences
 
-- **Changing the model means enrolling again.** Each voiceprint records the model it came from (`speaker_id.model_sha256`, M3-03); a voiceprint of another model is never compared, and Jarvis says who must enrol again.
-
+- **Changing the model, or the front end, means enrolling again.** Each voiceprint records the model it came from (`speaker_id.model_sha256`, M3-03); a voiceprint of another model is never compared, and Jarvis says who must enrol again. A change to the numpy front end (another normalisation, say) has the same effect with the same file, so M3-03 records a front-end version beside the sha256.
 - `speaker_id.backend` is `wespeaker-onnx`; `ecapa-onnx`, the earlier name, is still read.
 - `NOTICE` carries the attributions, and the licence allowlist has the model and its data.
 - `jarvis eval speakers` measures the encoder on Kokoro's voices. Those numbers are a signal; the family session (M3-10) is the target.

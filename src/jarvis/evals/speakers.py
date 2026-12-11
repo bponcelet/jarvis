@@ -28,6 +28,7 @@ import numpy as np
 import numpy.typing as npt
 import yaml
 
+from jarvis.shared.engines import CAPTURE_SAMPLE_RATE
 from jarvis.wakeword import synthetic
 
 Floats = npt.NDArray[np.float32]
@@ -42,8 +43,15 @@ VOICES = tuple(voice for voice in synthetic.VOICES if voice not in SAME_SPEAKER)
 
 
 def load_sentences(path: Path = SENTENCES) -> list[str]:
-    sentences = yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
-    if not sentences or not all(isinstance(s, str) and s.strip() for s in sentences):
+    try:
+        sentences = yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
+    except (yaml.YAMLError, KeyError, TypeError) as exc:
+        raise ValueError(f"{path}: not a YAML file with `sentences` ({exc})") from exc
+    if (
+        not isinstance(sentences, list)
+        or not sentences
+        or not all(isinstance(s, str) and s.strip() for s in sentences)
+    ):
         raise ValueError(f"{path}: `sentences` must be a list of sentences")
     return list(sentences)
 
@@ -162,7 +170,7 @@ async def run_speakers(
     for index, voice in enumerate(voices, 1):
         for sentence in sentences:
             audio = render(voice, sentence)
-            lengths.append(len(audio) / 16_000)
+            lengths.append(len(audio) / CAPTURE_SAMPLE_RATE)
             started = time.perf_counter()
             clean.append(await embed(audio))
             times.append((time.perf_counter() - started) * 1000)
@@ -239,6 +247,6 @@ def save(run: SpeakersRun, path: Path = RESULTS) -> Path:
             f"| {noisy.false_rejects:.1%} / {noisy.false_accepts:.1%} "
             f"| {run.embed_ms:.1f} ms |\n"
         )
-    details = path.with_name(f"speakers-{now:%Y%m%dT%H%M}.json")
+    details = path.with_name(f"speakers-{now:%Y%m%dT%H%M%S}.json")
     details.write_text(json.dumps(asdict(run), indent=2), encoding="utf-8")
     return path
