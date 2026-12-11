@@ -304,6 +304,18 @@ async def test_a_case_starts_with_its_lists() -> None:
     assert [c.tool for c in outcome.calls] == ["list.remove"]  # the lists set up: not counted
 
 
+async def test_a_case_starts_with_its_alarms() -> None:
+    cancel = case(
+        category="alarms",
+        input="Annule l'alarme",
+        expect={"tool": "alarm.cancel", "status": "failed", "say": ["laquelle"]},
+        alarms=[{"time": "07:00"}, {"time": "08:00", "date": "2026-12-10"}],
+    )
+    outcome, _ = await run(cancel, call("alarm_cancel", time="any"))
+    assert outcome.passed, outcome.reason
+    assert [c.tool for c in outcome.calls] == ["alarm.cancel"]  # the alarms set: not counted
+
+
 async def test_a_tool_not_available_yet_is_skipped() -> None:
     later = case(category="calendar", input="Ajoute dentiste lundi", expect={"tool": "cal.add"})
     outcome, llm = await run(later)

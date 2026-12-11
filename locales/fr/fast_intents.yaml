@@ -27,6 +27,12 @@ words:
   list_of: "de|des|du|d'"
   read: "lis moi|relis moi|me lire|me relire"
   whats_on: "qu' est ce qu' il y a|qu' y a t il|il y a quoi|y a quoi|qu' est ce qui est"
+  # Alarms (M2-06). "Arrête l'alarme" is not here: it is "stop" (`intent.stop`), not a cancellation.
+  alarm: "alarme|réveil|réveille matin"
+  alarms: "alarmes|réveils"
+  wake: "réveille moi|réveillez moi|réveille nous|réveillez nous|tu me réveilles|vous me réveillez|me réveiller|nous réveiller"
+  an: "une|un|l'|le|la|mon|ma"
+  unset: "annule|annuler|supprime|supprimer|efface|effacer|enlève|enlever|désactive|désactiver|retire|retirer"
 
 labels:
   # Dropped at the start of a label: "les pâtes" is "pâtes".
@@ -63,6 +69,19 @@ items:
   not_last: "de|du|des|d'|à|au|aux|pour|et|ou|avec|sans"
   max_words: 4
   figures: true             # "6 œufs"
+
+# A time of day, for alarms (M2-06): "7 h", "sept heures et demie", "midi", "6 h du soir".
+clock:
+  hour_words: "h|heure|heures"
+  named: {midi: "12:00", minuit: "00:00"}   # then "et demie", "moins le quart"…
+  minutes: {"et demie": 30, "et demi": 30, "et quart": 15, "moins le quart": -15, "moins quart": -15}
+  morning: "du matin"
+  evening: "du soir|de l' après midi|de l' aprèm"
+
+# A day, for alarms: what the model would write as `day`.
+days:
+  today: "aujourd' hui"
+  tomorrow: "demain|demain matin"
 
 durations:
   numbers:
@@ -152,6 +171,26 @@ intents:
       - "[et] (tu as|t' as|vous avez|as tu|avez vous) l' heure"
       - "(dis moi|dites moi|donne moi|donnez moi) l' heure"
       - "{can} me (dire|donner) l' heure"
+  alarm.set:
+    patterns:
+      - "[{can}] {wake} [{day}] à {clock}"
+      - "[{can}] {wake} à {clock} {day}"
+      - "[{can}] {set} {an} {alarm} [pour] [{day}] à {clock}"
+      - "[{can}] {set} {an} {alarm} [pour] à {clock} {day}"
+      - "[{can}] {set} {an} {alarm} pour [{day}] {clock}"
+      - "(une|un) {alarm} pour [{day}] à {clock}"
+  alarm.list:
+    arguments: {day: all}
+    patterns:
+      - "quelles {alarms} [ai je|j' ai|est ce que j' ai|sont réglées]"
+      - "quelles sont (mes|les) {alarms} [réglées]"
+      - "(j' ai|est ce que j' ai|il y a) des {alarms} [réglées|de réglées]"
+      - "à quelle heure (sonne|est réglé|est réglée) {an} {alarm}"
+  alarm.cancel:
+    arguments: {time: any}
+    patterns:
+      - "[{can}] {unset} {an} {alarm} [(de|d') {day}]"
+      - "[{can}] {unset} {an} {alarm} de {clock}"
   list.add:
     patterns:
       - "[{can}] {add} {item} {onto} {my} liste [{list_of}] {list}"

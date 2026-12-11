@@ -100,6 +100,14 @@ class RunningTimer(_Model):
     minutes: float = Field(gt=0)
 
 
+class SetAlarm(_Model):
+    """An alarm set before the request (M2-06): `alarm.set`'s arguments."""
+
+    time: str
+    day: Literal["today", "tomorrow"] | None = None
+    date: str | None = None
+
+
 class WebResult(_Model):
     title: str
     url: str
@@ -118,6 +126,7 @@ class Case(_Model):
     history: list[Exchange] = Field(default_factory=list)  # earlier turns, without tools
     memory: list[str] = Field(default_factory=list)  # facts Jarvis knows
     timers: list[RunningTimer] = Field(default_factory=list)  # timers already running
+    alarms: list[SetAlarm] = Field(default_factory=list)  # alarms already set (M2-06)
     # The household's lists before the request (M2-05): list name -> items.
     lists: dict[str, list[str]] = Field(default_factory=dict)
     web_results: list[WebResult] | None = None  # what the web search finds
@@ -252,7 +261,10 @@ class Suite:
             reason = f"{case.expect.tool} is not available yet"
             return Outcome(case.category, case.input, case.trap, False, reason, skipped=True)
         memory = FactStore(":memory:")
-        timers = Timers(_no_ring, ring_interval_s=10, ring_timeout_s=300)
+        # The case's clock, for alarms too (M2-06): "7 h" is the morning after NOW.
+        timers = Timers(
+            _no_ring, ring_interval_s=10, ring_timeout_s=300, clock=lambda: NOW.timestamp()
+        )
         try:
             for fact in case.memory:
                 memory.add(fact, case.lang)
@@ -269,6 +281,7 @@ class Suite:
                 max_per_turn=self.config.tools.max_per_turn,
             )
             await _fill_lists(registry, case)
+            await _set_alarms(registry, case)
             conversation = Conversation(
                 system_prompt(
                     self.core,
@@ -330,6 +343,19 @@ async def _fill_lists(registry: ToolRegistry, case: Case) -> None:
             )
             if outcome.status is not ToolStatus.DONE:
                 raise CaseError(f"{case.input!r}: cannot set up the list {name!r}")
+
+
+async def _set_alarms(registry: ToolRegistry, case: Case) -> None:
+    """The case's alarms, through `alarm.set`: not counted as the case's calls."""
+    for alarm in case.alarms:
+        request = ToolCallRequest(
+            id="c_alarm", name="alarm_set", arguments=alarm.model_dump(exclude_none=True)
+        )
+        _, outcome = await registry.run(
+            request, conversation_id="c_eval", profile_id=None, lang=case.lang
+        )
+        if outcome.status is not ToolStatus.DONE:
+            raise CaseError(f"{case.input!r}: cannot set the alarm {alarm.time!r}")
 
 
 def _bare_registry(config: JarvisConfig) -> ToolRegistry:

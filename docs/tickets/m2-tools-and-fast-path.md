@@ -453,13 +453,48 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Fast path.** The grammar covers the simple forms.
 - **Data rights.** The timers plugin's `export` and `erase(profile_id)` (M2-03) cover the alarms too. Alarms and timers store their `profile_id`, so that both tools filter by person once M3 knows who speaks.
 
+**What changed**
+- **Alarms are timers of kind `alarm`** (`services/scheduler/timers.py`): the same file, rings, "stop" and restart rules. The file gains `kind`, `profile_id` and `device_id` columns, added to an older file in place. An alarm's key is its moment, so setting the same alarm twice keeps one (`alarm.already`).
+- **The moment** (`services/scheduler/alarms.py`): `alarm_moment` turns a time of day, "today", "tomorrow" or a date into a moment in the household's zone. A time already past today is tomorrow, even with "today". A date before today is refused (`alarm.past`), as is one more than 7 days ahead (`alarm.too_far`). The local time is kept across a summer-time change; a time the clocks skip (02:30 on the spring change) rings just after the jump (03:30).
+- **Policy.** The alarm tools have their own category, `alarms`, denied to guests as the spec's table says ("timers only"): a guest could otherwise cancel someone's wake-up. "Stop" (`timer.stop`) stays in `timers`, so anyone can silence a ringing alarm.
+- **"Arrête l'alarme"** and "coupe le réveil" are "stop" words (`intent.stop`): they silence a ringing alarm without the model. `alarm.cancel` with neither time nor day cancels the alarm ringing, if one is, rather than asking between it and tomorrow's.
+- **Three tools** in the timers plugin: `alarm.set` (`time` "HH:MM", `day` or `date`), `alarm.list` (`day`: all, today, tomorrow; it returns what to say, "demain à 7 h", and the date, not "07:00", which the model read out as written) and `alarm.cancel` (`time` or "any", `day`, `date`). With several alarms matching, `alarm.cancel` cancels none and asks which (`alarm.which`, status `failed`). Jarvis now offers 14 tools, within the budget of 16.
+- **Rings** say the time ("C'est l'heure de votre alarme de 7 h.": the time it was set for, true at every repeat), late (`alarm.late`) or missed (`alarm.missed`) after a restart. "Stop" says `alarm.stopped`. Ring events carry the alarm's `profile_id` and `device_id`. Today `ToolContext.device_id` is always empty (one device); routing a ring to its device comes with the satellites.
+- **Data rights.** `timer.export` and `timer.erase(profile_id)` cover the person's timers and alarms, and those without an owner: all of them until M3. Exported alarms have `kind: alarm` and no label. Known limit for M3: a second person setting an alarm at the same minute gets `alarm.already`, and the alarm keeps the first person as owner.
+- **A week ahead** is said "mardi prochain", not "mardi", which would sound like today.
+- **Fast path.** Two new slots: `{clock}`, a time of day read with the grammar file's `clock` section (hour words, "midi", "et demie", "moins le quart", "du soir", "pm"), and `{day}`, one of the phrases of its `days` section ("demain"). Anything else after the time fails the match: "à 7 h pour aller courir", "tous les jours", "lundi" go to the model. `alarm.list` has a locale template (`alarm.one`, `alarm.some`, `alarm.ringing`).
+- **Evaluation.** A new `alarms` category (21 cases) and a case field `alarms` that sets alarms before the request. The suite's timers run on its clock (`NOW`), so "7 h" is the next morning. The alarm decoys of the selection suite are removed: the tools are real.
+
+**After review**
+- Guests denied the alarm tools (above); "arrête l'alarme" is "stop".
+- The ring says the time the alarm was set for, true at every repeat, not "Il est 7 h".
+- "Du matin" and "du soir" apply to the hour said, before "moins le quart" moves it ("12 h moins le quart de l'après-midi" is 11:45). "Midi et demie", "minuit et quart" are read; "0 h du soir" is refused. The pattern without a verb needs "une" ("mon réveil pour demain à 7 h ?" may be a question).
+- Tests: erasure in the file across a restart, a time the autumn change repeats, the case field `alarms`.
+- Moving an alarm: `alarm.set` takes `replaces`, the old time, and cancels that alarm once the new one is set. A description asking the model to cancel the old one made it cancel and stop, leaving no alarm (full suite run, below); one call cannot do that.
+- Open: alarms stop ringing after `timers.ring_timeout_s` (300 s), as timers do, where the spec says "until stop".
+
+**Second review**
+- "Coupe le réveil", "arrête l'alarme", "turn off the alarm" (`intent.stop_alarm`) are "stop" only while something rings. With nothing ringing they mean "cancel it" and reach the model; before, Jarvis said nothing and tomorrow's alarm stayed.
+- `replaces` matching no alarm, or several, keeps the new alarm, cancels none and says so (`alarm.not_found`, `alarm.which`).
+- The false-claim guard (P-06) learns alarms: "je vous réveillerai à 7 h" without `alarm.set` says `alarm.not_set`. After `alarm.list`, the same words describe an existing alarm and pass.
+- With 12, 0, "midi" or "minuit", "du matin", "du soir", "pm", "at night" go to the model ("12 at night" was set for noon).
+- A timer days ahead rechecks the wall clock every minute: a clock corrected after it was set (NTP at boot, a suspended machine) moves the alarm with it.
+- `day` and `date` together are refused. English cancels "the alarm for tomorrow" on the fast path. A test pins the categories: `timer.stop` in `timers`, the alarm tools in `alarms`.
+- Limits for M3: `alarm.cancel` and `replaces` ignore who asks; Jarvis's capabilities tell a guest it manages alarms. In English, "set an alarm for 5" is 05:00 on the fast path.
+
+**Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
+- `alarms`, 3 runs: 100% (63/63) after `replaces`; 97% (61/63) on the final code, traps 100%; 8 of 21 answered by the fast path. The two failures: "06:30" said for "6 h 30" once, and "Change mon réveil de 7 h à 7 h 30" once cancelled 7 h before setting 7 h 30 with `replaces` (the alarms end right; the answer adds "Je ne trouve pas cette alarme").
+- The whole suite on the final code: 99% (363/367), traps 98%, `alarms` 100%. Failures: the two on main ("Combien de temps pour le gâteau ?", "efface le tableau") and two cake cases ("Combien de temps avant que le gâteau soit prêt ?", "Le gâteau cuit pendant 30 minutes…") that passed in the run before, with the same tools: variance at temperature 1.0.
+- The whole suite, before `replaces`: 99% (363/367), traps 99%. Failures: two already failing on main ("Combien de temps pour le gâteau ?", the "efface le tableau" trap); "Mon réveil sonne à quelle heure demain ?" answered "06:30" once; "Change mon réveil de 7 h à 7 h 30" cancelled without setting, fixed by `replaces`.
+- The grammar takes 0.01 to 0.02 ms per request with the alarm patterns. Latency was not measured: the GPU limit makes it meaningless, and the prompt's three new tools are measured by M2-08.
+
 **Acceptance criteria**
-- [ ] With a fake clock, unit tests cover:
+- [x] With a fake clock, unit tests cover (`tests/plugins/test_alarms.py`):
   - today or tomorrow, and an explicit past date refused;
   - after a restart, a late ring within 10 minutes, or a dropped alarm beyond;
-  - a summer-time change.
-- [ ] Grammar tests for the fast-path forms.
-- [ ] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%.
+  - a summer-time change (both changes, and a skipped time).
+- [x] Grammar tests for the fast-path forms, with near misses in both languages.
+- [x] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%: 97% over 3 runs.
 
 ## M2-07 — Reminders
 

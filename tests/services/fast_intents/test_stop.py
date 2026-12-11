@@ -18,7 +18,14 @@ def test_stop_words(text: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["Arrête le minuteur des pâtes.", "Stop ou encore ?", "Quelle heure est-il ?", "", "Jarvis"],
+    [
+        "Arrête le minuteur des pâtes.",
+        "Stop ou encore ?",
+        "Quelle heure est-il ?",
+        "",
+        "Jarvis",
+        "Coupe le réveil.",
+    ],  # only while it rings: `intent.stop_alarm` (M2-06)
 )
 def test_other_requests_go_to_the_model(text: str) -> None:
     assert not is_stop(text, "fr", "Jarvis")

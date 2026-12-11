@@ -41,7 +41,7 @@ from jarvis.satellite.end_of_speech import EndOfSpeech, how_to_speak, make_captu
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
-from jarvis.services.fast_intents.stop import is_stop
+from jarvis.services.fast_intents.stop import is_command, is_stop
 from jarvis.services.fast_intents.trial import is_trial
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
@@ -353,7 +353,10 @@ class Talk:
             stt_confidence=transcript.confidence,
         )
         # Commands without the model; written before speaking, which a key press may cut.
-        if is_stop(question, lang, self._name):
+        # "Coupe le réveil" stops a ring; with nothing ringing, it is a request (M2-06).
+        if is_stop(question, lang, self._name) or (
+            self._ringing() and is_command(question, "intent.stop_alarm", lang, self._name)
+        ):
             said = await self._stop(lang)
             self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
 
@@ -508,6 +511,11 @@ class Talk:
                 self._print(f"(trial log: {last.id})")
                 text = t("trial.noted", lang)
         return text
+
+    def _ringing(self) -> bool:
+        """Whether a ring was heard recently enough to be still ringing."""
+        now = time.monotonic()
+        return any(now - heard < self._ring_gone_s for _, heard in self._rings.values())
 
     async def _stop(self, lang: str) -> dict[str, str]:
         """ "Stop" without the model (ADR 0018): the speech is already cut and the local

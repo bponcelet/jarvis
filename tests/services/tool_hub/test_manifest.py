@@ -160,12 +160,19 @@ def test_the_repository_manifests_load() -> None:
         "timer.stop",
         "timer.export",
         "timer.erase",
+        "alarm.set",
+        "alarm.list",
+        "alarm.cancel",
     }
     assert all(not tool.egress for tool in timers.tools)  # nothing leaves the house
     # Rings are events, and "stop" calls the hidden stop tool (M2-03).
     assert timers.events and timers.stop == "timer.stop"
     hidden = [tool.name for tool in timers.tools if tool.hidden]
     assert hidden == ["timer.stop", "timer.export", "timer.erase"]  # spec, section 6
+    categories = {tool.name: tool.category for tool in timers.tools}
+    # Guests may stop any ring, never touch someone's alarm (M2-06, spec section 7).
+    assert categories["timer.stop"] == "timers"
+    assert {categories[n] for n in ("alarm.set", "alarm.list", "alarm.cancel")} == {"alarms"}
     stop = next(tool for tool in timers.tools if tool.name == "timer.stop")
     assert stop.timeout_s == 2  # "stop" is confirmed at once, or not at all
 

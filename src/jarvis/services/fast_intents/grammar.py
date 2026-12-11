@@ -30,7 +30,9 @@ FILE = "fast_intents.yaml"
 # Slots that hold a name: a timer's label, a list and its item. Each has its rules in the
 # grammar file, under the slot's name in plural ("labels", "lists", "items").
 NAMES = ("label", "list", "item")
-SLOTS = ("duration", *NAMES)
+# A time of day ("7 h", "six heures et demie", "midi") and a day ("demain"), for alarms
+# (M2-06): their words are in the grammar file, under `clock` and `days`.
+SLOTS = ("duration", "clock", "day", *NAMES)
 UNITS = {"hour": 3600, "minute": 60, "second": 1}
 MAX_SECONDS = 24 * 3600  # the timers plugin's bound
 
@@ -81,6 +83,17 @@ class NameRules:
 
 
 @dataclass(frozen=True)
+class ClockRules:
+    """How a time of day is said: "7 h", "sept heures et quart", "midi", "6 h du soir"."""
+
+    hour_words: tuple[tuple[str, ...], ...] = ()  # "h", "heures", "o' clock"
+    named: Mapping[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
+    minutes: Mapping[tuple[str, ...], int] = field(default_factory=dict)  # "et quart": 15
+    morning: tuple[tuple[str, ...], ...] = ()
+    evening: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
 class Grammar:
     lang: str
     intents: tuple[_Intent, ...]
@@ -94,6 +107,8 @@ class Grammar:
     phrases: dict[tuple[str, ...], float]
     decimal: str = "."
     lists: dict[str, list[tuple[str, ...]]] = field(default_factory=dict)
+    clock: ClockRules = field(default_factory=ClockRules)
+    days: dict[tuple[str, ...], str] = field(default_factory=dict)  # "demain": "tomorrow"
 
 
 def match(text: str, lang: str, assistant_name: str = "") -> FastCall | None:
@@ -138,6 +153,16 @@ def _arguments(
         if seconds is None:
             return None
         arguments["minutes"] = seconds / 60
+    if slots.get("clock") is not None:
+        clock = _clock(str(slots["clock"]).split(), grammar)
+        if clock is None:
+            return None
+        arguments["time"] = clock
+    if slots.get("day") is not None:
+        day = grammar.days.get(tuple(str(slots["day"]).split()))
+        if day is None:
+            return None
+        arguments["day"] = day
     for slot in NAMES:
         if slots.get(slot) is not None:
             rules = grammar.names.get(slot, NameRules())
@@ -218,6 +243,61 @@ def _duration(said: list[str], grammar: Grammar) -> float | None:
             if i == len(said):
                 return None
     return total if 1 <= total <= MAX_SECONDS else None
+
+
+def _clock(said: list[str], grammar: Grammar) -> str | None:
+    """ "HH:MM" for a time of day ("7 h 30", "sept heures et demie", "midi", "6 h du soir",
+    "seven thirty pm"), or None when it is not one."""
+    rules = grammar.clock
+    if tuple(said) in rules.named:
+        named_hour, named_minute = rules.named[tuple(said)]
+        return f"{named_hour:02d}:{named_minute:02d}"
+    half = None
+    for name, phrases in (("am", rules.morning), ("pm", rules.evening)):
+        for phrase in phrases:
+            if len(said) > len(phrase) and tuple(said[-len(phrase) :]) == phrase:
+                said, half = said[: -len(phrase)], name
+                break
+        if half:
+            break
+    hour, i = _hour(said, grammar)
+    if hour is None:
+        return None
+    # "du matin", "du soir" qualify the hour as said, before "moins le quart" moves it.
+    # With 12, 0 or "midi", they confuse people too ("12 at night", "12 h du soir",
+    # "midi du matin"): the model asks rather than the fast path guessing.
+    if half and not 1 <= hour <= 11:  # midi and minuit are 12 and 0
+        return None
+    if half == "pm":
+        hour += 12
+    minute = 0
+    rest = said[i:]
+    if tuple(rest) in rules.minutes:
+        minute = rules.minutes[tuple(rest)]
+        if minute < 0:  # "sept heures moins le quart"
+            hour, minute = (hour - 1) % 24, 60 + minute
+    elif rest:
+        value, end = _number(rest, 0, grammar)
+        if value is None or end != len(rest) or value != int(value) or not 0 <= value <= 59:
+            return None
+        minute = int(value)
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _hour(said: list[str], grammar: Grammar) -> tuple[int | None, int]:
+    """The hour said first ("7 h", "sept heures", "midi") and where the rest starts."""
+    rules = grammar.clock
+    for phrase, (hour, minute) in rules.named.items():  # "midi et demie": "midi", then
+        if minute == 0 and tuple(said[: len(phrase)]) == phrase:
+            return hour, len(phrase)
+    value, i = _number(said, 0, grammar)
+    if value is None or value != int(value) or not 0 <= value <= 23:
+        return None, 0
+    for phrase in rules.hour_words:
+        if tuple(said[i : i + len(phrase)]) == phrase:
+            i += len(phrase)
+            break
+    return int(value), i
 
 
 def _number(said: list[str], i: int, grammar: Grammar) -> tuple[float | None, int]:
@@ -306,11 +386,18 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
         for unit, text in (durations.get("units") or {}).items()
         for phrase in _phrases(text)
     }
+    days = {
+        phrase: str(day)
+        for day, phrases in (data.get("days") or {}).items()
+        for phrase in _phrases(phrases)
+    }
+    # A day is one of its phrases, not any words: "à 7 h demain" cuts after "7 h".
+    slot_words = {**lists, "day": list(days)}
     intents = tuple(
         _Intent(
             tool=str(tool),
             arguments=dict(spec.get("arguments") or {}),
-            patterns=tuple(_compile(p, lists) for p in spec["patterns"]),
+            patterns=tuple(_compile(p, slot_words) for p in spec["patterns"]),
         )
         for tool, spec in (data.get("intents") or {}).items()
     )
@@ -329,6 +416,28 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
         phrases=_table(durations.get("phrases")),
         decimal=str(durations.get("decimal", ".")),
         lists=lists,
+        clock=_clock_rules(data.get("clock") or {}),
+        days=days,
+    )
+
+
+def _clock_rules(rules: Mapping[str, Any]) -> ClockRules:
+    def times(entries: Mapping[str, Any]) -> dict[tuple[str, ...], tuple[int, int]]:
+        found = {}
+        for phrase, value in entries.items():
+            hours, _, minutes = str(value).partition(":")
+            found[tuple(words(str(phrase)))] = (int(hours), int(minutes or 0))
+        return found
+
+    def longest(key: str) -> tuple[tuple[str, ...], ...]:
+        return tuple(sorted(_phrases(rules.get(key, "")), key=len, reverse=True))
+
+    return ClockRules(
+        hour_words=longest("hour_words"),
+        named=times(rules.get("named") or {}),
+        minutes={tuple(words(str(k))): int(v) for k, v in (rules.get("minutes") or {}).items()},
+        morning=longest("morning"),
+        evening=longest("evening"),
     )
 
 
@@ -388,6 +497,10 @@ def _compile(pattern: str, lists: Mapping[str, list[tuple[str, ...]]]) -> re.Pat
 
 
 def _slot(name: str, lists: Mapping[str, list[tuple[str, ...]]], pattern: str) -> str:
+    if name in SLOTS and name in lists:  # a slot of fixed phrases: {day}
+        phrases = sorted(lists[name], key=len, reverse=True)
+        options = "|".join("".join(re.escape(w) + " " for w in p) for p in phrases)
+        return rf"(?P<{name}>{options or '(?!)'})"
     if name in SLOTS:
         return rf"(?P<{name}>(?:\S+ )+?)"
     if name not in lists:

@@ -13,10 +13,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from jarvis.plugins import memory as memory_plugin
+from jarvis.plugins import time_and_timers
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import DataBlockFilter, Turn, clock_block, data_block
 from jarvis.services.policy.policy import Policy
+from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, PluginManifest, load_manifest
 from jarvis.services.tool_hub.plugin import (
     Handler,
@@ -531,6 +533,46 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     assert await said(current, "Rappelle-moi de sortir le gâteau dans 25 minutes") == [
         t("timer.not_started", "fr") + "\n"
     ]
+
+
+async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth() -> None:
+    # Second review of M2-06: "je vous réveillerai à 7 h" without `alarm.set`.
+    llm = ScriptedLLM(text("C'est noté, je vous réveillerai à 7 h."))
+    timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
+    manifest = load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml")
+    tools = ToolRegistry(Policy(), [(manifest, time_and_timers.create(services))])
+    memory = FactStore(":memory:")
+    current = Turn(
+        llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory
+    )
+    try:
+        assert await said(current, "Tu pourras me réveiller demain vers 7 h ?") == [
+            t("alarm.not_set", "fr") + "\n"
+        ]
+    finally:
+        await timers.close()
+
+
+async def test_an_alarm_described_after_listing_is_not_a_claim() -> None:
+    llm = ScriptedLLM(calls("alarm_list"), text("Oui, je vous réveillerai demain à 6 h 30."))
+    timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
+    manifest = load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml")
+    tools = ToolRegistry(Policy(), [(manifest, time_and_timers.create(services))])
+    memory = FactStore(":memory:")
+    current = Turn(
+        llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory
+    )
+    try:
+        said_ = await said(current, "Mon réveil est bien mis pour demain ?")
+        assert said_ == ["Oui, je vous réveillerai demain à 6 h 30.\n"]
+    finally:
+        await timers.close()
+
+
+async def no_ring(timer: Timer) -> None:
+    pass
 
 
 async def test_a_timer_claimed_without_the_timers_plugin_is_not_offered_back() -> None:
