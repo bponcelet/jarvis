@@ -101,7 +101,7 @@ Decisions taken after the tickets' review (2026-12-11):
 
 **Scope**
 - **`backends/wespeaker_onnx.py`.**
-  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on 2 CPU threads. It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
+  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on the CPU (`speaker_id.threads`: 4, since 2 threads miss the 50 ms criterion for 10 s; see Done). It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
   - Its `config.yaml` sets the front end: 80-band log-mel fbank, 25 ms frames, 10 ms shift, and 192 dimensions out. The fbank is computed in numpy, so the backend loads no torch. It uses no dither at inference.
   - The input scale, window and mean normalisation follow WeSpeaker's own code, which the ticket links.
   - At most the last `speaker_id.max_seconds` (10 s) of an utterance is embedded, so a 30 s utterance costs no more than a 10 s one. Spec section 5 (step 4) and ADR 0009, which say "the whole utterance", change.
@@ -145,7 +145,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **For M3-04: the threshold is wrong for this model.** At the configured 0.75 no other voice is accepted, but 34% of clean same-voice pairs are refused, and 100% of noisy ones.
   - M3-04 must set the threshold from enrolment and the family session, not keep 0.75.
   - The scores here are raw cosines; WeSpeaker's own scoring maps them to (cos + 1) / 2.
-- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk.
+- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk; Ben's confirmation of the ShareAlike point is pending.
 - **Configuration.** `ecapa-onnx`, the backend's earlier name, is still read, so existing configuration files keep working.
 
 ## M3-03 — Voice enrolment
@@ -158,7 +158,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **`jarvis enrol <name>`**, run by a parent for anyone (no consent step: Ben's decision). It runs with Jarvis stopped, so the wake word does not answer on the same microphone; it says so if the microphone is busy.
   - Jarvis shows a sentence from `locales/<lang>/enrol.yaml`. The person reads it with the key held, or after the wake word, and Jarvis embeds it in memory.
   - This repeats for 5 sentences.
-  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score and the date. The audio is dropped right after embedding.
+  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score, the date and the model it came from (`speaker_id.model_sha256`, ADR 0020). The audio is dropped right after embedding. Voiceprints of another model are never compared; Jarvis says who must enrol again.
 - **Quality checks.** Jarvis says what is wrong, and the person repeats the sentence:
   - too short: under 1.5 s of speech;
   - too quiet;

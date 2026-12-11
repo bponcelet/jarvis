@@ -157,14 +157,18 @@ async def _eval_speakers(config: JarvisConfig) -> int:
         return await encoder.embed(AudioChunk(samples, CAPTURE_SAMPLE_RATE))
 
     print(f"Speakers: {len(speakers.VOICES)} Kokoro voices, {len(sentences)} sentences each")
-    run = await speakers.run_speakers(
-        render,
-        embed,
-        sentences,
-        threshold=config.speaker_id.threshold,
-        model=config.speaker_id.model if config.speaker_id.backend != "fake" else "fake",
-        progress=lambda line: print(f"  {line}", flush=True),
-    )
+    try:
+        run = await speakers.run_speakers(
+            render,
+            embed,
+            sentences,
+            threshold=config.speaker_id.threshold,
+            model=config.speaker_id.model if config.speaker_id.backend != "fake" else "fake",
+            progress=lambda line: print(f"  {line}", flush=True),
+        )
+    except (EngineUnavailableError, ValueError) as exc:  # Kokoro or the encoder failed
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
     print(speakers.report(run))
     print(f"Saved to {speakers.save(run)}")
     return 0

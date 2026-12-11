@@ -121,3 +121,13 @@ def test_the_backend_never_imports_torch() -> None:
 
 def test_the_old_backend_name_still_reads() -> None:
     assert SpeakerIdSettings(backend="ecapa-onnx").backend == "wespeaker-onnx"  # type: ignore[arg-type]
+
+
+def test_a_vector_of_another_size_is_refused() -> None:
+    class Wide:
+        def run(self, outputs: object, feeds: dict[str, np.ndarray]) -> list[np.ndarray]:
+            return [np.ones((1, 256), np.float32)]
+
+    encoder = WespeakerEncoder(Wide())  # type: ignore[arg-type]
+    with pytest.raises(EngineUnavailableError, match="256 values, not 192"):
+        encoder.embed_now(np.ones(16_000, np.float32))

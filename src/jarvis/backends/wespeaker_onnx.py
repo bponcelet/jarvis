@@ -101,16 +101,22 @@ class Session(Protocol):
     def run(self, outputs: None, feeds: dict[str, Any]) -> list[Any]: ...
 
 
+DIMENSION = 192  # the ECAPA-TDNN models' embedding size (the model's config.yaml)
+
+
 class WespeakerEncoder:
     """`SpeakerEncoder` over WeSpeaker's ECAPA-TDNN ONNX model."""
 
-    def __init__(self, session: Session, *, max_seconds: float = 10.0) -> None:
+    def __init__(
+        self, session: Session, *, max_seconds: float = 10.0, dimension: int = DIMENSION
+    ) -> None:
         self._session = session
         self._max_samples = int(max_seconds * CAPTURE_SAMPLE_RATE)
+        self._dimension = dimension
 
     @property
     def dimension(self) -> int:
-        return 192
+        return self._dimension
 
     @classmethod
     def load(
@@ -125,7 +131,8 @@ class WespeakerEncoder:
             raise EngineUnavailableError(f"speaker model unavailable: {exc}") from exc
         if _sha256(Path(path)) != settings.model_sha256:
             raise EngineUnavailableError(
-                f"speaker model {settings.model_file}: not the expected file (sha256)"
+                f"speaker model {settings.model_file}: not the expected file (sha256); "
+                f"delete {path} to download it again, or check speaker_id.model_sha256"
             )
         try:
             import onnxruntime
@@ -134,15 +141,23 @@ class WespeakerEncoder:
                 f"onnxruntime is not installed: run `{INSTALL_HINT}`"
             ) from exc
         options = onnxruntime.SessionOptions()
-        options.intra_op_num_threads = settings.threads
+        options.intra_op_num_threads = min(settings.threads, os.cpu_count() or 1)
         options.inter_op_num_threads = 1
+        # Idle threads sleep instead of spinning next to the wake word and the VAD.
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         try:
             session = onnxruntime.InferenceSession(
                 path, options, providers=["CPUExecutionProvider"]
             )
         except Exception as exc:
             raise EngineUnavailableError(f"speaker model unusable: {exc}") from exc
-        return cls(session, max_seconds=settings.max_seconds)
+        encoder = cls(session, max_seconds=settings.max_seconds)
+        # One embedding now: the first call is slower, and the first turn should not pay it.
+        # A model of another size fails here, not at someone's first words.
+        encoder.embed_now(
+            (0.1 * np.random.default_rng(0).standard_normal(CAPTURE_SAMPLE_RATE)).astype(np.float32)
+        )
+        return encoder
 
     async def embed(self, audio: AudioChunk) -> npt.NDArray[np.float32]:
         require_capture_rate(audio)
@@ -158,6 +173,10 @@ class WespeakerEncoder:
         except Exception as exc:
             raise EngineUnavailableError(f"speaker model failed: {exc}") from exc
         vector = np.asarray(vector, np.float32).reshape(-1)
+        if vector.size != self._dimension:
+            raise EngineUnavailableError(
+                f"speaker model gave {vector.size} values, not {self._dimension}"
+            )
         norm = float(np.linalg.norm(vector))
         if not math.isfinite(norm) or norm == 0.0:
             raise EngineUnavailableError("speaker model gave an empty embedding")

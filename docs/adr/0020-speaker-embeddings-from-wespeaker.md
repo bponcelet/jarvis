@@ -32,11 +32,11 @@ Ben chose the pretrained model. Training our own encoder is a project in itself,
 | --- | --- | --- |
 | The weights (Hugging Face repository) | Apache-2.0 (the repository's licence) | Allowed. Jarvis downloads them at first use and never redistributes them. |
 | WeSpeaker's documentation (`docs/pretrained.md`) | "The pretrained model in WeNet follows the license of it's corresponding dataset": for VoxCeleb, CC BY 4.0, citing mm.kaist.ac.kr | Attribution is owed: `NOTICE`. |
-| VoxCeleb2 (Oxford VGG's page, `vox2.html`) | "The provided VoxCeleb2 metadata is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License." The audio and video are no longer distributed; they were YouTube videos, whose rights stay with their owners. A privacy notice covers the people in them. Some VoxCeleb pages have said "for research purposes" | See the risk below. |
+| VoxCeleb2 (Oxford VGG's page, `vox2.html`) | "The provided VoxCeleb2 metadata is licensed under a Creative Commons Attribution-ShareAlike 4.0 International License." The audio and video are no longer distributed; they were YouTube videos, whose rights stay with their owners. A privacy notice covers the people in them. The pages read on 2026-12-11 have no "research purposes only" wording; M3's planning was told older copies of the dataset terms had it, which we did not find again | See the risk below. |
 | MUSAN (OpenSLR 17), noise used in training | CC BY 4.0 | Attribution: `NOTICE`. |
-| RIRS_NOISES (OpenSLR 28), reverberation used in training | Apache-2.0. It gathers the RWCP, REVERB 2014 and AIR impulse responses, and noises taken from MUSAN | Attribution: `NOTICE`. |
+| RIRS_NOISES (OpenSLR 28), reverberation used in training | Apache-2.0, as OpenSLR publishes the whole package. It gathers the RWCP, REVERB 2014 and AIR impulse responses, and noises taken from MUSAN; the licences of those parts were not checked one by one | Attribution: `NOTICE`. Low risk: training data of a model we download, never shipped by Jarvis. |
 
-**The risk, accepted by Ben for M3.**
+**The risk.** Ben accepted a VoxCeleb-pretrained model in M3's planning, on WeSpeaker's CC BY 4.0. The ShareAlike wording on Oxford's page was found afterwards, in M3-02: **Ben's confirmation is pending**, and this ADR is amended if he decides otherwise.
 - The two sources disagree. WeSpeaker says CC BY 4.0, while Oxford's page says CC BY-SA 4.0, and only for the metadata.
 - Whether model weights are an "adaptation" of the data that trained them is unsettled.
 - If they were, ShareAlike would apply to whoever redistributes the weights. Jarvis does not: each household downloads them from Hugging Face.
@@ -45,9 +45,11 @@ Ben chose the pretrained model. Training our own encoder is a project in itself,
 
 ## Alternative left for later
 
-The fallback is our own encoder, trained on Common Voice (CC0), the same way as the wake word. Common Voice's platform terms forbid re-identifying speakers, so this needs its own analysis: a model that tells voices apart, trained on volunteers who did not agree to that. The `SpeakerEncoder` contract and `speaker_id.backend` make the swap a configuration change.
+The fallback is our own encoder, trained on Common Voice (CC0), the same way as the wake word. Common Voice's platform terms forbid re-identifying speakers, so this needs its own analysis: a model that tells voices apart, trained on volunteers who did not agree to that. The `SpeakerEncoder` contract and `speaker_id.backend` make the swap a configuration change in code, but not for the household: voiceprints from one model mean nothing to another, even of the same size.
 
 ## Consequences
+
+- **Changing the model means enrolling again.** Each voiceprint records the model it came from (`speaker_id.model_sha256`, M3-03); a voiceprint of another model is never compared, and Jarvis says who must enrol again.
 
 - `speaker_id.backend` is `wespeaker-onnx`; `ecapa-onnx`, the earlier name, is still read.
 - `NOTICE` carries the attributions, and the licence allowlist has the model and its data.

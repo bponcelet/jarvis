@@ -33,7 +33,7 @@ from jarvis.wakeword import synthetic
 Floats = npt.NDArray[np.float32]
 
 SENTENCES = Path(__file__).resolve().parents[3] / "evals" / "speakers" / "fr.yaml"
-RESULTS = Path("evals/results/speakers.md")
+RESULTS = SENTENCES.parents[1] / "results" / "speakers.md"
 NOISE_SNR_DB = 10.0
 # One speaker under two names in Kokoro (style vectors correlated at 0.97, M1-07): only
 # the first name of each is kept, or "another voice" would be the same person.
@@ -223,7 +223,7 @@ def save(run: SpeakersRun, path: Path = RESULTS) -> Path:
             "(M3-10) is the target.\n\n"
             "| Date (UTC) | Model | Voices | Sentences | Clean identified | Clean EER "
             "| Noisy identified | Noisy EER | Threshold | Clean at threshold "
-            "| Noisy at threshold | Median |\n"
+            "| Noisy at threshold | Embedding (median) |\n"
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
             encoding="utf-8",
         )

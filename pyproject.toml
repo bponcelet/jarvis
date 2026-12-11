@@ -102,7 +102,13 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Jarvis loads no torch (ADR 0020: the speaker front end is numpy). A backend that ever
+# needs it adds a per-file ignore here, which a review then sees.
+"torch".msg = "no torch in Jarvis (ADR 0020); vendor code only in backends/ (AGENTS rule 1)"
+"torchaudio".msg = "no torchaudio in Jarvis (ADR 0020): the fbank is numpy"
 
 [tool.ruff.lint.per-file-ignores]
 # Phonetic symbols (IPA) are the point of these files, not look-alike letters.

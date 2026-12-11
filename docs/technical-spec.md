@@ -539,7 +539,9 @@ wake_word:
   reply_after_s: 1.0         # the name alone: "Oui ?" after this long without speech
 speaker_id:
   backend: wespeaker-onnx
-  threshold: 0.75
+  threshold: 0.75            # to be calibrated in M3-04: equal error at 0.57 on Kokoro voices
+  threads: 4                 # CPU threads; 2 take 57 ms for 10 s, over the 50 ms budget
+  max_seconds: 10.0          # only the utterance's last 10 s are embedded
 household:
   quiet_hours: ["21:30", "07:00"]   # a top-level key before M2-07, still read (not both);
                                     # environment: JARVIS__HOUSEHOLD__QUIET_HOURS
