@@ -364,6 +364,17 @@ def test_french_list_read(question: str, name: str) -> None:
         "Ajoute du lait à la liste de courses de",
         "Ajoute à la liste de courses.",
         "Ajoute le pain que j'ai oublié hier soir à la liste de courses.",
+        # Review of M2-05: a negation, a demonstrative, someone else's, or a list that is
+        # not the household's.
+        "Mets pas de pain sur la liste de courses.",
+        "Ajoute plus de lait à la liste de courses.",
+        "Ajoute ce film à ma liste de films à voir.",
+        "Ajoute cette chanson à ma liste de lecture.",
+        "Ajoute ce numéro à la liste noire.",
+        "Ajoute ton avis à la liste de courses.",
+        "Ajoute du lait à la liste de courses aussi.",
+        "Ajoute du lait à la liste des courses et pain.",
+        "Inscris mon fils sur la liste d'attente.",
     ],
 )
 def test_list_near_misses_go_to_the_model(question: str) -> None:
@@ -388,7 +399,30 @@ def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> N
 @pytest.mark.parametrize(
     "question",
     ["I have a long list of things to do.", "Add milk and eggs to the shopping list.",
-     "Add that to the list."],
+     "Add that to the list.", "Add no milk to the shopping list.",
+     "Add these to the shopping list.", "Add those eggs to the shopping list.",
+     "Add milk to the shopping list too.", "Add this song to my play list."],
 )  # fmt: skip
 def test_english_list_near_misses(question: str) -> None:
     assert call(question, "en") is None
+
+
+def test_a_word_list_named_like_a_slot_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "xx").mkdir()
+    (tmp_path / "xx" / "fast_intents.yaml").write_text(
+        "words:\n  list: 'a|b'\nintents: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(GrammarError, match="slot"):
+        load_grammar("xx", tmp_path)
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_the_fast_path_and_the_lists_plugin_drop_the_same_determiners(lang: str) -> None:
+    """Else "mes lunettes" said to the model and "lunettes" from the fast path would be
+    two items (review of M2-05)."""
+    from jarvis.shared.i18n import t
+
+    grammar = load_grammar(lang)
+    assert grammar is not None
+    plugin = {tuple(words(phrase)) for phrase in t("list.determiners", lang).split("|")}
+    assert set(grammar.names["item"].determiners) == plugin

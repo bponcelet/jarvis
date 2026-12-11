@@ -5,3 +5,4 @@
 | Date (UTC) | Embedding model | Tools | Budget | Texts | Cases | Recall | Median | p95 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-10T18:16 | intfloat/multilingual-e5-small | 16 | 8 | 9eb9a1722141 | 211 | 211/211 (100.0%) | 6.5 ms | 8.0 ms |
+| 2026-12-11T07:24 | intfloat/multilingual-e5-small | 16 | 8 | bf601cb7180e | 234 | 234/234 (100.0%) | 6.7 ms | 8.6 ms |

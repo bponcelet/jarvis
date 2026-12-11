@@ -35,8 +35,9 @@ tools:
       required: [list, item]
   - name: list.read
     description: >-
-      Read a household list, when the user asks what is on it. Never call it to check
-      an item you just added or removed: that is confirmed already.
+      Read one of the household's own lists (shopping, chores), when the user asks what
+      is on it; lists about the world (best-sellers, a ranking) are not here. Never call
+      it to check an item you just added or removed: that is confirmed already.
     examples:
       fr: [Qu'y a-t-il sur la liste de courses, Lis-moi la liste des tâches]
       en: [What's on the shopping list, Read me the to-do list]

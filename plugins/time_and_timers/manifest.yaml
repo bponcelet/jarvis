@@ -16,6 +16,9 @@ tools:
     description: >-
       Current local date and time of the household. Use it for any question about the
       time, the date or the day of the week.
+    examples:               # help choose the tools of a turn, never shown (M2-01)
+      fr: [Il est quelle heure, On est quel jour aujourd'hui, Quelle est la date]
+      en: [What time is it, What day is it today]
     category: info
     side_effect: none       # none | reversible | irreversible
     egress: []              # nothing leaves the house
@@ -65,6 +68,9 @@ tools:
     description: >-
       List the running timers with the time left on each, when the user asks about them.
       Never call it to check a timer you just started: its start is confirmed already.
+    examples:
+      fr: [Il reste combien de temps sur le minuteur, Où en est le minuteur du four]
+      en: [How long is left on the timer, How are my timers doing]
     category: timers
     side_effect: none
     egress: []
