@@ -81,22 +81,20 @@ list.removed: "Retiré de la liste {list} : {item}."
 list.not_found: "Je ne trouve pas {item} sur la liste {list}."
 list.not_found_anywhere: "Je ne trouve {item} sur aucune liste."
 list.which: "Sur la liste {list}, il y a {choices}. Lequel dois-je retirer ?"
-list.which_list_remove: "Je trouve {item} sur plusieurs listes : {choices}. Sur laquelle dois-je le retirer ?"
-list.did_you_mean: "Je ne trouve pas {item} sur la liste {list}. Vouliez-vous dire {choices} ?"
 list.full: "La liste {list} est pleine : retirez d'abord quelque chose."
 list.which_list: "Sur quelle liste dois-je l'ajouter ?"
 list.too_many: "J'ai déjà trop de listes pour en commencer une autre."
+list.no_list: "Je n'ai pas de liste {list}."
 list.empty: "La liste {list} est vide."
 list.items: "Sur la liste {list} : {items}."
 list.items_more: "Sur la liste {list} : {items}, et {count} de plus."
 # Ce qui entoure le nom d'une liste ou un article, retiré avant de les comparer.
 list.name_prefixes: "la liste des|la liste de|la liste du|la liste d'|ma liste des|ma liste de|ma liste du|ma liste d'|notre liste des|notre liste de|notre liste du|notre liste d'|liste des|liste de|liste du|liste d'|la liste|ma liste|notre liste|liste|les|la|le|l'|mes|ma|mon|nos|notre"
 list.name_suffixes: "liste"
-list.determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|encore du|encore de la|encore des|encore|mon|ma|mes|notre|nos"
+list.determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|encore du|encore de la|encore des|encore"
 
 # Le mot qui relie les deux derniers éléments d'une énumération : « lait, pain et œufs ».
 and: "et"
-or: "ou"
 
 # Durées dites à voix haute.
 duration.one_second: "une seconde"

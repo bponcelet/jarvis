@@ -17,7 +17,6 @@ from __future__ import annotations
 import difflib
 import re
 import sqlite3
-import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -117,9 +116,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             "items": items,
             "lists": [other.name for other in store.lists()],
         }
-        # The summary is what the model reads first: "est vide" was said of the best-sellers.
-        summary = f"{len(items)} items" if named else "the household has no list of that name"
-        return ToolOutcome(ToolStatus.DONE, summary, data)
+        return ToolOutcome(ToolStatus.DONE, f"{len(items)} items", data)
 
     async def list_remove(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         args = _Item.model_validate(arguments)
@@ -128,30 +125,24 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         if not text:
             return ToolOutcome(ToolStatus.FAILED, "no item")
         named = store.find(key(name)) if name else None  # unnamed: every list is searched
-        tier, found = matches(store.entries(named.id), text) if named else (UNSURE, [])
-        if not found or tier == UNSURE:
-            # "Enlève le vélo" said of the wrong list, or of none: the list that has it,
-            # by the surest match. A near spelling is never taken from another list.
-            best = _surest(store, text)
-            if len(best) > 1:
-                choices = spoken_list([other.name for other, _ in best], lang, "or")
-                said = t("list.which_list_remove", lang, item=text, choices=choices)
-                return _failed("on several lists: nothing removed", said)
-            if best:
-                (named, found), tier = best[0], SURE
-        if named is None:
-            return _failed("not found", t("list.not_found_anywhere", lang, item=text))
-        if not found:
+        found: Sequence[Entry] = matches(store.entries(named.id), text) if named else ()
+        if not found:  # "enlève le vélo" said of the wrong list: the one that has it
+            elsewhere = [
+                (other, hits)
+                for other in store.lists()
+                if (hits := matches(store.entries(other.id), text))
+            ]
+            if len(elsewhere) == 1:
+                named, found = elsewhere[0]
+        if named is None or not found:
+            if named is None:
+                return _failed("not found", t("list.not_found_anywhere", lang, item=text))
             return _failed("not found", t("list.not_found", lang, list=named.name, item=text))
-        if tier == UNSURE:  # "poires" for "poivre", "lait de coco" for "lait": asked
-            choices = spoken_list([entry.text for entry in found], lang, "or")
-            said = t("list.did_you_mean", lang, list=named.name, item=text, choices=choices)
-            return _failed("unsure: nothing removed", said)
         if len(found) > 1:
             choices = spoken_list([entry.text for entry in found], lang)
             said = t("list.which", lang, list=named.name, choices=choices)
             return _failed("ambiguous: nothing removed", said)
-        store.remove(found[0].id)  # a list left empty goes: `list.add` makes it again
+        store.remove(found[0].id)
         said = t("list.removed", lang, list=named.name, item=found[0].text)
         return ToolOutcome(ToolStatus.DONE, "item removed", speech=said)
 
@@ -191,16 +182,6 @@ def _failed(summary: str, speech: str) -> ToolOutcome:
     return ToolOutcome(ToolStatus.FAILED, summary, speech=speech)
 
 
-def _surest(store: ListStore, text: str) -> list[tuple[Named, list[Entry]]]:
-    """The lists holding `text` by the surest match any list gives; never a guess."""
-    found = [(named, *matches(store.entries(named.id), text)) for named in store.lists()]
-    sure = [(named, tier, hits) for named, tier, hits in found if hits and tier < UNSURE]
-    if not sure:
-        return []
-    best = min(tier for _, tier, _ in sure)
-    return [(named, hits) for named, tier, hits in sure if tier == best]
-
-
 def _only(lists: Sequence[Named]) -> Named | None:
     return lists[0] if len(lists) == 1 else None
 
@@ -208,16 +189,16 @@ def _only(lists: Sequence[Named]) -> Named | None:
 # --- Names and items --------------------------------------------------------------------
 
 
-def _words(text: str) -> list[tuple[str, int, int]]:
-    """The words of `text`, compared casefolded, with where each starts and ends."""
+def _words(text: str) -> list[tuple[str, int]]:
+    """The words of `text`, compared casefolded, with where each starts in `text`."""
     return [
-        (found.group().casefold().translate(_APOSTROPHES), found.start(), found.end())
+        (found.group().casefold().translate(_APOSTROPHES), found.start())
         for found in _WORD.finditer(text)
     ]
 
 
 def _phrases(message: str, lang: str) -> list[tuple[str, ...]]:
-    phrases = (tuple(word for word, *_ in _words(p)) for p in t(message, lang).split("|"))
+    phrases = (tuple(word for word, _ in _words(p)) for p in t(message, lang).split("|"))
     return sorted((p for p in phrases if p), key=len, reverse=True)
 
 
@@ -227,16 +208,18 @@ def _strip(text: str, lang: str, *, prefixes: str, suffixes: str | None = None) 
     said = _words(text)
     start, end = 0, len(said)
     for phrase in _phrases(prefixes, lang):
-        if tuple(word for word, *_ in said[: len(phrase)]) == phrase:
+        if tuple(word for word, _ in said[: len(phrase)]) == phrase:
             start = len(phrase)
             break
     for phrase in _phrases(suffixes, lang) if suffixes else ():
-        if end - len(phrase) > start and tuple(w for w, *_ in said[-len(phrase) :]) == phrase:
+        if end - len(phrase) > start and tuple(w for w, _ in said[-len(phrase) :]) == phrase:
             end -= len(phrase)
             break
     if start >= end:
         return ""
-    return text[said[start][1] : said[end - 1][2]].strip()
+    last_word, last_start = said[end - 1]
+    stop = last_start + len(last_word)
+    return text[said[start][1] : stop].strip()
 
 
 def list_name(said: str, lang: str) -> str:
@@ -250,41 +233,32 @@ def item_text(said: str, lang: str) -> str:
 
 
 def key(text: str) -> str:
-    """How names and items are compared: case, accents, ligatures and plurals aside
-    ("Tâches" and "taches" are one list)."""
-    plain = "".join(
-        c
-        for c in unicodedata.normalize("NFKD", text.translate(_LIGATURES))
-        if not unicodedata.combining(c)
-    )
-    words = (word for word, *_ in _words(plain))
+    """How names and items are compared: case, ligatures and plurals aside."""
+    words = (word for word, _ in _words(text.translate(_LIGATURES)))
     return " ".join(word[:-1] if len(word) > 3 and word[-1] in "sx" else word for word in words)
 
 
-# How sure a match is: the same item; an item holding all the words asked ("le lait" for
-# "lait demi-écrémé"); or only a guess (a near spelling, or fewer words than asked), which
-# is asked about, never acted on (review of M2-05: "poires" removed "poivre").
-SAME, SURE, UNSURE = 0, 1, 2
-
-
-def matches(entries: Iterable[Entry], text: str) -> tuple[int, list[Entry]]:
-    """How sure, and the items `text` may name at that level."""
+def matches(entries: Iterable[Entry], text: str) -> list[Entry]:
+    """The items `text` may name: the same item; else those holding all its words, or
+    held whole in it ("lait" and "lait demi-écrémé"); else a near spelling."""
     entries = list(entries)
     wanted = key(text)
     same = [entry for entry in entries if entry.key == wanted]
     if same:
-        return SAME, same
+        return same
     asked = set(wanted.split())
-    holding = [entry for entry in entries if asked <= set(entry.key.split())]
-    if holding:
-        return SURE, holding
-    guesses = [
+    words = [
         entry
         for entry in entries
-        if set(entry.key.split()) <= asked
-        or difflib.SequenceMatcher(None, entry.key, wanted).ratio() >= FUZZY
+        if asked <= set(entry.key.split()) or set(entry.key.split()) <= asked
     ]
-    return UNSURE, guesses
+    if words:
+        return words
+    return [
+        entry
+        for entry in entries
+        if difflib.SequenceMatcher(None, entry.key, wanted).ratio() >= FUZZY
+    ]
 
 
 # --- Storage ----------------------------------------------------------------------------
@@ -353,12 +327,8 @@ class ListStore:
             )
 
     def remove(self, item_id: int) -> None:
-        """The item; its list too when it was the last one."""
         with self._db:
             self._db.execute("DELETE FROM list_item WHERE id = ?", (item_id,))
-            self._db.execute(
-                "DELETE FROM list WHERE id NOT IN (SELECT DISTINCT list_id FROM list_item)"
-            )
 
     def added_by(self, profile_id: str) -> list[Entry]:
         rows = self._db.execute(

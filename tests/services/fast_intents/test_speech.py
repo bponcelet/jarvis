@@ -76,9 +76,9 @@ def test_a_long_list_is_read_in_part() -> None:
     assert said == ("Sur la liste courses : " + ", ".join(items[:10]) + ", et 4 de plus.")
 
 
-def test_a_missing_list_is_left_to_the_model() -> None:
-    data = shopping(exists=False) | {"list": "best-sellers"}
-    assert list_speech(data, {"list": "best-sellers"}, "fr") is None
+def test_a_missing_list_is_said_missing() -> None:
+    data = shopping(exists=False) | {"list": "bricolage"}
+    assert list_speech(data, {"list": "bricolage"}, "fr") == "Je n'ai pas de liste bricolage."
 
 
 def test_a_list_in_english() -> None:

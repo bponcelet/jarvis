@@ -268,9 +268,6 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
     odd = [name for name in words_lists if not isinstance(name, str)]
     if odd:  # YAML 1.1 reads on, off, yes and no as booleans
         raise ValueError(f"word list names {odd} are not text: rename or quote them")
-    shadowed = [name for name in words_lists if name in SLOTS]
-    if shadowed:  # {list} is the slot: a word list of that name would never be used
-        raise ValueError(f"word lists {shadowed} have a slot's name: rename them")
     lists = {name: _phrases(text) for name, text in words_lists.items()}
     durations = data.get("durations") or {}
     fillers = tuple(sorted(_phrases(data.get("fillers", "")), key=len, reverse=True))

@@ -69,12 +69,11 @@ def _said(key: str, label: str, lang: str, **values: str) -> str:
 
 
 def list_speech(data: Mapping[str, Any], arguments: Mapping[str, Any], lang: str) -> str | None:
-    """ "Sur la liste courses : lait, pain et œufs." from `list.read`'s data. None for a
-    list the household does not have ("la liste des best-sellers"): the model answers."""
+    """ "Sur la liste courses : lait, pain et œufs." from `list.read`'s data."""
     name = str(data.get("list", ""))
     items = [str(item) for item in data.get("items", [])]
     if not data.get("exists"):
-        return None
+        return t("list.no_list", lang, list=name)
     if not items:
         return t("list.empty", lang, list=name)
     if len(items) > MAX_SAID:

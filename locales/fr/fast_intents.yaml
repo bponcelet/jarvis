@@ -3,7 +3,7 @@
 #
 # Text is compared in lower case, hyphens as spaces, an apostrophe ending its word
 # ("d'une" is "d' une"). In a pattern:
-#   [a b]    optional        (a|b c)  one of them      {name}  a word list below
+#   [a b]    optional        (a|b c)  one of them      {list}  a word list below
 #   {duration}, {label}, {list} and {item}   the slots, turned into the tool's arguments
 # The whole request must match a pattern, else it goes to the model.
 
@@ -40,18 +40,14 @@ labels:
 # A list's name, after "la liste de": "courses", "choses à faire" (M2-05).
 lists:
   determiners: "les|la|le|l'"
-  # "la liste de courses aussi", "la liste d'attente": not a household list.
-  not_words: "que|qu'|quand|si|s'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|de|des|du|d'|aussi|et|ou|encore|attente|lecture|noire|blanche|rouge"
+  not_words: "que|qu'|quand|si|s'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|de|des|du|d'"
   not_last: "à|au|aux|pour|et|ou"
   max_words: 3
 
 # An item: "du lait" is "lait". One item only: "du lait et des œufs" goes to the model.
 items:
-  # The same as list.determiners in messages.yaml, which the lists plugin strips.
-  determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|encore du|encore de la|encore des|encore|mon|ma|mes|notre|nos"
-  # A negation ("pas de pain"), a demonstrative or another's ("ce film", "ton avis"): the
-  # model handles it, with the conversation.
-  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|ceci|et|ou|puis|aussi|liste|pas|plus|jamais|rien|aucun|aucune|ni|ce|cet|cette|ces|celui|celle|ceux|celles|ton|ta|tes|son|sa|ses|votre|vos|leur|leurs"
+  determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|mon|ma|mes|notre|nos"
+  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|ceci|et|ou|puis|aussi|liste"
   not_last: "de|du|des|d'|à|au|aux|pour|et|ou|avec|sans"
   max_words: 4
   figures: true             # "6 œufs"

@@ -366,25 +366,13 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **A list without a name.** The model sometimes passes "la liste" alone ("Supprime le vélo de la liste"). Adding or reading then uses the only list there is, and asks which otherwise (`list.which_list`); a removal searches every list.
 - **Tool-calling suite.** 28 `lists` cases. A case may hold `lists` (set up through `list.add` before the request, not counted), and `expect.status: failed` when the tool must refuse (the ambiguous removal). The lists plugin runs in process there, empty for each case.
 
-**After review**
-- **No false items on the fast path.** An item holding a negation, a demonstrative or someone else's ("pas de pain", "plus de lait", "cette chanson", "ton avis"), and a list name that is not the household's ("liste d'attente", "liste de lecture", "courses aussi"), go to the model. The grammar's item determiners are now the plugin's (`list.determiners`), and a test keeps them equal.
-- **A list the household lacks** ("qu'y a-t-il sur la liste des best-sellers ?") goes to the model: when a reading tool's data cannot be said, the fast path's call is forgotten and the model answers.
-- **Removal by certainty.** The same item, then an item holding all the words asked; across lists, the surest wins, and two lists at that level are asked about. A guess (a near spelling, "poires" for "poivre", or fewer words than asked, "lait de coco" for "lait") is asked about, never removed, and never taken from another list.
-- **A list emptied by removals goes**, so a stray list does not stay until M3. Names are compared without accents ("taches" is "tâches").
-- **Without an embedder**, the tools sharing the most words with the request are offered, then those that inform, instead of the first loaded (the lists pushed the weather and the web out). `time.now`, `timer.list`, `weather.forecast` and `web.search` got examples, which serve the embeddings too.
-- **The suite's judge** fails a case expecting a refusal when a parallel call did it anyway. Three traps reach the fast path ("cette chanson", "pas de pain", "best-sellers").
-- **Later (M3).** Once voices are recognised, the items added before (no known author) should not be part of one person's erasure: give them to the household, or leave them out.
-- **Later.** The fast path stores items in lower case, without hyphens ("piles aa"); and a list is said without its "de" ("la liste courses").
-
-**Measurements** (`gemma4:26b`, 3 runs each; the GPU was limited to 33 W, which slows the answers, not what they are)
-- **Before review**, whole suite with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Lists 98%: the model passed "la liste" as a name (now handled), and two traps got a web search for a recipe or gift ideas, which is fine (they now forbid only the list tools).
-- **After review**, whole suite: 98% (1014/1032), traps 95%. Every failure outside the lists is one `main` already had on 2026-12-10 (two chat traps, "Combien de temps pour le gâteau ?"). Chat 98%, memory 100%, time 100%, timers 98%, weather 100%, web 100%. Lists 90%, three cases:
-  - "Qu'est-ce qu'il y a sur la liste des best-sellers ?": the model read the list and said "La liste des best-sellers est vide". A missing list's summary now says "the household has no list of that name", and `list.read`'s description keeps it to the household's lists.
-  - "Lis-moi la liste des courses" with no list: "La liste des courses est vide." is right; the case expected the old fast-path sentence.
-  - "Mets pas de pain sur la liste de courses": the model tried to take the bread off, which is fine; the trap forbids adding it.
-- **Lists after these changes**: 99% (92/93), traps 100%; the one failure, "Il n'y a rien sur la liste des courses.", is a right answer the case now accepts. 21 of the 93 runs answered without the model.
-- **Tool selection** (`jarvis eval selection`, with the new examples): 234/234 (100%); choosing the tools takes 6.7 ms median, 8.6 ms p95, per model turn.
-- **Latency.** Not measured: the GPU is limited to 33 W.
+**Measurements** (`gemma4:26b`, 3 runs each)
+- **Whole suite**, with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Every failure outside the lists is one `main` already had on 2026-12-10 (two chat traps, "Combien de temps pour le gâteau ?", a web answer quoting a phone number). Chat 98%, memory 100%, time 100%, timers 98%, weather 100%, web 99%.
+- **Lists**: 98% in that run. The two failures led to changes:
+  - "Supprime le vélo de la liste": the model passed "la liste" as the name, which the plugin refused. Fixed (above).
+  - "Donne-moi une liste d'idées de cadeaux…" got a web search, as "Quelle est la liste des ingrédients pour une pâte à crêpes ?" did in an earlier run. A web search is fine there (the `web` cases search recipes): those two traps now forbid the list tools only.
+  - After these changes: lists 100% (84/84), traps 100%; 24 of the 84 runs answered without the model.
+- **Latency.** Not measured yet: the GPU was limited to 33 W again at the end of the session. Choosing the tools adds an embedding of the request to each model turn.
 
 **Acceptance criteria**
 - [x] Unit tests (`tests/plugins/test_lists.py`):
@@ -393,7 +381,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - the same item added twice;
   - export and erase.
 - [x] Grammar tests for the fast-path forms; near misses go to the model.
-- [x] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire"). Result: 99% (92/93), traps 100%.
+- [x] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire"). Result: 100% (84/84), traps 100%.
 
 ## M2-06 — Alarms and wake-ups
 

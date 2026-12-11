@@ -26,13 +26,13 @@ labels:
 
 lists:
   determiners: "the|my|our"
-  not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|of|too|also|and|or|waiting|black|reading|play"
+  not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|of"
   not_last: "for|and|or|the|a|an"
   max_words: 3
 
 items:
-  determiners: "some more|some|more|a|an|the|my|our"     # as list.determiners in messages.yaml
-  not_words: "i|i'|you|you'|it|it'|that|this|these|those|we|they|me|us|them|and|or|list|when|if|no|not|never|none|your|his|her|its|their"
+  determiners: "some more|some|more|a|an|the|my|our"
+  not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|and|or|list|when|if"
   not_last: "of|for|to|and|or|with|the|a|an"
   max_words: 4
   figures: true

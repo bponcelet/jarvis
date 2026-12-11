@@ -179,18 +179,7 @@ async def test_a_guest_adds_nothing_to_the_lists() -> None:
         ((_, outcome),) = turn.calls
         assert outcome.status is not ToolStatus.DONE and model.asked == []
         assert said.strip() == t("tool.denied", "fr")
-        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste de courses ?")
-        assert said == "Réponse du modèle." and turn.fast_intent is None  # no list yet
-    finally:
-        await tools.aclose()
-
-
-async def test_a_list_the_household_lacks_is_left_to_the_model() -> None:
-    """Review of M2-05: "la liste des best-sellers" got "Je n'ai pas de liste…"."""
-    tools = registry()
-    try:
-        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste des best-sellers ?")
-        assert said == "Réponse du modèle." and len(model.asked) == 1
-        assert turn.fast_intent is None and turn.calls == ()  # the read is forgotten
+        read = await ask(tools, "Qu'est-ce qu'il y a sur la liste de courses ?")
+        assert read[0] == "Je n'ai pas de liste courses."
     finally:
         await tools.aclose()

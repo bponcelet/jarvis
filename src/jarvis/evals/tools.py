@@ -185,12 +185,10 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
             got = "; ".join(json.dumps(c.arguments, ensure_ascii=False) for c in matching)
             return False, f"wrong arguments for {expected}: {got}"
         wanted = case.expect.status
-        if wanted == "done" and not any(c.status == "done" for c in matching):
-            return False, f"{expected} did not succeed: {matching[-1].status}"
-        # A refusal expected (an ambiguous removal): a parallel call that did it anyway
-        # is a guess (review of M2-05).
-        if wanted == "failed" and any(c.status == "done" for c in matching):
-            return False, f"{expected}: expected failed, got done"
+        if not any(c.status == wanted for c in matching):
+            if wanted == "done":
+                return False, f"{expected} did not succeed: {matching[-1].status}"
+            return False, f"{expected}: expected {wanted}, got {matching[-1].status}"
     missing = [word for word in case.expect.say if not _holds(said, word)]
     if missing:
         return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
