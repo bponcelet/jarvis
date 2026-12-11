@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -186,11 +187,32 @@ async def test_a_guest_adds_nothing_to_the_lists() -> None:
 
 
 async def test_a_list_the_household_lacks_is_left_to_the_model() -> None:
-    """Review of M2-05: "la liste des best-sellers" got "Je n'ai pas de liste…"."""
+    """Review of M2-05: a list that does not exist got "Je n'ai pas de liste…"."""
     tools = registry()
     try:
-        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste des best-sellers ?")
+        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste des tâches ?")
         assert said == "Réponse du modèle." and len(model.asked) == 1
         assert turn.fast_intent is None and turn.calls == ()  # the read is forgotten
+    finally:
+        await tools.aclose()
+
+
+async def test_an_action_done_in_silence_is_never_asked_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Second review of M2-05: only a forgotten read goes to the model; an action done
+    without a word stays done, and the model is not asked to do it again."""
+    tools = registry()
+    try:
+        run = tools.run
+
+        async def silent(request: Any, **kw: Any) -> Any:
+            tool, outcome = await run(request, **kw)
+            return tool, dataclasses.replace(outcome, speech=None)
+
+        monkeypatch.setattr(tools, "run", silent)
+        said, turn, model = await ask(tools, "Mets un minuteur de dix minutes pour les pâtes.")
+        assert model.asked == [] and said == ""
+        assert turn.fast_intent == "timer.start" and len(turn.calls) == 1
     finally:
         await tools.aclose()

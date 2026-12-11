@@ -42,12 +42,12 @@ _WORD = re.compile(r"[^\W_]+['" + "".join(_QUOTES) + "]?")
 
 
 class _Item(BaseModel):
-    list: str = Field(min_length=1, max_length=40)
+    list: str = Field(min_length=1, max_length=80)  # as said: "la liste des …"
     item: str = Field(min_length=1, max_length=80)
 
 
 class _List(BaseModel):
-    list: str = Field(min_length=1, max_length=40)
+    list: str = Field(min_length=1, max_length=80)
 
 
 class _Person(BaseModel):
@@ -87,13 +87,13 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         name, text = list_name(args.list, lang), item_text(args.item, lang)
         if not text:  # "le", a determiner alone
             return ToolOutcome(ToolStatus.FAILED, "no item")
-        named = store.find(key(name)) if name else _only(store.lists())
+        named = store.find(list_key(name)) if name else _only(store.lists())
         if named is None and not name:  # "ajoute du lait à la liste", lists or none
             return _failed("no list named", t("list.which_list", lang))
         if named is None:
             if len(store.lists()) >= MAX_LISTS:
                 return _failed("too many lists", t("list.too_many", lang))
-            named = store.create(name, key(name))
+            named = store.create(name, list_key(name))
         entries = store.entries(named.id)
         same = [entry for entry in entries if entry.key == key(text)]
         if same:
@@ -109,7 +109,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         args = _List.model_validate(arguments)
         name = list_name(args.list, context.lang)
         # "la liste" alone: the only one there is; else the model gets the lists' names.
-        named = store.find(key(name)) if name else _only(store.lists())
+        named = store.find(list_key(name)) if name else _only(store.lists())
         items = [] if named is None else [entry.text for entry in store.entries(named.id)]
         data = {
             "list": name if named is None else named.name,
@@ -118,7 +118,12 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             "lists": [other.name for other in store.lists()],
         }
         # The summary is what the model reads first: "est vide" was said of the best-sellers.
-        summary = f"{len(items)} items" if named else "the household has no list of that name"
+        if named is not None:
+            summary = f"{len(items)} items"
+        elif name:
+            summary = "the household has no list of that name"
+        else:
+            summary = "which list? the household's lists are in the data"
         return ToolOutcome(ToolStatus.DONE, summary, data)
 
     async def list_remove(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
@@ -127,18 +132,22 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         name, text = list_name(args.list, lang), item_text(args.item, lang)
         if not text:
             return ToolOutcome(ToolStatus.FAILED, "no item")
-        named = store.find(key(name)) if name else None  # unnamed: every list is searched
-        tier, found = matches(store.entries(named.id), text) if named else (UNSURE, [])
+        named = store.find(list_key(name)) if name else None  # unnamed: every list is searched
+        tier, found = matches(store.entries(named.id), text, lang) if named else (UNSURE, [])
         if not found or tier == UNSURE:
             # "Enlève le vélo" said of the wrong list, or of none: the list that has it,
             # by the surest match. A near spelling is never taken from another list.
-            best = _surest(store, text)
+            best = _surest(store, text, lang)
             if len(best) > 1:
                 choices = spoken_list([other.name for other, _ in best], lang, "or")
                 said = t("list.which_list_remove", lang, item=text, choices=choices)
                 return _failed("on several lists: nothing removed", said)
             if best:
                 (named, found), tier = best[0], SURE
+            elif not found:  # "le vélo" for "réparer le vélo", on this list or another: asked
+                guessed = _guessed(store, text, lang)
+                if len(guessed) == 1:
+                    (named, found), tier = guessed[0], UNSURE
         if named is None:
             return _failed("not found", t("list.not_found_anywhere", lang, item=text))
         if not found:
@@ -191,14 +200,20 @@ def _failed(summary: str, speech: str) -> ToolOutcome:
     return ToolOutcome(ToolStatus.FAILED, summary, speech=speech)
 
 
-def _surest(store: ListStore, text: str) -> list[tuple[Named, list[Entry]]]:
+def _surest(store: ListStore, text: str, lang: str) -> list[tuple[Named, list[Entry]]]:
     """The lists holding `text` by the surest match any list gives; never a guess."""
-    found = [(named, *matches(store.entries(named.id), text)) for named in store.lists()]
+    found = [(named, *matches(store.entries(named.id), text, lang)) for named in store.lists()]
     sure = [(named, tier, hits) for named, tier, hits in found if hits and tier < UNSURE]
     if not sure:
         return []
     best = min(tier for _, tier, _ in sure)
     return [(named, hits) for named, tier, hits in sure if tier == best]
+
+
+def _guessed(store: ListStore, text: str, lang: str) -> list[tuple[Named, list[Entry]]]:
+    """The lists where `text` is only a guess, to ask about."""
+    found = [(named, *matches(store.entries(named.id), text, lang)) for named in store.lists()]
+    return [(named, hits) for named, _, hits in found if hits]
 
 
 def _only(lists: Sequence[Named]) -> Named | None:
@@ -250,24 +265,28 @@ def item_text(said: str, lang: str) -> str:
 
 
 def key(text: str) -> str:
-    """How names and items are compared: case, accents, ligatures and plurals aside
-    ("Tâches" and "taches" are one list)."""
-    plain = "".join(
-        c
-        for c in unicodedata.normalize("NFKD", text.translate(_LIGATURES))
-        if not unicodedata.combining(c)
-    )
-    words = (word for word, *_ in _words(plain))
+    """How items are compared: case, ligatures and plurals aside ("Œufs" is "oeuf"). Not
+    accents: "pâté" is not "pâtes" (review of M2-05)."""
+    words = (word for word, *_ in _words(text.translate(_LIGATURES)))
     return " ".join(word[:-1] if len(word) > 3 and word[-1] in "sx" else word for word in words)
 
 
-# How sure a match is: the same item; an item holding all the words asked ("le lait" for
-# "lait demi-écrémé"); or only a guess (a near spelling, or fewer words than asked), which
-# is asked about, never acted on (review of M2-05: "poires" removed "poivre").
+def list_key(name: str) -> str:
+    """How list names are compared: as items, and without accents ("taches" is "tâches"),
+    since a list is named by voice and by hand alike."""
+    return key(
+        "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    )
+
+
+# How sure a match is: the same item; an item holding all the words asked, its main word
+# among them ("le lait" for "lait demi-écrémé", not for "chocolat au lait"); or only a
+# guess (a near spelling, other words), which is asked about, never acted on (review of
+# M2-05: "poires" removed "poivre").
 SAME, SURE, UNSURE = 0, 1, 2
 
 
-def matches(entries: Iterable[Entry], text: str) -> tuple[int, list[Entry]]:
+def matches(entries: Iterable[Entry], text: str, lang: str) -> tuple[int, list[Entry]]:
     """How sure, and the items `text` may name at that level."""
     entries = list(entries)
     wanted = key(text)
@@ -276,15 +295,24 @@ def matches(entries: Iterable[Entry], text: str) -> tuple[int, list[Entry]]:
         return SAME, same
     asked = set(wanted.split())
     holding = [entry for entry in entries if asked <= set(entry.key.split())]
-    if holding:
-        return SURE, holding
+    sure = [entry for entry in holding if _main_word(entry.key, lang) in asked]
+    if sure:
+        return SURE, sure
     guesses = [
         entry
         for entry in entries
-        if set(entry.key.split()) <= asked
+        if entry in holding
+        or set(entry.key.split()) <= asked
         or difflib.SequenceMatcher(None, entry.key, wanted).ratio() >= FUZZY
     ]
     return UNSURE, guesses
+
+
+def _main_word(item_key: str, lang: str) -> str:
+    """The word an item is about: the first in French ("lait demi-écrémé"), the last in
+    English ("whole milk"), as `list.main_word` says."""
+    words = item_key.split()
+    return words[-1] if t("list.main_word", lang) == "last" else words[0]
 
 
 # --- Storage ----------------------------------------------------------------------------

@@ -352,7 +352,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - A list is created when its first item is added. The tables follow the spec's data model (`list`, `list_item`); each item keeps who added it and when.
   - Names and items are compared loosely: "la liste de courses", "les courses" and "course" are one list; "du lait" and "Lait" one item. The words removed for that are in the locales (`list.name_prefixes`, `list.name_suffixes`, `list.determiners`).
   - The same item twice is kept once, and said to be there already.
-  - `list.remove` takes the same item first; then the items holding all its words, or held in it ("le lait" for "lait demi-écrémé"); then a near spelling ("yahourt"). With two candidates it names them and asks which, removing nothing (`failed`, with that question as its speech). When the named list lacks the item and one other list has it, it removes it from that one.
+  - `list.remove` takes the same item first, then an item holding all its words with its main word among them ("le lait" for "lait demi-écrémé"). Anything less sure (a near spelling, "lait" for "chocolat au lait") is asked about, removing nothing (`failed`, with that question as its speech); so are two candidates. When the named list lacks the item and one other list has it surely, it removes it from that one.
   - Bounds: 100 items per list, 20 lists.
   - Hidden `list.export` and `list.erase`: the items the person added. Until voices are recognised (M3), an item has no known author, so it is part of everyone's export and erasure, as for timers. An emptied list goes with its last item.
   - A damaged file is kept, unlike the timers': the plugin fails to start rather than lose the family's lists.
@@ -360,7 +360,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Fast path.** The grammar's name slots are now `{label}`, `{list}` and `{item}`, each with its rules in the grammar file (`labels`, `lists`, `items`): determiners, words that make a sentence, last words, length, and whether figures are allowed ("6 œufs").
   - French: "ajoute|rajoute|mets|note X à|sur la|ma|notre liste (de) Y", and "qu'est-ce qu'il y a|qu'y a-t-il|il y a quoi sur la liste Y", "lis-moi la liste Y". English: "add X to the Y list", "what's on the Y list", "read me the Y list".
   - One item per request: "du lait et des œufs" goes to the model, which makes one call per item. Removals go to the model.
-  - `list.read` is said from `list.items`, `list.items_more` (beyond 10 items), `list.empty` and `list.no_list`. `jarvis.shared.i18n.spoken_list` joins "lait, pain et œufs" with the language's `and`.
+  - `list.read` is said from `list.items`, `list.items_more` (beyond 10 items) and `list.empty`; a list that does not exist goes to the model. `jarvis.shared.i18n.spoken_list` joins "lait, pain et œufs" with the language's `and`.
   - A word list whose name YAML reads as a boolean (`on`, `yes`) is refused with a clear message.
 - **Tool selection.** With the lists, Jarvis has 11 tools for the model, beyond the budget of 8: from now on each turn chooses its tools by embeddings (M2-01). The list decoys of the selection suite are gone, since the real tools exist.
 - **A list without a name.** The model sometimes passes "la liste" alone ("Supprime le vélo de la liste"). Adding or reading then uses the only list there is, and asks which otherwise (`list.which_list`); a removal searches every list.
@@ -373,6 +373,15 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **A list emptied by removals goes**, so a stray list does not stay until M3. Names are compared without accents ("taches" is "tâches").
 - **Without an embedder**, the tools sharing the most words with the request are offered, then those that inform, instead of the first loaded (the lists pushed the weather and the web out). `time.now`, `timer.list`, `weather.forecast` and `web.search` got examples, which serve the embeddings too.
 - **The suite's judge** fails a case expecting a refusal when a parallel call did it anyway. Three traps reach the fast path ("cette chanson", "pas de pain", "best-sellers").
+
+**Second review**
+- **The fast path knows a few lists only**: "courses", "commissions", "tâches", "choses à faire" ("shopping", "groceries", "to do", "chores"), in the grammar's `lists.only`. Any other name ("liste de diffusion", "liste d'amis", "liste des achats", "courses pour samedi", "bucket list") goes to the model, which creates lists with care and maps "achats" to "courses".
+- **No placeholder items.** Words that stand for something said before go to the model, which has the conversation: "les ingrédients" after a recipe, "le reste", "la première", "quelque chose", "une tâche", "oui"; a number alone ("les deux") too (`items.not_alone`). A suite case asks for the ingredients after a recipe.
+- **Items keep their accents.** "pâté" is not "pâtes" any more (it was "already on the list", then removed them). Only list names are compared without accents.
+- **An item is sure by its main word**: the first in French ("lait demi-écrémé"), the last in English ("whole milk"), as `list.main_word` says. "Enlève le lait" with only "chocolat au lait" asks, and so does "le vélo" for "réparer le vélo". A guess on another list is asked about too, never removed.
+- **English "the list"**, "my list" and "list" are the unnamed list, not a list named "list".
+- **A fast-path action done without a word stays done**: only a read whose data cannot be said goes to the model, so an action never runs twice. The forgotten read is logged, since the turn log does not list it.
+- **Smaller fixes.** A list name may be 80 characters as said ("la liste des choses à faire pour le week-end"). `list.read` without a name and several lists says "which list?" to the model. A damaged lists file has a test. The latency suite has four list requests (two adds, two reads, with lists set up per request) in place of four timer and stop requests, and empties the lists after each request.
 - **Later (M3).** Once voices are recognised, the items added before (no known author) should not be part of one person's erasure: give them to the household, or leave them out.
 - **Later.** The fast path stores items in lower case, without hyphens ("piles aa"); and a list is said without its "de" ("la liste courses").
 
@@ -383,6 +392,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - "Lis-moi la liste des courses" with no list: "La liste des courses est vide." is right; the case expected the old fast-path sentence.
   - "Mets pas de pain sur la liste de courses": the model tried to take the bread off, which is fine; the trap forbids adding it.
 - **Lists after these changes**: 99% (92/93), traps 100%; the one failure, "Il n'y a rien sur la liste des courses.", is a right answer the case now accepts. 21 of the 93 runs answered without the model.
+- **Lists after the second review** (33 cases, GPU uncapped): 100% (99/99), traps 100%; 21 of the 99 runs answered without the model. On the way, "Supprime le vélo de la liste" became a question ("Vouliez-vous dire réparer le vélo ?"), which the case now expects.
 - **Tool selection** (`jarvis eval selection`, with the new examples): 234/234 (100%); choosing the tools takes 6.7 ms median, 8.6 ms p95, per model turn.
 - **Latency.** Not measured: the GPU is limited to 33 W.
 
@@ -393,7 +403,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - the same item added twice;
   - export and erase.
 - [x] Grammar tests for the fast-path forms; near misses go to the model.
-- [x] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire"). Result: 99% (92/93), traps 100%.
+- [x] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire"). Result: 100% (99/99), traps 100%.
 
 ## M2-06 — Alarms and wake-ups
 

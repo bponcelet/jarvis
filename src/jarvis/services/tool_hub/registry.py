@@ -505,5 +505,6 @@ def _fields(exc: ValidationError) -> str:
 
 
 def _content_words(text: str) -> set[str]:
-    """The words of three letters or more, compared casefolded: "le", "de" do not count."""
+    """The words of three letters or more, casefolded. Short function words ("les",
+    "the") still count, but every tool shares them alike."""
     return {word for word in re.findall(r"[^\W\d_]{3,}", text.casefold())}

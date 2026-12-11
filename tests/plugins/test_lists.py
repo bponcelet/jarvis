@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -157,7 +158,10 @@ async def test_a_guess_is_never_taken_from_another_list(lists: Lists) -> None:
     await lists.add("poivre")
     await lists.add("vélo", "tâches")
     outcome = await lists.remove("les poires", "tâches")
-    assert outcome.speech == "Je ne trouve pas poires sur la liste tâches."
+    assert outcome.status is ToolStatus.FAILED  # asked about, where it is
+    assert (
+        outcome.speech == "Je ne trouve pas poires sur la liste courses. Vouliez-vous dire poivre ?"
+    )
     assert await lists.items() == ["poivre"]
 
 
@@ -273,7 +277,7 @@ async def test_until_voices_are_recognised_items_without_author_are_everyones(
 @pytest.mark.parametrize(
     "arguments",
     [{"list": "courses"}, {"list": "courses", "item": ""}, {"list": "", "item": "lait"},
-     {"list": "courses", "item": "x" * 81}, {"list": "x" * 41, "item": "lait"}],
+     {"list": "courses", "item": "x" * 81}, {"list": "x" * 81, "item": "lait"}],
 )  # fmt: skip
 async def test_bad_arguments_are_refused(lists: Lists, arguments: dict[str, Any]) -> None:
     with pytest.raises((ValidationError, ValueError)):
@@ -316,7 +320,50 @@ async def test_removing_from_an_unnamed_list_searches_them_all(lists: Lists) -> 
     await lists.add("lait")
     await lists.add("réparer le vélo", "tâches")
     outcome = await lists.remove("le vélo", "la liste")
+    # "vélo" is not the word the task begins with: asked, never removed (review of M2-05).
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == (
+        "Je ne trouve pas vélo sur la liste tâches. Vouliez-vous dire réparer le vélo ?"
+    )
+    outcome = await lists.remove("réparer le vélo", "la liste")
     assert outcome.speech == "Retiré de la liste tâches : réparer le vélo."
+
+
+async def test_an_item_is_sure_only_by_its_main_word(lists: Lists) -> None:
+    """Review of M2-05: "Enlève le lait" removed "chocolat au lait"."""
+    await lists.add("chocolat au lait")
+    await lists.add("pain")
+    outcome = await lists.remove("lait")
+    assert outcome.status is ToolStatus.FAILED and "chocolat au lait" in (outcome.speech or "")
+    assert len(await lists.items()) == 2
+    await lists.add("lait demi-écrémé")
+    outcome = await lists.remove("lait")
+    assert outcome.speech == "Retiré de la liste courses : lait demi-écrémé."
+
+
+async def test_english_items_are_about_their_last_word(lists: Lists) -> None:
+    await lists.add("milk chocolate", "shopping", lang="en")
+    await lists.add("whole milk", "shopping", lang="en")
+    outcome = await lists.remove("milk", "shopping", lang="en")
+    assert outcome.speech == "Removed from the shopping list: whole milk."
+
+
+async def test_accents_tell_items_apart(lists: Lists) -> None:
+    """Review of M2-05: "pâté" was "already" there as "pâtes", and removed it."""
+    await lists.add("pâtes")
+    outcome = await lists.add("pâté")
+    assert outcome.speech == "Ajouté à la liste courses : pâté."
+    assert await lists.items() == ["pâtes", "pâté"]
+    await lists.remove("pâté")
+    assert await lists.items() == ["pâtes"]
+
+
+async def test_english_the_list_is_the_only_list(lists: Lists) -> None:
+    """Review of M2-05: "the list" made a list named "list"."""
+    await lists.add("milk", "shopping", lang="en")
+    outcome = await lists.add("bread", "the list", lang="en")
+    assert outcome.speech == "Added to the shopping list: bread."
+    assert (await lists.read("my list", lang="en")).data["items"] == ["milk", "bread"]
 
 
 async def test_a_full_list_says_so(lists: Lists) -> None:
@@ -354,3 +401,12 @@ async def test_lists_are_kept_in_the_plugins_folder(tmp_path: Path) -> None:
         assert await second.items() == ["lait"]
     finally:
         await second.close()
+
+
+def test_a_damaged_file_stops_the_plugin_and_is_kept(tmp_path: Path) -> None:
+    """Unlike the timers' file, the family's lists are never thrown away (review of M2-05)."""
+    damaged = b"not a database, " * 64
+    (tmp_path / "lists.sqlite3").write_bytes(damaged)
+    with pytest.raises(sqlite3.DatabaseError):
+        create(PluginServices(config=CONFIG, data_dir=tmp_path))
+    assert (tmp_path / "lists.sqlite3").read_bytes() == damaged

@@ -38,6 +38,7 @@ gets the same message; given back to the model, it got "C'est entendu, …" (M1-
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -67,6 +68,8 @@ from jarvis.shared.sentences import SentenceSplitter
 
 MAX_ROUNDS = 3  # the last one offers no tools: the model must answer
 TEMPERATURE = 0.15  # Mistral's recommendation for Small 3.2; 0.4 skipped tool calls (P-05)
+
+log = logging.getLogger(__name__)
 
 
 def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> str:
@@ -246,11 +249,10 @@ class Turn:
         """The text to speak, as it comes."""
         direct = await self._fast_intent(question, lang)
         if direct is not None:
-            said = False
+            before = len(self._calls)
             async for piece in self._run_direct(direct, lang):
-                said = True
                 yield piece
-            if said:
+            if len(self._calls) > before:  # done, said or not: never asked twice
                 return
             self._fast = None  # data the fast path cannot say: the model answers (M2-05)
         messages = self._conversation.messages(question, self._context(question, lang))
@@ -479,6 +481,9 @@ class Turn:
         if speech is None and outcome.status is ToolStatus.DONE and render is not None:
             speech = render(outcome.data, request.arguments, lang)
             if speech is None and tool is not None and tool.side_effect == "none":
+                # A read whose data it cannot say ("la liste des best-sellers"): the model
+                # reads again. Logged, since the turn log will not list it (P-08).
+                log.info("fast path left %s to the model: nothing to say", request.name)
                 return
         self._calls.append((request, outcome))
         self._trace += [

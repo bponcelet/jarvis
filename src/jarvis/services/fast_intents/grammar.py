@@ -75,6 +75,8 @@ class NameRules:
     not_last: frozenset[str] = frozenset()
     max_words: int = 3
     figures: bool = False  # "6 œufs" is an item; a timer's label holds no figure
+    only: frozenset[tuple[str, ...]] = frozenset()  # when set, no other name (M2-05)
+    not_alone: frozenset[str] = frozenset()  # "les deux": a number alone names nothing
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,10 @@ def _name(said: list[str], rules: NameRules) -> str | None:
     if not rules.figures and any(word[0].isdigit() for word in said):
         return None
     if said[-1] in rules.not_last:
+        return None
+    if len(said) == 1 and said[0] in rules.not_alone:
+        return None
+    if rules.only and tuple(said) not in rules.only:
         return None
     return " ".join(said).replace("' ", "'")
 
@@ -315,6 +321,8 @@ def _name_rules(rules: Mapping[str, Any]) -> NameRules:
         not_last=single("not_last"),
         max_words=int(rules.get("max_words", 3)),
         figures=bool(rules.get("figures", False)),
+        only=frozenset(_phrases(rules.get("only", ""))),
+        not_alone=single("not_alone"),
     )
 
 

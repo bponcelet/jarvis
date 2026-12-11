@@ -375,6 +375,26 @@ def test_french_list_read(question: str, name: str) -> None:
         "Ajoute du lait à la liste de courses aussi.",
         "Ajoute du lait à la liste des courses et pain.",
         "Inscris mon fils sur la liste d'attente.",
+        # Second review: placeholders, ordinals and replies stand for something said
+        # before; lists the fast path does not know go to the model, which asks.
+        "Ajoute les ingrédients à la liste de courses.",
+        "Mets les ingrédients de la tarte sur la liste de courses.",
+        "Ajoute une tâche à la liste des tâches.",
+        "Ajoute un rappel à la liste des tâches.",
+        "Ajoute quelque chose à la liste de courses.",
+        "Ajoute autre chose à la liste de courses.",
+        "Ajoute un truc à la liste de courses.",
+        "Ajoute tout le reste à la liste de courses.",
+        "Ajoute la même à la liste de courses.",
+        "Ajoute les deux à la liste de courses.",
+        "Ajoute la première à la liste de courses.",
+        "Ajoute quoi à la liste de courses ?",
+        "Ajoute oui à la liste de courses.",
+        "Ajoute Marc à la liste de diffusion.",
+        "Ajoute Marc à la liste d'amis.",
+        "Ajoute du lait sur la liste des achats.",
+        "Ajoute du lait à la liste Leclerc.",
+        "Ajoute du lait à la liste de courses pour samedi.",
     ],
 )
 def test_list_near_misses_go_to_the_model(question: str) -> None:
@@ -401,7 +421,11 @@ def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> N
     ["I have a long list of things to do.", "Add milk and eggs to the shopping list.",
      "Add that to the list.", "Add no milk to the shopping list.",
      "Add these to the shopping list.", "Add those eggs to the shopping list.",
-     "Add milk to the shopping list too.", "Add this song to my play list."],
+     "Add milk to the shopping list too.", "Add this song to my play list.",
+     "Add everything to the shopping list.", "Add something to the shopping list.",
+     "Add the rest to the shopping list.", "Add both to the shopping list.",
+     "Add the first one to the shopping list.", "Add the ingredients to the shopping list.",
+     "Add yes to the shopping list.", "Add Paris to my bucket list."],
 )  # fmt: skip
 def test_english_list_near_misses(question: str) -> None:
     assert call(question, "en") is None

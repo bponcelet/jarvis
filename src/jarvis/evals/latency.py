@@ -78,6 +78,7 @@ class Request(BaseModel):
     input: str
     lang: str = "fr"
     memory: list[str] = []  # facts known before the request ("Oublie..." needs one)
+    lists: dict[str, list[str]] = {}  # the household's lists before it ("Lis-moi…", M2-05)
 
 
 class RequestError(ValueError):
@@ -204,6 +205,7 @@ class Suite:
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
         )
+        await self.plugins.fill_lists(talk.registry, request.lists, request.lang)
         conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
             self.core,
             self.config.assistant_name,
@@ -443,7 +445,7 @@ def report(run: LatencyRun) -> str:
         grammar, memory = versus
         verdict = "met" if grammar - memory <= GRAMMAR_OVER_MEMORY_MS else "not met"
         lines.append(
-            f"fast, timers and time: first sentence {_ms(grammar)} ms, memory {_ms(memory)} "
+            f"fast, timers, time and lists: first sentence {_ms(grammar)} ms, memory {_ms(memory)} "
             f"ms ({grammar - memory:+.0f} ms; M2-04 allows {GRAMMAR_OVER_MEMORY_MS}): {verdict}"
         )
     unheard = [m.input for m in run.measures if m.transcript_ms is None]

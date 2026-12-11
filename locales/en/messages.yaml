@@ -90,8 +90,10 @@ list.empty: "The {list} list is empty."
 list.items: "On the {list} list: {items}."
 list.items_more: "On the {list} list: {items}, and {count} more."
 # What surrounds a list's name or an item, removed before comparing them.
-list.name_prefixes: "the list of|my list of|our list of|list of|the|my|our"
+list.name_prefixes: "the list of|my list of|our list of|list of|the list|my list|our list|list|the|my|our"
 list.name_suffixes: "list|lists"
+# The word an item is about: the last ("whole milk"); a setting, never said.
+list.main_word: "last"
 list.determiners: "some more|some|more|a|an|the|my|our"
 
 # The word joining the last two of a spoken list: "milk, bread and eggs".

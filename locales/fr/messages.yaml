@@ -92,6 +92,8 @@ list.items_more: "Sur la liste {list} : {items}, et {count} de plus."
 # Ce qui entoure le nom d'une liste ou un article, retiré avant de les comparer.
 list.name_prefixes: "la liste des|la liste de|la liste du|la liste d'|ma liste des|ma liste de|ma liste du|ma liste d'|notre liste des|notre liste de|notre liste du|notre liste d'|liste des|liste de|liste du|liste d'|la liste|ma liste|notre liste|liste|les|la|le|l'|mes|ma|mon|nos|notre"
 list.name_suffixes: "liste"
+# Le mot dont parle un article : le premier (« lait demi-écrémé »). Un réglage, jamais dit.
+list.main_word: "first"
 list.determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|encore du|encore de la|encore des|encore|mon|ma|mes|notre|nos"
 
 # Le mot qui relie les deux derniers éléments d'une énumération : « lait, pain et œufs ».

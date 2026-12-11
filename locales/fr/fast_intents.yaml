@@ -40,6 +40,9 @@ labels:
 # A list's name, after "la liste de": "courses", "choses à faire" (M2-05).
 lists:
   determiners: "les|la|le|l'"
+  # The household lists the fast path knows; any other ("liste de diffusion", "liste
+  # d'amis", "courses pour samedi") goes to the model, which creates lists with care.
+  only: "courses|commissions|tâches|taches|choses à faire|trucs à faire|à faire"
   # "la liste de courses aussi", "la liste d'attente": not a household list.
   not_words: "que|qu'|quand|si|s'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|de|des|du|d'|aussi|et|ou|encore|attente|lecture|noire|blanche|rouge"
   not_last: "à|au|aux|pour|et|ou"
@@ -51,8 +54,11 @@ items:
   determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|encore du|encore de la|encore des|encore|mon|ma|mes|notre|nos"
   # A negation ("pas de pain"), a demonstrative or another's ("ce film", "ton avis"): the
   # model handles it, with the conversation.
-  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|ceci|et|ou|puis|aussi|liste|pas|plus|jamais|rien|aucun|aucune|ni|ce|cet|cette|ces|celui|celle|ceux|celles|ton|ta|tes|son|sa|ses|votre|vos|leur|leurs"
+  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|ça|cela|ceci|et|ou|puis|aussi|liste|pas|plus|jamais|rien|aucun|aucune|ni|ce|cet|cette|ces|celui|celle|ceux|celles|ton|ta|tes|son|sa|ses|votre|vos|leur|leurs|quoi|chose|choses|truc|trucs|machin|élément|éléments|article|articles|tâche|tâches|rappel|rappels|tout|tous|toutes|reste|autre|autres|même|mêmes|pareil|idem|premier|première|deuxième|second|seconde|dernier|dernière|oui|non|merci|ingrédient|ingrédients|recette|recettes"
+  # Placeholders, ordinals and replies ("les ingrédients", "le reste", "la première",
+  # "oui") stand for something said before: the model has the conversation.
   not_last: "de|du|des|d'|à|au|aux|pour|et|ou|avec|sans"
+  not_alone: "un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze|1|2|3|4|5|6|7|8|9|10|12"
   max_words: 4
   figures: true             # "6 œufs"
 

@@ -24,7 +24,6 @@
 {"kind": "fast", "input": "Silence."}
 {"kind": "fast", "input": "Arrête."}
 {"kind": "fast", "input": "Jarvis, stop."}
-{"kind": "fast", "input": "Tais-toi."}
 {"kind": "fast", "input": "Ça suffit."}
 {"kind": "fast", "input": "Oublie le nom de mon chat.", "memory": ["votre chat s'appelle Moustache"]}
 {"kind": "fast", "input": "Oublie que ma sœur arrive samedi.", "memory": ["votre sœur arrive samedi"]}
@@ -32,15 +31,16 @@
 {"kind": "fast", "input": "Oublie l'anniversaire de Léa.", "memory": ["l'anniversaire de Léa est le 14 mars"]}
 {"kind": "fast", "input": "Ne retiens plus que je suis allergique aux noix.", "memory": ["vous êtes allergique aux noix"]}
 {"kind": "fast", "input": "Quelle heure est-il ?"}
-{"kind": "fast", "input": "Il est quelle heure ?"}
 {"kind": "fast", "input": "Démarre un minuteur de cinq minutes."}
 {"kind": "fast", "input": "Minuteur de dix minutes pour les pâtes."}
 {"kind": "fast", "input": "Préviens-moi dans un quart d'heure."}
-{"kind": "fast", "input": "Mets un minuteur de trois minutes pour le thé."}
-{"kind": "fast", "input": "Lance un minuteur de vingt minutes."}
 {"kind": "fast", "input": "Mets un minuteur d'une heure pour le gâteau."}
 {"kind": "fast", "input": "Il reste combien de temps sur mes minuteurs ?"}
 {"kind": "fast", "input": "Annule le minuteur des pâtes."}
+{"kind": "fast", "input": "Ajoute du lait à la liste de courses."}
+{"kind": "fast", "input": "Mets des œufs sur la liste de courses."}
+{"kind": "fast", "input": "Lis-moi la liste de courses.", "lists": {"courses": ["lait", "pain", "pommes"]}}
+{"kind": "fast", "input": "Qu'est-ce qu'il y a sur la liste des courses ?", "lists": {"courses": ["lait", "beurre"]}}
 {"kind": "tool", "input": "On est quel jour ?"}
 {"kind": "tool", "input": "Quel jour de la semaine sommes-nous ?"}
 {"kind": "tool", "input": "En quelle année sommes-nous ?"}
