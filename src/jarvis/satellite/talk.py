@@ -213,7 +213,9 @@ class Talk:
         self._rings: dict[str, tuple[str, float]] = {}  # ring id: plugin, last heard
         self._stopped: set[str] = set()  # ring ids "stop" ended: a late ring is ignored
         self._playing: dict[str, asyncio.Task[None]] = {}  # one playback per ring id
-        self._notes: list[PluginEvent] = []  # said after the next answer (`timer.missed`)
+        # Said after the next answer (`timer.missed`, `alarm.unanswered`), on whichever
+        # device answers: one device today; "tells the person" waits for M3's voices.
+        self._notes: list[PluginEvent] = []
         self._closed = False  # Jarvis is stopping: no ring starts any more
         self._registry: ToolRegistry | None = None
         self.timings: list[TurnTimings] = []

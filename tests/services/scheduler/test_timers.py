@@ -293,3 +293,86 @@ async def test_a_timer_ringing_when_the_plugin_stops_rings_on_for_the_rest_of_it
 def test_a_hyphen_is_a_space_in_a_timer_name() -> None:
     # Review of M2-04: the fast path hears "micro ondes", the model writes "micro-ondes".
     assert timer_key("Micro-ondes") == timer_key("micro  ondes") == "micro ondes"
+
+
+# Unanswered (Ben, after M2-06): reported once, on timeout only, after a grace interval.
+
+
+def unanswered_on(
+    fake: FakeTime, store: TimerStore | None = None, stop_after: int | None = None
+) -> tuple[Timers, list[float]]:
+    told: list[float] = []
+
+    async def unanswered(timer: Timer) -> None:
+        told.append(fake.now)
+
+    clock = on_fake_time(fake, store, stop_after)
+    clock._on_unanswered = unanswered  # the same timers, with a report
+    return clock, told
+
+
+async def test_a_timer_nobody_stops_is_reported_once_after_a_last_interval() -> None:
+    fake = FakeTime()
+    clock, told = unanswered_on(fake)
+    clock.start("pâtes", 60, "fr")
+    await settle()
+    assert len(told) == 1 and told[0] - fake.rings[-1][1] == 10  # time to answer the last
+    await clock.close()
+
+
+async def test_a_timer_stopped_after_its_last_ring_is_not_reported() -> None:
+    fake = FakeTime()
+    clock, told = unanswered_on(fake, stop_after=30)  # the last ring of a 300 s window
+    clock.start("pâtes", 60, "fr")
+    await settle()
+    assert len(fake.rings) == 30 and told == [] and clock.ringing() == []
+    await clock.close()
+
+
+async def test_a_timer_cancelled_while_it_rings_is_not_reported() -> None:
+    fake = FakeTime()
+    told: list[Timer] = []
+
+    async def ring(timer: Timer) -> None:
+        fake.rings.append((timer.label, fake.now))
+        if len(fake.rings) == 2:
+            clock.cancel("pâtes")
+
+    async def unanswered(timer: Timer) -> None:
+        told.append(timer)
+
+    clock = Timers(
+        ring,
+        ring_interval_s=10,
+        ring_timeout_s=300,
+        on_unanswered=unanswered,
+        clock=fake,
+        sleep=fake.sleep,
+    )
+    clock.start("pâtes", 60, "fr")
+    await settle()
+    assert len(fake.rings) == 2 and told == []
+    await clock.close()
+
+
+async def test_a_failing_report_still_forgets_the_timer() -> None:
+    store, fake = TimerStore(":memory:"), FakeTime()
+    clock = on_fake_time(fake, store)
+
+    async def broken(timer: Timer) -> None:
+        raise RuntimeError("no publisher")
+
+    clock._on_unanswered = broken
+    clock.start("pâtes", 60, "fr")
+    await settle()
+    assert store.all() == [] and clock.ringing() == []
+    await clock.close()
+
+
+async def test_a_timer_that_timed_out_while_stopped_is_reported_at_start() -> None:
+    store, fake = TimerStore(":memory:"), FakeTime()
+    store.save(Timer("réveil", 60, "fr", ends_at=fake.now - 3600, rang_at=fake.now - 3600))
+    clock, told = unanswered_on(fake, store)
+    await clock.restore()
+    assert len(told) == 1 and store.all() == []
+    await clock.close()

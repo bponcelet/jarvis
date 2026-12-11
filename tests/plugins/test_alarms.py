@@ -355,7 +355,7 @@ async def test_an_alarm_rings_on_the_device_that_set_it_until_stop(tmp_path: Pat
 
 async def test_an_alarm_nobody_stops_goes_quiet_and_is_told_later(tmp_path: Path) -> None:
     # Ben, after M2-06: it stops after the ring timeout, then Jarvis tells the person.
-    clock = Running(datetime(2026, 12, 8, 21, 59, 59, 900_000, tzinfo=UTC))
+    clock = Running(datetime(2026, 12, 8, 21, 59, 59, 500_000, tzinfo=UTC))
     published = Published()
     config = JarvisConfig(
         llm=LLMSettings(model="m"),
@@ -366,6 +366,7 @@ async def test_an_alarm_nobody_stops_goes_quiet_and_is_told_later(tmp_path: Path
     for start in services.on_start:
         await start()
     try:
+        clock.started = time.monotonic()  # set-up time does not count: due in 0.5 s
         await tools["alarm.set"]({"time": "23:00"}, context(device_id="bedroom"))
         await until(lambda: any(e.kind == "message" for e in published.events))
         told = [e for e in published.events if e.kind == "message"]
@@ -375,6 +376,16 @@ async def test_an_alarm_nobody_stops_goes_quiet_and_is_told_later(tmp_path: Path
         assert listed.data == {"alarms": [], "ringing": 0}
     finally:
         await stopped(services)
+
+
+async def until_quiet(tools: dict[str, Any], timeout_s: float = 5.0) -> None:
+    """Wait until nothing runs or rings any more: the timer rang to its timeout."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        listed = await tools["timer.list"]({"label": "all"}, context())
+        if not listed.data["timers"] and not listed.data["ringing"]:
+            return
+        await asyncio.sleep(0.01)
 
 
 async def test_a_timer_nobody_stops_is_not_told_again(tmp_path: Path) -> None:
@@ -391,7 +402,8 @@ async def test_a_timer_nobody_stops_is_not_told_again(tmp_path: Path) -> None:
     try:
         await tools["timer.start"]({"label": "pâtes", "minutes": 0.001}, context())
         await until(lambda: any(e.kind == "ring" for e in published.events))
-        await asyncio.sleep(0.3)  # past its timeout: it rang and went quiet
+        await until_quiet(tools)
+        await asyncio.sleep(0.05)  # a report would follow at once
         assert {e.kind for e in published.events} == {"ring"}
     finally:
         await stopped(services)
