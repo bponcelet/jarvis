@@ -113,6 +113,8 @@ reminder.already: "That reminder is already set for {when}."
 reminder.due: "Reminder: {text}."
 reminder.late: "A reminder, a little late: {text}."
 reminder.missed: "While I was unavailable, I was to remind you of this: {text}."
+# A reminder Jarvis could not say while the person was busy with it, said after the next answer.
+reminder.after: "I also had to remind you of this: {text}."
 reminder.heard: "Noted."
 reminder.cancelled: "Reminder cancelled: {when}."
 reminder.not_found: "I can't find that reminder."

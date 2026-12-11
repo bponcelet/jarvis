@@ -139,6 +139,14 @@ async def test_a_time_jarvis_chose_in_quiet_hours_waits_for_their_end(evening: R
     assert evening.moments() == [datetime(2026, 12, 9, 7, 0, tzinfo=BRUSSELS)]
 
 
+async def test_a_time_moved_past_the_seventh_day_is_refused(evening: Reminders) -> None:
+    # Next Tuesday 22:00, in quiet hours: moved to Wednesday 07:00, the eighth day.
+    outcome = await evening("reminder.set", text="rappeler Paul", minutes=7 * 24 * 60, exact=False)
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Je prévois les rappels pour les sept prochains jours seulement."
+    assert evening.moments() == []
+
+
 async def test_a_time_jarvis_chose_outside_quiet_hours_is_kept(morning: Reminders) -> None:
     outcome = await morning("reminder.set", text="rappeler Paul", time="19:00", exact=False)
     assert outcome.speech == "Je vous le rappellerai aujourd'hui à 19 h."

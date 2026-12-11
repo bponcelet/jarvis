@@ -25,7 +25,7 @@ import statistics
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -257,7 +257,10 @@ class Talk:
         ring_id = event.ring_id or event.event_id
         if ring_id in self._stopped:
             return
-        self._rings[ring_id] = _Ring(plugin_id, time.monotonic(), event.answerable_s or 0.0)
+        ring = _Ring(plugin_id, time.monotonic(), event.answerable_s or 0.0)
+        if ring_id in self._playing and (before := self._rings.get(ring_id)) is not None:
+            ring.told = before.told  # its earlier telling is still being said
+        self._rings[ring_id] = ring
         if ring_id in self._playing:
             return  # the previous ring is still playing: rings do not pile up
         task = asyncio.create_task(self._ring(event, ring_id))
@@ -269,8 +272,8 @@ class Talk:
         self._closed = True
         await self._silence()
 
-    async def _silence(self) -> None:
-        tasks = list(self._playing.values())
+    async def _silence(self, keep: Collection[str] = ()) -> None:
+        tasks = [task for ring_id, task in self._playing.items() if ring_id not in keep]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -566,11 +569,18 @@ class Talk:
             # Older rings stopped at their timeout; a reminder waits for its "merci".
             if self._rings_now(ring) or self._acknowledges(ring):
                 ringing.setdefault(ring.plugin_id, set()).add(ring_id)
-        self._rings.clear()
+        # A reminder not yet told is not what "stop" or "merci" answers: it keeps waiting
+        # for a quiet moment (third review of M2-07).
+        waiting = {
+            ring_id: ring
+            for ring_id, ring in self._rings.items()
+            if ring.answerable and ring.told is None
+        }
+        self._rings = waiting
         if len(self._stopped) > MAX_STOPPED:
             self._stopped.clear()  # old ids: their plugins stopped ringing them long ago
         self._stopped.update(ring_id for ids in ringing.values() for ring_id in ids)
-        await self._silence()
+        await self._silence(keep=waiting)
         registry = self._registry
         if registry is None or not ringing:
             return {}
@@ -598,18 +608,37 @@ class Talk:
         return said
 
     async def _ring(self, event: PluginEvent, ring_id: str) -> None:
-        if event.answerable_s:
-            # A reminder is said twice, not every 10 s as a ring: it waits for the person
-            # to finish (key held, follow-up window, an answer), until its second telling
-            # (second review of M2-07).
-            await self._quiet(event.answerable_s)
-        if self._listening:
+        if not event.answerable_s:
+            await self._ring_once(event, ring_id)  # a ring comes again in 10 s if skipped
             return
-        async with self._speaking:
-            if self._listening or ring_id in self._stopped:
+        # A reminder is said twice, not every 10 s: it waits for the person to finish (key
+        # held, follow-up window, an answer) until its second telling, and is never skipped
+        # for good. Not said by then, it is said after the next answer (reviews of M2-07).
+        deadline = time.monotonic() + event.answerable_s
+        while time.monotonic() < deadline:
+            await self._quiet(deadline - time.monotonic())
+            if await self._ring_once(event, ring_id):
                 return
+            await asyncio.sleep(QUIET_POLL_S)
+        if ring_id not in self._stopped and len(self._notes) < MAX_NOTES:
+            self._notes.append(
+                event.model_copy(update={"kind": "message", "message": "reminder.after"})
+            )
+
+    async def _ring_once(self, event: PluginEvent, ring_id: str) -> bool:
+        """Ring once; False when skipped because the person is speaking."""
+        if self._listening:
+            return False
+        async with self._speaking:
+            if ring_id in self._stopped:
+                return True
+            if self._listening:
+                return False
             name = event.values.get("name")
-            self._print(f"(timer {name} ringing)" if name else "(timer ringing)")
+            if event.answerable_s:
+                self._print("(reminder)")
+            else:
+                self._print(f"(timer {name} ringing)" if name else "(timer ringing)")
             # The words are synthesized first, then played apart from the chime: barge-in
             # learns how loud Jarvis is from its first sound, and the chime is not speech.
             words: list[AudioChunk] = []
@@ -617,29 +646,32 @@ class Talk:
                 speech = self._synthesize(event.speech(), event.lang)
                 async with _closing(speech):
                     words = [chunk async for chunk in speech]
-            if self._listening or ring_id in self._stopped:
-                return
+            if ring_id in self._stopped:
+                return True
+            if self._listening or (event.answerable_s and self._replying()):
+                return False  # a question came during the synthesis: after its answer
+            ring = self._rings.get(ring_id)
+            if ring is not None:
+                ring.told = time.monotonic()  # "stop" over the chime answers it too
             played = await self._speaker.play(_chunks([chime()]))
             if played and words and not self._listening:
-                ring = self._rings.get(ring_id)
-                if ring is not None:
-                    ring.told = time.monotonic()
                 heard = await self._speaker.play(_chunks(words))
                 # A reminder heard to the end: a bare "merci" answers it (M2-07). Not while
                 # another ring waits to be said, or a question to be answered: listening
                 # would silence them (review of M2-07).
                 others = any(other != ring_id for other in self._playing)
-                replying = self._reply is not None and not self._reply.done()
                 follow_up = self.on_finished
-                if heard and event.answerable_s and not (others or replying) and follow_up:
+                if heard and event.answerable_s and not (others or self._replying()) and follow_up:
                     follow_up()
+            return True
+
+    def _replying(self) -> bool:
+        return self._reply is not None and not self._reply.done()
 
     async def _quiet(self, at_most_s: float) -> None:
         """Wait until Jarvis neither listens nor answers, for `at_most_s` at most."""
         deadline = time.monotonic() + at_most_s
-        while time.monotonic() < deadline and (
-            self._listening or (self._reply is not None and not self._reply.done())
-        ):
+        while time.monotonic() < deadline and (self._listening or self._replying()):
             await asyncio.sleep(QUIET_POLL_S)
 
     async def _apologize(self, lang: str) -> bool:

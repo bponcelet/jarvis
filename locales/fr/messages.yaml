@@ -114,6 +114,8 @@ reminder.already: "Ce rappel est déjà prévu {when}."
 reminder.due: "Rappel : {text}."
 reminder.late: "Rappel, un peu en retard : {text}."
 reminder.missed: "Pendant que j'étais indisponible, je devais vous rappeler ceci : {text}."
+# A reminder Jarvis could not say while the person was busy with it, said after the next answer.
+reminder.after: "Je devais aussi vous rappeler ceci : {text}."
 reminder.heard: "C'est noté."
 reminder.cancelled: "Rappel annulé : {when}."
 reminder.not_found: "Je ne trouve pas ce rappel."

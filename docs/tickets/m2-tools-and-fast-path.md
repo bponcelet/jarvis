@@ -543,6 +543,11 @@ Decisions taken when the milestone was planned (2026-12-10):
 - A reminder Jarvis timed itself and moved past quiet hours beyond the seventh day is refused (`reminder.too_far`). The old variable `JARVIS__QUIET_HOURS` is refused with its new name, never ignored.
 - Known overlap: "d'accord" and "okay" are both yes and acknowledgements; right after a reminder they acknowledge it.
 
+**Third review**
+- **A reminder is never skipped for good.** Skipped because the person spoke (a key press over the first of two reminders, a question during its synthesis, the follow-up window opening), it tries again at the next quiet moment until its second telling; not said by then, it is said after the next answer (`reminder.after`, "Je devais aussi vous rappeler ceci : …").
+- **"Merci" or "stop" leaves a reminder still waiting to be said** waiting: only one whose chime has begun is answered. "Stop" over the chime answers it.
+- A second telling arriving while the first is still being said keeps its `told`; reminders print "(reminder)" on the console; the day-7 refusal after the quiet-hours move is tested; `JARVIS__QUIET_HOURS` is refused whatever its case.
+
 **Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
 - `reminders`, 3 runs on the final code: 100% (54/54), traps 100%; 6 of 18 cases answered by the fast path. Before the remember/remind fix: 87%, then 93%.
 - The whole suite before review: 99.5% (383/385), traps 99%, `reminders` 100%. The two failures fail on main ("Combien de temps pour le gâteau ?", "efface le tableau").

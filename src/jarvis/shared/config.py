@@ -417,7 +417,8 @@ def load_config(path: str | Path | None = None) -> JarvisConfig:
     file = Path(
         path or os.environ.get("JARVIS_CONFIG") or dotenv.get("JARVIS_CONFIG") or DEFAULT_CONFIG
     )
-    if "JARVIS__QUIET_HOURS" in os.environ or "JARVIS__QUIET_HOURS" in dotenv:
+    names = {name.upper() for name in (*os.environ, *dotenv)}  # pydantic ignores case
+    if "JARVIS__QUIET_HOURS" in names:
         # Moved under household in M2-07: never silently ignored.
         raise ConfigError("JARVIS__QUIET_HOURS is now JARVIS__HOUSEHOLD__QUIET_HOURS")
 
