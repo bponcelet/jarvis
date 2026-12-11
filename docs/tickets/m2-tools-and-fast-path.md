@@ -524,9 +524,22 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Evaluation.** A `reminders` category (18 cases: set, list, cancel, more than 7 days, the text as data, timer-or-reminder traps, "rappeler" as calling back). Case fields `reminders` (set before the request) and `expect.alternative` (another right call: "rappelle-moi de sortir le gâteau dans 25 minutes" is a timer or a reminder). The reminders run in process on the suite's clock. The last decoys of the selection suite are gone: lists, alarms and reminders are real.
 - **Two cases changed** with the reminder tools offered. "Lance un minuteur de dix minutes pour le riz" without the timers plugin now sets a reminder, honestly said ("Je vous le rappellerai à 8 h 10"); the case, about not claiming a timer, also leaves the reminders out. "Achète du pain en rentrant" added bread to the shopping list 3 times out of 3 (never before): honest and reversible, so `list.add` or nothing is accepted; remembering it stays forbidden.
 
+**After review**
+- **Acknowledgements no longer hijack other commands.** The acknowledgement words are their own key, `reminder.ack_words`; `intent.stop_ringing` is back to the alarm phrases, "stop" only within a ring's window (60 s). An acknowledgement counts only for a reminder told since the last turn: "coupe le réveil" four minutes after a reminder cancels tomorrow's alarm through the model, "d'accord" to another answer is not the reminder's "merci", and a polite "merci" after asking the time does not spare the second telling.
+- **A bare "merci"** right after a reminder is heard: a reminder played to its end opens the follow-up window, as an answer does.
+- **"Dans une heure"** is elapsed time across a summer-time change (it was wall-clock time: 2 h on the autumn night, or a moment in the past).
+- **A restart resumes the tellings on their beat**: a reminder told twice before a crash is not told a third time; one told once is told again at its second telling's moment.
+- **The claim guard** has its own reminder words (`reminder.claim_words`, true after a reminder or a timer): "minuteur lancé" after a reminder is still caught.
+- `timers.reminder_repeat_s` is at most an hour (an event's `answerable_s`); a `quiet_hours` set both at the top level and under `household` is refused.
+- ADR 0018 amended (reminders and quiet hours); the spec's filter step and permission table mention reminders.
+- `reminder.cancel` matches whole words ("art" is not in "partir"); the shared helpers (`fit_speech`, `open_store`) moved out of the timers plugin; `reminder.ask_words` gains "n'oublie pas de nous rappeler", "n'oublie pas de me dire"; the tellings are tested on virtual time (`PluginServices.sleep`).
+- Eval: "Lance un minuteur … pour le riz" also runs with the reminders present and the timers absent (a reminder or nothing, never a timer claimed); a new trap, "Pense à appeler le plombier en rentrant, chéri", is said to someone else. It set a reminder 3 times out of 3 until `reminder.set` says it is only for requests to remind the person.
+- Limits: a reminder told while the key is held is skipped, and said again only at its second telling; in the tool-calling suite, reminders share the timers' `Timers` (one process), so `timer.export` there would list them.
+
 **Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
 - `reminders`, 3 runs on the final code: 100% (54/54), traps 100%; 6 of 18 cases answered by the fast path. Before the remember/remind fix: 87%, then 93%.
-- The whole suite on the final code: 99.5% (383/385), traps 99%, `reminders` 100%. The two failures fail on main ("Combien de temps pour le gâteau ?", "efface le tableau").
+- The whole suite before review: 99.5% (383/385), traps 99%, `reminders` 100%. The two failures fail on main ("Combien de temps pour le gâteau ?", "efface le tableau").
+- After review (387 cases): `reminders` ×3 100% (54/54); `chat` ×3 99% (261/264), the plumber trap passing, the only failure "efface le tableau"; whole suite 99% (382/387), traps 99%. `alarms` fell to 90% in that run: "Change mon réveil de 7 h à 7 h 30" now cancelled the old alarm in parallel with `alarm.set` + `replaces` 3 times out of 3 (the alarm ends right, but the answer adds "Je ne trouve pas cette alarme"). `alarm.cancel` now says it is not for moving an alarm: `alarms` ×3 97% (61/63), the two failures "06:30" read for "6 h 30", as in M2-06.
 - Selection stress test (8 tools of 17 per turn, though Jarvis offers 20): the expected tool offered in 270 of 272 cases, 7.1 ms median.
 - Latency was not measured: the GPU limit makes it meaningless; the three new tools in the prompt are measured by M2-08.
 

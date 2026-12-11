@@ -485,6 +485,84 @@ async def test_c_est_note_after_the_reminder_s_window_is_a_remark_for_the_model(
     assert len(llm.requests) == 2  # nothing to answer any more: a remark
 
 
+async def told(harness: Harness) -> None:
+    """Play until the reminder was said."""
+    for _ in range(1000):
+        await harness.play(1, sleep=0.005)
+        if ("Rappel : appeler le garage.", "fr") in harness.synthesizer.spoken:
+            return
+    raise AssertionError("the reminder was not said")
+
+
+async def test_coupe_le_reveil_minutes_after_a_reminder_is_a_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of M2-07: a reminder waiting for its "merci" does not ring; "coupe le réveil"
+    # cancels tomorrow's alarm through the model, as with nothing ringing (M2-06).
+    llm = reminder_call()
+    harness = Harness(llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True)
+    await harness.ask()
+    await told(harness)
+    monkeypatch.setattr(talk_module, "time", Later(120))
+    harness.transcriber.text = "Coupe le réveil."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    assert len(llm.requests) == 2
+    assert ("C'est noté.", "fr") not in harness.synthesizer.spoken
+
+
+async def test_d_accord_after_another_turn_is_not_the_reminder_s_merci() -> None:
+    # Review of M2-07: once another question was answered, "d'accord" answers that one.
+    llm = reminder_call()
+    harness = Harness(llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True)
+    await harness.ask()
+    await told(harness)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    harness.transcriber.text = "D'accord."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    # "Quelle heure est-il ?" is answered by the fast path: "D'accord." reached the model.
+    assert [m.content for m in llm.requests[-1] if m.role == "user"][-1] == "D'accord."
+    assert ("C'est noté.", "fr") not in harness.synthesizer.spoken
+
+
+async def test_after_a_reminder_a_bare_merci_is_heard_without_a_tap() -> None:
+    # Review of M2-07: the reminder heard to the end opens the follow-up window.
+    llm = reminder_call(minutes=0.05)  # in 3 s: after the answer's window closed
+    harness = Harness(
+        llm=llm,
+        heard="Rappelle-moi d'appeler le garage.",
+        tools=True,
+        settings=VOICE,
+        detector=FakeVoiceActivityDetector(),
+    )
+    await say(harness, tap=True)
+    await answered(harness, llm, 1)
+    for _ in range(60):  # 1.2 s of silence: the answer's window closes unused
+        harness.input.feed(np.zeros((960, 4), np.float32))
+    await harness.play(50, sleep=0.002)
+    assert harness.printed.count("(follow-up: listening for 1 s)") == 1
+    await told(harness)
+    for _ in range(500):  # until the reminder was played to its end
+        await harness.play(1, sleep=0.005)
+        if harness.printed.count("(follow-up: listening for 1 s)") == 2:
+            break
+    assert harness.printed.count("(follow-up: listening for 1 s)") == 2  # the reminder's
+    harness.transcriber.text = "Merci."
+    await say(harness, tap=False)
+    for _ in range(300):
+        await harness.play(1, sleep=0.005)
+        if ("C'est noté.", "fr") in harness.synthesizer.spoken:
+            break
+    await harness.quit()
+    assert ("C'est noté.", "fr") in harness.synthesizer.spoken
+    assert len(llm.requests) == 1
+
+
 async def test_stop_while_a_timer_rings_times_its_confirmation() -> None:
     harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
     await harness.ask()

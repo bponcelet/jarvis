@@ -4,9 +4,10 @@ A reminder is an alarm with a text. The text is the person's words: it is kept a
 and Jarvis says it inside a locale sentence (`reminder.due`), never as an instruction to
 the model.
 
-- At its moment the reminder is said once. Without "merci", "c'est noté" or "stop"
-  (which Jarvis hears in the follow-up window, or with its name), it is said once more
-  after `timers.reminder_repeat_s`, then never again.
+- At its moment the reminder is said once. Without "merci", "c'est noté" or "stop", it
+  is said once more after `timers.reminder_repeat_s`, then never again. Jarvis listens
+  for a bare "merci" just after the reminder (the follow-up window), and with its name
+  until the next turn or the second telling (`answerable_s`).
 - A reminder asked for a precise time is said at that time, even in quiet hours (Ben,
   M2-07). One whose time Jarvis chose (`exact: false`: "ce soir", "plus tard") and that
   falls in quiet hours waits for their end.
@@ -19,7 +20,7 @@ the model.
 from __future__ import annotations
 
 import itertools
-import logging
+import re
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -28,7 +29,6 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from jarvis.plugins.time_and_timers import fit_speech, open_store
 from jarvis.services.scheduler.alarms import (
     MAX_DAYS,
     AlarmError,
@@ -38,18 +38,17 @@ from jarvis.services.scheduler.alarms import (
     spoken_when,
 )
 from jarvis.services.scheduler.quiet import after_quiet_hours
-from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.scheduler.timers import Timer, Timers, open_store
 from jarvis.services.tool_hub.plugin import (
     Handler,
     PluginEvent,
     PluginServices,
     ToolContext,
     ToolOutcome,
+    fit_speech,
 )
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import spoken_list, t
-
-log = logging.getLogger(__name__)
 
 KIND = "reminder"
 TEXT_MAX = 200
@@ -136,8 +135,10 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
                 reason = "too_far"
             said = t(f"reminder.{reason}", lang)
             return ToolOutcome(ToolStatus.FAILED, f"reminder refused: {reason}", speech=said)
-        if args.minutes is not None:
-            at = now() + timedelta(minutes=args.minutes)
+        if args.minutes is not None:  # elapsed time, across a summer-time change too
+            at = (services.clock().astimezone(UTC) + timedelta(minutes=args.minutes)).astimezone(
+                zone
+            )
         else:
             hour, minute = parse_clock(args.time or "")
             try:
@@ -242,9 +243,14 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 
 
 def _about(reminders: list[Timer], about: str) -> list[Timer]:
-    """The reminders whose text holds every word of `about` ("garage")."""
-    wanted = about.casefold().split()
-    return [r for r in reminders if all(word in r.label.casefold() for word in wanted)]
+    """The reminders whose text holds every word of `about` ("garage"), as whole words:
+    "art" is not in "partir"."""
+    wanted = set(_words(about))
+    return [r for r in reminders if wanted <= set(_words(r.label))]
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.casefold())
 
 
 def _own_reminders(services: PluginServices) -> Timers:
@@ -290,6 +296,7 @@ def _own_reminders(services: PluginServices) -> Timers:
     # window ends between the second telling and a third.
     reminders = Timers(
         say,
+        sleep=services.sleep,
         ring_interval_s=settings.reminder_repeat_s,
         ring_timeout_s=settings.reminder_repeat_s * 1.5,
         store=store,

@@ -296,7 +296,7 @@ class TimerSettings(_Section):
     ring_interval_s: float = Field(default=10.0, ge=2.0)
     ring_timeout_s: float = Field(default=300.0, gt=0)
     # A reminder (M2-07) is said, then once more after this long without "merci".
-    reminder_repeat_s: float = Field(default=300.0, ge=10.0)
+    reminder_repeat_s: float = Field(default=300.0, ge=10.0, le=3600.0)  # `answerable_s`
 
     @model_validator(mode="after")
     def _rings_at_least_once(self) -> TimerSettings:
@@ -437,7 +437,9 @@ def load_config(path: str | Path | None = None) -> JarvisConfig:
 
     if "quiet_hours" in data:  # a top-level key before M2-07: now `household.quiet_hours`
         household = dict(data.get("household") or {})
-        household.setdefault("quiet_hours", data.pop("quiet_hours"))
+        if "quiet_hours" in household:
+            raise ConfigError(f"{file}: quiet_hours is set twice; keep household.quiet_hours only")
+        household["quiet_hours"] = data.pop("quiet_hours")
         data["household"] = household
     problems = [f"  - {key}: unknown key" for key in data if key not in JarvisConfig.model_fields]
     known = {key: value for key, value in data.items() if key in JarvisConfig.model_fields}

@@ -238,7 +238,7 @@ Every tool call goes through the `policy` service, which answers allowed, needs 
 | Tool category | Parent | Adult | Teen | Child | Guest |
 | --- | --- | --- | --- | --- | --- |
 | Questions, web search, Wikipedia | Allowed | Allowed | Allowed | Allowed, filtered content | Allowed |
-| Timers, alarms, shared lists | Allowed | Allowed | Allowed | Allowed | Timers only |
+| Timers, alarms, reminders, shared lists | Allowed | Allowed | Allowed | Allowed | Timers only |
 | Messages between members | Allowed | Allowed | Allowed | Allowed | Denied |
 | Own calendar (read) | Allowed | Allowed | Allowed | Allowed | Denied |
 | Family calendar (write) | Allowed | Allowed | Needs parent approval | Needs parent approval | Denied |
@@ -292,7 +292,7 @@ Proactivity relies on deterministic rules that propose messages, not on a model 
 
 1. A trigger fires: a time is reached, a plugin event (a timer or an alarm ringing, a reminder due, a new calendar event, worsening traffic), home state in V2. A plugin tells Jarvis through an MCP resource it updates (ADR 0018); an event only starts a ring or a locale message, never a tool call or a model turn.
 2. The `scheduler` evaluates the matching rules and produces a candidate message: recipient, priority (info, useful, urgent), raw content, expiry.
-3. The usefulness filter drops the candidate if it falls in quiet hours (unless urgent), was already said, the person said "stop" within the hour, or the quota of 4 spontaneous messages per hour is reached.
+3. The usefulness filter drops the candidate if it falls in quiet hours (unless urgent), was already said, the person said "stop" within the hour, or the quota of 4 spontaneous messages per hour is reached. What the person asked for at a precise time (an alarm, a reminder) is not filtered ([ADR 0018](adr/0018-plugins-own-their-state.md), amended in M2-07).
 4. The LLM rephrases it with the personality and the recipient's profile.
 5. Delivery: announced on the box, preceded by the person's name, and also on Telegram if the person has not spoken to the box in the last 2 hours.
 
@@ -304,7 +304,7 @@ Proactivity relies on deterministic rules that propose messages, not on a model 
 | Morning briefing | First interaction after 6 a.m. by a recognised person, or a fixed time | Today's calendar, weather, pending reminders and messages, under 30 s |
 | Timers and alarms | Due time | Rings on the originating box, then repeats every `timers.ring_interval_s` (10 s) until "stop", at most `timers.ring_timeout_s` (5 min). An alarm nobody stopped is told the next time Jarvis hears the person (`alarm.unanswered`) |
 | Pending messages | The person is recognised | "Ben, you have a message from Mum", then playback |
-| One-off reminder | "Remind me to…" | At the stated time, on the box and on Telegram, even in quiet hours: the person chose it. A time Jarvis chose ("ce soir") waits for the end of quiet hours. Said once more after 5 minutes (`timers.reminder_repeat_s`) unless acknowledged ("merci", "c'est noté"), never more than twice. Up to 7 days ahead (M2-07) |
+| One-off reminder | "Remind me to…" | At the stated time, on the box and on Telegram, even in quiet hours: the person chose it. A time Jarvis chose ("ce soir") waits for the end of quiet hours. Said once more after 5 minutes (`timers.reminder_repeat_s`) unless acknowledged ("merci", "c'est noté") right after it, or with the name before the next turn; never more than twice. Up to 7 days ahead (M2-07) |
 
 Routines are rows of the `routine` table (trigger, condition, action); they can be created by voice ("every Monday at 7, remind the kids about swimming"), and Jarvis reads the routine back before saving it.
 
@@ -541,7 +541,8 @@ speaker_id:
   backend: ecapa-onnx
   threshold: 0.75
 household:
-  quiet_hours: ["21:30", "07:00"]   # a top-level key before M2-07, still read
+  quiet_hours: ["21:30", "07:00"]   # a top-level key before M2-07, still read (not both);
+                                    # environment: JARVIS__HOUSEHOLD__QUIET_HOURS
 ```
 
 **Development machine**: the laptop keeps Windows for work, and Jarvis runs on it directly, without Linux. Ubuntu is not a requirement; it is simply the most likely OS for the dedicated machine.

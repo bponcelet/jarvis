@@ -121,6 +121,19 @@ def test_unquoted_quiet_hours_suggest_quotes(isolated: Path) -> None:
     assert "quotes" in message
 
 
+def test_quiet_hours_set_twice_are_rejected(isolated: Path) -> None:
+    # A top-level key before M2-07, now under household: never both, one silently lost.
+    both = "quiet_hours: ['22:00', '07:00']\nhousehold: {quiet_hours: ['21:30', '07:00']}\n"
+    message = _error(isolated, MINIMAL + both)
+    assert "quiet_hours is set twice" in message
+
+
+def test_a_reminder_repeat_beyond_an_hour_is_rejected(isolated: Path) -> None:
+    # A plugin event is answerable for an hour at most: beyond, no reminder would be said.
+    message = _error(isolated, MINIMAL + "timers: {reminder_repeat_s: 4000}\n")
+    assert "reminder_repeat_s" in message
+
+
 @pytest.mark.parametrize("value", ["'25:99'", "'9h30'", "'21:30:00'"])
 def test_invalid_quiet_hours_are_rejected(isolated: Path, value: str) -> None:
     message = _error(isolated, MINIMAL + f"quiet_hours: [{value}, '07:00']\n")

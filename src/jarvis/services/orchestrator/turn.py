@@ -153,6 +153,7 @@ def clock_block(now: datetime) -> str:
 
 TIMER_TOOL = "timer_start"
 ALARM_TOOL = "alarm_set"
+REMINDER_TOOL = "reminder_set"
 
 
 @dataclass(frozen=True)
@@ -165,7 +166,7 @@ class _Claim:
     `offers` are longer phrases that only offer the action, as questions: "Souhaitez-vous
     que je lance un minuteur ?" claims nothing (M1-15). `true_after` are other tools after
     which the words are true: "je vous réveillerai à 6 h 30" after listing the alarms
-    (M2-06), "je vous le rappellerai" after setting a reminder (M2-07).
+    (M2-06), "je vous le rappellerai" after a timer as after a reminder (M2-07).
     """
 
     tool: str
@@ -179,13 +180,15 @@ class _Claim:
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
 _CLAIMS = (
-    # "Je vous le rappellerai" is true after a reminder too (M2-07).
+    _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started", offers="timer.offer_words"),
+    # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
+    # reminder is still false (review of M2-07).
     _Claim(
-        TIMER_TOOL,
-        "timer.claim_words",
+        REMINDER_TOOL,
+        "reminder.claim_words",
         "timer.not_started",
         offers="timer.offer_words",
-        true_after=("reminder_set",),
+        true_after=(TIMER_TOOL,),
     ),
     _Claim(ALARM_TOOL, "alarm.claim_words", "alarm.not_set", true_after=("alarm_list",)),
     _Claim(
@@ -454,7 +457,7 @@ class Turn:
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
             # offer what Jarvis lacks (M1-15).
-            missing = claim.tool not in self._offerable()
+            missing = not {claim.tool, *claim.true_after} & self._offerable()
             instead = "tool.unavailable" if missing else claim.instead
             done = any(
                 request.name in (claim.tool, *claim.true_after)

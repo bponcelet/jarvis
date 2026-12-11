@@ -17,11 +17,9 @@ from __future__ import annotations
 
 import itertools
 import logging
-import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -38,8 +36,8 @@ from jarvis.services.scheduler.alarms import (
 from jarvis.services.scheduler.timers import (
     Timer,
     Timers,
-    TimerStore,
     is_unnamed,
+    open_store,
     spoken_duration,
     timer_label,
     timer_message,
@@ -51,6 +49,7 @@ from jarvis.services.tool_hub.plugin import (
     PluginServices,
     ToolContext,
     ToolOutcome,
+    fit_speech,
 )
 from jarvis.shared.clock import local_time
 from jarvis.shared.events import ToolStatus
@@ -114,9 +113,6 @@ class _Listed(BaseModel):
 
 class _Person(BaseModel):
     profile_id: str = Field(min_length=1, max_length=64)
-
-
-SPEECH_MAX = 480  # under the result envelope's 500 characters
 
 
 def create(services: PluginServices) -> Mapping[str, Handler]:
@@ -320,55 +316,6 @@ def _exported(timer: Timer) -> dict[str, Any]:
     ends_at = datetime.fromtimestamp(timer.ends_at, UTC).isoformat(timespec="seconds")
     label = timer.label if timer.kind == "timer" else None  # an alarm's label is its moment
     return {"kind": timer.kind, "label": label, "lang": timer.lang, "ends_at": ends_at}
-
-
-def fit_speech(sentences: Iterable[str]) -> str:
-    """The sentences that fit the envelope's speech: a stop that worked is never reported
-    as failed for its length."""
-    said = ""
-    for sentence in sentences:
-        longer = f"{said} {sentence}".strip()
-        if len(longer) > SPEECH_MAX:
-            break
-        said = longer
-    return said
-
-
-def open_store(folder: Path, name: str = "timers.sqlite3") -> TimerStore:
-    """The plugin's file (the reminders plugin's too). A damaged one is deleted, so that
-    the timers still work; its timers are lost, and no copy of their labels is left
-    behind."""
-    path = folder / name
-    try:
-        store = TimerStore(path)
-    except sqlite3.DatabaseError as exc:
-        _damaged(path, exc)
-        return TimerStore(path)
-    try:
-        store.all()
-    except sqlite3.DatabaseError as exc:
-        store.close()
-        _damaged(path, exc)
-        return TimerStore(path)
-    return store
-
-
-# Errors that pass: the file is busy or out of reach, not damaged. The plugin fails to
-# start and is tried again at its restart, the file kept.
-TRANSIENT = ("SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_CANTOPEN", "SQLITE_IOERR", "SQLITE_FULL")
-
-
-def _damaged(path: Path, exc: sqlite3.DatabaseError) -> None:
-    name = getattr(exc, "sqlite_errorname", "") or ""
-    if name.startswith(TRANSIENT):
-        raise exc
-    for leftover in (
-        path,
-        path.with_name(path.name + "-journal"),
-        path.with_name(path.name + "-wal"),
-    ):
-        leftover.unlink(missing_ok=True)
-    log.warning("timers file damaged (%s): deleted, starting empty", type(exc).__name__)
 
 
 def _own_timers(services: PluginServices) -> Timers:

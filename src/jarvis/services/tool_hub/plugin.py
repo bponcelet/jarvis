@@ -11,7 +11,8 @@ over stdio (`jarvis.services.tool_hub.serve`, ADR 0018).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -71,6 +72,8 @@ class PluginServices:
     timers: Timers | None = None
     memory: FactStore | None = None  # the household's facts (P-06)
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    # How the plugin's own timers wait (M2-07): tests move time instead.
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     http_transport: httpx.AsyncBaseTransport | None = None  # tests: httpx.MockTransport
     # Tells Jarvis about an event (a ring, a reminder): only under `serve`, ADR 0018.
     publish: Callable[[PluginEvent], Awaitable[None]] | None = None
@@ -128,3 +131,18 @@ class PluginEvent(BaseModel):
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolOutcome]]
 Factory = Callable[[PluginServices], Mapping[str, Handler]]
+
+
+SPEECH_MAX = 480  # under the result envelope's 500 characters
+
+
+def fit_speech(sentences: Iterable[str]) -> str:
+    """The sentences that fit the envelope's speech: a stop that worked is never reported
+    as failed for its length."""
+    said = ""
+    for sentence in sentences:
+        longer = f"{said} {sentence}".strip()
+        if len(longer) > SPEECH_MAX:
+            break
+        said = longer
+    return said

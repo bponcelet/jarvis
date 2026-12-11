@@ -41,7 +41,7 @@ Out of process, internal plugins lose what they had for free. A timer rang throu
 
 **The scheduler's filter**
 - Events pass through Jarvis's usefulness filter and through "stop everything" (M3).
-- Alarms always ring; reminders are filtered.
+- Alarms always ring; reminders are filtered (amended in M2-07, below).
 - M2 builds the quiet-hours part only; the quota and "stop" within the hour come with M4.
 
 **"Stop"**
@@ -97,3 +97,10 @@ The timers and the memory now run in their own processes too.
 - The tool-calling suite keeps the timers and the memory in Jarvis's process: each case sets running timers and remembered facts before it runs.
 - The latency suite runs every plugin in its own process, in a temporary folder with its own memory file, so that it measures the cost of the boundary. The memory file is emptied and the timers cancelled between requests.
 
+## Amendment (2026-12-11, M2-07): reminders and quiet hours
+
+Ben decided that a reminder asked for a precise time is said at that time, even in quiet hours: the person chose the moment, and moving it would make the reminder late or wrong ("rappelle-moi à 22 h 30 de sortir les poubelles"). Only a reminder whose time Jarvis chose ("ce soir", "tout à l'heure": `exact: false`) waits for the end of quiet hours.
+
+- The quiet-hours check is made by the reminders plugin when the reminder is set, not by the scheduler when it fires: the moment said back to the person ("je vous le rappellerai demain à 7 h") is then the true one. The plugin reads `household.quiet_hours` from its configuration.
+- A reminder event therefore passes the filter as an alarm does. The rest of the usefulness filter (already said, "stop" within the hour, the quota) does not apply to what the person asked for; it comes with M4 for Jarvis's own initiatives.
+- A reminder stays answerable for `answerable_s` (`PluginEvent`), until its second telling: "merci" or "c'est noté" heard before the next turn spares the second telling.

@@ -571,27 +571,32 @@ async def test_an_alarm_described_after_listing_is_not_a_claim() -> None:
         await timers.close()
 
 
-async def test_a_reminder_set_makes_je_vous_le_rappellerai_true() -> None:
-    # M2-07: the timer claim's words are true after a reminder too.
-    set_ = ToolCallRequest(
-        id="c0", name="reminder_set", arguments={"text": "appeler le garage", "minutes": 60}
-    )
-    llm = ScriptedLLM(
-        [LLMDelta(tool_call=set_), LLMDelta(finish_reason="tool_calls")],
-        text("Je vous le rappellerai dans une heure."),
-    )
+@pytest.mark.parametrize(
+    ("tool", "sentence", "caught"),
+    [("reminder_set", "Je vous le rappellerai dans une heure.", False),
+     ("reminder_set", "Minuteur lancé pour une heure.", True),  # no timer (review of M2-07)
+     ("timer_start", "Je vous préviendrai dans une heure.", False),
+     (None, "Je vous le rappellerai dans une heure.", True)],
+)  # fmt: skip
+async def test_after_a_reminder_only_the_reminder_words_are_true(
+    tool: str | None, sentence: str, caught: bool
+) -> None:
     timers = Timers(no_ring, ring_interval_s=300, ring_timeout_s=450)
     services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
-    manifest = load_manifest(PLUGINS_DIR / "reminders" / "manifest.yaml")
-    tools = ToolRegistry(Policy(), [(manifest, reminders.create(services))])
-    memory = FactStore(":memory:")
-    current = Turn(
-        llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory
+    tools = ToolRegistry(
+        Policy(),
+        [
+            (load_manifest(PLUGINS_DIR / name / "manifest.yaml"), plugin.create(services))
+            for name, plugin in (("reminders", reminders), ("time_and_timers", time_and_timers))
+        ],
     )
+    current = Turn(ScriptedLLM(), Conversation(system="s"), registry=tools, conversation_id="c")
+    if tool is not None:
+        call = ToolCallRequest(id="c0", name=tool, arguments={})
+        current._calls.append((call, ToolOutcome(ToolStatus.DONE, "done")))
     try:
-        said_ = await said(current, "Tu pourras me rappeler d'appeler le garage tout à l'heure ?")
-        assert t("timer.not_started", "fr") + "\n" not in said_
-        assert "".join(said_).startswith("Je vous le rappellerai")
+        claim = current._claim(sentence, "Rappelle-moi d'appeler le garage", [], "fr")
+        assert (claim == "timer.not_started") is caught
     finally:
         await timers.close()
 

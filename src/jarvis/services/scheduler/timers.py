@@ -299,7 +299,7 @@ class Timers:
         one with the same key stays as it is. Raises `ValueError` for a moment past."""
         now = self._clock()
         if at <= now:
-            raise ValueError(f"an {kind} rings in the future")
+            raise ValueError(f"a {kind} must ring in the future")
         timer = Timer(
             label,
             at - now,
@@ -424,6 +424,7 @@ class Timers:
                 await self._sleep(_RECHECK_S)
             await self._sleep(max(0.0, left))
             self._ringing[timer.key] = timer
+            resumed = timer.rang_at is not None  # it was ringing before a restart
             if timer.rang_at is None:
                 timer.rang_at = self._clock()
                 if self._store is not None:
@@ -431,6 +432,18 @@ class Timers:
             # On the wall clock, as `ends_at`: it survives a restart. A clock set back
             # makes a ring last longer, never shorter.
             deadline = timer.rang_at + self._timeout
+            if resumed:
+                # The rings resume on their beat: a reminder told twice before a crash is
+                # not told a third time at the restart (review of M2-07).
+                since = self._clock() - timer.rang_at
+                wait = -since % self._interval
+                if self._clock() + wait > deadline:
+                    await _report(self._on_unanswered, timer, "unanswered")
+                    finished = True
+                    return
+                await self._sleep(wait)
+                if self._ringing.get(timer.key) is not timer:
+                    return
             while True:
                 try:
                     await self._on_ring(timer)
@@ -466,3 +479,40 @@ async def _report(callback: RingCallback | None, timer: Timer, what: str) -> Non
         await callback(timer)
     except Exception as exc:
         log.warning("%s timer not reported (%s)", what, type(exc).__name__)
+
+
+def open_store(folder: Path, name: str = "timers.sqlite3") -> TimerStore:
+    """A timers plugin's file (the timers', the reminders'). A damaged one is deleted, so that
+    the timers still work; its timers are lost, and no copy of their labels is left
+    behind."""
+    path = folder / name
+    try:
+        store = TimerStore(path)
+    except sqlite3.DatabaseError as exc:
+        _damaged(path, exc)
+        return TimerStore(path)
+    try:
+        store.all()
+    except sqlite3.DatabaseError as exc:
+        store.close()
+        _damaged(path, exc)
+        return TimerStore(path)
+    return store
+
+
+# Errors that pass: the file is busy or out of reach, not damaged. The plugin fails to
+# start and is tried again at its restart, the file kept.
+TRANSIENT = ("SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_CANTOPEN", "SQLITE_IOERR", "SQLITE_FULL")
+
+
+def _damaged(path: Path, exc: sqlite3.DatabaseError) -> None:
+    name = getattr(exc, "sqlite_errorname", "") or ""
+    if name.startswith(TRANSIENT):
+        raise exc
+    for leftover in (
+        path,
+        path.with_name(path.name + "-journal"),
+        path.with_name(path.name + "-wal"),
+    ):
+        leftover.unlink(missing_ok=True)
+    log.warning("timers file damaged (%s): deleted, starting empty", type(exc).__name__)
