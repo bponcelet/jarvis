@@ -86,7 +86,7 @@ tools:
       Set an alarm, a wake-up, at a time of day: today, tomorrow or a date in the next 7
       days. A time already past today is set for tomorrow. Not for a duration ("in 10
       minutes": that is a timer), nor for something said about an alarm that already rang.
-      To move an alarm, cancel the old one too.
+      To change an alarm's time, give the old time as `replaces`.
     examples:
       fr: [Réveille-moi à 7 h, Mets une alarme demain à 6 h 30, Programme le réveil pour jeudi à 8 h]
       en: [Wake me up at 7, Set an alarm for 6:30 tomorrow]
@@ -108,6 +108,11 @@ tools:
           description: >-
             Another day, as "YYYY-MM-DD" worked out from the current date ("jeudi"). Leave
             it out otherwise.
+        replaces:
+          type: string
+          description: >-
+            When the user moves an alarm ("change mon réveil de 7 h à 7 h 30"): the old
+            alarm's time, "HH:MM". It is cancelled once the new one is set.
       required: [time]
   - name: alarm.list
     description: List the alarms set, when the user asks about them.

@@ -470,12 +470,12 @@ Decisions taken when the milestone was planned (2026-12-10):
 - The ring says the time the alarm was set for, true at every repeat, not "Il est 7 h".
 - "Du matin" and "du soir" apply to the hour said, before "moins le quart" moves it ("12 h moins le quart de l'après-midi" is 11:45). "Midi et demie", "minuit et quart" are read; "0 h du soir" is refused. The pattern without a verb needs "une" ("mon réveil pour demain à 7 h ?" may be a question).
 - Tests: erasure in the file across a restart, a time the autumn change repeats, the case field `alarms`.
-- "Change mon réveil de 7 h à 7 h 30" judges only the new alarm (one expected tool per case); `alarm.set`'s description asks to cancel the old one.
+- Moving an alarm: `alarm.set` takes `replaces`, the old time, and cancels that alarm once the new one is set. A description asking the model to cancel the old one made it cancel and stop, leaving no alarm (full suite run, below); one call cannot do that.
 - Open: alarms stop ringing after `timers.ring_timeout_s` (300 s), as timers do, where the spec says "until stop".
 
 **Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
-- `alarms`: 95% (20/21), traps 100%; 8 of 21 answered by the fast path. The failure: "Mon réveil sonne à quelle heure demain ?" answered "06:30" for "6 h 30".
-- `timers` 98% (65/66) and `time` 100% (26/26) with the alarm tools offered. The timers failure ("Combien de temps pour le gâteau ?") already failed on main.
+- `alarms`, final code, 3 runs: 100% (63/63), traps 100%; 8 of 21 answered by the fast path.
+- The whole suite, before `replaces`: 99% (363/367), traps 99%. Failures: two already failing on main ("Combien de temps pour le gâteau ?", the "efface le tableau" trap); "Mon réveil sonne à quelle heure demain ?" answered "06:30" once; "Change mon réveil de 7 h à 7 h 30" cancelled without setting, fixed by `replaces`.
 - The grammar takes 0.01 to 0.02 ms per request with the alarm patterns. Latency was not measured: the GPU limit makes it meaningless, and the prompt's three new tools are measured by M2-08.
 
 **Acceptance criteria**

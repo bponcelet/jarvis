@@ -115,6 +115,20 @@ async def test_bad_alarm_arguments_are_refused(alarms: Alarms, arguments: dict[s
         await alarms("alarm.set", **arguments)
 
 
+async def test_moving_an_alarm_sets_the_new_one_and_cancels_the_old(alarms: Alarms) -> None:
+    await alarms("alarm.set", time="07:00")
+    await alarms("alarm.set", time="07:00", date="2026-12-10")
+    outcome = await alarms("alarm.set", time="07:30", replaces="07:00")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "Alarme déplacée : demain à 7 h 30."
+    assert alarms.moments() == [  # Thursday's 7 h is another day's: kept
+        datetime(2026, 12, 9, 7, 30, tzinfo=BRUSSELS),
+        datetime(2026, 12, 10, 7, 0, tzinfo=BRUSSELS),
+    ]
+    alone = await alarms("alarm.set", time="09:00", day="tomorrow", replaces="06:00")
+    assert alone.speech == "Alarme réglée pour demain à 9 h."  # nothing at 6 h: just set
+
+
 async def test_the_same_alarm_twice_is_one(alarms: Alarms) -> None:
     await alarms("alarm.set", time="07:00")
     outcome = await alarms("alarm.set", time="07:00", day="tomorrow")

@@ -78,11 +78,13 @@ class _Alarm(BaseModel):
     time: str = Field(pattern=r"^\d{1,2}:\d{2}$")
     day: Day | None = None
     on: date | None = Field(default=None, alias="date")  # not `date`: the type
+    replaces: str | None = Field(default=None, pattern=r"^\d{1,2}:\d{2}$")
 
-    @field_validator("time")
+    @field_validator("time", "replaces")
     @classmethod
-    def _a_time_of_day(cls, value: str) -> str:
-        parse_clock(value)
+    def _a_time_of_day(cls, value: str | None) -> str | None:
+        if value is not None:
+            parse_clock(value)
         return value
 
 
@@ -201,10 +203,28 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         except AlarmError as exc:
             speech = t(f"alarm.{exc.reason}", lang)
             return ToolOutcome(ToolStatus.FAILED, f"alarm refused: {exc.reason}", speech=speech)
-        _, new = timers.set_alarm(
+        alarm, new = timers.set_alarm(
             at.timestamp(), lang, profile_id=context.profile_id, device_id=context.device_id
         )
         when = spoken_when(at, now().date(), lang)
+        if args.replaces is not None:
+            # "Change mon réveil de 7 h à 7 h 30": one call, the new alarm set first, so
+            # the family is never left without one (M2-06 review).
+            old = [
+                other
+                for other in timers.every("alarm")
+                if other.id != alarm.id
+                and (moment(other).hour, moment(other).minute) == parse_clock(args.replaces)
+            ]
+            same_day = [other for other in old if moment(other).date() == at.date()]
+            old = same_day or old
+            if len(old) == 1:
+                timers.cancel_alarm(old[0])
+                local = at.isoformat(timespec="minutes")
+                said = t("alarm.moved", lang, when=when)
+                return ToolOutcome(
+                    ToolStatus.DONE, f"alarm moved to {local}", {"at": local}, speech=said
+                )
         if not new:
             return ToolOutcome(
                 ToolStatus.DONE, "already set", speech=t("alarm.already", lang, when=when)

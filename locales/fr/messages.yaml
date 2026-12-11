@@ -76,6 +76,7 @@ fast.no_timer: "Aucun minuteur n'est en cours."
 
 # Alarmes (M2-06). {when} : « demain à 7 h » ; {time} : « 7 h » ; {day} : « demain ».
 alarm.set: "Alarme réglée pour {when}."
+alarm.moved: "Alarme déplacée : {when}."
 alarm.already: "Une alarme est déjà réglée pour {when}."
 alarm.ring: "C'est l'heure de votre alarme de {time}."
 alarm.late: "Votre alarme de {time} devait sonner pendant que j'étais indisponible."
