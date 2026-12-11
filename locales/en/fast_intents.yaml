@@ -1,0 +1,107 @@
+# Fast path grammar (ticket M2-04; technical spec, section 5): requests answered without
+# the model. A language needs this file, never code. The syntax is described in
+# locales/fr/fast_intents.yaml.
+
+fillers: "please|thanks|thank you"
+
+words:
+  timer: "timer|countdown|stopwatch"
+  timers: "timers|countdowns"
+  can: "can you|could you|would you|will you"
+  set: "set|start|put on|make|add|give me|run"
+  a: "a|an|the|my|one"
+  cancel: "cancel|stop|delete|remove|kill|turn off|clear"
+  the: "the|my|that|this"
+  warn: "let me know|tell me|warn me|ring|beep|remind me"
+
+labels:
+  determiners: "the|a|an|my|your|our|his|her|their"
+  not_words: "when|if|until|before|after|while|that|i|i'|you|you'|it|it'|is|be|we|we'|they|they'|me|us|him|them|timer|timers"
+  not_last: "of|for|to|and|or|the|a|an"
+  max_words: 3
+
+durations:
+  numbers:
+    zero: 0
+    a: 1
+    an: 1
+    one: 1
+    two: 2
+    three: 3
+    four: 4
+    five: 5
+    six: 6
+    seven: 7
+    eight: 8
+    nine: 9
+    ten: 10
+    eleven: 11
+    twelve: 12
+    thirteen: 13
+    fourteen: 14
+    fifteen: 15
+    sixteen: 16
+    seventeen: 17
+    eighteen: 18
+    nineteen: 19
+    twenty: 20
+    thirty: 30
+    forty: 40
+    fifty: 50
+    sixty: 60
+    seventy: 70
+    eighty: 80
+    ninety: 90
+    hundred: 100
+    a hundred: 100
+    one hundred: 100
+  number_joiners: "and"
+  units:
+    hour: "hour|hours|hr|hrs|h"
+    minute: "minute|minutes|min|mins"
+    second: "second|seconds|sec|secs|s"
+  fractions:
+    and a half: 0.5
+    and a quarter: 0.25
+  joiners: "and"
+  decimal: "."
+  phrases:
+    half an hour: 1800
+    a half hour: 1800
+    half a minute: 30
+    a quarter of an hour: 900
+    a quarter hour: 900
+    quarter of an hour: 900
+
+intents:
+  timer.start:
+    arguments: {label: timer}
+    patterns:
+      - "[{can}] {set} {a} {timer} for {duration} [for {label}]"
+      - "[{can}] {set} {a} {duration} {timer}"
+      - "{timer} for {duration} [for {label}]"
+      - "[{can}] {warn} in {duration}"
+      - "in {duration} {warn}"
+  timer.cancel:
+    arguments: {label: timer}
+    patterns:
+      - "[{can}] {cancel} {the} [{label}] {timer}"
+      - "[{can}] {cancel} {the} {timer} for {label}"
+      - "i (don't|do not) need the [{label}] {timer} [any more|anymore]"
+  timer.list:
+    arguments: {label: all}
+    patterns:
+      - "how (much time|long) is left [on {the} [{label}] {timer}]"
+      - "how (much time|long) (do i have|have i got) left [on {the} [{label}] {timer}]"
+      - "how long (until|till) {the} [{label}] {timer} (rings|is done|goes off)"
+      - "what {timers} (are running|do i have|are on|are set)"
+      - "(do i have|are there) (any {timers}|{timers}) running"
+      - "what are my {timers}"
+  time.now:
+    arguments: {detail: time}
+    patterns:
+      - "[and] [now] what time is it [now]"
+      - "[and] what's the time [now]"
+      - "what is the time [now]"
+      - "(do you have|have you got) the time"
+      - "[{can}] tell me the time"

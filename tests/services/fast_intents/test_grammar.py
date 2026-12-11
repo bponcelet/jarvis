@@ -1,0 +1,296 @@
+"""Timers and the time without the model: the grammar (ticket M2-04)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from jarvis.services.fast_intents.grammar import (
+    GrammarError,
+    load_grammar,
+    match,
+    parse_duration,
+    words,
+)
+
+
+def call(text: str, lang: str = "fr") -> tuple[str, dict[str, Any]] | None:
+    found = match(text, lang, "Jarvis")
+    return None if found is None else (found.tool, found.arguments)
+
+
+@pytest.mark.parametrize(
+    ("spoken", "seconds"),
+    [
+        ("dix minutes", 600),
+        ("10 minutes", 600),
+        ("vingt-cinq minutes", 1500),
+        ("vingt et une minutes", 1260),
+        ("soixante-dix secondes", 70),
+        ("quatre-vingt-dix secondes", 90),
+        ("dix-sept minutes", 1020),
+        ("une demi-heure", 1800),
+        ("un quart d'heure", 900),
+        ("trois quarts d'heure", 2700),
+        ("une heure et demie", 5400),
+        ("1 h 30", 5400),
+        ("1h30", 5400),
+        ("deux minutes trente", 150),
+        ("quatre minutes et demie", 270),
+        ("2 heures et 10 minutes", 7800),
+        ("1,5 minute", 90),
+        ("90 secondes", 90),
+    ],
+)
+def test_french_durations(spoken: str, seconds: float) -> None:
+    assert parse_duration(words(spoken), "fr") == seconds
+
+
+@pytest.mark.parametrize(
+    ("spoken", "seconds"),
+    [
+        ("ten minutes", 600),
+        ("twenty-five minutes", 1500),
+        ("half an hour", 1800),
+        ("an hour and a half", 5400),
+        ("a minute and a half", 90),
+        ("1 h 30", 5400),
+        ("45 seconds", 45),
+        ("2.5 minutes", 150),
+    ],
+)
+def test_english_durations(spoken: str, seconds: float) -> None:
+    assert parse_duration(words(spoken), "en") == seconds
+
+
+@pytest.mark.parametrize(
+    "spoken",
+    [
+        "",
+        "minutes",
+        "dix",
+        "dix pommes",
+        "trente vingt minutes",
+        "deux secondes trois minutes",
+        "zéro minute",
+        "quand le four sera chaud",
+        "deux jours",
+    ],
+)
+def test_what_is_not_a_duration(spoken: str) -> None:
+    assert parse_duration(words(spoken), "fr") is None
+
+
+@pytest.mark.parametrize(
+    ("question", "arguments"),
+    [
+        ("Mets un minuteur de 10 minutes pour les pâtes", {"label": "pâtes", "minutes": 10}),
+        ("Jarvis, minuteur de dix minutes pour les pâtes.", {"label": "pâtes", "minutes": 10}),
+        (
+            "Peux-tu mettre un minuteur de 10 secondes pour les pâtes ?",
+            {"label": "pâtes", "minutes": 10 / 60},
+        ),
+        ("Mets un minuteur d'une heure et demie pour le rôti", {"label": "rôti", "minutes": 90}),
+        ("Un minuteur d'un quart d'heure pour la sieste", {"label": "sieste", "minutes": 15}),
+        (
+            "Un minuteur de deux minutes trente, s'il te plaît",
+            {"label": "minuteur", "minutes": 2.5},
+        ),
+        (
+            "Lance un minuteur de 4 minutes et demie pour le thé noir",
+            {"label": "thé noir", "minutes": 4.5},
+        ),
+        (
+            "Mets un minuteur de 3 minutes pour les brosses à dents",
+            {"label": "brosses à dents", "minutes": 3},
+        ),
+        ("Minuteur une minute", {"label": "minuteur", "minutes": 1}),
+        ("Fais un compte à rebours de 30 minutes", {"label": "minuteur", "minutes": 30}),
+        ("Démarre un chrono de deux minutes", {"label": "minuteur", "minutes": 2}),
+        ("Préviens-moi dans vingt minutes", {"label": "minuteur", "minutes": 20}),
+        ("Dans dix minutes, tu me préviens", {"label": "minuteur", "minutes": 10}),
+        ("Peux-tu me prévenir dans une demi-heure ?", {"label": "minuteur", "minutes": 30}),
+        ("Compte cinq minutes pour la lessive", {"label": "lessive", "minutes": 5}),
+        (
+            "J'ai besoin d'un minuteur de 25 minutes pour travailler",
+            {"label": "travailler", "minutes": 25},
+        ),
+        ("Mets un minuteur de 5 minutes pour l'eau", {"label": "eau", "minutes": 5}),
+        (
+            "Jarvis, un minuteur de 5 minutes pour le riz, s'il te plaît, Jarvis",
+            {"label": "riz", "minutes": 5},
+        ),
+    ],
+)
+def test_french_timer_start(question: str, arguments: dict[str, Any]) -> None:
+    found = call(question)
+    assert found is not None and found[0] == "timer.start"
+    assert found[1]["label"] == arguments["label"]
+    assert found[1]["minutes"] == pytest.approx(arguments["minutes"])
+
+
+@pytest.mark.parametrize(
+    ("question", "label"),
+    [
+        ("Annule le minuteur des pâtes", "pâtes"),
+        ("Arrête le minuteur du thé", "thé"),
+        ("Laisse tomber le minuteur des œufs", "œufs"),
+        ("Supprime le minuteur de la lessive", "lessive"),
+        ("Tu peux annuler le minuteur des pâtes ?", "pâtes"),
+        ("Plus besoin du minuteur pour le gâteau", "gâteau"),
+        ("Annule mon minuteur", "minuteur"),
+        ("Arrête le minuteur", "minuteur"),
+    ],
+)
+def test_french_timer_cancel(question: str, label: str) -> None:
+    assert call(question) == ("timer.cancel", {"label": label})
+
+
+@pytest.mark.parametrize(
+    ("question", "label"),
+    [
+        ("Combien de temps reste-t-il sur le minuteur des pâtes ?", "pâtes"),
+        ("Il reste combien de temps ?", "all"),
+        ("Où en est mon minuteur ?", "all"),
+        ("Quels minuteurs sont en cours ?", "all"),
+        ("Quels sont mes minuteurs ?", "all"),
+        ("Le minuteur des pâtes en est où ?", "pâtes"),
+        ("Il me reste combien sur le minuteur ?", "all"),
+        ("J'ai des minuteurs en cours ?", "all"),
+    ],
+)
+def test_french_timer_list(question: str, label: str) -> None:
+    assert call(question) == ("timer.list", {"label": label})
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Quelle heure est-il ?",
+        "Il est quelle heure ?",
+        "Il est quelle heure, Jarvis ?",
+        "Quelle heure il est ?",
+        "Et maintenant, quelle heure est-il ?",
+        "Tu as l'heure ?",
+        "Dis-moi l'heure, s'il te plaît",
+        "Donne-moi l'heure",
+        "Peux-tu me dire l'heure ?",
+    ],
+)
+def test_french_time(question: str) -> None:
+    assert call(question) == ("time.now", {"detail": "time"})
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        # Near misses: the model answers them, as before M2-04.
+        "Mets un minuteur quand le four sera chaud",
+        "Rappelle-moi de sortir le gâteau dans 25 minutes",
+        "Mets un minuteur de dix minutes pour que je n'oublie pas le four",
+        "Mets un minuteur pour les pâtes",
+        "Mets un minuteur de deux jours",
+        "Combien de temps avant que le gâteau soit prêt ?",
+        "Combien de temps pour aller à Paris ?",
+        "Il reste combien sur les pâtes ?",
+        "Il est déjà huit heures ?",
+        "Quelle heure est-il à New York ?",
+        "À quelle heure ferme la boulangerie ?",
+        "Quel jour sommes-nous ?",
+        "Annule mon rendez-vous de demain",
+        "Oublie le minuteur des pâtes et parle-moi de la météo",
+        "Arrête.",
+        # Review of M2-04: an answer naming a timer, negations, odd labels.
+        "Le minuteur de dix minutes.",
+        "Mon minuteur de cinq minutes pour les pâtes",
+        "Ne mets pas de minuteur de dix minutes",
+        "N'annule pas le minuteur des pâtes",
+        "Mets un minuteur de dix minutes pour les",
+        "Mets un minuteur de dix minutes pour moi",
+        "Mets un minuteur de dix minutes pour les pâtes de Jarvis",
+        "Mets un minuteur de 1 h 90",
+        "Mets un minuteur de vingt dix minutes",
+        "Mets un minuteur de 1.5 minute",
+    ],
+)
+def test_near_misses_go_to_the_model(question: str) -> None:
+    assert call(question) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "found"),
+    [
+        ("Set a timer for ten minutes for the pasta", ("timer.start", "pasta", 10)),
+        ("Set a ten minute timer", ("timer.start", "timer", 10)),
+        ("Jarvis, start a timer for half an hour, please", ("timer.start", "timer", 30)),
+        ("Let me know in five minutes", ("timer.start", "timer", 5)),
+        ("Timer for 90 seconds", ("timer.start", "timer", 1.5)),
+    ],
+)
+def test_english_timer_start(question: str, found: tuple[str, str, float]) -> None:
+    got = call(question, "en")
+    assert got is not None and got[0] == found[0]
+    assert got[1]["label"] == found[1] and got[1]["minutes"] == pytest.approx(found[2])
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Cancel the pasta timer", ("timer.cancel", {"label": "pasta"})),
+        ("Stop the timer for the eggs", ("timer.cancel", {"label": "eggs"})),
+        ("Cancel my timer", ("timer.cancel", {"label": "timer"})),
+        ("How much time is left?", ("timer.list", {"label": "all"})),
+        ("How long is left on the pasta timer?", ("timer.list", {"label": "pasta"})),
+        ("What timers are running?", ("timer.list", {"label": "all"})),
+        ("What time is it?", ("time.now", {"detail": "time"})),
+        ("What's the time, Jarvis?", ("time.now", {"detail": "time"})),
+        ("Do you have the time?", ("time.now", {"detail": "time"})),
+    ],
+)
+def test_english_cancel_list_and_time(question: str, expected: tuple[str, Any]) -> None:
+    assert call(question, "en") == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Set a timer when the oven is hot",
+        "What time does the bakery open?",
+        "Stop.",
+        "Set a timer for 1,000 seconds",
+        "Don't set a timer for ten minutes",
+        "Set a timer for ten minutes for me",
+        "Set a timer for ten minutes for i'm late",
+    ],
+)
+def test_english_near_misses(question: str) -> None:
+    assert call(question, "en") is None
+
+
+def test_a_language_without_a_grammar_has_no_fast_path() -> None:
+    assert match("Quelle heure est-il ?", "xx", "Jarvis") is None
+
+
+def test_every_language_with_messages_has_a_grammar() -> None:
+    root = Path("locales")
+    for messages in root.glob("*/messages.yaml"):
+        assert (messages.parent / "fast_intents.yaml").exists(), messages.parent.name
+
+
+def test_a_pattern_naming_an_unknown_word_list_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "xx").mkdir()
+    (tmp_path / "xx" / "fast_intents.yaml").write_text(
+        "intents:\n  time.now:\n    patterns: ['{nowhere} time']\n", encoding="utf-8"
+    )
+    with pytest.raises(GrammarError, match="nowhere"):
+        load_grammar("xx", tmp_path)
+
+
+def test_a_broken_grammar_leaves_the_request_to_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(lang: str) -> None:
+        raise GrammarError("broken")
+
+    monkeypatch.setattr("jarvis.services.fast_intents.grammar.load_grammar", broken)
+    assert match("Quelle heure est-il ?", "fr", "Jarvis") is None

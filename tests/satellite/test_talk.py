@@ -118,7 +118,7 @@ class Harness:
         *,
         llm: Any = None,
         synthesizer: Any = None,
-        heard: str = "Quelle heure est-il ?",
+        heard: str = "Quelle heure est-il à Tokyo ?",
         warm_up: bool = False,
         tools: bool = False,
         memory: FactStore | None = None,
@@ -206,11 +206,11 @@ async def test_a_question_is_answered_aloud_sentence_by_sentence() -> None:
     assert harness.synthesizer.spoken == [("Il est dix heures.", "fr"), ("Bonne journée.", "fr")]
     (messages,) = harness.llm.requests
     assert messages[0].role == "system" and "Jarvis" in messages[0].content
-    assert messages[-1] == ChatMessage(role="user", content="Quelle heure est-il ?")
+    assert messages[-1] == ChatMessage(role="user", content="Quelle heure est-il à Tokyo ?")
     audio = np.concatenate(harness.played)
     assert np.count_nonzero(audio > 0.2) > 4_000  # the speaker received the speech
     printed = harness.printed
-    assert "you: Quelle heure est-il ?" in printed
+    assert "you: Quelle heure est-il à Tokyo ?" in printed
     assert "jarvis: Il est dix heures." in printed
     assert "first token" in printed and "first audio" in printed
     assert "1 answers: first audio median" in printed  # summary on quit
@@ -227,7 +227,7 @@ async def test_the_question_carries_the_households_date_and_time() -> None:
     (messages,) = harness.llm.requests
     clock, question = messages[-1].content.split("\n\n")
     assert clock.startswith('<data source="clock">') and '"Europe/Brussels"' in clock
-    assert question == "Quelle heure est-il ?"
+    assert question == "Quelle heure est-il à Tokyo ?"
     assert "<data" not in harness.printed  # shown and logged: the question alone
 
 
@@ -527,6 +527,7 @@ async def test_each_turn_is_written_with_its_timings_and_tools(tmp_path: Path) -
 
     answer, stop = logged(turns.path)
     assert answer["kind"] == "answer" and answer["question"] == "Mets un minuteur pour les pâtes."
+    assert answer["fast_intent"] is None  # the model chose the call
     assert answer["answer"] == "C'est parti pour 10 minutes, minuteur pâtes."
     assert answer["tools"] == [
         {
@@ -570,7 +571,7 @@ async def test_that_did_not_work_copies_the_previous_exchange(tmp_path: Path) ->
 
     answer, trial, again = logged(turns.path)
     (row,) = [line for line in trials.path.read_text(encoding="utf-8").splitlines()[-1:]]
-    assert "Quelle heure est-il ?" in row and "Il est dix heures. Bonne journée." in row
+    assert "Quelle heure est-il à Tokyo ?" in row and "Il est dix heures. Bonne journée." in row
     assert answer["id"] in row and trial["kind"] == again["kind"] == "trial"
     assert harness.synthesizer.spoken[-2:] == [
         (t("trial.noted", "fr"), "fr"),
@@ -744,7 +745,7 @@ async def test_after_an_answer_a_question_needs_no_tap_within_the_window() -> No
 
     # The conversation goes on: the follow-up sees the first exchange.
     contents = [message.content for message in llm.requests[1]]
-    assert "Quelle heure est-il ?" in contents and "Il est dix heures." in contents
+    assert "Quelle heure est-il à Tokyo ?" in contents and "Il est dix heures." in contents
     assert contents[-1] == "Et demain ?"
 
 
@@ -1250,3 +1251,17 @@ async def test_the_trial_note_is_obeyed_even_when_unsure(tmp_path: Path) -> None
     await harness.play(30)
     await harness.quit()
     assert [record["kind"] for record in logged(turns.path)] == ["answer", "trial"]
+
+
+async def test_a_fast_intent_is_logged(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(
+        llm=FakeLLM(), heard="Mets un minuteur de dix minutes pour les pâtes.", tools=True,
+        turn_log=turns,
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    (record,) = logged(turns.path)
+    assert record["fast_intent"] == "timer.start"
+    assert record["answer"] == "C'est parti pour 10 minutes, minuteur pâtes."

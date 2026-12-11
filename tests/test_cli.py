@@ -212,7 +212,7 @@ def test_ask_reports_an_unavailable_server(  # type: ignore[no-untyped-def]
 
 CORE = Path(__file__).resolve().parents[1] / "personality" / "core.md"
 TIMER_CASE = (
-    '{"category": "timers", "input": "Mets un minuteur de dix minutes", '
+    '{"category": "timers", "input": "Pense à un minuteur de dix minutes", '
     '"expect": {"tool": "timer.start", "arguments": {"minutes": 10}}}\n'
     '{"category": "chat", "input": "Bonjour", "expect": {"tool": null}}\n'
 )
@@ -240,7 +240,7 @@ def test_eval_tools_scores_the_cases_and_saves_the_results(  # type: ignore[no-u
     out = capsys.readouterr().out
     # The fake model answers "D'accord." without tools: the chat case passes, the timer fails.
     assert "other-model at 0.15: 50% (1/2)" in out
-    assert "- [timers] 'Mets un minuteur de dix minutes': expected timer.start" in out
+    assert "- [timers] 'Pense à un minuteur de dix minutes': expected timer.start" in out
     (saved,) = (isolated / "evals" / "results").glob("*-other-model.json")
     assert (isolated / "evals" / "results" / "summary.md").exists()
 

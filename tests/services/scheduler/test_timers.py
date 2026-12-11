@@ -7,7 +7,7 @@ import itertools
 
 import pytest
 
-from jarvis.services.scheduler.timers import LATE_S, Timer, Timers, TimerStore
+from jarvis.services.scheduler.timers import LATE_S, Timer, Timers, TimerStore, timer_key
 
 
 class Rings:
@@ -288,3 +288,8 @@ async def test_a_timer_ringing_when_the_plugin_stops_rings_on_for_the_rest_of_it
     assert missed == [] and store.all() == []
     await after.close()
     await again.close()
+
+
+def test_a_hyphen_is_a_space_in_a_timer_name() -> None:
+    # Review of M2-04: the fast path hears "micro ondes", the model writes "micro-ondes".
+    assert timer_key("Micro-ondes") == timer_key("micro  ondes") == "micro ondes"

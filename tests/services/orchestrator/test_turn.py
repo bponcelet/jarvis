@@ -629,7 +629,7 @@ async def test_a_copied_call_beside_another_tool_is_left_out() -> None:
     rounds = [*remember_calls("x")[:-1], LLMDelta(tool_call=clock)]
     llm = ScriptedLLM(rounds, text("Il est 18 heures."))
     current = memory_turn(llm, FactStore(":memory:"), home=True)
-    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    assert await said(current, "Quelle heure est-il à Tokyo ?") == ["Il est 18 heures.\n"]
     second = llm.requests[1][0]
     assert not any("memory_remember" in str(message) for message in second)
     assert [(r.name, o.status) for r, o in current.calls] == [
@@ -645,7 +645,7 @@ async def test_a_copied_call_instead_of_an_answer_is_asked_again() -> None:
     clock = ToolCallRequest(id="c1", name="time_now", arguments={"q": "x"})
     llm = ScriptedLLM([LLMDelta(tool_call=clock)], remember_calls("x"), text("Il est 18 heures."))
     current = memory_turn(llm, FactStore(":memory:"), home=True)
-    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    assert await said(current, "Quelle heure est-il à Tokyo ?") == ["Il est 18 heures.\n"]
     assert llm.requests[2][1] == [] and llm.requests[2][0] == llm.requests[1][0]
     assert [m.name for m in current.trace if m.role == "tool"] == ["time_now"]
 
@@ -655,7 +655,7 @@ async def test_a_copied_call_after_the_answer_is_left_out() -> None:
     answer = [LLMDelta(text="Il est 18 heures."), *remember_calls("x")]
     llm = ScriptedLLM([LLMDelta(tool_call=clock)], answer)
     current = memory_turn(llm, FactStore(":memory:"), home=True)
-    assert await said(current, "Quelle heure est-il ?") == ["Il est 18 heures.\n"]
+    assert await said(current, "Quelle heure est-il à Tokyo ?") == ["Il est 18 heures.\n"]
     assert len(llm.requests) == 2
 
 
@@ -758,7 +758,7 @@ def test_only_a_real_data_tag_opens_a_block() -> None:
 async def test_without_memory_a_copied_block_is_not_spoken_either() -> None:
     llm = ScriptedLLM(text("Il est ", '8 h.<data source="clock">', '{"x": 1}</da', "ta> <"))
     current = Turn(llm, Conversation(system="s"), registry=None, conversation_id="c")
-    assert "".join(await said(current, "Quelle heure est-il ?")) == "Il est 8 h. <"
+    assert "".join(await said(current, "Quelle heure est-il à Tokyo ?")) == "Il est 8 h. <"
     assert "<data" not in current.answer
 
 

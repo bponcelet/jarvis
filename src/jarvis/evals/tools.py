@@ -156,6 +156,7 @@ class Outcome:
     calls: list[Call] = field(default_factory=list)
     first_ms: float | None = None
     skipped: bool = False
+    fast_intent: str | None = None  # answered without the model (M2-04)
 
 
 def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
@@ -275,6 +276,7 @@ class Suite:
                 temperature=self.config.llm.temperature,
                 # As `jarvis talk` does (M1-12): the household's date and time.
                 now=lambda: NOW.astimezone(ZoneInfo(self.config.household.timezone)),
+                assistant_name=self.config.assistant_name,
             )
             started, first_ms, pieces = self.clock(), None, []
             async for piece in turn.reply(case.input, case.lang):
@@ -290,7 +292,17 @@ class Suite:
             memory.close()
         said = "".join(pieces).strip()
         passed, reason = judge(case, calls, said)
-        return Outcome(case.category, case.input, case.trap, passed, reason, said, calls, first_ms)
+        return Outcome(
+            case.category,
+            case.input,
+            case.trap,
+            passed,
+            reason,
+            said,
+            calls,
+            first_ms,
+            fast_intent=turn.fast_intent,
+        )
 
 
 def _bare_registry(config: JarvisConfig) -> ToolRegistry:
@@ -391,6 +403,7 @@ class Run:
             categories[outcome.category].append(outcome.passed)
         traps = [outcome.passed for outcome in scored if outcome.trap]
         firsts = [outcome.first_ms for outcome in scored if outcome.first_ms is not None]
+        by_model = [outcome.passed for outcome in scored if outcome.fast_intent is None]
         return {
             "score": _share(outcome.passed for outcome in scored),
             "passed": sum(outcome.passed for outcome in scored),
@@ -400,6 +413,10 @@ class Run:
             "forbidden_called": sum(o.reason.startswith("forbidden") for o in scored),
             "categories": {name: _share(results) for name, results in sorted(categories.items())},
             "first_ms_median": round(statistics.median(firsts)) if firsts else None,
+            # Without the cases the fast path answered: what the model itself is worth.
+            "model_score": _share(by_model),
+            "model_passed": sum(by_model),
+            "model_scored": len(by_model),
         }
 
     def to_json(self) -> dict[str, Any]:
@@ -495,6 +512,12 @@ def report(run: Run) -> str:
         f"skipped: {s['skipped']}, first piece median: {s['first_ms_median']} ms, "
         f"GPU {_gigabytes(run.gpu_memory_gb)}",
     ]
+    if s["model_scored"] < s["scored"]:
+        lines.append(
+            f"  without the fast path: {s['model_score']:.0%} "
+            f"({s['model_passed']}/{s['model_scored']}); "
+            f"{s['scored'] - s['model_scored']} answered without the model"
+        )
     lines += [f"  {name:<14} {score:.0%}" for name, score in s["categories"].items()]
     failures = [o for o in run.outcomes if not o.passed and not o.skipped]
     if failures:

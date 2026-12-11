@@ -47,7 +47,7 @@ class Timer:
 
     @property
     def key(self) -> str:
-        return self.label.casefold()
+        return timer_key(self.label)
 
 
 RingCallback = Callable[[Timer], Awaitable[None]]
@@ -55,6 +55,12 @@ RingCallback = Callable[[Timer], Awaitable[None]]
 
 def _generic_labels(lang: str) -> list[str]:
     return [word.strip().casefold() for word in t("timer.generic_labels", lang).split("|")]
+
+
+def timer_key(label: str) -> str:
+    """How timers are told apart: case, spaces and hyphens aside, so that "micro-ondes"
+    from the model and "micro ondes" from the fast path are one timer (M2-04)."""
+    return " ".join(label.replace("-", " ").split()).casefold()
 
 
 def timer_label(label: str, lang: str) -> str:
@@ -66,17 +72,42 @@ def timer_label(label: str, lang: str) -> str:
     return generic[0] if label.casefold() in generic else label
 
 
-def timer_message(key: str, label: str, lang: str) -> tuple[str, dict[str, str]]:
+def timer_message(
+    key: str, label: str, lang: str, *, prefix: str = "timer"
+) -> tuple[str, dict[str, str]]:
     """The message `timer.<key>` and its values, or `timer.<key>_unnamed` for a timer
     without a name: "C'est parti pour 10 secondes.", not "…, minuteur minuteur." """
-    if " ".join(label.split()).casefold() in _generic_labels(lang):
-        return f"timer.{key}_unnamed", {}
-    return f"timer.{key}", {"name": label}
+    if is_unnamed(label, lang):
+        return f"{prefix}.{key}_unnamed", {}
+    return f"{prefix}.{key}", {"name": label}
+
+
+def is_unnamed(label: str, lang: str) -> bool:
+    """Whether `label` is a word for "timer": the person gave the timer no name."""
+    return " ".join(label.split()).casefold() in _generic_labels(lang)
 
 
 def timer_speech(key: str, label: str, lang: str, **values: str) -> str:
     message, named = timer_message(key, label, lang)
     return t(message, lang, **named, **values)
+
+
+def spoken_duration(seconds: int, lang: str) -> str:
+    """ "une minute et 30 secondes": hours and minutes, or minutes and seconds."""
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        units = [(hours, "hour"), (minutes, "minute")]
+    else:
+        units = [(minutes, "minute"), (secs, "second")]
+    parts = [
+        t(f"duration.one_{unit}", lang) if count == 1 else t(f"duration.{unit}s", lang, n=count)
+        for count, unit in units
+        if count
+    ]
+    if len(parts) == 2:
+        return t("duration.and", lang, first=parts[0], second=parts[1])
+    return parts[0]
 
 
 class TimerStore:
@@ -195,7 +226,7 @@ class Timers:
 
     def cancel(self, label: str) -> Timer | None:
         """Cancel the timer `label` (running or ringing); None if there is none."""
-        key = " ".join(label.split()).casefold()
+        key = timer_key(label)
         timer = self._tasks.get(key, (None, None))[0]
         self._drop(key)
         return timer

@@ -54,6 +54,8 @@ class TurnRecord(BaseModel):
     question: str
     answer: str = ""
     tools: tuple[ToolCallRecord, ...] = ()
+    # The tool the fast path called without the model ("timer.start", "memory.forget").
+    fast_intent: str | None = None
     stt_ms: float | None = None
     stt_confidence: float | None = None  # Whisper's, to tune stt.min_confidence
     first_token_ms: float | None = None

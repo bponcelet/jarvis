@@ -64,6 +64,16 @@ tool.unavailable: "Je n'ai rien fait : je ne sais pas faire cela."
 # Quand le modèle a prétendu lancer un minuteur sans l'avoir fait.
 timer.not_started: "Je n'ai lancé aucun minuteur : pour que je vous prévienne, demandez-moi un minuteur avec sa durée."
 
+# Fast path (M2-04): the time and the timers left, said without the model.
+fast.clock_hours: "24"
+fast.time: "Il est {hour} h {minute}."
+fast.time_on_the_hour: "Il est {hour} h."
+fast.timer_left: "Il reste {duration} sur le minuteur {name}."
+fast.timer_left_unnamed: "Il reste {duration} sur le minuteur."
+fast.timer_ringing: "Le minuteur {name} sonne."
+fast.timer_ringing_unnamed: "Le minuteur sonne."
+fast.no_timer: "Aucun minuteur n'est en cours."
+
 # Durées dites à voix haute.
 duration.one_second: "une seconde"
 duration.seconds: "{n} secondes"

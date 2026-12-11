@@ -96,7 +96,7 @@ def test_the_requests_file_holds_50_measured_requests_of_each_kind() -> None:
     requests = latency.load_requests()
     measured = [request for request in requests if request.kind != "warm_up"]
     kinds = {kind: sum(r.kind == kind for r in measured) for kind in latency.KINDS}
-    assert len(measured) == 50 and kinds == {"question": 20, "fast": 10, "tool": 20}
+    assert len(measured) == 50 and kinds == {"question": 20, "fast": 20, "tool": 10}
     assert requests[0].kind == "warm_up"  # the warm-up comes first, then never again
     assert all(r.kind == "warm_up" for r in requests[: len(requests) - len(measured)])
     inputs = [request.input for request in requests]
@@ -245,6 +245,35 @@ def test_the_report_compares_first_audio_with_the_targets() -> None:
     assert "question" in text and "1500" in text
     assert "target 1800 ms: met" in text
     assert "target 1000 ms: not met" in text
+
+
+def test_the_report_compares_the_timers_and_time_with_the_memory_requests() -> None:
+    memory = [
+        Measure("fast", "Oublie x", "", "", first_sentence_ms=ms, group="memory")
+        for ms in (400, 420)
+    ]
+    grammar = [
+        Measure("fast", "Quelle heure", "", "", first_sentence_ms=ms, group="grammar")
+        for ms in (430, 450, 470)
+    ]
+    stop = Measure("fast", "Stop.", "", "", group="stop")  # nothing rings: nothing said
+    run = run_of([*memory, *grammar, stop])
+    assert latency.grammar_versus_memory(run) == (450.0, 410.0)
+    assert "memory 410 ms (+40 ms; M2-04 allows 50): met" in latency.report(run)
+    assert latency.grammar_versus_memory(run_of(grammar)) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "memory", "group"),
+    [
+        ("Jarvis, stop.", [], "stop"),
+        ("Oublie x.", ["x"], "memory"),
+        ("Quelle heure est-il ?", [], "grammar"),
+    ],
+)
+def test_each_fast_request_has_its_group(text: str, memory: list[str], group: str) -> None:
+    request = latency.Request(kind="fast", input=text, memory=memory)
+    assert latency.fast_group(request, "Jarvis") == group
 
 
 def test_save_writes_the_results_and_one_summary_line(tmp_path: Path) -> None:

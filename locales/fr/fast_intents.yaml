@@ -1,0 +1,121 @@
+# Fast path grammar (ticket M2-04; technical spec, section 5): requests answered without
+# the model. A language needs this file, never code.
+#
+# Text is compared in lower case, hyphens as spaces, an apostrophe ending its word
+# ("d'une" is "d' une"). In a pattern:
+#   [a b]    optional        (a|b c)  one of them      {list}  a word list below
+#   {duration} and {label}   the slots, turned into the tool's arguments
+# The whole request must match a pattern, else it goes to the model.
+
+# Removed wherever they are, with the assistant's name.
+fillers: "s'il te plaît|s'il vous plaît|stp|svp|merci"
+
+words:
+  timer: "minuteur|minuterie|timer|chrono|chronomètre|compte à rebours"
+  timers: "minuteurs|minuteries|timers|chronos"
+  can: "tu peux|peux tu|vous pouvez|pouvez vous|tu pourrais|pourrais tu|est ce que tu peux|est ce que vous pouvez"
+  set: "mets|mets moi|mettre|me mettre|lance|lance moi|lancer|programme|programmer|démarre|démarrer|fais|faire|rajoute|ajoute|ajouter|règle|régler"
+  a: "un|une|le|mon"
+  of: "de|du|des|pour|d'"
+  cancel: "annule|annuler|arrête|arrêter|stoppe|stopper|coupe|couper|supprime|supprimer|efface|effacer|enlève|enlever|laisse tomber"
+  the: "le|mon|ce"
+  warn: "préviens moi|prévenez moi|me prévenir|tu me préviens|vous me prévenez|sonne|sonner"
+  left: "reste t il|il reste|me reste t il|il me reste|reste il"
+
+labels:
+  # Dropped at the start of a label: "les pâtes" is "pâtes".
+  determiners: "le|la|les|l'|un|une|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos"
+  # A label holding one of these is a sentence, not a name: the model handles it.
+  not_words: "que|qu'|quand|si|s'|lorsque|lorsqu'|dès|jusqu'|avant|après|pendant|dans|je|j'|tu|il|elle|on|nous|vous|ils|elles|moi|toi|lui|eux|me|m'|te|t'|est|sera|soit|minuteur|minuteurs"
+  # Nor can it end with one of these: "pâtes de" is a cut sentence.
+  not_last: "de|du|des|d'|à|au|aux|pour|et|ou"
+  max_words: 3
+
+durations:
+  numbers:
+    zéro: 0
+    un: 1
+    une: 1
+    deux: 2
+    trois: 3
+    quatre: 4
+    cinq: 5
+    six: 6
+    sept: 7
+    huit: 8
+    neuf: 9
+    dix: 10
+    onze: 11
+    douze: 12
+    treize: 13
+    quatorze: 14
+    quinze: 15
+    seize: 16
+    dix sept: 17
+    dix huit: 18
+    dix neuf: 19
+    vingt: 20
+    trente: 30
+    quarante: 40
+    cinquante: 50
+    soixante: 60
+    quatre vingt: 80
+    quatre vingts: 80
+    cent: 100
+  # Tens followed by a smaller number add up: "vingt et un", "soixante dix", "quatre vingt dix".
+  number_joiners: "et"
+  units:
+    hour: "heure|heures|h"
+    minute: "minute|minutes|min|mn"
+    second: "seconde|secondes|sec|s"
+  # After a unit: a share of it ("une heure et demie").
+  fractions:
+    et demie: 0.5
+    et demi: 0.5
+    et quart: 0.25
+  # Between two parts: "deux heures et dix minutes".
+  joiners: "et"
+  # The decimal mark of figures ("1,5 minute"); a figure with another mark goes to the model.
+  decimal: ","
+  # Whole durations, in seconds.
+  phrases:
+    une demi heure: 1800
+    une demie heure: 1800
+    un quart d' heure: 900
+    trois quarts d' heure: 2700
+    une demi minute: 30
+
+intents:
+  timer.start:
+    arguments: {label: minuteur}
+    patterns:
+      - "[{can}] {set} {a} {timer} [{of}] {duration} [pour {label}]"
+      - "(un|une) {timer} [{of}] {duration} [pour {label}]"
+      - "{timer} [{of}] {duration} [pour {label}]"
+      - "j' ai besoin d' un {timer} [{of}] {duration} [pour {label}]"
+      - "[{can}] {warn} dans {duration}"
+      - "dans {duration} {warn}"
+      - "compte [jusqu' à] {duration} [pour {label}]"
+  timer.cancel:
+    arguments: {label: minuteur}
+    patterns:
+      - "[{can}] {cancel} {the} {timer} [{of} {label}]"
+      - "[je n' ai] plus besoin (du|de mon|de ce) {timer} [{of} {label}]"
+  timer.list:
+    arguments: {label: all}
+    patterns:
+      - "combien de temps {left} [(sur|pour) ({the} {timer} [{of} {label}]|(les|mes) {timers})]"
+      - "{left} combien [de temps] [(sur|pour) ({the} {timer} [{of} {label}]|(les|mes) {timers})]"
+      - "[{can}] [me dire] où en (est|sont) (le|mon|les|mes) ({timer}|{timers})"
+      - "(le|mon) {timer} [{of} {label}] en est où"
+      - "quels {timers} sont en cours"
+      - "quels sont (les|mes) {timers} [en cours]"
+      - "(j' ai|est ce que j' ai|il y a) des {timers} en cours"
+  time.now:
+    arguments: {detail: time}
+    patterns:
+      - "[et] [maintenant] quelle heure (est il|il est|est ce) [maintenant]"
+      - "[et] il est quelle heure [maintenant]"
+      - "[et] (tu as|t' as|vous avez|as tu|avez vous) l' heure"
+      - "(dis moi|dites moi|donne moi|donnez moi) l' heure"
+      - "{can} me (dire|donner) l' heure"
