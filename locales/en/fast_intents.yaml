@@ -157,7 +157,7 @@ intents:
   alarm.cancel:
     arguments: {time: any}
     patterns:
-      - "[{can}] {unset} {an} {alarm}"
+      - "[{can}] {unset} {an} {alarm} [for {day}]"
       - "[{can}] {unset} {an} {alarm} (for|at) {clock}"
       - "[{can}] {unset} {an} {clock} {alarm}"
   list.add:

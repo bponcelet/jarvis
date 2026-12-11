@@ -152,6 +152,7 @@ def clock_block(now: datetime) -> str:
 
 
 TIMER_TOOL = "timer_start"
+ALARM_TOOL = "alarm_set"
 
 
 @dataclass(frozen=True)
@@ -162,13 +163,15 @@ class _Claim:
     named in the question or the answer (`names`): "C'est fait.", "Le nom de votre chat est
     oublié."; `instead` is what Jarvis says when the tool did not succeed in the turn.
     `offers` are longer phrases that only offer the action, as questions: "Souhaitez-vous
-    que je lance un minuteur ?" claims nothing (M1-15).
+    que je lance un minuteur ?" claims nothing (M1-15). `reads` are tools after which the
+    words describe what exists: "je vous réveillerai à 6 h 30" after listing the alarms.
     """
 
     tool: str
     words: str
     instead: str
     names: str | None = None
+    reads: tuple[str, ...] = ()
     after_naming: tuple[str, ...] = ()
     offers: str | None = None
 
@@ -176,6 +179,7 @@ class _Claim:
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
 _CLAIMS = (
     _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started", offers="timer.offer_words"),
+    _Claim(ALARM_TOOL, "alarm.claim_words", "alarm.not_set", reads=("alarm_list",)),  # M2-06
     _Claim(
         REMEMBER_TOOL,
         "memory.claim_words",
@@ -445,7 +449,7 @@ class Turn:
             missing = claim.tool not in self._offerable()
             instead = "tool.unavailable" if missing else claim.instead
             done = any(
-                request.name == claim.tool and outcome.status is ToolStatus.DONE
+                request.name in (claim.tool, *claim.reads) and outcome.status is ToolStatus.DONE
                 for request, outcome in self._calls
             )
             if done:

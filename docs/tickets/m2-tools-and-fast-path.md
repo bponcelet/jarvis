@@ -473,6 +473,15 @@ Decisions taken when the milestone was planned (2026-12-10):
 - Moving an alarm: `alarm.set` takes `replaces`, the old time, and cancels that alarm once the new one is set. A description asking the model to cancel the old one made it cancel and stop, leaving no alarm (full suite run, below); one call cannot do that.
 - Open: alarms stop ringing after `timers.ring_timeout_s` (300 s), as timers do, where the spec says "until stop".
 
+**Second review**
+- "Coupe le réveil", "arrête l'alarme", "turn off the alarm" (`intent.stop_alarm`) are "stop" only while something rings. With nothing ringing they mean "cancel it" and reach the model; before, Jarvis said nothing and tomorrow's alarm stayed.
+- `replaces` matching no alarm, or several, keeps the new alarm, cancels none and says so (`alarm.not_found`, `alarm.which`).
+- The false-claim guard (P-06) learns alarms: "je vous réveillerai à 7 h" without `alarm.set` says `alarm.not_set`. After `alarm.list`, the same words describe an existing alarm and pass.
+- With 12, 0, "midi" or "minuit", "du matin", "du soir", "pm", "at night" go to the model ("12 at night" was set for noon).
+- A timer days ahead rechecks the wall clock every minute: a clock corrected after it was set (NTP at boot, a suspended machine) moves the alarm with it.
+- `day` and `date` together are refused. English cancels "the alarm for tomorrow" on the fast path. A test pins the categories: `timer.stop` in `timers`, the alarm tools in `alarms`.
+- Limits for M3: `alarm.cancel` and `replaces` ignore who asks; Jarvis's capabilities tell a guest it manages alarms. In English, "set an alarm for 5" is 05:00 on the fast path.
+
 **Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
 - `alarms`, final code, 3 runs: 100% (63/63), traps 100%; 8 of 21 answered by the fast path.
 - The whole suite, before `replaces`: 99% (363/367), traps 99%. Failures: two already failing on main ("Combien de temps pour le gâteau ?", the "efface le tableau" trap); "Mon réveil sonne à quelle heure demain ?" answered "06:30" once; "Change mon réveil de 7 h à 7 h 30" cancelled without setting, fixed by `replaces`.
@@ -484,7 +493,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - after a restart, a late ring within 10 minutes, or a dropped alarm beyond;
   - a summer-time change (both changes, and a skipped time).
 - [x] Grammar tests for the fast-path forms, with near misses in both languages.
-- [x] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%: 95%.
+- [x] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%: 100% over 3 runs.
 
 ## M2-07 — Reminders
 

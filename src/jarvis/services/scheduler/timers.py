@@ -35,6 +35,7 @@ from pathlib import Path
 from jarvis.shared.i18n import t
 
 log = logging.getLogger(__name__)
+_RECHECK_S = 60.0  # how often a far timer rechecks the wall clock
 
 MAX_DURATION_S = 24 * 3600
 LATE_S = 600.0  # a timer that ended during a crash still rings within 10 min (M2-03)
@@ -397,7 +398,11 @@ class Timers:
     async def _run(self, timer: Timer) -> None:
         finished = False
         try:
-            await self._sleep(max(0.0, timer.ends_at - self._clock()))
+            # By the minute, then the rest: an alarm days ahead follows the wall clock when
+            # it is corrected (NTP at boot, a suspended machine), not the one it was set on.
+            while (left := timer.ends_at - self._clock()) > _RECHECK_S:
+                await self._sleep(_RECHECK_S)
+            await self._sleep(max(0.0, left))
             self._ringing[timer.key] = timer
             if timer.rang_at is None:
                 timer.rang_at = self._clock()

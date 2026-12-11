@@ -408,6 +408,28 @@ async def test_stop_with_nothing_ringing_does_not_reach_the_model() -> None:
     )
 
 
+async def test_turning_off_the_alarm_stops_a_ring_but_else_reaches_the_model() -> None:
+    llm = timer_call()
+    harness = Harness(llm=llm, heard="Mets un minuteur pour les pâtes.", tools=True)
+    await harness.ask()
+    await harness.play(350, sleep=0.005)  # it rings after 1 s
+    harness.transcriber.text = "Coupe le réveil."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    assert ("Minuteur pâtes arrêté.", "fr") in harness.synthesizer.spoken
+    assert len(llm.requests) == 1  # stopped without the model
+
+
+async def test_turning_off_the_alarm_with_nothing_ringing_is_a_request() -> None:
+    harness = Harness(heard="Coupe le réveil.", tools=True)
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    assert len(harness.llm.requests) == 1  # the model cancels tomorrow's alarm
+    assert "(stop)" not in harness.printed
+
+
 async def test_stop_while_a_timer_rings_times_its_confirmation() -> None:
     harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
     await harness.ask()

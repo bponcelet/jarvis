@@ -76,6 +76,8 @@ fast.no_timer: "Aucun minuteur n'est en cours."
 
 # Alarmes (M2-06). {when} : « demain à 7 h » ; {time} : « 7 h » ; {day} : « demain ».
 alarm.set: "Alarme réglée pour {when}."
+alarm.claim_words: "je vous réveillerai|je vous réveille à|je vous réveille demain|j'ai réglé une alarme|j'ai réglé le réveil|j'ai réglé votre réveil|j'ai mis une alarme|j'ai mis le réveil|j'ai programmé une alarme|j'ai programmé le réveil|je règle une alarme|je règle le réveil|je mets une alarme"
+alarm.not_set: "Je n'ai réglé aucune alarme : demandez-moi une alarme avec son heure."
 alarm.moved: "Alarme déplacée : {when}."
 alarm.already: "Une alarme est déjà réglée pour {when}."
 alarm.ring: "C'est l'heure de votre alarme de {time}."
@@ -150,7 +152,9 @@ duration.and: "{first} et {second}"
 # Chemin rapide sans le modèle : mots qui arrêtent une sonnerie, séparés par |.
 # Un « oui » à lui seul (réponse à une offre de Jarvis), séparés par |.
 intent.yes: "oui|ouais|oui merci|oui s'il te plaît|oui s'il vous plaît|oui vas-y|vas-y|d'accord|oui d'accord|ok|okay|bien sûr|oui bien sûr|volontiers|oui volontiers|oui oui|carrément"
-intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci|arrête l'alarme|arrête le réveil|coupe l'alarme|coupe le réveil|stop l'alarme"
+intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
+# Also "stop", but only while something rings: otherwise "coupe le réveil" means cancel it (M2-06).
+intent.stop_alarm: "arrête l'alarme|arrête le réveil|coupe l'alarme|coupe le réveil|stop l'alarme|éteins le réveil|éteins l'alarme"
 # Commande du journal d'essais (P-08) : la phrase entière, avec ou sans le nom, séparées par |.
 trial.words: "note que ça n'a pas marché|note que ça a pas marché|ça n'a pas marché|ça a pas marché|note que ça n'a pas fonctionné|ça n'a pas fonctionné|ça a pas fonctionné|ce n'est pas ce que j'attendais|c'est pas ce que j'attendais|note que ça ne marche pas|ça ne marche pas"
 trial.noted: "C'est consigné dans le journal d'essais."

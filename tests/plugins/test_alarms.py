@@ -126,7 +126,24 @@ async def test_moving_an_alarm_sets_the_new_one_and_cancels_the_old(alarms: Alar
         datetime(2026, 12, 10, 7, 0, tzinfo=BRUSSELS),
     ]
     alone = await alarms("alarm.set", time="09:00", day="tomorrow", replaces="06:00")
-    assert alone.speech == "Alarme réglée pour demain à 9 h."  # nothing at 6 h: just set
+    assert alone.speech == "Alarme réglée pour demain à 9 h. Je ne trouve pas cette alarme."
+
+
+async def test_moving_an_alarm_never_guesses_which_old_one(alarms: Alarms) -> None:
+    await alarms("alarm.set", time="07:00", date="2026-12-10")
+    await alarms("alarm.set", time="07:00", date="2026-12-11")
+    outcome = await alarms("alarm.set", time="07:30", replaces="07:00")
+    assert outcome.status is ToolStatus.DONE and "not cancelled: 2" in outcome.summary
+    assert outcome.speech == (
+        "Alarme réglée pour demain à 7 h 30. Vous avez des alarmes jeudi à 7 h et vendredi "
+        "à 7 h. Laquelle dois-je annuler ?"
+    )
+    assert len(alarms.moments()) == 3
+
+
+async def test_a_day_and_a_date_together_are_refused(alarms: Alarms) -> None:
+    with pytest.raises(ValidationError):
+        await alarms("alarm.set", time="07:00", day="tomorrow", date="2026-12-10")
 
 
 async def test_the_same_alarm_twice_is_one(alarms: Alarms) -> None:
@@ -192,10 +209,11 @@ async def test_cancelling_while_one_rings_cancels_that_one(alarms: Alarms) -> No
     await alarms("alarm.set", time="23:00")  # rings in a second
     await alarms("alarm.set", time="07:00")  # tomorrow
     ringing = alarms.timers.every("alarm")[0]
-    alarms.timers._ringing[ringing.id] = ringing  # as when it rings (`_ring` sets it)
+    alarms.timers._ringing[ringing.key] = ringing  # as `Timers._run` does when it rings
     outcome = await alarms("alarm.cancel", time="any")
     assert outcome.status is ToolStatus.DONE
     assert outcome.speech == "Alarme annulée : aujourd'hui à 23 h."
+    assert alarms.timers.ringing("alarm") == []
     assert alarms.moments() == [datetime(2026, 12, 9, 7, 0, tzinfo=BRUSSELS)]
 
 

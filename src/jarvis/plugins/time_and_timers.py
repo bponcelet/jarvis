@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from jarvis.services.scheduler.alarms import (
     AlarmError,
@@ -79,6 +79,12 @@ class _Alarm(BaseModel):
     day: Day | None = None
     on: date | None = Field(default=None, alias="date")  # not `date`: the type
     replaces: str | None = Field(default=None, pattern=r"^\d{1,2}:\d{2}$")
+
+    @model_validator(mode="after")
+    def _one_day(self) -> _Alarm:
+        if self.day is not None and self.on is not None:
+            raise ValueError("give `day` or `date`, not both")
+        return self
 
     @field_validator("time", "replaces")
     @classmethod
@@ -218,13 +224,20 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             ]
             same_day = [other for other in old if moment(other).date() == at.date()]
             old = same_day or old
+            local = at.isoformat(timespec="minutes")
             if len(old) == 1:
                 timers.cancel_alarm(old[0])
-                local = at.isoformat(timespec="minutes")
                 said = t("alarm.moved", lang, when=when)
                 return ToolOutcome(
                     ToolStatus.DONE, f"alarm moved to {local}", {"at": local}, speech=said
                 )
+            # The new one is set; the old one is not guessed, and the person is told.
+            today = now().date()
+            choices = spoken_list([spoken_when(moment(a), today, lang) for a in old], lang)
+            left = t("alarm.which", lang, choices=choices) if old else t("alarm.not_found", lang)
+            said = f"{t('alarm.set', lang, when=when)} {left}"
+            summary = f"alarm set for {local}; old alarm not cancelled: {len(old)} match"
+            return ToolOutcome(ToolStatus.DONE, summary, {"at": local}, speech=said)
         if not new:
             return ToolOutcome(
                 ToolStatus.DONE, "already set", speech=t("alarm.already", lang, when=when)

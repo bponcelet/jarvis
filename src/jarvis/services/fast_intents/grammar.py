@@ -264,12 +264,12 @@ def _clock(said: list[str], grammar: Grammar) -> str | None:
     if hour is None:
         return None
     # "du matin", "du soir" qualify the hour as said, before "moins le quart" moves it.
-    if half == "pm" and 1 <= hour < 12:
-        hour += 12
-    elif half == "am" and hour == 12:
-        hour = 0
-    elif half and (hour > 12 or (half == "pm" and hour == 0)):  # "18 h du matin", "0 pm"
+    # With 12, 0 or "midi", they confuse people too ("12 at night", "12 h du soir",
+    # "midi du matin"): the model asks rather than the fast path guessing.
+    if half and not 1 <= hour <= 11:  # midi and minuit are 12 and 0
         return None
+    if half == "pm":
+        hour += 12
     minute = 0
     rest = said[i:]
     if tuple(rest) in rules.minutes:
