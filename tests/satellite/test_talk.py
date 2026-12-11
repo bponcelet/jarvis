@@ -27,9 +27,10 @@ from jarvis.backends.fake import (
     FakeWakeWordDetector,
 )
 from jarvis.satellite import talk as talk_module
-from jarvis.satellite.talk import TurnTimings, run_talk, summarize
+from jarvis.satellite.talk import Talk, TurnTimings, run_talk, summarize
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
+from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
@@ -709,11 +710,83 @@ async def test_a_reminder_told_again_replaces_its_note() -> None:
     await asyncio.sleep(0.4)  # given up: a note waits for the next answer
     await harness.registry.on_event("reminders", reminder_due())  # its second telling
     harness.keys.release()
-    await harness.play(300, sleep=0.005)
+    deadline = time.monotonic() + 15  # a loaded machine runs fewer rounds per second
+    while GARAGE not in harness.synthesizer.spoken and time.monotonic() < deadline:
+        await harness.play(1, sleep=0.005)
+    await harness.play(100, sleep=0.005)  # time for a note, were one left
     await harness.quit()
     assert GARAGE in harness.synthesizer.spoken
     after = ("Je devais aussi vous rappeler ceci : appeler le garage.", "fr")
     assert after not in harness.synthesizer.spoken
+
+
+async def test_a_telling_that_comes_while_the_first_waits_is_not_lost() -> None:
+    # Review of M2-08: the second telling came while the first still waited for the person
+    # to finish, was taken for a ring still playing and dropped; only the note was left.
+    harness = Harness(llm=FakeLLM("Il est dix heures."), tools=True, heard="Quelle heure est-il ?")
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await speaking(harness)
+    await harness.registry.on_event("reminders", reminder_due(for_s=0.3))
+    await asyncio.sleep(0.1)  # the first telling still waits
+    await harness.registry.on_event("reminders", reminder_due())  # its second telling
+    await asyncio.sleep(0.5)  # past the first telling's deadline
+    harness.keys.release()
+    deadline = time.monotonic() + 15  # a loaded machine runs fewer rounds per second
+    while GARAGE not in harness.synthesizer.spoken and time.monotonic() < deadline:
+        await harness.play(1, sleep=0.005)
+    await harness.play(100, sleep=0.005)
+    await harness.quit()
+    assert GARAGE in harness.synthesizer.spoken
+    after = ("Je devais aussi vous rappeler ceci : appeler le garage.", "fr")
+    assert after not in harness.synthesizer.spoken
+
+
+class GatedSpeaker:
+    """Plays at once, except the second sound (a telling's words), which waits for `gate`."""
+
+    def __init__(self) -> None:
+        self.gate = asyncio.Event()
+        self.calls = 0
+
+    async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
+        async for _chunk in chunks:
+            pass
+        self.calls += 1
+        if self.calls == 2:
+            await self.gate.wait()
+        return True
+
+    def stop(self) -> None:
+        pass
+
+
+async def test_a_telling_at_the_end_of_the_previous_one_is_still_tracked() -> None:
+    # Third review of M2-08: the end of the first telling's task forgot the second's, which
+    # then could be neither stopped nor silenced when Jarvis closes.
+    speaker = GatedSpeaker()
+    talk = Talk(
+        llm=FakeLLM("x"),
+        synthesizer=FakeSynthesizer(),
+        speaker=speaker,
+        conversation=Conversation(system="s"),
+        out=io.StringIO(),
+    )
+    await talk.on_event("reminders", reminder_due())
+    while speaker.calls < 2:
+        await asyncio.sleep(0.01)
+
+    def second_telling() -> None:  # as the plugin reader's step: no await to its end
+        with pytest.raises(StopIteration):  # `on_event` never awaits
+            talk.on_event("reminders", reminder_due()).send(None)
+
+    talk._listening = True  # the person speaks: the second telling waits
+    speaker.gate.set()  # the first telling ends, the second comes in the same iteration
+    asyncio.get_running_loop().call_soon(second_telling)
+    await asyncio.sleep(0.05)
+    assert "r_a" in talk._playing  # the bug: forgotten here
+    await talk.close()
+    assert not talk._playing
 
 
 async def test_stop_while_a_timer_rings_times_its_confirmation() -> None:

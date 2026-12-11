@@ -27,10 +27,10 @@ from jarvis.evals.world import EvalPlugins, WorldServer
 from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import Policy
 from jarvis.services.scheduler.timers import Timer, TimerStore
-from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest
+from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest, load_manifests
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.services.tool_hub.serve import CONFIG_ENV
+from jarvis.services.tool_hub.serve import CONFIG_ENV, plugin_config
 from jarvis.services.tool_hub.stdio import (
     PluginHost,
     error_outcome,
@@ -356,6 +356,16 @@ def test_the_memory_plugin_gets_the_memory_s_file_from_jarvis_s_folder(
     settings = config(tmp_path).model_copy(update={"memory": MemorySettings(db_path=db_path)})
     sent = json.loads(plugin_environment(memory, settings)[CONFIG_ENV])
     assert sent == {"memory": {"db_path": str(Path(expected.format(folder=tmp_path)))}}
+
+
+@pytest.mark.parametrize("manifest", load_manifests(PLUGINS_DIR), ids=lambda m: m.id)
+def test_every_plugin_reads_back_the_settings_jarvis_sends(manifest: Any, tmp_path: Path) -> None:
+    # M2-08: the quiet hours went as "21:30:00" and the reminders plugin refused to start.
+    settings = config(tmp_path)
+    sent = plugin_config(plugin_environment(manifest, settings)[CONFIG_ENV])
+    for key in manifest.config:
+        section, _, name = key.partition(".")
+        assert getattr(getattr(sent, section), name) == getattr(getattr(settings, section), name)
 
 
 def test_only_python_modules_of_the_repository_are_trusted() -> None:

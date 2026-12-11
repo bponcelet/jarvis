@@ -30,6 +30,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PlainSerializer,
     ValidationError,
     model_validator,
 )
@@ -90,7 +91,13 @@ def _timezone(value: str) -> str:
     return value
 
 
-ClockTime = Annotated[time, BeforeValidator(_clock_time)]
+# Written back as "HH:MM", as it is read: a plugin's process reads its configuration from
+# the JSON dump (M2-07: "21:30:00" stopped the reminders plugin at its start).
+ClockTime = Annotated[
+    time,
+    BeforeValidator(_clock_time),
+    PlainSerializer(lambda v: v.strftime("%H:%M"), when_used="json"),
+]
 DeviceSpec = Annotated[int | str | None, BeforeValidator(_device)]
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
 

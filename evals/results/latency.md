@@ -21,3 +21,5 @@ lowest power limit the GPU enforced during the run: under 60 W, the timings are 
 | 2026-12-11T08:50 | gemma4:26b | large-v3-turbo | 147 / 176 | 1072 / 1233 | 471 / 556 | 994 / 1141 | 768 / 923 | 201 s | Turbo | 156 W P4, limit 90 W | f74cbcbd3e23 |
 | 2026-12-11T08:55 | gemma4:26b | large-v3-turbo | 149 / 174 | 677 / 843 | 505 / 590 | 652 / 743 | 384 / 456 | 190 s | Turbo | 104 W P4, limit 90 W | f74cbcbd3e23 |
 | 2026-12-11T09:18 | gemma4:26b | large-v3-turbo | 144 / 170 | 652 / 841 | 460 / 580 | 620 / 789 | 382 / 461 | 190 s | Turbo | 93 W P2, limit 90 W | f74cbcbd3e23 |
+| 2026-12-11T14:58 | gemma4:26b | large-v3-turbo | 156 / 185 | 756 / 984 | 503 / 617 | 731 / 1132 | 419 / 507 | 248 s | Turbo | 142 W P4, limit 90 W | 55d62ecb9014 |
+| 2026-12-11T15:03 | gemma4:26b | large-v3-turbo | 151 / 179 | 705 / 888 | 495 / 596 | 681 / 985 | 396 / 476 | 222 s | Turbo | 117 W P2, limit 90 W | 55d62ecb9014 |

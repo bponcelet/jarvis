@@ -266,7 +266,12 @@ class Talk:
             return  # the previous ring is still playing: rings do not pile up
         task = asyncio.create_task(self._ring(event, ring_id))
         self._playing[ring_id] = task
-        task.add_done_callback(lambda _: self._playing.pop(ring_id, None))
+        task.add_done_callback(lambda done: self._forget(ring_id, done))
+
+    def _forget(self, ring_id: str, task: asyncio.Task[None]) -> None:
+        """A ring's task is over: forget it, but not the next telling's (review of M2-08)."""
+        if self._playing.get(ring_id) is task:
+            del self._playing[ring_id]
 
     async def close(self) -> None:
         """Jarvis is stopping: silence the rings being played, and start no other."""
@@ -611,15 +616,32 @@ class Talk:
         return said
 
     async def _ring(self, event: PluginEvent, ring_id: str) -> None:
+        try:
+            await self._ring_until_told(event, ring_id)
+        finally:
+            # At once, not in a done callback: a ring arriving in between would be taken
+            # for this one still playing, and dropped (review of M2-08).
+            if self._playing.get(ring_id) is asyncio.current_task():
+                del self._playing[ring_id]
+
+    async def _ring_until_told(self, event: PluginEvent, ring_id: str) -> None:
         if not event.answerable_s:
             await self._ring_once(event, ring_id)  # a ring comes again in 10 s if skipped
             return
         # A reminder is said twice, not every 10 s: it waits for the person to finish (key
         # held, follow-up window, an answer) until its second telling, and is never skipped
         # for good. Not said by then, it is said after the next answer (reviews of M2-07).
-        deadline = time.monotonic() + event.answerable_s
-        while time.monotonic() < deadline:
-            await self._quiet(deadline - time.monotonic())
+        # The first event's words are said: a reminder's tellings are the same words.
+        first = time.monotonic() + event.answerable_s
+
+        def deadline() -> float:
+            # A telling that came while this one waits moves its deadline (review of M2-08:
+            # it was dropped as "still playing", and only the note was left).
+            ring = self._rings.get(ring_id)
+            return ring.heard + ring.answerable if ring is not None and ring.answerable else first
+
+        while time.monotonic() < deadline():
+            await self._quiet(deadline() - time.monotonic())
             if await self._ring_once(event, ring_id):
                 return
             await asyncio.sleep(QUIET_POLL_S)

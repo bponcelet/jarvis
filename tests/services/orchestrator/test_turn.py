@@ -535,9 +535,41 @@ async def test_a_false_claim_to_have_started_a_timer_is_replaced_by_the_truth() 
     ]
 
 
-async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth() -> None:
-    # Second review of M2-06: "je vous réveillerai à 7 h" without `alarm.set`.
-    llm = ScriptedLLM(text("C'est noté, je vous réveillerai à 7 h."))
+NOT_SET = t("alarm.not_set", "fr") + "\n"
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        # Second review of M2-06: a claim without `alarm.set` is replaced by the truth.
+        ("C'est noté, je vous réveillerai à 7 h.", [NOT_SET]),
+        # M2-08's suite: sentence by sentence, what came before the claim is already said.
+        (
+            "C'est entendu.\nJe règle votre réveil pour demain à 6:00.",
+            ["C'est entendu.\n", NOT_SET],
+        ),
+        # Review of M2-08: a question that only offers the alarm is not a claim...
+        (
+            "À quelle heure voulez-vous que je règle votre réveil ?",
+            ["À quelle heure voulez-vous que je règle votre réveil ?\n"],
+        ),
+        (
+            "Voulez-vous que je vous réveille à 7 h ?",
+            ["Voulez-vous que je vous réveille à 7 h ?\n"],
+        ),
+        (
+            "Vous voulez que je règle votre réveil à 7 h ?",
+            ["Vous voulez que je règle votre réveil à 7 h ?\n"],
+        ),
+        ("Est-ce que je vous réveille à 7 h ?", ["Est-ce que je vous réveille à 7 h ?\n"]),
+        # ... but an offer next to a claim does not hide it.
+        ("Je règle votre réveil. Voulez-vous que je règle aussi l'alarme de samedi ?", [NOT_SET]),
+    ],
+)
+async def test_an_alarm_claimed_without_the_tool_is_replaced_by_the_truth(
+    answer: str, expected: list[str]
+) -> None:
+    llm = ScriptedLLM(text(answer))
     timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
     services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
     manifest = load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml")
@@ -547,8 +579,29 @@ async def test_a_false_claim_to_have_set_an_alarm_is_replaced_by_the_truth() -> 
         llm, Conversation(system="s"), registry=tools, conversation_id="c", memory=memory
     )
     try:
-        assert await said(current, "Tu pourras me réveiller demain vers 7 h ?") == [
-            t("alarm.not_set", "fr") + "\n"
+        assert await said(current, "Tu pourras me réveiller demain vers 7 h ?") == expected
+    finally:
+        await timers.close()
+
+
+async def test_an_alarm_said_to_be_set_now_after_a_listing_is_still_a_claim() -> None:
+    # Review of M2-08: after `alarm_list` alone, "je vous réveillerai" may describe the
+    # alarm, but "je règle votre réveil" says one is being set.
+    llm = ScriptedLLM(calls("alarm_list"), text("Je règle votre réveil pour 6 h."))
+    timers = Timers(no_ring, ring_interval_s=10, ring_timeout_s=300)
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
+    manifest = load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml")
+    tools = ToolRegistry(Policy(), [(manifest, time_and_timers.create(services))])
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        memory=FactStore(":memory:"),
+    )
+    try:
+        assert await said(current, "Réveille-moi à 6 h, mais d'abord dis-moi mes alarmes.") == [
+            NOT_SET
         ]
     finally:
         await timers.close()
