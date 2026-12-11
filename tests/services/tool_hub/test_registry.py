@@ -261,6 +261,22 @@ async def test_a_tool_asked_by_its_words_is_kept_beyond_the_budget(plugin_dir: P
     assert "rooms_light_k" not in without
 
 
+def test_remembering_is_not_offered_for_a_reminder_request() -> None:
+    # M2-07: "n'oublie pas" inside "n'oublie pas de me rappeler" asks for a reminder.
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    memory = PluginServices(config=config, memory=FactStore(":memory:"))
+    tools = ToolRegistry.load(memory, in_process=True)
+
+    def offers(request: str) -> bool:
+        return "memory_remember" in [s.name for s in tools.specs(None, request, "fr")]
+
+    assert not offers("N'oublie pas de me rappeler ce soir de prendre mes médicaments")
+    assert offers("N'oublie pas que mon frère arrive demain")
+    assert offers(
+        "Rappelle-toi que je dois prendre mes médicaments, et n'oublie pas de me rappeler"
+    )
+
+
 async def test_forced_tools_are_cut_at_the_budget_without_embedding(plugin_dir: Path) -> None:
     embedder = FakeEmbedder()
     tools = ToolRegistry.load(
@@ -374,8 +390,8 @@ def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> 
     assert "kitchen_secret" not in [spec.name for spec in tools.specs("visitor")]
 
 
-def test_at_most_sixteen_tools_are_offered() -> None:
-    assert MAX_TOOLS == 16 == JarvisConfig(llm=LLMSettings(model="m")).tools.max_per_turn
+def test_at_most_twenty_tools_are_offered() -> None:  # ADR 0004, amended in M2-07
+    assert MAX_TOOLS == 20 == JarvisConfig(llm=LLMSettings(model="m")).tools.max_per_turn
 
 
 async def test_an_allowed_call_runs_and_returns_the_envelope(plugin_dir: Path) -> None:
@@ -539,7 +555,7 @@ async def test_an_in_process_plugin_s_rings_reach_on_event_and_stop_goes_through
         heard = await ring_of(tools)
         ((plugin_id, ring), *_) = heard
         assert plugin_id == "time_and_timers" and ring.kind == "ring" and ring.ring_id
-        assert tools.stop_tools() == {"time_and_timers": "timer.stop"}
+        assert tools.stop_tools() == {"time_and_timers": "timer.stop", "reminders": "reminder.stop"}
         assert (
             await tools.stop(
                 "weather", [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"

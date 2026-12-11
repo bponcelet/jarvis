@@ -28,6 +28,7 @@ _GUEST_DENIED: dict[Role, Decision] = {**_ALL_ALLOWED, "guest": Decision.DENIED}
 DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
     "info": _ALL_ALLOWED,  # questions, web search, weather, time (child filtering: M3)
     "timers": _ALL_ALLOWED,  # timers, and "stop" for a ringing alarm
+    "reminders": _GUEST_DENIED,  # personal too (M2-07)
     "alarms": _GUEST_DENIED,  # a family member's wake-up (M2-06): guests get timers only
     "lists": _GUEST_DENIED,  # shared lists (M2-05): guests get timers only
     "messages": _GUEST_DENIED,

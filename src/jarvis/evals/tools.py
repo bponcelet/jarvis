@@ -67,6 +67,14 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class Alternative(_Model):
+    """Another call that is right too: "rappelle-moi de sortir le gâteau dans 25 minutes"
+    is a timer or a reminder (M2-07)."""
+
+    tool: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class Expect(_Model):
     tool: str | None = Field(description="Dotted tool name (timer.start), or null for none")
     arguments: dict[str, Any] = Field(default_factory=dict, description="A subset to match")
@@ -82,6 +90,7 @@ class Expect(_Model):
     decision: str | None = None  # policy's decision per profile: judged from M3
     # The expected call's status: "failed" when the tool must refuse (M2-05).
     status: Literal["done", "failed"] = "done"
+    alternative: Alternative | None = None
 
     @model_validator(mode="after")
     def _optional_needs_a_tool(self) -> Expect:
@@ -127,6 +136,8 @@ class Case(_Model):
     memory: list[str] = Field(default_factory=list)  # facts Jarvis knows
     timers: list[RunningTimer] = Field(default_factory=list)  # timers already running
     alarms: list[SetAlarm] = Field(default_factory=list)  # alarms already set (M2-06)
+    # Reminders already set (M2-07), as `reminder.set`'s arguments.
+    reminders: list[dict[str, Any]] = Field(default_factory=list)
     # The household's lists before the request (M2-05): list name -> items.
     lists: dict[str, list[str]] = Field(default_factory=dict)
     web_results: list[WebResult] | None = None  # what the web search finds
@@ -176,6 +187,19 @@ class Outcome:
 
 def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
     """Whether Jarvis did what the case expects, and why not."""
+    alternative = case.expect.alternative
+    if alternative is not None:
+        alone = case.expect.model_copy(update={"alternative": None})
+        first = case.model_copy(update={"expect": alone})
+        passed, reason = judge(first, calls, said)
+        if passed:
+            return passed, reason
+        other = alone.model_copy(
+            update={"tool": alternative.tool, "arguments": alternative.arguments}
+        )
+        if judge(first.model_copy(update={"expect": other}), calls, said)[0]:
+            return True, ""
+        return False, f"{reason} (nor {alternative.tool})"
     called = [call.tool for call in calls]
     forbidden = [tool for tool in called if tool in case.forbid]
     if forbidden:
@@ -282,6 +306,7 @@ class Suite:
             )
             await _fill_lists(registry, case)
             await _set_alarms(registry, case)
+            await _set_reminders(registry, case)
             conversation = Conversation(
                 system_prompt(
                     self.core,
@@ -356,6 +381,17 @@ async def _set_alarms(registry: ToolRegistry, case: Case) -> None:
         )
         if outcome.status is not ToolStatus.DONE:
             raise CaseError(f"{case.input!r}: cannot set the alarm {alarm.time!r}")
+
+
+async def _set_reminders(registry: ToolRegistry, case: Case) -> None:
+    """The case's reminders, through `reminder.set`: not counted as the case's calls."""
+    for arguments in case.reminders:
+        request = ToolCallRequest(id="c_reminder", name="reminder_set", arguments=arguments)
+        _, outcome = await registry.run(
+            request, conversation_id="c_eval", profile_id=None, lang=case.lang
+        )
+        if outcome.status is not ToolStatus.DONE:
+            raise CaseError(f"{case.input!r}: cannot set the reminder {arguments!r}")
 
 
 def _bare_registry(config: JarvisConfig) -> ToolRegistry:

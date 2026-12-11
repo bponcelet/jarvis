@@ -19,6 +19,8 @@ OFFER = "D'accord. Je peux noter ça si tu veux."
         ("Tu le retiendras ?", "", True),  # Ben's live session (M1-07)
         ("Vous vous en souviendrez ?", "", True),
         ("Tu le retiendras pas, de toute façon.", "", False),
+        ("N'oublie pas de me rappeler ce soir de prendre mes médicaments.", "", False),  # M2-07
+        ("N'oublie pas que mon frère arrive demain.", "", True),
         ("Tu t'en souviendras pas.", "", False),
         ("Tu le retiendras jamais.", "", False),
         ("Vous le retenez pas.", "", False),

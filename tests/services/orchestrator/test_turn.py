@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from jarvis.plugins import memory as memory_plugin
-from jarvis.plugins import time_and_timers
+from jarvis.plugins import reminders, time_and_timers
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import DataBlockFilter, Turn, clock_block, data_block
@@ -567,6 +567,36 @@ async def test_an_alarm_described_after_listing_is_not_a_claim() -> None:
     try:
         said_ = await said(current, "Mon réveil est bien mis pour demain ?")
         assert said_ == ["Oui, je vous réveillerai demain à 6 h 30.\n"]
+    finally:
+        await timers.close()
+
+
+@pytest.mark.parametrize(
+    ("tool", "sentence", "caught"),
+    [("reminder_set", "Je vous le rappellerai dans une heure.", False),
+     ("reminder_set", "Minuteur lancé pour une heure.", True),  # no timer (review of M2-07)
+     ("timer_start", "Je vous préviendrai dans une heure.", False),
+     (None, "Je vous le rappellerai dans une heure.", True)],
+)  # fmt: skip
+async def test_after_a_reminder_only_the_reminder_words_are_true(
+    tool: str | None, sentence: str, caught: bool
+) -> None:
+    timers = Timers(no_ring, ring_interval_s=300, ring_timeout_s=450)
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), timers=timers)
+    tools = ToolRegistry(
+        Policy(),
+        [
+            (load_manifest(PLUGINS_DIR / name / "manifest.yaml"), plugin.create(services))
+            for name, plugin in (("reminders", reminders), ("time_and_timers", time_and_timers))
+        ],
+    )
+    current = Turn(ScriptedLLM(), Conversation(system="s"), registry=tools, conversation_id="c")
+    if tool is not None:
+        call = ToolCallRequest(id="c0", name=tool, arguments={})
+        current._calls.append((call, ToolOutcome(ToolStatus.DONE, "done")))
+    try:
+        claim = current._claim(sentence, "Rappelle-moi d'appeler le garage", [], "fr")
+        assert (claim == "timer.not_started") is caught
     finally:
         await timers.close()
 

@@ -15,13 +15,16 @@ tools:
       Remember a fact for later conversations: the only way to remember anything after
       this one. Call it when the user asks you to remember something ("souviens-toi
       que…", "rappelle-toi que…", "retiens que…", "note que…"), never on your own
-      initiative.
+      initiative. Not for something to tell the user at a moment ("n'oublie pas de me
+      rappeler ce soir de…", "rappelle-moi demain de…"): that is a reminder.
     category: memory
     side_effect: reversible   # memory.forget undoes it
     egress: []
     # Offered only when the request asks to remember: the model stored plain news on its
     # own ("Mon frère arrive demain soir.") 5 times out of 5 despite the prompt (P-06).
     offered_when: memory.remember_words
+    # "N'oublie pas de me rappeler ce soir de…" asks for a reminder (M2-07).
+    outranked_by: reminder.ask_words
     parameters:
       type: object
       properties:

@@ -17,11 +17,9 @@ from __future__ import annotations
 
 import itertools
 import logging
-import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -38,8 +36,8 @@ from jarvis.services.scheduler.alarms import (
 from jarvis.services.scheduler.timers import (
     Timer,
     Timers,
-    TimerStore,
     is_unnamed,
+    open_store,
     spoken_duration,
     timer_label,
     timer_message,
@@ -51,6 +49,7 @@ from jarvis.services.tool_hub.plugin import (
     PluginServices,
     ToolContext,
     ToolOutcome,
+    fit_speech,
 )
 from jarvis.shared.clock import local_time
 from jarvis.shared.events import ToolStatus
@@ -116,9 +115,6 @@ class _Person(BaseModel):
     profile_id: str = Field(min_length=1, max_length=64)
 
 
-SPEECH_MAX = 480  # under the result envelope's 500 characters
-
-
 def create(services: PluginServices) -> Mapping[str, Handler]:
     timers = services.timers or _own_timers(services)
     zone = ZoneInfo(services.config.household.timezone)
@@ -176,7 +172,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             else timer_speech("stopped", timer.label, timer.lang)
             for timer in stopped
         )
-        speech = _fit(dict.fromkeys(said))  # "Alarme arrêtée." once for two alarms
+        speech = fit_speech(dict.fromkeys(said))  # "Alarme arrêtée." once for two alarms
         data = {"stopped": [timer.id for timer in stopped]}
         return ToolOutcome(ToolStatus.DONE, f"{len(stopped)} stopped", data, speech=speech)
 
@@ -322,54 +318,6 @@ def _exported(timer: Timer) -> dict[str, Any]:
     return {"kind": timer.kind, "label": label, "lang": timer.lang, "ends_at": ends_at}
 
 
-def _fit(sentences: Iterable[str]) -> str:
-    """The sentences that fit the envelope's speech: a stop that worked is never reported
-    as failed for its length."""
-    said = ""
-    for sentence in sentences:
-        longer = f"{said} {sentence}".strip()
-        if len(longer) > SPEECH_MAX:
-            break
-        said = longer
-    return said
-
-
-def _open_store(folder: Path) -> TimerStore:
-    """The plugin's file. A damaged one is deleted, so that the timers still work; its
-    timers are lost, and no copy of their labels is left behind."""
-    path = folder / "timers.sqlite3"
-    try:
-        store = TimerStore(path)
-    except sqlite3.DatabaseError as exc:
-        _damaged(path, exc)
-        return TimerStore(path)
-    try:
-        store.all()
-    except sqlite3.DatabaseError as exc:
-        store.close()
-        _damaged(path, exc)
-        return TimerStore(path)
-    return store
-
-
-# Errors that pass: the file is busy or out of reach, not damaged. The plugin fails to
-# start and is tried again at its restart, the file kept.
-TRANSIENT = ("SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_CANTOPEN", "SQLITE_IOERR", "SQLITE_FULL")
-
-
-def _damaged(path: Path, exc: sqlite3.DatabaseError) -> None:
-    name = getattr(exc, "sqlite_errorname", "") or ""
-    if name.startswith(TRANSIENT):
-        raise exc
-    for leftover in (
-        path,
-        path.with_name(path.name + "-journal"),
-        path.with_name(path.name + "-wal"),
-    ):
-        leftover.unlink(missing_ok=True)
-    log.warning("timers file damaged (%s): deleted, starting empty", type(exc).__name__)
-
-
 def _own_timers(services: PluginServices) -> Timers:
     """The timers of this process: each ring is an event for Jarvis (M2-03)."""
     publish = services.publish
@@ -429,7 +377,7 @@ def _own_timers(services: PluginServices) -> Timers:
             )
         )
 
-    store = _open_store(services.data_dir) if services.data_dir else None
+    store = open_store(services.data_dir) if services.data_dir else None
     settings = services.config.timers
     timers = Timers(
         ring,

@@ -2,11 +2,11 @@
 
 It loads the plugins of `plugins/*/manifest.yaml` (MCP servers over stdio, through a
 `PluginHost`, or in-process factories for tests), offers the model the tools `policy`
-allows for the profile (at most 16, the nearest to the request: M2-01, M2-05), and runs a call
-only with an `allowed` decision for that very call, checked again at execution (AGENTS
-rule 3). Every outcome uses the
-normalised envelope. Logs hold ids, tool names, decisions and statuses: never the
-arguments, which may be personal (a search, a timer label).
+allows for the profile (at most 20, the nearest to the request: M2-01, M2-05, M2-07),
+and runs a call only with an `allowed` decision for that very call, checked again at
+execution (AGENTS rule 3). Every outcome uses the normalised envelope. Logs hold ids,
+tool names, decisions and statuses: never the arguments, which may be personal (a search,
+a timer label).
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 
 # Beyond it, each turn chooses its tools; until then all are offered, the prompt stays the
 # same and the model's cache holds (ADR 0004, amended in M2-05: choosing cost ~380 ms).
-MAX_TOOLS = 16
+MAX_TOOLS = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +174,12 @@ class ToolRegistry:
             and (
                 request is None
                 or tool.manifest.offered_when is None
-                or mentions(request, tool.manifest.offered_when, lang)
+                or mentions(
+                    request,
+                    tool.manifest.offered_when,
+                    lang,
+                    outranked_by=tool.manifest.outranked_by or (),
+                )
             )
         ]
         return allowed

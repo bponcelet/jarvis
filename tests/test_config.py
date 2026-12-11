@@ -46,7 +46,7 @@ def test_dev_laptop_config_loads() -> None:
     assert cfg.hardware == "nvidia-cuda"
     assert cfg.languages == ["fr"]
     assert cfg.speaker_id.threshold == 0.75
-    assert cfg.quiet_hours == (time(21, 30), time(7, 0))
+    assert cfg.household.quiet_hours == (time(21, 30), time(7, 0))
 
 
 def test_jarvis_config_selects_the_file(isolated: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -119,6 +119,27 @@ def test_unquoted_quiet_hours_suggest_quotes(isolated: Path) -> None:
     message = _error(isolated, MINIMAL + "quiet_hours: [21:30, 07:00]\n")
     assert "quiet_hours" in message
     assert "quotes" in message
+
+
+def test_quiet_hours_set_twice_are_rejected(isolated: Path) -> None:
+    # A top-level key before M2-07, now under household: never both, one silently lost.
+    both = "quiet_hours: ['22:00', '07:00']\nhousehold: {quiet_hours: ['21:30', '07:00']}\n"
+    message = _error(isolated, MINIMAL + both)
+    assert "quiet_hours is set twice" in message
+
+
+def test_the_old_quiet_hours_variable_is_not_ignored(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__QUIET_HOURS", '["22:00", "07:00"]')
+    message = _error(isolated, MINIMAL)
+    assert "JARVIS__HOUSEHOLD__QUIET_HOURS" in message
+
+
+def test_a_reminder_repeat_beyond_an_hour_is_rejected(isolated: Path) -> None:
+    # A plugin event is answerable for an hour at most: beyond, no reminder would be said.
+    message = _error(isolated, MINIMAL + "timers: {reminder_repeat_s: 4000}\n")
+    assert "reminder_repeat_s" in message
 
 
 @pytest.mark.parametrize("value", ["'25:99'", "'9h30'", "'21:30:00'"])
@@ -331,7 +352,7 @@ def test_household_and_timer_defaults(isolated: Path) -> None:
     assert (config.timers.ring_interval_s, config.timers.ring_timeout_s) == (10.0, 300.0)
     assert config.tools.searxng_url == "http://localhost:8888"
     # M2-01: tools chosen by a small multilingual model on the CPU, 8 per turn.
-    assert (config.tools.embedder, config.tools.max_per_turn) == ("onnx", 16)
+    assert (config.tools.embedder, config.tools.max_per_turn) == ("onnx", 20)
     assert config.tools.embedder_model == "intfloat/multilingual-e5-small"
     assert config.memory.db_path == "data/memory.sqlite3"  # data/ is never committed
     assert config.personality.core_path == "personality/core.md"

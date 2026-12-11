@@ -56,13 +56,13 @@ timer.missed_unnamed: "Un minuteur s'est terminé pendant que j'étais indisponi
 # Noms qui veulent dire « pas de nom », séparés par | ; le premier sert de nom.
 timer.generic_labels: "minuteur|minuterie|timer|chrono|chronomètre|compte à rebours"
 # Phrases du modèle qui prétendent avoir lancé un minuteur : sans minuteur lancé dans le tour, elles ne sont pas dites.
-timer.claim_words: "je vous rappellerai|je vous le rappellerai|je vous préviendrai|je vous avertirai|je vous ferai signe|c'est parti pour|minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
+timer.claim_words: "c'est parti pour|minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
 # Offers, not claims: questions only ("vous voulez que je lance…" may state it). M1-15.
 timer.offer_words: "voulez-vous que je lance un minuteur|voulez-vous que je lance le minuteur|souhaitez-vous que je lance un minuteur|souhaitez-vous que je lance le minuteur|voudriez-vous que je lance un minuteur|voudriez-vous que je lance le minuteur|aimeriez-vous que je lance un minuteur|aimeriez-vous que je lance le minuteur|désirez-vous que je lance un minuteur|désirez-vous que je lance le minuteur|préférez-vous que je lance un minuteur|préférez-vous que je lance le minuteur|faut-il que je lance un minuteur|faut-il que je lance le minuteur|est-ce que je lance un minuteur|est-ce que je lance le minuteur"
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "Je n'ai rien fait : je ne sais pas faire cela."
 # Quand le modèle a prétendu lancer un minuteur sans l'avoir fait.
-timer.not_started: "Je n'ai lancé aucun minuteur : pour que je vous prévienne, demandez-moi un minuteur avec sa durée."
+timer.not_started: "Je n'ai rien programmé : pour que je vous prévienne, redemandez-le-moi avec une durée ou une heure."
 
 # Fast path (M2-04): the time and the timers left, said without the model.
 fast.clock_hours: "24"
@@ -106,6 +106,30 @@ alarm.today: "aujourd'hui"
 alarm.tomorrow: "demain"
 alarm.weekdays: "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche"
 alarm.next_week: "{day} prochain"
+
+# Reminders (M2-07). {when}: "demain à 9 h"; {text}: the person's words, said as data.
+reminder.set: "Je vous le rappellerai {when}."
+reminder.quiet: "C'est pendant les heures calmes : je vous le rappellerai {when}."
+reminder.already: "Ce rappel est déjà prévu {when}."
+reminder.due: "Rappel : {text}."
+reminder.late: "Rappel, un peu en retard : {text}."
+reminder.missed: "Pendant que j'étais indisponible, je devais vous rappeler ceci : {text}."
+# A reminder Jarvis could not say while the person was busy with it, said after the next answer.
+reminder.after: "Je devais aussi vous rappeler ceci : {text}."
+reminder.heard: "C'est noté."
+reminder.cancelled: "Rappel annulé : {when}."
+reminder.not_found: "Je ne trouve pas ce rappel."
+reminder.none: "Aucun rappel n'est prévu."
+reminder.which: "Vous avez des rappels {choices}. Lequel dois-je annuler ?"
+reminder.past: "Ce moment est passé : je ne peux pas y mettre de rappel."
+reminder.what_time: "À quelle heure dois-je vous le rappeler ?"
+reminder.too_far: "Je prévois les rappels pour les sept prochains jours seulement."
+# Acknowledgements of a reminder told since the last turn: "stop" for it, else a remark.
+reminder.ack_words: "c'est noté|noté|bien noté|d'accord|ok d'accord|bien reçu|je sais|j'y vais|ça marche|entendu"
+# Claims that Jarvis will tell the person: true after a reminder or a timer (P-06, M2-07).
+reminder.claim_words: "je vous rappellerai|je vous le rappellerai|je vous préviendrai|je vous avertirai|je vous ferai signe"
+# Reminder requests that hold a phrase of memory.remember_words (M2-07).
+reminder.ask_words: "n'oublie pas de me rappeler|n'oubliez pas de me rappeler|n'oublie pas de me le rappeler|n'oubliez pas de me le rappeler|n'oublie pas de nous rappeler|n'oubliez pas de nous rappeler|n'oublie pas de me prévenir|n'oubliez pas de me prévenir|n'oublie pas de me dire|n'oubliez pas de me dire|n'oublie pas rappelle-moi|n'oubliez pas rappelez-moi"
 
 # Listes partagées (M2-05). {list} : le nom de la liste (« courses ») ; {item} : l'article.
 list.added: "Ajouté à la liste {list} : {item}."
@@ -154,8 +178,9 @@ duration.and: "{first} et {second}"
 # Un « oui » à lui seul (réponse à une offre de Jarvis), séparés par |.
 intent.yes: "oui|ouais|oui merci|oui s'il te plaît|oui s'il vous plaît|oui vas-y|vas-y|d'accord|oui d'accord|ok|okay|bien sûr|oui bien sûr|volontiers|oui volontiers|oui oui|carrément"
 intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
-# Also "stop", but only while something rings: otherwise "coupe le réveil" means cancel it (M2-06).
-intent.stop_alarm: "arrête l'alarme|arrête le réveil|coupe l'alarme|coupe le réveil|stop l'alarme|éteins le réveil|éteins l'alarme"
+# Also "stop", but only while something rings: otherwise "coupe le réveil" means cancel it
+# (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
+intent.stop_ringing: "arrête l'alarme|arrête le réveil|coupe l'alarme|coupe le réveil|stop l'alarme|éteins le réveil|éteins l'alarme"
 # Commande du journal d'essais (P-08) : la phrase entière, avec ou sans le nom, séparées par |.
 trial.words: "note que ça n'a pas marché|note que ça a pas marché|ça n'a pas marché|ça a pas marché|note que ça n'a pas fonctionné|ça n'a pas fonctionné|ça a pas fonctionné|ce n'est pas ce que j'attendais|c'est pas ce que j'attendais|note que ça ne marche pas|ça ne marche pas"
 trial.noted: "C'est consigné dans le journal d'essais."

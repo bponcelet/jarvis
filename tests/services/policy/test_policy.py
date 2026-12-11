@@ -43,6 +43,8 @@ def test_the_prototype_household_member_is_a_parent() -> None:
         ("guest", "lists", Decision.DENIED),  # guests: timers only (spec, section 7)
         ("child", "alarms", Decision.ALLOWED),
         ("guest", "alarms", Decision.DENIED),  # nor someone's wake-up (M2-06)
+        ("child", "reminders", Decision.ALLOWED),
+        ("guest", "reminders", Decision.DENIED),  # nor someone's reminders (M2-07)
     ],
 )
 def test_the_permission_table(role: str, category: str, expected: Decision) -> None:

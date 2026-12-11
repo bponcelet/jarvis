@@ -56,13 +56,13 @@ timer.missed_unnamed: "A timer ended while I was unavailable, more than ten minu
 # Names that mean "no name", separated by |; the first one is used as the name.
 timer.generic_labels: "timer|countdown|stopwatch"
 # Model phrases claiming a timer was started: without a timer started in the turn, they are not said.
-timer.claim_words: "i'll remind you|i will remind you|i'll let you know when|timer started|timer is set|timer's set|i've started the timer|i have started the timer|i've started a timer|i've set a timer|i have set a timer|starting the timer|starting a timer"
+timer.claim_words: "timer started|timer is set|timer's set|i've started the timer|i have started the timer|i've started a timer|i've set a timer|i have set a timer|starting the timer|starting a timer"
 # Offers, not claims: questions only. M1-15.
 timer.offer_words: "how about starting a timer|how about starting the timer|what about starting a timer|what about starting the timer|suggest starting a timer|suggest starting the timer"
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.
-timer.not_started: "I haven't started any timer: for me to tell you, ask me for a timer and its duration."
+timer.not_started: "I haven't set anything: for me to tell you, ask me again with a duration or a time."
 
 # Fast path (M2-04): the time and the timers left, said without the model.
 fast.clock_hours: "12"
@@ -105,6 +105,30 @@ alarm.today: "today"
 alarm.tomorrow: "tomorrow"
 alarm.weekdays: "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
 alarm.next_week: "next {day}"
+
+# Reminders (M2-07). {when}: "tomorrow at 9"; {text}: the person's words, said as data.
+reminder.set: "I'll remind you {when}."
+reminder.quiet: "That's during quiet hours: I'll remind you {when}."
+reminder.already: "That reminder is already set for {when}."
+reminder.due: "Reminder: {text}."
+reminder.late: "A reminder, a little late: {text}."
+reminder.missed: "While I was unavailable, I was to remind you of this: {text}."
+# A reminder Jarvis could not say while the person was busy with it, said after the next answer.
+reminder.after: "I also had to remind you of this: {text}."
+reminder.heard: "Noted."
+reminder.cancelled: "Reminder cancelled: {when}."
+reminder.not_found: "I can't find that reminder."
+reminder.none: "No reminder is set."
+reminder.which: "You have reminders {choices}. Which one should I cancel?"
+reminder.past: "That moment has passed: I can't set a reminder for it."
+reminder.what_time: "At what time should I remind you?"
+reminder.too_far: "I only set reminders for the next seven days."
+# Acknowledgements of a reminder told since the last turn: "stop" for it, else a remark.
+reminder.ack_words: "got it|noted|ok got it|all right|okay|i know|on it|will do|sure thing"
+# Claims that Jarvis will tell the person: true after a reminder or a timer (P-06, M2-07).
+reminder.claim_words: "i'll remind you|i will remind you|i'll let you know when"
+# Reminder requests that hold a phrase of memory.remember_words (M2-07).
+reminder.ask_words: "don't forget to remind me|do not forget to remind me|don't forget to remind us|do not forget to remind us|don't forget to tell me|do not forget to tell me"
 
 # Shared lists (M2-05). {list}: the list's name ("shopping"); {item}: the item.
 list.added: "Added to the {list} list: {item}."
@@ -153,8 +177,9 @@ duration.and: "{first} and {second}"
 # A plain yes (an answer to an offer from Jarvis), separated by |.
 intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes thanks"
 intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
-# Also "stop", but only while something rings: otherwise it means cancel the alarm (M2-06).
-intent.stop_alarm: "stop the alarm|turn off the alarm|turn the alarm off|switch off the alarm"
+# Also "stop", but only while something rings: otherwise "turn off the alarm" means cancel
+# it (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
+intent.stop_ringing: "stop the alarm|turn off the alarm|turn the alarm off|switch off the alarm"
 # Trial-log command (P-08): the whole utterance, with or without the name, separated by |.
 trial.words: "note that that didn't work|note that didn't work|that didn't work|that did not work|it didn't work|that's not what i expected|that is not what i expected"
 trial.noted: "Noted in the trial log."

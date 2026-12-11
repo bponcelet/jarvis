@@ -134,6 +134,7 @@ tools:
     description: >-
       Cancel an alarm. Give its time or its day when the user says them; with neither, the
       only alarm set. With several matching, nothing is cancelled and the user is asked.
+      Not to move an alarm to another time: `alarm.set` with `replaces` does it alone.
     examples:
       fr: [Annule l'alarme de demain, Supprime mon réveil de 7 h]
       en: [Cancel tomorrow's alarm, Turn off my 7 o'clock alarm]

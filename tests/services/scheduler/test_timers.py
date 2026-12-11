@@ -249,6 +249,42 @@ async def test_on_a_fake_clock_stop_silences_the_timer() -> None:
     await clock.close()
 
 
+async def test_a_restart_between_two_rings_waits_for_the_next_beat() -> None:
+    # Review of M2-07: rings resume on their beat; a reminder is never told one more time.
+    store, fake = TimerStore(":memory:"), FakeTime()
+    start = fake.now
+    store.save(Timer("riz", 60, "fr", ends_at=start - 34, rang_at=start - 34))
+    after = on_fake_time(fake, store)
+    await after.restore()
+    await settle()
+    times = [at for _, at in fake.rings]
+    assert times[0] == start + 6  # 40 s after the first ring, not at once
+    await after.close()
+
+
+async def test_a_restart_in_the_last_ring_s_grace_reports_it_unanswered_after_it() -> None:
+    store, fake = TimerStore(":memory:"), FakeTime()
+    start = fake.now
+    unanswered: list[float] = []
+
+    async def report(timer: Timer) -> None:
+        unanswered.append(fake.now)
+
+    async def ring(timer: Timer) -> None:
+        fake.rings.append((timer.label, fake.now))
+
+    # A window of 295 s: the last ring at 290 s, its grace until 300 s; back at 292 s.
+    store.save(Timer("riz", 60, "fr", ends_at=start - 292, rang_at=start - 292))
+    after = Timers(
+        ring, ring_interval_s=10, ring_timeout_s=295, store=store, clock=fake,
+        sleep=fake.sleep, on_unanswered=report,
+    )  # fmt: skip
+    await after.restore()
+    await settle()
+    assert fake.rings == [] and unanswered == [start + 8]  # the grace, then told
+    await after.close()
+
+
 async def test_a_timer_ringing_when_the_plugin_stops_rings_on_for_the_rest_of_its_window() -> None:
     store, fake = TimerStore(":memory:"), FakeTime()
     rings: list[Timer] = []

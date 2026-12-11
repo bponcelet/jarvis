@@ -31,7 +31,7 @@ The loader also refuses a schema entry without a value. In YAML, a comma inside 
 
 Tool descriptions steer the model as much as the prompt does. A tool that only reads (`timer.list`) says when not to call it, otherwise the model calls it to check an action it just took.
 
-A tool the model must never call on its own initiative names, in `offered_when`, a message of the locales that lists phrases separated by `|`. The tool is offered only when the request holds one of them, and a call to a tool that was not offered never runs. `memory.remember` uses `memory.remember_words` ("souviens-toi", "retiens", "note que"...): without it, the model stored plain news ("Mon frère arrive demain soir.") 5 times out of 5, whatever the prompt said.
+A tool the model must never call on its own initiative names, in `offered_when`, a message of the locales that lists phrases separated by `|`. The tool is offered only when the request holds one of them, and a call to a tool that was not offered never runs. `memory.remember` uses `memory.remember_words` ("souviens-toi", "retiens", "note que"...): without it, the model stored plain news ("Mon frère arrive demain soir.") 5 times out of 5, whatever the prompt said. An optional `outranked_by` names another such message: a phrase of `offered_when` found only inside one of its longer phrases does not count. `memory.remember` is outranked by `reminder.ask_words`, so "n'oublie pas de me rappeler ce soir de…" asks for a reminder, not a fact (M2-07).
 
 The model can also claim an action in words, using the very sentence the locales would say. When a request is clear enough to decide without the model, the orchestrator makes the call itself, through `policy` and the registry, like "stop". Memory works this way:
 

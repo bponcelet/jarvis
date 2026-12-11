@@ -279,6 +279,9 @@ class HouseholdSettings(_Section):
     timezone: Annotated[str, AfterValidator(_timezone)] = "Europe/Brussels"
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
+    # When Jarvis keeps quiet (start, end; may span midnight). A household setting since
+    # M2-07, so that the reminders plugin may read it.
+    quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @model_validator(mode="after")
     def _both_coordinates(self) -> HouseholdSettings:
@@ -292,6 +295,8 @@ class TimerSettings(_Section):
 
     ring_interval_s: float = Field(default=10.0, ge=2.0)
     ring_timeout_s: float = Field(default=300.0, gt=0)
+    # A reminder (M2-07) is said, then once more after this long without "merci".
+    reminder_repeat_s: float = Field(default=300.0, ge=10.0, le=3600.0)  # `answerable_s`
 
     @model_validator(mode="after")
     def _rings_at_least_once(self) -> TimerSettings:
@@ -308,7 +313,7 @@ class ToolSettings(_Section):
     # The model is offered at most this many tools per turn, chosen by similarity among
     # those `policy` allows (ADR 0004): small local models err less with a short list. Up
     # to it every tool is offered, so the prompt and the model's cache stay (M2-05).
-    max_per_turn: int = Field(default=16, ge=1, le=32)
+    max_per_turn: int = Field(default=20, ge=1, le=32)  # ADR 0004, amended in M2-07
     # "none": beyond `max_per_turn`, the tools sharing the most words with the request
     # (M2-05), and a warning.
     embedder: Literal["onnx", "none"] = "onnx"
@@ -384,7 +389,6 @@ class JarvisConfig(BaseSettings):
     personality: PersonalitySettings = Field(default_factory=PersonalitySettings)
     turn_log: TurnLogSettings = Field(default_factory=TurnLogSettings)
     trial_log: TrialLogSettings = Field(default_factory=TrialLogSettings)
-    quiet_hours: tuple[ClockTime, ClockTime] = (time(21, 30), time(7, 0))
 
     @model_validator(mode="after")
     def _wake_word_needs_the_voice(self) -> JarvisConfig:
@@ -413,6 +417,10 @@ def load_config(path: str | Path | None = None) -> JarvisConfig:
     file = Path(
         path or os.environ.get("JARVIS_CONFIG") or dotenv.get("JARVIS_CONFIG") or DEFAULT_CONFIG
     )
+    names = {name.upper() for name in (*os.environ, *dotenv)}  # pydantic ignores case
+    if "JARVIS__QUIET_HOURS" in names:
+        # Moved under household in M2-07: never silently ignored.
+        raise ConfigError("JARVIS__QUIET_HOURS is now JARVIS__HOUSEHOLD__QUIET_HOURS")
 
     try:
         text = file.read_text(encoding="utf-8")
@@ -431,6 +439,12 @@ def load_config(path: str | Path | None = None) -> JarvisConfig:
     if not isinstance(data, dict):
         raise ConfigError(f"{file} must contain a YAML mapping (key: value), not a {type(data)}")
 
+    if "quiet_hours" in data:  # a top-level key before M2-07: now `household.quiet_hours`
+        household = dict(data.get("household") or {})
+        if "quiet_hours" in household:
+            raise ConfigError(f"{file}: quiet_hours is set twice; keep household.quiet_hours only")
+        household["quiet_hours"] = data.pop("quiet_hours")
+        data["household"] = household
     problems = [f"  - {key}: unknown key" for key in data if key not in JarvisConfig.model_fields]
     known = {key: value for key, value in data.items() if key in JarvisConfig.model_fields}
     try:
