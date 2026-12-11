@@ -546,6 +546,8 @@ Decisions taken when the milestone was planned (2026-12-10):
 **Third review**
 - **A reminder is never skipped for good.** Skipped because the person spoke (a key press over the first of two reminders, a question during its synthesis, the follow-up window opening), it tries again at the next quiet moment until its second telling; not said by then, it is said after the next answer (`reminder.after`, "Je devais aussi vous rappeler ceci : …").
 - **"Merci" or "stop" leaves a reminder still waiting to be said** waiting: only one whose chime has begun is answered. "Stop" over the chime answers it.
+- A `reminder.after` note is forgotten when the reminder is stopped or told again (fourth review).
+- Limits: a question asked over a reminder's own chime or words moves on (no retry, no note): the second telling covers a first one, but a second one cut that way is not said again. A reminder cancelled through the model while the satellite waits to say it is still said (the satellite does not hear of the cancellation).
 - A second telling arriving while the first is still being said keeps its `told`; reminders print "(reminder)" on the console; the day-7 refusal after the quiet-hours move is tested; `JARVIS__QUIET_HOURS` is refused whatever its case.
 
 **Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)

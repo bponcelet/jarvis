@@ -699,6 +699,23 @@ async def test_a_reminder_never_said_while_busy_is_said_after_the_next_answer() 
     assert after in harness.synthesizer.spoken
 
 
+async def test_a_reminder_told_again_replaces_its_note() -> None:
+    # Fourth review of M2-07: the note never repeats a reminder told again since.
+    harness = Harness(llm=FakeLLM("Il est dix heures."), tools=True, heard="Quelle heure est-il ?")
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await speaking(harness)
+    await harness.registry.on_event("reminders", reminder_due(for_s=0.3))
+    await asyncio.sleep(0.4)  # given up: a note waits for the next answer
+    await harness.registry.on_event("reminders", reminder_due())  # its second telling
+    harness.keys.release()
+    await harness.play(300, sleep=0.005)
+    await harness.quit()
+    assert GARAGE in harness.synthesizer.spoken
+    after = ("Je devais aussi vous rappeler ceci : appeler le garage.", "fr")
+    assert after not in harness.synthesizer.spoken
+
+
 async def test_stop_while_a_timer_rings_times_its_confirmation() -> None:
     harness = Harness(llm=timer_call(), heard="Mets un minuteur pour les pâtes.", tools=True)
     await harness.ask()

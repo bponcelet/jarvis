@@ -257,6 +257,7 @@ class Talk:
         ring_id = event.ring_id or event.event_id
         if ring_id in self._stopped:
             return
+        self._drop_notes({ring_id})  # a new telling replaces a reminder's note (M2-07)
         ring = _Ring(plugin_id, time.monotonic(), event.answerable_s or 0.0)
         if ring_id in self._playing and (before := self._rings.get(ring_id)) is not None:
             ring.told = before.told  # its earlier telling is still being said
@@ -579,7 +580,9 @@ class Talk:
         self._rings = waiting
         if len(self._stopped) > MAX_STOPPED:
             self._stopped.clear()  # old ids: their plugins stopped ringing them long ago
-        self._stopped.update(ring_id for ids in ringing.values() for ring_id in ids)
+        stopped = {ring_id for ids in ringing.values() for ring_id in ids}
+        self._stopped.update(stopped)
+        self._drop_notes(stopped)
         await self._silence(keep=waiting)
         registry = self._registry
         if registry is None or not ringing:
@@ -620,6 +623,9 @@ class Talk:
             if await self._ring_once(event, ring_id):
                 return
             await asyncio.sleep(QUIET_POLL_S)
+        ring = self._rings.get(ring_id)
+        if ring is not None and ring.told is None:
+            del self._rings[ring_id]  # nothing to acknowledge: it was never said
         if ring_id not in self._stopped and len(self._notes) < MAX_NOTES:
             self._notes.append(
                 event.model_copy(update={"kind": "message", "message": "reminder.after"})
@@ -664,6 +670,15 @@ class Talk:
                 if heard and event.answerable_s and not (others or self._replying()) and follow_up:
                     follow_up()
             return True
+
+    def _drop_notes(self, ring_ids: Collection[str]) -> None:
+        """Forget the `reminder.after` notes of these reminders: stopped, or told again
+        (fourth review of M2-07)."""
+        self._notes = [
+            note
+            for note in self._notes
+            if not (note.message == "reminder.after" and note.ring_id in ring_ids)
+        ]
 
     def _replying(self) -> bool:
         return self._reply is not None and not self._reply.done()
