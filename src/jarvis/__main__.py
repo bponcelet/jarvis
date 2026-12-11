@@ -1,8 +1,9 @@
-"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk|eval]`.
+"""Command-line entry point: `uv run jarvis [run|check|devices|echo|listen|ask|talk|eval|profile]`.
 
 `uv run jarvis` talks with Jarvis by voice; `uv run jarvis check` tests every prerequisite
 (ticket P-09); `uv run jarvis eval tools` runs the tool-calling suite (ticket M1-01) and
-`uv run jarvis eval latency` the latency suite (ticket M1-03).
+`uv run jarvis eval latency` the latency suite (ticket M1-03); `uv run jarvis profile`
+manages the household's profiles (ticket M3-01).
 
 Messages printed here are for the operator (English), not for the family.
 """
@@ -33,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "check", "devices", "echo", "listen", "ask", "talk", "eval"],
+        choices=["run", "check", "devices", "echo", "listen", "ask", "talk", "eval", "profile"],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
         "list audio devices, "
         "test the microphone, push-to-talk key and speaker (echo), "
@@ -41,12 +42,14 @@ def main(argv: list[str] | None = None) -> int:
         "send a question to the LLM and time the answer (ask), "
         "run the tool-calling suite (eval tools), the latency suite (eval latency) "
         "or compare two runs (eval compare a b); "
+        "manage the household's profiles (profile add, list, rename, role, export, erase); "
         "talk is the same as run",
     )
     parser.add_argument(
         "question",
         nargs="*",
-        help="ask: the question to send to the LLM; eval: tools, latency, or compare and two files",
+        help="ask: the question to send to the LLM; eval: tools, latency, or compare and two "
+        "files; profile: the action and its arguments",
     )
     parser.add_argument("--model", help="eval tools: the model to evaluate (default: llm.model)")
     parser.add_argument(
@@ -61,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
     )
+    parser.add_argument("--role", help="profile add: parent, adult, teen, child or guest")
+    parser.add_argument("--lang", help="profile add: the person's language (default: the first)")
     args = parser.parse_args(argv)
     try:
         config = load_config()
@@ -81,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         return _check(config)
     if args.command == "eval":
         return _eval(config, args)
+    if args.command == "profile":
+        from jarvis.services.household.commands import profile_command
+
+        return asyncio.run(profile_command(config, args.question, role=args.role, lang=args.lang))
     return _talk(config)  # run, talk
 
 
@@ -416,6 +425,7 @@ def _talk(config: JarvisConfig) -> int:
     )
     from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
     from jarvis.satellite.keys import PynputKeyListener
+    from jarvis.services.household.database import MigrationError
     from jarvis.shared.engines import EngineUnavailableError
 
     try:
@@ -443,7 +453,7 @@ def _talk(config: JarvisConfig) -> int:
             audio = AudioIO(table, PynputKeyListener(config.audio.push_to_talk_key))
             with contextlib.suppress(KeyboardInterrupt):
                 asyncio.run(run_jarvis(config, ready, engines, audio))
-    except (EngineUnavailableError, ValueError) as exc:
+    except (EngineUnavailableError, ValueError, MigrationError) as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         missing = (devices.AudioSupportMissingError, BackendMissingError)
         return 1 if isinstance(exc, missing) else 2

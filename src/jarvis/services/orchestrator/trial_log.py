@@ -7,6 +7,7 @@ columns (what was expected, and the label of the ticket to write).
 
 from __future__ import annotations
 
+import os
 from datetime import UTC
 from pathlib import Path
 
@@ -36,6 +37,34 @@ class TrialLog:
         with self.path.open("a", encoding="utf-8", newline="\n") as file:
             file.write(start + _row(turn) + "\n")
 
+    def of_person(self, profile_id: str) -> list[str]:
+        """The person's rows, for the right to their data (M3-01)."""
+        return [line for line in self._lines() if _who(line) == profile_id]
+
+    def erase_person(self, profile_id: str) -> int:
+        """Remove the person's rows; returns how many (M3-01). As the turn log's: a row
+        Jarvis appends between the read and the replace would be lost."""
+        lines = self._lines()
+        kept = [line for line in lines if _who(line) != profile_id]
+        if len(kept) < len(lines):
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(
+                "".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n"
+            )
+            os.replace(temporary, self.path)
+        return len(lines) - len(kept)
+
+    def _lines(self) -> list[str]:
+        if not self.path.exists():
+            return []
+        return self.path.read_text(encoding="utf-8").splitlines()
+
+
+def _who(line: str) -> str | None:
+    """The "Who" cell of a table row; None for any other line."""
+    cells = line.split(" | ")
+    return cells[1].strip() if line.startswith("| ") and len(cells) > 2 else None
+
 
 def _row(turn: TurnRecord) -> str:
     details = [f"{tool.name} {tool.status}" for tool in turn.tools]
@@ -45,8 +74,10 @@ def _row(turn: TurnRecord) -> str:
     notes.append(turn.id)
     happened = f"{_cell(turn.answer)} ({'; '.join(notes)})".strip()
     date = turn.ended_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%MZ")
-    # Until voices are recognised (M3), every exchange belongs to the household.
-    return f"| {date} | household | {_cell(turn.question)} | {happened} |  |  |"
+    # The speaker's opaque id; "household" until voices are recognised (M3-04), and for
+    # a guest.
+    who = turn.profile_id or "household"
+    return f"| {date} | {who} | {_cell(turn.question)} | {happened} |  |  |"
 
 
 def _cell(text: str) -> str:

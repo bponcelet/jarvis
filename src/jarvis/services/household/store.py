@@ -1,0 +1,329 @@
+"""Profiles in the household database, and the roles `policy` reads (ticket M3-01).
+
+Names are personal data: they live in this database only, never in logs, the repository
+or tests. Everything else refers to a profile by its opaque id (`prf_` + ULID).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import threading
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, cast, get_args
+
+from sqlalchemy import Connection, Engine, delete, insert, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
+from ulid import ULID
+
+from jarvis.services.household import schema
+from jarvis.services.household.database import Migrated, migrate, open_engine
+from jarvis.services.policy.policy import Role
+
+log = logging.getLogger(__name__)
+
+HOUSEHOLD_ID = "hh_1"  # one database per household (technical spec, section 6)
+NAME_MAX = 80
+
+
+class ProfileError(ValueError):
+    """A profile command that cannot be done; the message is for the operator."""
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{ULID()}"
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+@dataclass(frozen=True)
+class Profile:
+    id: str
+    name: str | None  # None once erased (a tombstone)
+    role: Role
+    lang: str
+    status: str
+    created_at: str
+
+
+class Household:
+    """The household database. `open` applies pending migrations first."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self._roles = LiveRoles(engine)
+
+    @classmethod
+    def open(cls, url: str) -> tuple[Household, Migrated]:
+        engine = open_engine(url)
+        migrated = migrate(engine)
+        return cls(engine), migrated
+
+    def close(self) -> None:
+        self._roles.close()
+        self.engine.dispose()
+
+    @contextlib.contextmanager
+    def _writing(self) -> Iterator[Connection]:
+        """A write transaction that holds the write lock from its start (SQLite)."""
+        with self.engine.connect() as connection:
+            connection.execution_options(sqlite_begin="IMMEDIATE")
+            with connection.begin():
+                yield connection
+
+    # Profiles
+
+    def profiles(self, *, erased: bool = False) -> list[Profile]:
+        query = select(schema.profile).order_by(schema.profile.c.created_at)
+        if not erased:
+            query = query.where(schema.profile.c.status == "active")
+        with self.engine.connect() as connection:
+            return [_profile(row) for row in connection.execute(query).mappings()]
+
+    def find(self, name_or_id: str) -> Profile | None:
+        """A profile by its name (case and spaces ignored) or its id, erased ones too."""
+        key = _key(name_or_id)
+        for found in self.profiles(erased=True):
+            if found.id == name_or_id or (found.name is not None and _key(found.name) == key):
+                return found
+        return None
+
+    def add(self, name: str, role: str, lang: str) -> Profile:
+        name = _name(name)
+        _role(role)
+        if self.find(name) is not None:
+            raise ProfileError("a profile already has this name")
+        created = Profile(new_id("prf"), name, cast(Role, role), lang, "active", _now())
+        with self._writing() as connection:
+            self._ensure_household(connection)
+            connection.execute(
+                insert(schema.profile).values(
+                    id=created.id,
+                    household_id=HOUSEHOLD_ID,
+                    name=created.name,
+                    role=created.role,
+                    lang=created.lang,
+                    status=created.status,
+                    created_at=created.created_at,
+                )
+            )
+        self._roles.invalidate()
+        return created
+
+    def rename(self, name_or_id: str, new_name: str) -> Profile:
+        found = self._active(name_or_id)
+        new_name = _name(new_name)
+        other = self.find(new_name)
+        if other is not None and other.id != found.id:
+            raise ProfileError("a profile already has this name")
+        self._set(found.id, name=new_name)
+        return self._active(found.id)
+
+    def set_role(self, name_or_id: str, role: str) -> Profile:
+        found = self._active(name_or_id)
+        _role(role)
+        self._set(found.id, role=role)
+        self._roles.invalidate()
+        return self._active(found.id)
+
+    def roles(self) -> LiveRoles:
+        """Profile id -> role, for `policy`; a change made by another process (the
+        `jarvis profile` commands) is seen at the next decision, without a restart."""
+        return self._roles
+
+    # Data rights (the household's own tables; plugins and logs: `rights`)
+
+    def export(self, profile_id: str) -> dict[str, Any]:
+        tables: dict[str, list[dict[str, Any]]] = {}
+        with self.engine.connect() as connection:
+            for table, column in (
+                (schema.profile, schema.profile.c.id),
+                (schema.voiceprint, schema.voiceprint.c.profile_id),
+                (schema.permission, schema.permission.c.profile_id),
+                (schema.channel_link, schema.channel_link.c.profile_id),
+                (schema.action_log, schema.action_log.c.profile_id),
+                (schema.approval, schema.approval.c.requested_by),
+            ):
+                rows = connection.execute(select(table).where(column == profile_id)).mappings()
+                tables[table.name] = [_plain(dict(row)) for row in rows]
+        return tables
+
+    def erase(self, profile_id: str, *, tombstone: bool) -> int:
+        """Delete everything about the profile; returns the rows deleted. With
+        `tombstone`, the profile row stays, without a name, so the data plugins still
+        hold under its id can be erased later (M3-06)."""
+        logged = select(schema.action_log.c.id).where(schema.action_log.c.profile_id == profile_id)
+        with self._writing() as connection:
+            # The approvals it asked for, and those of its own action-log lines.
+            count = connection.execute(
+                delete(schema.approval).where(
+                    or_(
+                        schema.approval.c.requested_by == profile_id,
+                        schema.approval.c.action_log_id.in_(logged),
+                    )
+                )
+            ).rowcount
+            for table, column in (
+                (schema.action_log, schema.action_log.c.profile_id),
+                (schema.channel_link, schema.channel_link.c.profile_id),
+                (schema.permission, schema.permission.c.profile_id),
+                (schema.voiceprint, schema.voiceprint.c.profile_id),
+            ):
+                count += connection.execute(delete(table).where(column == profile_id)).rowcount
+            # Where it answered for someone else, the line stays without its id.
+            connection.execute(
+                update(schema.approval)
+                .where(schema.approval.c.answered_by == profile_id)
+                .values(answered_by="erased")
+            )
+            row = schema.profile.c.id == profile_id
+            if tombstone:
+                change = update(schema.profile).where(row).values(name=None, status="erased")
+                connection.execute(change)  # its row stays: not counted
+            else:
+                count += connection.execute(delete(schema.profile).where(row)).rowcount
+        if self.engine.dialect.name == "sqlite":
+            # Out of the write-ahead log too, not only out of the tables.
+            # The rows are gone: a checkpoint that fails is only a warning.
+            try:
+                with self.engine.connect() as connection:
+                    result = connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+                    busy = result.scalar()
+            except SQLAlchemyError as exc:
+                busy = type(exc).__name__
+            if busy:
+                log.warning("erased rows wait in the write-ahead log (%s)", busy)
+        self._roles.invalidate()
+        return count
+
+    def _active(self, name_or_id: str) -> Profile:
+        found = self.find(name_or_id)
+        if found is None or found.status != "active":
+            raise ProfileError("no such profile")
+        return found
+
+    def _set(self, profile_id: str, **values: str) -> None:
+        with self._writing() as connection:
+            connection.execute(
+                update(schema.profile).where(schema.profile.c.id == profile_id).values(**values)
+            )
+
+    @staticmethod
+    def _ensure_household(connection: Any) -> None:
+        exists = connection.execute(
+            select(schema.household.c.id).where(schema.household.c.id == HOUSEHOLD_ID)
+        ).first()
+        if exists is None:
+            connection.execute(insert(schema.household).values(id=HOUSEHOLD_ID, created_at=_now()))
+
+
+class LiveRoles(Mapping[str, Role]):
+    """Profile id -> role, reloaded when the database changed.
+
+    `policy` decides synchronously: the roles stay in memory and are reloaded when
+    SQLite's `PRAGMA data_version` says another connection wrote (another process: the
+    `jarvis profile` commands). Other databases are read again at each decision.
+    """
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._connection = engine.connect()  # reads only: deferred transactions
+        self._lock = threading.Lock()  # one connection: one reader at a time
+        self._version: int | None = None
+        self._roles: dict[str, Role] = {}
+        self._failing = False
+
+    def invalidate(self) -> None:
+        self._version = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
+
+    def _fresh(self) -> dict[str, Role] | None:
+        """The roles; None if the database cannot be read (logged once)."""
+        with self._lock:
+            try:
+                version = None
+                if self._engine.dialect.name == "sqlite":
+                    version = self._connection.exec_driver_sql("PRAGMA data_version").scalar()
+                    if version is not None and version == self._version:
+                        return self._roles
+                rows = self._connection.execute(
+                    select(schema.profile.c.id, schema.profile.c.role).where(
+                        schema.profile.c.status == "active"
+                    )
+                ).all()
+            except SQLAlchemyError as exc:
+                if not self._failing:
+                    log.warning(
+                        "roles unreadable (%s): every profile is a guest", type(exc).__name__
+                    )
+                self._failing, self._version = True, None  # read again next time
+                return None
+            finally:
+                with contextlib.suppress(SQLAlchemyError):
+                    self._connection.rollback()  # end the read: the next sees new commits
+            self._roles = {row.id: cast(Role, row.role) for row in rows}
+            self._version = cast(int | None, version)  # only once the roles are loaded
+            self._failing = False
+            return self._roles
+
+    def __getitem__(self, profile_id: str) -> Role:
+        roles = self._fresh()
+        if roles is None:
+            return "guest"  # fail closed: never more rights than a guest's
+        return roles[profile_id]
+
+    def __contains__(self, profile_id: object) -> bool:
+        roles = self._fresh()
+        return roles is not None and profile_id in roles
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._fresh() or {})  # nothing known while unreadable
+
+    def __len__(self) -> int:
+        return len(self._fresh() or {})
+
+
+def _profile(row: Any) -> Profile:
+    return Profile(
+        row["id"],
+        row["name"],
+        cast(Role, row["role"]),
+        row["lang"],
+        row["status"],
+        row["created_at"],
+    )
+
+
+def _key(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _name(name: str) -> str:
+    name = " ".join(name.split())
+    if not name or len(name) > NAME_MAX:
+        raise ProfileError(f"a name has 1 to {NAME_MAX} characters")
+    return name
+
+
+def _role(role: str) -> None:
+    if role not in get_args(Role):
+        raise ProfileError(f"the role is one of {', '.join(get_args(Role))}")
+
+
+def _plain(row: dict[str, Any]) -> dict[str, Any]:
+    """A row as JSON can hold it: a voiceprint's vector as its float32 numbers."""
+    vector = row.get("vector")
+    if isinstance(vector, bytes):
+        import numpy as np
+
+        row["vector"] = np.frombuffer(vector, dtype=np.float32).round(6).tolist()
+    plain: dict[str, Any] = json.loads(json.dumps(row, default=str))
+    return plain

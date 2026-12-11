@@ -287,6 +287,29 @@ class ToolRegistry:
         )
         return outcome
 
+    def export_tools(self) -> dict[str, str]:
+        """Each loaded plugin's hidden tool that exports a person's data (ADR 0018)."""
+        return {
+            tool.plugin.id: tool.manifest.model_name
+            for tool in self._all()
+            if tool.manifest.hidden and tool.manifest.name.endswith(".export")
+        }
+
+    async def export(self, plugin_id: str, profile_id: str, *, lang: str) -> ToolOutcome | None:
+        """A person's data in one plugin, for the right to their data (M3-01). Called as
+        the keyboard (no profile: the default role, a parent), through `policy` like any
+        call; the person is only the tool's argument, so a guest's export is not denied."""
+        name = self.export_tools().get(plugin_id)
+        if name is None:
+            return None
+        request = ToolCallRequest(
+            id=f"export_{uuid.uuid4().hex[:12]}", name=name, arguments={"profile_id": profile_id}
+        )
+        _, outcome = await self._run(
+            request, conversation_id="c_keyboard", profile_id=None, lang=lang
+        )
+        return outcome
+
     async def warm_up(self) -> None:
         """Embed every tool now, not during the first turn that needs it. A model that
         cannot load is logged here, and turns fall back to the first tools."""

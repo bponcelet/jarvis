@@ -48,6 +48,9 @@ class TurnRecord(BaseModel):
     id: str = Field(default_factory=_turn_id)
     conversation_id: str
     ended_at: AwareDatetime  # end of speech
+    # Who spoke: an opaque id, never a name; None until voices are recognised (M3-04),
+    # and for a guest. Export and erasure go by it (M3-01).
+    profile_id: str | None = None
     lang: str
     # unsure: Whisper was too unsure, Jarvis asked again (M1-14).
     kind: Literal["answer", "stop", "trial", "unsure"] = "answer"
@@ -113,11 +116,49 @@ class TurnLog:
             else:
                 kept.append(line)
         if removed:
-            temporary = self.path.with_suffix(".tmp")
-            temporary.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8")
-            os.replace(temporary, self.path)
+            self._write(kept)
             log.info("turn log: %d turns removed", removed)
         return removed
+
+    def of_person(self, profile_id: str) -> list[TurnRecord]:
+        """The person's turns, for the right to their data (M3-01)."""
+        return [turn for turn in self._read() if turn.profile_id == profile_id]
+
+    def erase_person(self, profile_id: str) -> int:
+        """Remove the person's turns; returns how many (M3-01). A turn Jarvis appends
+        between the read and the replace would be lost: `jarvis profile erase` is run when
+        the person is not talking, and a rerun finds nothing left to remove."""
+        if not self.path.exists():
+            return 0
+        kept, removed = [], 0
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            try:
+                mine = TurnRecord.model_validate_json(line).profile_id == profile_id
+            except ValidationError:
+                mine = False  # prune removes unreadable lines
+            if mine:
+                removed += 1
+            else:
+                kept.append(line)
+        if removed:
+            self._write(kept)
+        return removed
+
+    def _read(self) -> list[TurnRecord]:
+        if not self.path.exists():
+            return []
+        turns = []
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            try:
+                turns.append(TurnRecord.model_validate_json(line))
+            except ValidationError:
+                continue
+        return turns
+
+    def _write(self, lines: list[str]) -> None:
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+        os.replace(temporary, self.path)
 
     def __len__(self) -> int:
         if not self.path.exists():

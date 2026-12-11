@@ -22,6 +22,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0016](0016-echo-cancellation-with-livekit-apm.md) | Echo cancellation with LiveKit's WebRTC audio processing | Accepted |
 | [0017](0017-abilities-come-from-plugin-manifests.md) | What Jarvis can do comes from the plugin manifests | Accepted |
 | [0018](0018-plugins-own-their-state.md) | Plugins own their state and tell Jarvis about events through MCP (completes 0004) | Accepted |
+| [0019](0019-sqlite-now-postgresql-later.md) | The household database: SQLite now, PostgreSQL later (amends 0008) | Accepted |
 
 Template for a new ADR:
 

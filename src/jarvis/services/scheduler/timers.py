@@ -374,6 +374,14 @@ class Timers:
         recognises voices, every one has none and belongs to everyone's data."""
         return [t for t in self.every(None) if t.profile_id in (profile_id, None)]
 
+    def stored_for(self, profile_id: str) -> list[Timer]:
+        """`owned_by` read from the stored file, for an export (M3-01): a data command's
+        plugin restores nothing (`data_only`), so only the file knows its timers. The
+        running Jarvis keeps the file and its timers in step. Without a file: `owned_by`."""
+        if self._store is None:
+            return self.owned_by(profile_id)
+        return [t for t in self._store.all() if t.profile_id in (profile_id, None)]
+
     def clear(self, profile_id: str | None = None) -> list[Timer]:
         """Cancel and forget every timer and alarm (erasure), or only those `owned_by`
         `profile_id`; returns them."""

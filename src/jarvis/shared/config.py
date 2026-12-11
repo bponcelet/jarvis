@@ -31,6 +31,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainSerializer,
+    SecretStr,
     ValidationError,
     model_validator,
 )
@@ -366,6 +367,17 @@ class MemorySettings(_Section):
     db_path: str = Field(default="data/memory.sqlite3", min_length=1)
 
 
+class DatabaseSettings(_Section):
+    """The household database (M3-01): profiles, voiceprints, permissions, the action log
+    and approvals. SQLite now; PostgreSQL later by this string alone (ADR 0019). A
+    PostgreSQL URL can carry a password: the string is a secret, never logged. A relative
+    SQLite path is relative to the folder Jarvis runs from; data/ is never committed."""
+
+    url: SecretStr = SecretStr("sqlite:///data/household.sqlite3")
+    # Where `jarvis profile export` writes; `erase` deletes the person's files there.
+    exports_dir: str = Field(default="data/exports", min_length=1)
+
+
 class JarvisConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="JARVIS__",
@@ -393,6 +405,7 @@ class JarvisConfig(BaseSettings):
     timers: TimerSettings = Field(default_factory=TimerSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     personality: PersonalitySettings = Field(default_factory=PersonalitySettings)
     turn_log: TurnLogSettings = Field(default_factory=TurnLogSettings)
     trial_log: TrialLogSettings = Field(default_factory=TrialLogSettings)

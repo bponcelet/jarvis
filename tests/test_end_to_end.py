@@ -25,6 +25,7 @@ from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.config import (
     AudioSettings,
+    DatabaseSettings,
     JarvisConfig,
     LLMSettings,
     MemorySettings,
@@ -112,6 +113,7 @@ def configuration(folder: Path, mode: str = "push_to_talk") -> JarvisConfig:
         memory=MemorySettings(db_path=str(folder / "memory.sqlite3")),
         turn_log=TurnLogSettings(path=str(folder / "turns.jsonl")),
         trial_log=TrialLogSettings(path=str(folder / "trial-log.md")),
+        database=DatabaseSettings(url=f"sqlite:///{(folder / 'household.sqlite3').as_posix()}"),  # type: ignore[arg-type]
         # The plugins' own folders (ADR 0018), never the repository's `data/`.
         tools=ToolSettings(plugin_data_dir=str(folder / "plugins")),
     )
@@ -174,18 +176,21 @@ async def until(condition: Callable[[], bool], speaker: FakeOutput) -> None:
 
 async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_path: Path) -> None:
     config, model = configuration(tmp_path), Model()
+    assert not (tmp_path / "household.sqlite3").exists()  # no database, no profile (M3-01)
 
     spoken, printed = await session(
         config,
         ["Quelle heure est-il à Tokyo ?", "Retenez que mon chat s'appelle Moustache."],
         model,
     )
+    assert "Household: 0 profiles" in printed and "1 migrations applied" in printed
     assert "Il est l'heure du test." in " ".join(spoken)  # after the clock, through policy
     assert "C'est noté : votre chat s'appelle Moustache." in spoken
     assert "Memory: 0 facts" in printed
 
     spoken, printed = await session(config, ["Comment s'appelle mon chat ?"], model)
     assert "Memory: 1 facts" in printed
+    assert "Household: 0 profiles" in printed and "migrations applied" not in printed
     assert spoken == ["Votre chat s'appelle Moustache."]
     assert model.requests[-1][0].role == "system"  # with the personality core
     assert "butler" in model.requests[-1][0].content.casefold()

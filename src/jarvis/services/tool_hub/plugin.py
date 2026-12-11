@@ -83,6 +83,9 @@ class PluginServices:
     # closing a database. The registry runs them for an in-process plugin.
     on_start: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     on_stop: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    # Started by a data command (`jarvis profile export`, M3-01), maybe beside a running
+    # Jarvis: `on_start` is skipped, so nothing is restored, rung or reported twice.
+    data_only: bool = False
 
 
 class SharedClient:

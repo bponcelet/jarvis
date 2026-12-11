@@ -180,7 +180,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         """The person's data (spec, section 6): their timers and alarms, and those without
         an owner. Until voices are recognised (M3), none has one: all are part of it."""
         args = _Person.model_validate(arguments)
-        data = {"timers": [_exported(timer) for timer in timers.owned_by(args.profile_id)]}
+        data = {"timers": [_exported(timer) for timer in timers.stored_for(args.profile_id)]}
         return ToolOutcome(ToolStatus.DONE, f"{len(data['timers'])} timers", data)
 
     async def timer_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
@@ -315,7 +315,13 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 def _exported(timer: Timer) -> dict[str, Any]:
     ends_at = datetime.fromtimestamp(timer.ends_at, UTC).isoformat(timespec="seconds")
     label = timer.label if timer.kind == "timer" else None  # an alarm's label is its moment
-    return {"kind": timer.kind, "label": label, "lang": timer.lang, "ends_at": ends_at}
+    return {
+        "kind": timer.kind,
+        "label": label,
+        "lang": timer.lang,
+        "ends_at": ends_at,
+        "profile_id": timer.profile_id,  # None: the household's, in everyone's export
+    }
 
 
 def _own_timers(services: PluginServices) -> Timers:

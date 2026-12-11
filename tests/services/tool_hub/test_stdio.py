@@ -30,7 +30,7 @@ from jarvis.services.scheduler.timers import Timer, TimerStore
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest, load_manifests
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.services.tool_hub.serve import CONFIG_ENV, plugin_config
+from jarvis.services.tool_hub.serve import CONFIG_ENV, DATA_ONLY_ENV, plugin_config
 from jarvis.services.tool_hub.stdio import (
     PluginHost,
     error_outcome,
@@ -828,3 +828,45 @@ async def test_a_closed_plugin_does_not_start_again(plugins: Path, tmp_path: Pat
     await close(tools)
     outcome = await run(tools, "meta")
     assert outcome.status is ToolStatus.FAILED and "not running" in outcome.summary
+
+
+async def test_a_data_command_s_plugin_exports_the_stored_timers_and_restores_none(
+    tmp_path: Path,
+) -> None:
+    # `jarvis profile export` may run beside Jarvis, or while it is stopped: its timers
+    # plugin must not report a missed alarm to nobody, nor ring (M3-01).
+    settings = config(tmp_path).model_copy(update={"timers": TimerSettings()})
+    path = Path(settings.tools.plugin_data_dir) / "time_and_timers" / "timers.sqlite3"
+    store = TimerStore(path)
+    now = time.time()
+    store.save(Timer("gâteau", 60, "fr", ends_at=now - 1200))  # missed
+    store.save(Timer("œufs", 60, "fr", ends_at=now + 600, profile_id="prf_a"))
+    store.save(Timer("pâtes", 60, "fr", ends_at=now + 900, profile_id="prf_b"))
+    store.close()
+    host = PluginHost(settings, data_only=True)
+    tools = ToolRegistry.load(
+        PluginServices(config=settings),
+        without=("memory", "weather", "web_search", "lists", "reminders"),
+        host=host,
+    )
+    try:
+        assert set(tools.export_tools()) == {"time_and_timers"}
+        outcome = await tools.export("time_and_timers", "prf_a", lang="fr")
+        assert outcome is not None and outcome.status is ToolStatus.DONE
+        exported = {(timer["label"], timer["profile_id"]) for timer in outcome.data["timers"]}
+        assert exported == {("gâteau", None), ("œufs", "prf_a")}  # not another's
+    finally:
+        await tools.aclose()
+        await host.aclose()
+    store = TimerStore(path)
+    try:
+        assert len(store.all()) == 3  # the missed one is left for Jarvis to tell
+    finally:
+        store.close()
+
+
+def test_only_a_data_command_s_plugins_are_told_so(tmp_path: Path) -> None:
+    timers = load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml")
+    assert DATA_ONLY_ENV not in plugin_environment(timers, config(tmp_path))
+    told = plugin_environment(timers, config(tmp_path), data_only=True)
+    assert told[DATA_ONLY_ENV] == "1"

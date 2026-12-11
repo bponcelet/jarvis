@@ -73,6 +73,16 @@ uv run jarvis eval tools                         # every case once; --repeat 3, 
 uv run jarvis eval compare before.json after.json
 ```
 
+The household's profiles live in `data/household.sqlite3`, created and migrated at start-up (M3-01). Once voices are recognised (M3-04), a role changed here is used by a running Jarvis at its next decision:
+
+```powershell
+uv run jarvis profile add Camille --role parent    # roles: parent, adult, teen, child, guest; --lang en
+uv run jarvis profile list
+uv run jarvis profile role Camille adult
+uv run jarvis profile export Camille               # everything about the person, in data/exports/
+uv run jarvis profile erase Camille                # asks first; reports each store; also deletes the exports
+```
+
 ## Repository layout
 
 ```text

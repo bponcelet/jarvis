@@ -50,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import Handler, PluginEvent, ToolContext, ToolOutcome
-from jarvis.services.tool_hub.serve import CONFIG_ENV, EVENTS_URI
+from jarvis.services.tool_hub.serve import CONFIG_ENV, DATA_ONLY_ENV, EVENTS_URI
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.events import ToolStatus
 
@@ -112,7 +112,9 @@ def is_repository_plugin(manifest: PluginManifest) -> bool:
     )
 
 
-def plugin_environment(manifest: PluginManifest, config: JarvisConfig) -> dict[str, str]:
+def plugin_environment(
+    manifest: PluginManifest, config: JarvisConfig, *, data_only: bool = False
+) -> dict[str, str]:
     """What the plugin's process receives: its own configuration keys and nothing else.
 
     The MCP SDK adds a dozen variables Windows needs to start a process (SYSTEMROOT,
@@ -125,11 +127,14 @@ def plugin_environment(manifest: PluginManifest, config: JarvisConfig) -> dict[s
         if name.endswith("_path") and isinstance(value, str) and value != ":memory:":
             value = str(Path(value).resolve())  # relative to Jarvis's folder, not the plugin's
         sections.setdefault(section, {})[name] = value
-    return {
+    environment = {
         "PYTHONUNBUFFERED": "1",  # its stderr lines reach stderr.log at once
         "PYTHONIOENCODING": "utf-8",
         CONFIG_ENV: json.dumps(sections),
     }
+    if data_only:
+        environment[DATA_ONLY_ENV] = "1"
+    return environment
 
 
 class StdioPlugin:
@@ -143,6 +148,7 @@ class StdioPlugin:
         start_timeout_s: float = START_TIMEOUT_S,
         clock: Callable[[], float] = time.monotonic,
         trusted: Callable[[PluginManifest], bool] = is_repository_plugin,
+        data_only: bool = False,
     ) -> None:
         if manifest.command is None:
             raise ValueError(f"plugin {manifest.id} has no command")
@@ -150,6 +156,7 @@ class StdioPlugin:
         self.trusted = trusted(manifest)
         self.on_event = on_event
         self._config = config
+        self._data_only = data_only
         self._restart_after_s = restart_after_s
         self._start_timeout_s = start_timeout_s
         self._clock = clock
@@ -184,7 +191,7 @@ class StdioPlugin:
         return StdioServerParameters(
             command=program,
             args=args,
-            env=plugin_environment(self.manifest, self._config),
+            env=plugin_environment(self.manifest, self._config, data_only=self._data_only),
             cwd=self._folder,
         )
 
@@ -300,7 +307,9 @@ class StdioPlugin:
     async def _run(self, ready: asyncio.Future[None]) -> None:
         self._folder.mkdir(parents=True, exist_ok=True)
         try:
-            with _stderr_file(self._folder / "stderr.log") as errlog:
+            # A data command's plugin keeps its own file: the running one's stays whole.
+            name = "stderr-data.log" if self._data_only else "stderr.log"
+            with _stderr_file(self._folder / name) as errlog:
                 transport = stdio_client(self.parameters(), errlog=errlog)
                 async with Client(transport, cache=None) as client:
                     listed = (await client.list_tools()).tools
@@ -430,8 +439,12 @@ class PluginHost:
         start_timeout_s: float = START_TIMEOUT_S,
         clock: Callable[[], float] = time.monotonic,
         trusted: Callable[[PluginManifest], bool] = is_repository_plugin,
+        data_only: bool = False,
     ) -> None:
+        """`data_only`: for a data command (`jarvis profile export`, M3-01), maybe beside
+        a running Jarvis; the plugins restore, ring and report nothing."""
         self._config = config
+        self._data_only = data_only
         self._start_timeout_s = start_timeout_s
         self._trusted = trusted  # tests: a test server stands for a repository plugin
         self._on_event = on_event
@@ -460,6 +473,7 @@ class PluginHost:
                 start_timeout_s=self._start_timeout_s,
                 clock=self._clock,
                 trusted=self._trusted,
+                data_only=self._data_only,
             )
             self.plugins[manifest.id] = plugin
         return {tool.name: _handler(plugin, tool.name, tool.timeout_s) for tool in manifest.tools}
