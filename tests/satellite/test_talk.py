@@ -426,7 +426,9 @@ async def test_the_model_is_offered_the_tools() -> None:
     await harness.play(100)
     await harness.quit()
     assert harness.synthesizer.spoken[0] == ("Il est dix heures.", "fr")
-    assert {"time_now", "timer_start", "timer_cancel", "timer_list"} <= set(harness.llm.offered[0])
+    # Within the budget (ADR 0004 as amended in M2-05), every tool is offered.
+    offered = set(harness.llm.offered[0])
+    assert {"time_now", "timer_start", "timer_cancel", "timer_list", "list_add"} <= offered
 
 
 def test_summary_reports_the_median_first_audio() -> None:

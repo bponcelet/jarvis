@@ -1,6 +1,6 @@
 # 0004. Every integration is an MCP plugin with a manifest
 
-- Status: Accepted
+- Status: Accepted, amended 2026-12-11 (tool budget, see below)
 - Date: 2026-12-02
 
 ## Context
@@ -13,4 +13,10 @@ Each integration is an MCP server started by `tool-hub` and described by `manife
 
 ## Consequences
 
-Jarvis only announces success on `done`. The model sees at most 8 tools per turn, selected by similarity among those allowed for the profile.
+Jarvis only announces success on `done`. The model sees at most 16 tools per turn (8 until 2026-12-11), selected by similarity among those allowed for the profile.
+
+## Amendment (2026-12-11, M2-05): a budget of 16
+
+With the shared lists, Jarvis had 11 tools for the model, beyond the budget of 8, so each turn chose 8 by embeddings (M2-01). Choosing takes 7 ms, but the tools offered change from one turn to the next, so the start of the prompt does too, and Ollama reuses no cache: the first token of every turn through the model went from about 390 ms to 770 ms (latency suite, GPU at 90 W or more). With all 11 tools offered, it was back to 384 ms, and the tool-calling suite scored 99% (343/346, the three failures `main` already had), as with the selection.
+
+The budget is now 16 (`tools.max_per_turn`, at most 32). Up to it, every allowed tool is offered, in load order, and the prompt stays the same from turn to turn; beyond it, the selection works as before. A short list still matters for small models and long prompts: the budget is reviewed, with the tool-calling and latency suites, before the tools outnumber it.

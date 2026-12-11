@@ -74,6 +74,40 @@ fast.timer_ringing: "Le minuteur {name} sonne."
 fast.timer_ringing_unnamed: "Le minuteur sonne."
 fast.no_timer: "Aucun minuteur n'est en cours."
 
+# Listes partagées (M2-05). {list} : le nom de la liste (« courses ») ; {item} : l'article.
+list.added: "Ajouté à la liste {list} : {item}."
+list.already: "Il y a déjà {item} sur la liste {list}."
+list.removed: "Retiré de la liste {list} : {item}."
+list.not_found: "Je ne trouve pas {item} sur la liste {list}."
+list.not_found_anywhere: "Je ne trouve {item} sur aucune liste."
+list.which: "Sur la liste {list}, il y a {choices}. Lequel dois-je retirer ?"
+list.which_list_remove: "Je trouve {item} sur plusieurs listes : {choices}. Sur laquelle dois-je le retirer ?"
+list.did_you_mean: "Je ne trouve pas {item} sur la liste {list}. Vouliez-vous dire {choices} ?"
+list.did_you_mean_anywhere: "Je ne trouve pas {item} tel quel. Vouliez-vous dire {choices} ?"
+list.full: "La liste {list} est pleine : retirez d'abord quelque chose."
+list.which_list: "Sur quelle liste dois-je l'ajouter ?"
+list.too_many: "J'ai déjà trop de listes pour en commencer une autre."
+list.empty: "La liste {list} est vide."
+list.items: "Sur la liste {list} : {items}."
+list.items_more: "Sur la liste {list} : {items}, et {count} de plus."
+# Ce qui entoure le nom d'une liste ou un article, retiré avant de les comparer.
+list.name_prefixes: "la liste des|la liste de|la liste du|la liste d'|ma liste des|ma liste de|ma liste du|ma liste d'|notre liste des|notre liste de|notre liste du|notre liste d'|liste des|liste de|liste du|liste d'|la liste|ma liste|notre liste|liste|les|la|le|l'|mes|ma|mon|nos|notre"
+list.name_suffixes: "liste"
+# Le mot dont parle un article : le premier (« lait demi-écrémé »). Un réglage, jamais dit.
+list.main_word: "first"
+# Une liste dite autrement : « nom=autre nom|autre nom » séparés par « ; ». Les mêmes que
+# lists.only dans fast_intents.yaml, qu'un test garde égaux ; jamais dit.
+list.aliases: "courses=course|commissions;tâches=taches|tâche|choses à faire|trucs à faire|à faire"
+# Ce qui précède le mot principal sans le changer (« 2 litres de lait ») ; jamais dit.
+list.quantities: "un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze|douzaine|demi|paquet|boîte|litre|kilo|gramme|bouteille|pot|sachet|tranche|barquette|botte|filet|pack|rouleau|tube|de|d'|du|des"
+# Ce qui introduit un complément qui en fait autre chose (« pommes de terre ») ; jamais dit.
+list.complements: "de|d'|du|des|à|au|aux"
+list.determiners: "de la|de l'|du|des|le|la|les|l'|un|une|d'|de|quelques|encore du|encore de la|encore des|encore|mon|ma|mes|notre|nos"
+
+# Le mot qui relie les deux derniers éléments d'une énumération : « lait, pain et œufs ».
+and: "et"
+or: "ou"
+
 # Durées dites à voix haute.
 duration.one_second: "une seconde"
 duration.seconds: "{n} secondes"

@@ -347,14 +347,93 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Fast path.** The grammar covers "ajoute X à la liste Y" and reading a list.
 - **Later.** Telegram and the console will read the same lists (M6).
 
+**What changed**
+- **Plugin `lists`** (`src/jarvis/plugins/lists.py`, `plugins/lists/manifest.yaml`): an MCP server over stdio, like the others. Its lists are in `data/plugins/lists/lists.sqlite3`.
+  - A list is created when its first item is added. The tables follow the spec's data model (`list`, `list_item`); each item keeps who added it and when.
+  - Names and items are compared loosely: "la liste de courses", "les courses" and "course" are one list; "du lait" and "Lait" one item. The words removed for that are in the locales (`list.name_prefixes`, `list.name_suffixes`, `list.determiners`).
+  - The same item twice is kept once, and said to be there already.
+  - `list.remove` takes the same item first, then an item holding all its words with its main word among them ("le lait" for "lait demi-écrémé"). Anything less sure (a near spelling, "lait" for "chocolat au lait") is asked about, removing nothing (`failed`, with that question as its speech); so are two candidates. When the named list lacks the item and one other list has it surely, it removes it from that one.
+  - Bounds: 100 items per list, 20 lists.
+  - Hidden `list.export` and `list.erase`: the items the person added. Until voices are recognised (M3), an item has no known author, so it is part of everyone's export and erasure, as for timers. An emptied list goes with its last item.
+  - A damaged file is kept, unlike the timers': the plugin fails to start rather than lose the family's lists.
+- **`policy`.** A `lists` category: allowed for every role but guests (spec, section 7: guests get timers only).
+- **Fast path.** The grammar's name slots are now `{label}`, `{list}` and `{item}`, each with its rules in the grammar file (`labels`, `lists`, `items`): determiners, words that make a sentence, last words, length, and whether figures are allowed ("6 œufs").
+  - French: "ajoute|rajoute|mets|note X à|sur la|ma|notre liste (de) Y", and "qu'est-ce qu'il y a|qu'y a-t-il|il y a quoi sur la liste Y", "lis-moi la liste Y". English: "add X to the Y list", "what's on the Y list", "read me the Y list".
+  - One item per request: "du lait et des œufs" goes to the model, which makes one call per item. Removals go to the model.
+  - `list.read` is said from `list.items`, `list.items_more` (beyond 10 items) and `list.empty`; a list that does not exist goes to the model. `jarvis.shared.i18n.spoken_list` joins "lait, pain et œufs" with the language's `and`.
+  - A word list whose name YAML reads as a boolean (`on`, `yes`) is refused with a clear message.
+- **Tool selection.** With the lists, Jarvis has 11 tools for the model, beyond the budget of 8: from now on each turn chooses its tools by embeddings (M2-01). The list decoys of the selection suite are gone, since the real tools exist.
+- **A list without a name.** The model sometimes passes "la liste" alone ("Supprime le vélo de la liste"). Adding or reading then uses the only list there is, and asks which otherwise (`list.which_list`); a removal searches every list.
+- **Tool-calling suite.** 28 `lists` cases. A case may hold `lists` (set up through `list.add` before the request, not counted), and `expect.status: failed` when the tool must refuse (the ambiguous removal). The lists plugin runs in process there, empty for each case.
+
+**After review**
+- **No false items on the fast path.** An item holding a negation, a demonstrative or someone else's ("pas de pain", "plus de lait", "cette chanson", "ton avis"), and a list name that is not the household's ("liste d'attente", "liste de lecture", "courses aussi"), go to the model. The grammar's item determiners are now the plugin's (`list.determiners`), and a test keeps them equal.
+- **A list the household lacks** ("qu'y a-t-il sur la liste des best-sellers ?") goes to the model: when a reading tool's data cannot be said, the fast path's call is forgotten and the model answers.
+- **Removal by certainty.** The same item, then an item holding all the words asked; across lists, the surest wins, and two lists at that level are asked about. A guess (a near spelling, "poires" for "poivre", or fewer words than asked, "lait de coco" for "lait") is asked about, never removed, and never taken from another list.
+- **A list emptied by removals goes**, so a stray list does not stay until M3. Names are compared without accents ("taches" is "tâches").
+- **Without an embedder**, the tools sharing the most words with the request are offered, then those that inform, instead of the first loaded (the lists pushed the weather and the web out). `time.now`, `timer.list`, `weather.forecast` and `web.search` got examples, which serve the embeddings too.
+- **The suite's judge** fails a case expecting a refusal when a parallel call did it anyway. Three traps reach the fast path ("cette chanson", "pas de pain", "best-sellers").
+
+**Second review**
+- **The fast path knows a few lists only**: "courses", "commissions", "tâches", "choses à faire" ("shopping", "groceries", "to do", "chores"), in the grammar's `lists.only`. Any other name ("liste de diffusion", "liste d'amis", "liste des achats", "courses pour samedi", "bucket list") goes to the model, which creates lists with care and maps "achats" to "courses".
+- **No placeholder items.** Words that stand for something said before go to the model, which has the conversation: "les ingrédients" after a recipe, "le reste", "la première", "quelque chose", "une tâche", "oui"; a number alone ("les deux") too (`items.not_alone`). A suite case asks for the ingredients after a recipe.
+- **Items keep their accents.** "pâté" is not "pâtes" any more (it was "already on the list", then removed them). Only list names are compared without accents.
+- **An item is sure by its main word**: the first in French ("lait demi-écrémé"), the last in English ("whole milk"), as `list.main_word` says. "Enlève le lait" with only "chocolat au lait" asks, and so does "le vélo" for "réparer le vélo". A guess on another list is asked about too, never removed.
+- **English "the list"**, "my list" and "list" are the unnamed list, not a list named "list".
+- **A fast-path action done without a word stays done**: only a read whose data cannot be said goes to the model, so an action never runs twice. The forgotten read is logged, since the turn log does not list it.
+- **Smaller fixes (second review).** A list name may be 80 characters as said ("la liste des choses à faire pour le week-end"). `list.read` without a name and several lists says "which list?" to the model. A damaged lists file has a test. The latency suite has four list requests (two adds, two reads, with lists set up per request) in place of four timer and stop requests, and empties the lists after each request.
+- **Later (M3).** Once voices are recognised, the items added before (no known author) should not be part of one person's erasure: give them to the household, or leave them out.
+- **Later.** The fast path stores items in lower case, without hyphens ("piles aa"); and a list is said without its "de" ("la liste courses").
+
+**Third review**
+- **More placeholders and numbers go to the model**: the plural and feminine forms ("les deux premiers", "les suivantes", "les tiens", "le nécessaire"; "the others", "all three", "mine", "the usual", "a few", "one more"), and any number alone, in figures or in words ("les quinze", "onze", "15", "fifteen"), now checked against the grammar's own number words.
+- **One list, however it is said.** The grammar's `lists.only` maps each name to the list it stands for: "commissions" and "course" are "courses", "choses à faire" is "tâches", "groceries" is "shopping".
+- **The main word skips a quantity** ("6 œufs", "2 litres de lait", "paquet de pâtes" are about œufs, lait, pâtes; `list.quantities`), and **a complement makes another thing**: "lait de coco", "pommes de terre", "pâte à tarte" are asked about when "le lait", "les pommes", "les pâtes" is to be removed (`list.complements`). Beside a sure item ("lait demi-écrémé" and "lait d'amande"), both are asked about. English puts the complement first ("almond milk"); that is not caught.
+- **Guesses on several lists** are all asked about ("Vouliez-vous dire chocolat au lait ou acheter du lait ?"), instead of "on no list".
+- **Text is compared in one Unicode form** (NFC), and a list name read back is the same list ("la liste de la pharmacie" is "pharmacie", not "la pharmacie"). English "the lists" is the unnamed list. "s'il te plait" without its circumflex is a filler.
+- **The tool budget is 16** (ADR 0004 amended, Ben's decision): with 11 tools, choosing 8 per turn changed the prompt from turn to turn and defeated Ollama's cache, about +380 ms on every turn through the model. See the measurements.
+
+**Fourth review**
+- **Pronouns, hesitations and corrections go to the model**: "Mets-en sur la liste de courses" (after "il n'y a plus de café") used to add "en"; "y", "euh", "enfin", "uh" are refused too, and a name whose words a comma separates ("du pain, du beurre", "des pâtes, enfin du riz") is no name. A number of several words alone ("les vingt-deux", "twenty two") is one too.
+- **The plugin knows the synonyms**: `list.aliases` maps "commissions", "choses à faire", "grocery" to the list they stand for, whoever names it, the model or the fast path; a test keeps it equal to the grammar's `lists.only`.
+- **`jarvis eval selection` keeps its budget of 8**: with the real budget of 16, it would offer every tool and test nothing. It still finds the expected tool in 237/237 cases (8 ms median).
+- A guess on another list than the one named is asked about without naming a list, and the same guess on two lists is said once.
+- **Fifth review** (nothing blocking): a figure alone is refused again whatever its decimal mark ("1,000", "1.5"); glued figures keep the fast path ("500g de farine"); a guess is said once whatever its case. Left as is: "en" is refused anywhere in an item, so "lait en poudre" goes to the model (slower, never wrong).
+
+**Measurements** (`gemma4:26b`, 3 runs each; the GPU was limited to 33 W, which slows the answers, not what they are)
+- **Before review**, whole suite with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Lists 98%: the model passed "la liste" as a name (now handled), and two traps got a web search for a recipe or gift ideas, which is fine (they now forbid only the list tools).
+- **After review**, whole suite: 98% (1014/1032), traps 95%. Every failure outside the lists is one `main` already had on 2026-12-10 (two chat traps, "Combien de temps pour le gâteau ?"). Chat 98%, memory 100%, time 100%, timers 98%, weather 100%, web 100%. Lists 90%, three cases:
+  - "Qu'est-ce qu'il y a sur la liste des best-sellers ?": the model read the list and said "La liste des best-sellers est vide". A missing list's summary now says "the household has no list of that name", and `list.read`'s description keeps it to the household's lists.
+  - "Lis-moi la liste des courses" with no list: "La liste des courses est vide." is right; the case expected the old fast-path sentence.
+  - "Mets pas de pain sur la liste de courses": the model tried to take the bread off, which is fine; the trap forbids adding it.
+- **Lists after these changes**: 99% (92/93), traps 100%; the one failure, "Il n'y a rien sur la liste des courses.", is a right answer the case now accepts. 21 of the 93 runs answered without the model.
+- **Lists after the second review** (33 cases, GPU uncapped): 100% (99/99), traps 100%; 21 of the 99 runs answered without the model. On the way, "Supprime le vélo de la liste" became a question ("Vouliez-vous dire réparer le vélo ?"), which the case now expects.
+- **Tool selection** (`jarvis eval selection`, with the new examples): 234/234 (100%); choosing the tools takes 6.7 ms median, 8.6 ms p95, per model turn.
+- **Whole suite with all 11 tools offered** (1 run, GPU uncapped): 99% (343/346), traps 98%; the three failures are those `main` already had (two chat traps, "Combien de temps pour le gâteau ?").
+- **Lists after the third review**: 100% (99/99), traps 100%; 21 of the 99 runs answered without the model.
+- **Lists after the fourth review**: 100% (99/99), traps 100%.
+- **Latency** (`jarvis eval latency`, 50 requests, four of them lists; Turbo, lowest GPU power limit 90 W). Medians from the end of speech, first token / first audio:
+
+  | Run | Question | Tool | Fast (first audio) |
+  | --- | --- | --- | --- |
+  | `main`, 2026-12-10 (three runs) | 387–408 / 645–733 ms | 677–840 ms first audio | 451–522 ms |
+  | Branch, budget 8: 8 of 11 tools chosen per turn (two runs) | 768–776 / 1044–1072 ms | 994–1062 ms | 454–471 ms |
+  | Branch, all 11 tools offered | 384 / 677 ms | 652 ms | 505 ms |
+  | Branch, budget 16 (final) | 382 / 652 ms | 620 ms | 460 ms |
+
+  - Choosing the tools costs 7 ms; the +380 ms came from the prompt changing from turn to turn, so Ollama recomputed it all. With the budget of 16, every turn gets the same 11 tools.
+  - The fast path with lists: first sentence 159 ms, against 155 ms for the memory requests (+3 ms; M2-04 allows 50). The list requests ran over stdio, answered without the model.
+  - The synthetic voice's "Ajoute du lait" was heard "Ajoute du l'air", and "l'air" was added: a transcription error the fast path cannot see. To watch in real sessions.
+  - `main` was not run again today (its worktree lacks the voice extras); its rows are from 2026-12-10, the same suite with four timer and stop requests in place of the lists.
+
 **Acceptance criteria**
-- [ ] Unit tests:
+- [x] Unit tests (`tests/plugins/test_lists.py`):
   - add, read and remove, including an approximate removal and an ambiguous one;
   - several lists;
   - the same item added twice;
   - export and erase.
-- [ ] Grammar tests for the fast-path forms; near misses go to the model.
-- [ ] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire").
+- [x] Grammar tests for the fast-path forms; near misses go to the model.
+- [x] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire"). Result: 100% (99/99), traps 100%.
 
 ## M2-06 — Alarms and wake-ups
 

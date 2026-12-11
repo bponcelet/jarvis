@@ -1,7 +1,8 @@
-"""Timers and the time without the model, through the registry (ticket M2-04)."""
+"""Requests answered without the model, through the registry (M2-04, M2-05)."""
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -137,5 +138,81 @@ async def test_a_near_miss_goes_to_the_model() -> None:
     try:
         said, turn, _ = await ask(tools, "Mets un minuteur quand le four sera chaud.")
         assert said == "Réponse du modèle." and turn.fast_intent is None
+    finally:
+        await tools.aclose()
+
+
+async def test_a_list_is_filled_and_read_without_the_model() -> None:
+    tools = registry()
+    try:
+        said, turn, model = await ask(tools, "Jarvis, ajoute du lait à la liste de courses.")
+        assert (said, turn.fast_intent, model.asked) == (
+            "Ajouté à la liste courses : lait.",
+            "list.add",
+            [],
+        )
+        ((request, outcome),) = turn.calls
+        assert request.name == "list_add" and outcome.status is ToolStatus.DONE
+        await ask(tools, "Ajoute des œufs à la liste des courses.")
+        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste de courses ?")
+        assert (said, turn.fast_intent, model.asked) == (
+            "Sur la liste courses : lait et œufs.",
+            "list.read",
+            [],
+        )
+    finally:
+        await tools.aclose()
+
+
+async def test_a_guest_adds_nothing_to_the_lists() -> None:
+    tools = registry(roles={"p_guest": "guest"})
+    try:
+        model = Model()
+        turn = Turn(
+            model,  # type: ignore[arg-type]
+            Conversation(system="s"),
+            registry=tools,
+            conversation_id="c",
+            profile_id="p_guest",
+            assistant_name="Jarvis",
+        )
+        said = "".join([p async for p in turn.reply("Ajoute du lait à la liste de courses.", "fr")])
+        ((_, outcome),) = turn.calls
+        assert outcome.status is not ToolStatus.DONE and model.asked == []
+        assert said.strip() == t("tool.denied", "fr")
+        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste de courses ?")
+        assert said == "Réponse du modèle." and turn.fast_intent is None  # no list yet
+    finally:
+        await tools.aclose()
+
+
+async def test_a_list_the_household_lacks_is_left_to_the_model() -> None:
+    """Review of M2-05: a list that does not exist got "Je n'ai pas de liste…"."""
+    tools = registry()
+    try:
+        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste des tâches ?")
+        assert said == "Réponse du modèle." and len(model.asked) == 1
+        assert turn.fast_intent is None and turn.calls == ()  # the read is forgotten
+    finally:
+        await tools.aclose()
+
+
+async def test_an_action_done_in_silence_is_never_asked_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Second review of M2-05: only a forgotten read goes to the model; an action done
+    without a word stays done, and the model is not asked to do it again."""
+    tools = registry()
+    try:
+        run = tools.run
+
+        async def silent(request: Any, **kw: Any) -> Any:
+            tool, outcome = await run(request, **kw)
+            return tool, dataclasses.replace(outcome, speech=None)
+
+        monkeypatch.setattr(tools, "run", silent)
+        said, turn, model = await ask(tools, "Mets un minuteur de dix minutes pour les pâtes.")
+        assert model.asked == [] and said == ""
+        assert turn.fast_intent == "timer.start" and len(turn.calls) == 1
     finally:
         await tools.aclose()

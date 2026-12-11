@@ -8,11 +8,12 @@ Nothing leaves the machine.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,11 +29,14 @@ from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.tool_hub.stdio import PluginHost
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import ToolCallRequest
+from jarvis.shared.events import ToolStatus
 
 if TYPE_CHECKING:
     from jarvis.services.scheduler.timers import Timers
 
 World = Callable[[httpx.Request], httpx.Response]
+
+log = logging.getLogger(__name__)
 
 
 class WorldServer:
@@ -86,9 +90,9 @@ class WorldServer:
         self._http.server_close()
 
 
-# Plugins whose state each case sets (running timers, remembered facts): they run in this
+# Plugins whose state each case sets (running timers, remembered facts, lists): they run in this
 # process, on the case's own `Timers` and `FactStore`, never on the household's files.
-SET_BY_CASE = frozenset({"memory", "time_and_timers"})
+SET_BY_CASE = frozenset({"lists", "memory", "time_and_timers"})
 
 
 class EvalPlugins:
@@ -173,14 +177,33 @@ class EvalPlugins:
         return store
 
     async def reset(self, registry: ToolRegistry) -> None:
-        """Cancel the timers a request started in the timers plugin's process: the next
-        request starts afresh, and no ring comes during it."""
-        if self._folder is None or "time_and_timers" in self.set_by_case:
+        """Cancel the timers a request started in the timers plugin's process, and empty
+        the lists: the next request starts afresh, and no ring comes during it."""
+        if self._folder is None:
             return
-        listed = await _call(registry, "timer_list", {"label": "all"})
-        labels = [timer["label"] for timer in listed.data.get("timers", [])]
-        for label in [*labels, *listed.data.get("ringing", [])]:
-            await _call(registry, "timer_cancel", {"label": label})
+        if "time_and_timers" not in self.set_by_case:
+            listed = await _call(registry, "timer_list", {"label": "all"})
+            labels = [timer["label"] for timer in listed.data.get("timers", [])]
+            for label in [*labels, *listed.data.get("ringing", [])]:
+                await _call(registry, "timer_cancel", {"label": label})
+        if "lists" not in self.set_by_case:  # every item off: an emptied list goes (M2-05)
+            everything = await _call(registry, "list_read", {"list": "la liste"})
+            for name in everything.data.get("lists", []):
+                listed = await _call(registry, "list_read", {"list": name})
+                for item in listed.data.get("items", []):
+                    removed = await _call(registry, "list_remove", {"list": name, "item": item})
+                    if removed.status is not ToolStatus.DONE:
+                        log.warning("a list item was left for the next request")
+
+    async def fill_lists(
+        self, registry: ToolRegistry, lists: Mapping[str, Sequence[str]], lang: str
+    ) -> None:
+        """The household's lists before a request, through the plugin's own tool."""
+        for name, items in lists.items():
+            for item in items:
+                outcome = await _call(registry, "list_add", {"list": name, "item": item}, lang)
+                if outcome.status is not ToolStatus.DONE:
+                    raise RuntimeError(f"cannot set up the list {name!r}")
 
     async def aclose(self) -> None:
         if self.host is not None:
@@ -195,9 +218,11 @@ class EvalPlugins:
         self._open = False
 
 
-async def _call(registry: ToolRegistry, name: str, arguments: dict[str, Any]) -> Any:
+async def _call(
+    registry: ToolRegistry, name: str, arguments: dict[str, Any], lang: str = "fr"
+) -> Any:
     request = ToolCallRequest(id=f"reset_{name}", name=name, arguments=arguments)
-    _, outcome = await registry.run(request, conversation_id="c_eval", profile_id=None, lang="fr")
+    _, outcome = await registry.run(request, conversation_id="c_eval", profile_id=None, lang=lang)
     return outcome
 
 

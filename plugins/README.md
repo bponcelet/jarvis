@@ -6,9 +6,9 @@ One folder per plugin: an MCP server plus a `manifest.yaml` (technical spec, sec
 
 Each manifest says, in `capability`, what the plugin lets Jarvis do, in every language of `locales/` ("donner la météo", "tell the weather"). The system prompt lists these phrases for the loaded plugins that `policy` allows, and nothing else: Jarvis does not offer what no plugin does, and a plugin added or removed changes what it says it can do (ticket M1-15).
 
-A tool may give `examples`: requests it answers, per language. They are never shown to the model; with more tools than the budget of 8, they help choose the tools of a turn (ticket M2-01). Write requests a family would say, not the evaluation cases.
+A tool may give `examples`: requests it answers, per language. They are never shown to the model; with more tools than the budget (16, `tools.max_per_turn`), they help choose the tools of a turn (ticket M2-01): by embeddings, or by the words they share with the request when the embedder is missing (M2-05). Write requests a family would say, not the evaluation cases.
 
-**Each plugin is an MCP server in its own process** ([ADR 0018](../docs/adr/0018-plugins-own-their-state.md), tickets M2-02 and M2-03): weather, web search, the timers and the memory.
+**Each plugin is an MCP server in its own process** ([ADR 0018](../docs/adr/0018-plugins-own-their-state.md), tickets M2-02 and M2-03): weather, web search, the timers, the memory and the lists (M2-05).
 
 - **Manifest.** `transport: stdio`, with the `command` that starts it: `[python, -m, jarvis.plugins.<id>]`. `python` is Jarvis's own interpreter.
 - **Module.** The plugin's module keeps its factory, the `entry` "module:function", which returns one handler per tool. It ends with `main("<id>", create)` from `jarvis.services.tool_hub.serve`, which serves those handlers over stdio.

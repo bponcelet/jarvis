@@ -1,7 +1,8 @@
-"""What the fast path says for the time and the timers left (ticket M2-04).
+"""What the fast path says for the time, the timers left (M2-04) and a list (M2-05).
 
-`timer.start` and `timer.cancel` confirm themselves. `time.now` and `timer.list` return
-data, which the model would turn into a sentence: here, locale templates do (`fast.*`).
+`timer.start`, `timer.cancel` and `list.add` confirm themselves. `time.now`, `timer.list`
+and `list.read` return data, which the model would turn into a sentence: here, locale
+templates do (`fast.*`, `list.*`).
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ from jarvis.services.scheduler.timers import (
     timer_message,
     timer_speech,
 )
-from jarvis.shared.i18n import t
+from jarvis.shared.i18n import spoken_list, t
 
 MAX_TIMERS_SAID = 5
 ROUND_FROM_S = 120  # from two minutes on, the time left is said to the minute
+MAX_SAID = 10  # items of a list read aloud; `list.items_more` counts the rest
 
 Render = Callable[[Mapping[str, Any], Mapping[str, Any], str], str | None]
 
@@ -66,4 +68,23 @@ def _said(key: str, label: str, lang: str, **values: str) -> str:
     return t(message, lang, **named, **values)
 
 
-RENDERERS: dict[str, Render] = {"time.now": time_speech, "timer.list": timers_speech}
+def list_speech(data: Mapping[str, Any], arguments: Mapping[str, Any], lang: str) -> str | None:
+    """ "Sur la liste courses : lait, pain et œufs." from `list.read`'s data. None for a
+    list the household does not have ("la liste des best-sellers"): the model answers."""
+    name = str(data.get("list", ""))
+    items = [str(item) for item in data.get("items", [])]
+    if not data.get("exists"):
+        return None
+    if not items:
+        return t("list.empty", lang, list=name)
+    if len(items) > MAX_SAID:
+        said = ", ".join(items[:MAX_SAID])
+        return t("list.items_more", lang, list=name, items=said, count=len(items) - MAX_SAID)
+    return t("list.items", lang, list=name, items=spoken_list(items, lang))
+
+
+RENDERERS: dict[str, Render] = {
+    "time.now": time_speech,
+    "timer.list": timers_speech,
+    "list.read": list_speech,
+}

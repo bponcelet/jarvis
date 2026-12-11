@@ -743,7 +743,7 @@ async def run_talk(
                 print("Warming up the language model...", file=out, flush=True)
                 await _warm_up(llm, conversation, out)
                 if talk.registry is not None and talk.registry.chooses:
-                    # Tool embeddings, beyond 8 tools (M2-01); the first run downloads them.
+                    # Tool embeddings, beyond the budget (M2-01); the first run downloads them.
                     print("Loading the tool embeddings...", file=out, flush=True)
                     await talk.registry.warm_up()
             if echo is not None:

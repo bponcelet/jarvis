@@ -1,7 +1,8 @@
 """Does choosing the tools of a turn keep the right one? (ticket M2-01)
 
 The real tools plus the decoys of `evals/selection/decoys.yaml` (the planned M2 plugins)
-exceed the budget of 8, so the registry chooses by embeddings. For each case of the
+exceed a budget of 8 (a stress test: Jarvis offers 16 since M2-05), so the registry
+chooses by embeddings. For each case of the
 tool-calling suite that expects a tool, the expected tool must be among those offered.
 Only the embedding model runs: no language model, no tool, no network after its download.
 """
@@ -23,7 +24,7 @@ from jarvis.evals.tools import Case
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, PluginManifest, load_manifests
 from jarvis.services.tool_hub.plugin import Handler, ToolContext, ToolOutcome
-from jarvis.services.tool_hub.registry import MAX_TOOLS, ToolRegistry
+from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.engines import Embedder
 
 DECOYS = Path("evals/selection/decoys.yaml")
@@ -57,6 +58,10 @@ class SelectionRun:
         return self.found / self.cases if self.cases else 0.0
 
 
+# A stress test: 8 of the 16 real and decoy tools, though Jarvis offers 16 (M2-05).
+BUDGET = 8
+
+
 def load_decoys(path: Path = DECOYS) -> list[PluginManifest]:
     entries = yaml.safe_load(path.read_text(encoding="utf-8"))
     return [PluginManifest.model_validate(entry) for entry in entries]
@@ -67,7 +72,7 @@ def registry(
     decoys: Sequence[PluginManifest],
     *,
     directory: Path = PLUGINS_DIR,
-    max_per_turn: int = MAX_TOOLS,
+    max_per_turn: int = BUDGET,
 ) -> ToolRegistry:
     """Every real and decoy tool, allowed for everyone, with handlers that never run."""
     plugins: list[tuple[PluginManifest, Mapping[str, Handler]]] = [

@@ -153,3 +153,10 @@ def t(key: str, lang: str, /, **params: Any) -> str:
         raise MissingMessageError(f"no message {key!r} for {lang!r} or {_settings.fallback!r}")
     log.warning("missing message", extra={"key": key, "lang": lang})
     return key
+
+
+def spoken_list(texts: Sequence[str], lang: str, conjunction: str = "and") -> str:
+    """ "lait, pain et œufs": the last two joined by the language's `and` (or `or`)."""
+    if len(texts) < 2:
+        return "".join(texts)
+    return f"{', '.join(texts[:-1])} {t(conjunction, lang)} {texts[-1]}"

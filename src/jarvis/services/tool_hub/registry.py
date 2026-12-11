@@ -2,7 +2,7 @@
 
 It loads the plugins of `plugins/*/manifest.yaml` (MCP servers over stdio, through a
 `PluginHost`, or in-process factories for tests), offers the model the tools `policy`
-allows for the profile (at most 8, the nearest to the request: M2-01), and runs a call
+allows for the profile (at most 16, the nearest to the request: M2-01, M2-05), and runs a call
 only with an `allowed` decision for that very call, checked again at execution (AGENTS
 rule 3). Every outcome uses the
 normalised envelope. Logs hold ids, tool names, decisions and statuses: never the
@@ -15,6 +15,7 @@ import asyncio
 import dataclasses
 import importlib
 import logging
+import re
 import time
 import uuid
 from collections.abc import Collection, Mapping, Sequence
@@ -53,7 +54,9 @@ from jarvis.shared.i18n import mentions, t
 
 log = logging.getLogger(__name__)
 
-MAX_TOOLS = 8  # small local models make far fewer mistakes with a short list (spec, 10)
+# Beyond it, each turn chooses its tools; until then all are offered, the prompt stays the
+# same and the model's cache holds (ADR 0004, amended in M2-05: choosing cost ~380 ms).
+MAX_TOOLS = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,23 +294,37 @@ class ToolRegistry:
                 self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
 
     async def _nearest(self, request: str, names: list[str], count: int) -> list[str]:
-        """The `count` tools of `names` nearest to `request`; the first ones without an
+        """The `count` tools of `names` nearest to `request`; by shared words without an
         embedder, or when it fails (review of M2-01: never every turn failing)."""
         if self._embedder is None:
             self._fall_back("no embedder")
-            return names[:count]
+            return self._by_words(request, names, count)
         try:
             vectors = await self._passages(names)
             query = (await self._embedder.embed([request], "query"))[0]
         except EngineUnavailableError as exc:
             self._fall_back(f"the embedder failed ({type(exc).__name__})")  # no paths in logs
-            return names[:count]
+            return self._by_words(request, names, count)
         scores = np.stack([vectors[n] for n in names]) @ query
         return [names[int(i)] for i in np.argsort(-scores, kind="stable")[:count]]
 
+    def _by_words(self, request: str, names: list[str], count: int) -> list[str]:
+        """Without embeddings: the tools whose description and examples share the most
+        words with `request`, then those that inform (the time, the weather, the web),
+        then load order. Review of M2-05: the first loaded (the lists) used to push the
+        weather and the web out."""
+        asked = _content_words(request)
+
+        def rank(index_name: tuple[int, str]) -> tuple[int, bool, int]:
+            index, name = index_name
+            shared = len(asked & _content_words(self.passage(name)))
+            return -shared, self._tools[name].manifest.category != "info", index
+
+        return [name for _, name in sorted(enumerate(names), key=rank)[:count]]
+
     def _fall_back(self, why: str) -> None:
         if not self._warned:
-            log.warning("%s: beyond %d tools, the first ones are offered", why, self._max)
+            log.warning("%s: beyond %d tools, the closest by words are offered", why, self._max)
             self._warned = True
 
     async def _passages(self, names: Sequence[str]) -> dict[str, npt.NDArray[np.float32]]:
@@ -487,3 +504,9 @@ def _failed(summary: str, speech: str | None = None) -> ToolOutcome:
 
 def _fields(exc: ValidationError) -> str:
     return ", ".join(".".join(str(p) for p in error["loc"]) or "?" for error in exc.errors())
+
+
+def _content_words(text: str) -> set[str]:
+    """The words of three letters or more, casefolded. Short function words ("les",
+    "the") still count, but every tool shares them alike."""
+    return {word for word in re.findall(r"[^\W\d_]{3,}", text.casefold())}

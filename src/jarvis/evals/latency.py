@@ -78,6 +78,7 @@ class Request(BaseModel):
     input: str
     lang: str = "fr"
     memory: list[str] = []  # facts known before the request ("Oublie..." needs one)
+    lists: dict[str, list[str]] = {}  # the household's lists before it ("Lis-moi…", M2-05)
 
 
 class RequestError(ValueError):
@@ -211,6 +212,7 @@ class Suite:
             capabilities=talk.registry.capabilities(None, request.lang),
         )
         try:
+            await self.plugins.fill_lists(talk.registry, request.lists, request.lang)
             session = _Heard(self.transcriber.open_session([request.lang]))
             recording = await self._say(audio, session)
             talk.answer(recording, session)
@@ -471,7 +473,7 @@ def report(run: LatencyRun) -> str:
         grammar, memory = versus
         verdict = "met" if grammar - memory <= GRAMMAR_OVER_MEMORY_MS else "not met"
         lines.append(
-            f"fast, timers and time: first sentence {_ms(grammar)} ms, memory {_ms(memory)} "
+            f"fast, timers, time and lists: first sentence {_ms(grammar)} ms, memory {_ms(memory)} "
             f"ms ({grammar - memory:+.0f} ms; M2-04 allows {GRAMMAR_OVER_MEMORY_MS}): {verdict}"
         )
     unheard = [m.input for m in run.measures if m.transcript_ms is None]

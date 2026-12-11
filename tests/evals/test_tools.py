@@ -157,6 +157,18 @@ def test_a_failed_call_of_the_expected_tool_fails() -> None:
     assert judge(case(), calls, "") == (False, "timer.start did not succeed: failed")
 
 
+def test_a_case_may_expect_the_tool_to_refuse() -> None:
+    """An ambiguous removal asks instead of guessing (M2-05): the call fails on purpose."""
+    one = case(expect={"tool": "timer.start", "status": "failed"})
+    assert judge(one, [Call("timer.start", {"minutes": 10}, "failed")], "")[0]
+    assert judge(one, started(minutes=10), "") == (
+        False,
+        "timer.start: expected failed, got done",
+    )
+    guessed = [Call("timer.start", {"minutes": 10}, "failed"), *started(minutes=20)]
+    assert judge(one, guessed, "") == (False, "timer.start: expected failed, got done")
+
+
 def test_a_missing_tool_fails() -> None:
     passed, reason = judge(case(), [], "C'est parti pour dix minutes.")
     assert not passed and reason == "expected timer.start, called nothing"
@@ -278,6 +290,18 @@ async def test_running_timers_are_listed() -> None:
     outcome, llm = await run(listing, call("timer_list", label="pâtes"), say("Dix minutes."))
     assert outcome.passed and outcome.calls[0].status == "done"
     assert "pâtes" in llm.seen(1)
+
+
+async def test_a_case_starts_with_its_lists() -> None:
+    removal = case(
+        category="lists",
+        input="Enlève le lait de la liste de courses",
+        expect={"tool": "list.remove", "status": "failed", "say": ["demi-écrémé", "amande"]},
+        lists={"courses": ["lait demi-écrémé", "lait d'amande"]},
+    )
+    outcome, _ = await run(removal, call("list_remove", list="courses", item="lait"))
+    assert outcome.passed, outcome.reason
+    assert [c.tool for c in outcome.calls] == ["list.remove"]  # the lists set up: not counted
 
 
 async def test_a_tool_not_available_yet_is_skipped() -> None:

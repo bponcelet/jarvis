@@ -137,7 +137,9 @@ async def _eval_selection(config: JarvisConfig, args: argparse.Namespace) -> int
     except (OSError, ValueError) as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
-    registry = selection.registry(embedder, decoys, max_per_turn=config.tools.max_per_turn)
+    # Its own budget, below the real one: with 16, every tool is offered and nothing is
+    # chosen (fourth review of M2-05).
+    registry = selection.registry(embedder, decoys, max_per_turn=selection.BUDGET)
     try:
         run = await selection.run_selection(registry, cases)
     except EngineUnavailableError as exc:

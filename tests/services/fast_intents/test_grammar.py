@@ -288,9 +288,234 @@ def test_a_pattern_naming_an_unknown_word_list_is_refused(tmp_path: Path) -> Non
         load_grammar("xx", tmp_path)
 
 
+def test_a_word_list_whose_name_yaml_reads_as_a_boolean_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "xx").mkdir()
+    (tmp_path / "xx" / "fast_intents.yaml").write_text(
+        "words:\n  on: 'to|on'\nintents: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(GrammarError, match="quote"):
+        load_grammar("xx", tmp_path)
+
+
 def test_a_broken_grammar_leaves_the_request_to_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(lang: str) -> None:
         raise GrammarError("broken")
 
     monkeypatch.setattr("jarvis.services.fast_intents.grammar.load_grammar", broken)
     assert match("Quelle heure est-il ?", "fr", "Jarvis") is None
+
+
+# --- Shared lists (M2-05) -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "arguments"),
+    [
+        ("Ajoute du lait à la liste de courses.", {"item": "lait", "list": "courses"}),
+        ("Jarvis, ajoute des œufs à la liste des courses", {"item": "œufs", "list": "courses"}),
+        ("Rajoute du pain sur la liste de courses", {"item": "pain", "list": "courses"}),
+        ("Mets des piles sur la liste des courses", {"item": "piles", "list": "courses"}),
+        ("Ajoute lait demi-écrémé à la liste de courses",
+         {"item": "lait demi écrémé", "list": "courses"}),
+        ("Ajoute 6 œufs à la liste de courses", {"item": "6 œufs", "list": "courses"}),
+        ("Ajoute réparer le vélo à la liste des tâches",
+         {"item": "réparer le vélo", "list": "tâches"}),
+        ("Peux-tu ajouter du beurre à ma liste de courses ?",
+         {"item": "beurre", "list": "courses"}),
+        ("Note du dentifrice sur la liste de courses", {"item": "dentifrice", "list": "courses"}),
+        ("Ajoute de l'huile d'olive à la liste de courses",
+         {"item": "huile d'olive", "list": "courses"}),
+    ],
+)  # fmt: skip
+def test_french_list_add(question: str, arguments: dict[str, Any]) -> None:
+    assert call(question) == ("list.add", arguments)
+
+
+@pytest.mark.parametrize(
+    ("question", "name"),
+    [
+        ("Qu'est-ce qu'il y a sur la liste de courses ?", "courses"),
+        ("Qu'y a-t-il sur la liste des courses ?", "courses"),
+        ("Il y a quoi sur la liste de courses ?", "courses"),
+        ("Lis-moi la liste des courses.", "courses"),
+        ("Jarvis, relis-moi la liste des tâches", "tâches"),
+        ("Qu'est-ce qu'il y a sur ma liste de courses ?", "courses"),
+        (
+            "Qu'est-ce qu'il y a sur la liste de choses à faire ?",
+            "tâches",
+        ),  # one list, whatever its name
+    ],
+)
+def test_french_list_read(question: str, name: str) -> None:
+    assert call(question) == ("list.read", {"list": name})
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "J'ai une longue liste de choses à faire.",
+        "Ajoute du sel à la sauce.",
+        "Ajoute ça à la liste de courses.",
+        "Ajoute du lait et des œufs à la liste de courses.",
+        "Ajoute du lait à la liste.",
+        "Ajoute du lait aux courses.",
+        "Ajoute une minute au minuteur.",
+        "Donne-moi la liste des capitales européennes.",
+        "Fais-moi une liste de courses pour un gâteau.",
+        "Lis-moi la liste des ingrédients de la recette de la tarte.",
+        "Enlève le lait de la liste de courses.",
+        "Ajoute du lait à la liste de courses de",
+        "Ajoute à la liste de courses.",
+        "Ajoute le pain que j'ai oublié hier soir à la liste de courses.",
+        # Review of M2-05: a negation, a demonstrative, someone else's, or a list that is
+        # not the household's.
+        "Mets pas de pain sur la liste de courses.",
+        "Ajoute plus de lait à la liste de courses.",
+        "Ajoute ce film à ma liste de films à voir.",
+        "Ajoute cette chanson à ma liste de lecture.",
+        "Ajoute ce numéro à la liste noire.",
+        "Ajoute ton avis à la liste de courses.",
+        "Ajoute du lait à la liste de courses aussi.",
+        "Ajoute du lait à la liste des courses et pain.",
+        "Inscris mon fils sur la liste d'attente.",
+        # Second review: placeholders, ordinals and replies stand for something said
+        # before; lists the fast path does not know go to the model, which asks.
+        "Ajoute les ingrédients à la liste de courses.",
+        "Mets les ingrédients de la tarte sur la liste de courses.",
+        "Ajoute une tâche à la liste des tâches.",
+        "Ajoute un rappel à la liste des tâches.",
+        "Ajoute quelque chose à la liste de courses.",
+        "Ajoute autre chose à la liste de courses.",
+        "Ajoute un truc à la liste de courses.",
+        "Ajoute tout le reste à la liste de courses.",
+        "Ajoute la même à la liste de courses.",
+        "Ajoute les deux à la liste de courses.",
+        "Ajoute la première à la liste de courses.",
+        "Ajoute quoi à la liste de courses ?",
+        "Ajoute oui à la liste de courses.",
+        "Ajoute Marc à la liste de diffusion.",
+        "Ajoute Marc à la liste d'amis.",
+        "Ajoute du lait sur la liste des achats.",
+        "Ajoute du lait à la liste Leclerc.",
+        "Ajoute du lait à la liste de courses pour samedi.",
+        # Third review: inflected placeholders and numbers beyond ten.
+        "Ajoute les deux premiers à la liste de courses.",
+        "Ajoute les dernières à la liste de courses.",
+        "Ajoute les suivants à la liste de courses.",
+        "Ajoute les tiens à la liste de courses.",
+        "Ajoute le nécessaire à la liste de courses.",
+        "Ajoute les quinze à la liste de courses.",
+        "Ajoute onze à la liste de courses.",
+        "Ajoute 100 à la liste de courses.",
+        # Fourth review: pronouns, a comma between two items, a correction, a hesitation.
+        "Mets-en sur la liste de courses.",
+        "Rajoute-en à la liste de courses.",
+        "Mets-y du lait sur la liste de courses.",
+        "Ajoute du pain, du beurre à la liste de courses.",
+        "Ajoute des pâtes, enfin du riz à la liste de courses.",
+        "Ajoute euh du lait à la liste de courses.",
+        "Ajoute les vingt-deux à la liste de courses.",
+        "Ajoute dix-sept à la liste de courses.",
+        "Ajoute les 1.5 à la liste de courses.",
+    ],
+)
+def test_list_near_misses_go_to_the_model(question: str) -> None:
+    assert call(question) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Add milk to the shopping list.", ("list.add", {"item": "milk", "list": "shopping"})),
+        ("Put some bread on the shopping list",
+         ("list.add", {"item": "bread", "list": "shopping"})),
+        ("Add batteries to my to-do list", ("list.add", {"item": "batteries", "list": "to do"})),
+        ("What's on the shopping list?", ("list.read", {"list": "shopping"})),
+        ("Read me the shopping list", ("list.read", {"list": "shopping"})),
+    ],
+)  # fmt: skip
+def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> None:
+    assert call(question, "en") == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["I have a long list of things to do.", "Add milk and eggs to the shopping list.",
+     "Add that to the list.", "Add no milk to the shopping list.",
+     "Add these to the shopping list.", "Add those eggs to the shopping list.",
+     "Add milk to the shopping list too.", "Add this song to my play list.",
+     "Add everything to the shopping list.", "Add something to the shopping list.",
+     "Add the rest to the shopping list.", "Add both to the shopping list.",
+     "Add the first one to the shopping list.", "Add the ingredients to the shopping list.",
+     "Add yes to the shopping list.", "Add Paris to my bucket list.",
+     "Add the others to the shopping list.", "Add all three to the shopping list.",
+     "Add mine to the shopping list.", "Add the usual to the shopping list.",
+     "Add one more to the shopping list.", "Add a few to the shopping list.",
+     "Add the red ones to the shopping list.", "Add 15 to the shopping list.",
+     "Add fifteen to the shopping list.", "Add milk, eggs to the shopping list.",
+     "Add twenty two to the shopping list.", "Add uh milk to the shopping list.",
+     "Add 1,000 to the shopping list."],
+)  # fmt: skip
+def test_english_list_near_misses(question: str) -> None:
+    assert call(question, "en") is None
+
+
+def test_a_word_list_named_like_a_slot_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "xx").mkdir()
+    (tmp_path / "xx" / "fast_intents.yaml").write_text(
+        "words:\n  list: 'a|b'\nintents: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(GrammarError, match="slot"):
+        load_grammar("xx", tmp_path)
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_the_fast_path_and_the_lists_plugin_drop_the_same_determiners(lang: str) -> None:
+    """Else "mes lunettes" said to the model and "lunettes" from the fast path would be
+    two items (review of M2-05)."""
+    from jarvis.shared.i18n import t
+
+    grammar = load_grammar(lang)
+    assert grammar is not None
+    plugin = {tuple(words(phrase)) for phrase in t("list.determiners", lang).split("|")}
+    assert set(grammar.names["item"].determiners) == plugin
+
+
+@pytest.mark.parametrize(
+    ("question", "lang", "name"),
+    [("Ajoute du lait à la liste des commissions.", "fr", "courses"),
+     ("Ajoute du lait à la liste de course.", "fr", "courses"),
+     ("Ajoute du pain à la liste des choses à faire.", "fr", "tâches"),
+     ("Add milk to the groceries list.", "en", "shopping")],
+)  # fmt: skip
+def test_a_list_said_another_way_is_the_same_list(question: str, lang: str, name: str) -> None:
+    """Third review of M2-05: "commissions" made a list apart from "courses"."""
+    found = call(question, lang)
+    assert found is not None and found[1]["list"] == name
+
+
+@pytest.mark.parametrize(
+    ("question", "item"),
+    [("Ajoute deux baguettes à la liste de courses.", "deux baguettes"),
+     ("Ajoute des pommes de terre à la liste de courses.", "pommes de terre"),
+     ("Ajoute de l'huile d'olive à la liste de courses.", "huile d'olive"),
+     ("Ajoute 500g de farine à la liste de courses.", "500 g de farine"),
+     ("Jarvis, ajoute du lait à la liste de courses, s'il te plaît.", "lait")],
+)  # fmt: skip
+def test_common_items_still_take_the_fast_path(question: str, item: str) -> None:
+    found = call(question)
+    assert found is not None and found[1]["item"] == item
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_list_synonyms_are_the_plugins(lang: str) -> None:
+    """The grammar's `lists.only` and the plugin's `list.aliases` name the same lists, so
+    the fast path and the model land on one list (fourth review of M2-05)."""
+    from jarvis.plugins.lists import aliases, list_key
+
+    grammar = load_grammar(lang)
+    assert grammar is not None
+    only = {" ".join(said): name for said, name in grammar.names["list"].only.items()}
+    plugin = aliases(lang)
+    for said, name in only.items():
+        assert plugin.get(list_key(said), said) == name, said

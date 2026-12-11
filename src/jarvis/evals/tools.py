@@ -14,7 +14,8 @@ called, no tool at all when none is expected, and the answer holds the expected 
 skipped when the question's data answers it (the clock, M1-12), but no other tool may be
 called and the answer is still checked. The
 expected call must also succeed: a call the tool refuses (a fact to forget that is not
-remembered, arguments that do not validate) is the model's mistake. A
+remembered, arguments that do not validate) is the model's mistake, unless the case
+expects the refusal (`status: failed`: an ambiguous removal from a list asks which). A
 case whose tool does not exist yet (calendar, mail…) is skipped, not scored.
 
 Messages printed here are for the operator (English), not for the family.
@@ -47,7 +48,8 @@ from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import HouseholdSettings, JarvisConfig
-from jarvis.shared.engines import Embedder, LLMClient
+from jarvis.shared.engines import Embedder, LLMClient, ToolCallRequest
+from jarvis.shared.events import ToolStatus
 
 CASES = Path("evals/tool_calling/fr/cases.jsonl")
 RESULTS = Path("evals/results")
@@ -78,6 +80,8 @@ class Expect(_Model):
         description="The tool may be skipped: the question's data answers it (the clock, M1-12)",
     )
     decision: str | None = None  # policy's decision per profile: judged from M3
+    # The expected call's status: "failed" when the tool must refuse (M2-05).
+    status: Literal["done", "failed"] = "done"
 
     @model_validator(mode="after")
     def _optional_needs_a_tool(self) -> Expect:
@@ -114,6 +118,8 @@ class Case(_Model):
     history: list[Exchange] = Field(default_factory=list)  # earlier turns, without tools
     memory: list[str] = Field(default_factory=list)  # facts Jarvis knows
     timers: list[RunningTimer] = Field(default_factory=list)  # timers already running
+    # The household's lists before the request (M2-05): list name -> items.
+    lists: dict[str, list[str]] = Field(default_factory=dict)
     web_results: list[WebResult] | None = None  # what the web search finds
     # Plugin ids left out for this case (M1-15): Jarvis must not offer what they do.
     without_plugins: list[str] = Field(default_factory=list)
@@ -178,8 +184,13 @@ def judge(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
         if not any(_arguments_match(case.expect.arguments, c.arguments) for c in matching):
             got = "; ".join(json.dumps(c.arguments, ensure_ascii=False) for c in matching)
             return False, f"wrong arguments for {expected}: {got}"
-        if not any(c.status == "done" for c in matching):
+        wanted = case.expect.status
+        if wanted == "done" and not any(c.status == "done" for c in matching):
             return False, f"{expected} did not succeed: {matching[-1].status}"
+        # A refusal expected (an ambiguous removal): a parallel call that did it anyway
+        # is a guess (review of M2-05).
+        if wanted == "failed" and any(c.status == "done" for c in matching):
+            return False, f"{expected}: expected failed, got done"
     missing = [word for word in case.expect.say if not _holds(said, word)]
     if missing:
         return False, f"the answer lacks {', '.join(repr(word) for word in missing)}"
@@ -257,6 +268,7 @@ class Suite:
                 embedder=self.embedder,
                 max_per_turn=self.config.tools.max_per_turn,
             )
+            await _fill_lists(registry, case)
             conversation = Conversation(
                 system_prompt(
                     self.core,
@@ -303,6 +315,21 @@ class Suite:
             first_ms,
             fast_intent=turn.fast_intent,
         )
+
+
+async def _fill_lists(registry: ToolRegistry, case: Case) -> None:
+    """The case's lists, through the lists plugin's own tool: not counted as the case's
+    calls. Each case gets an empty store (the plugin runs in this process, `SET_BY_CASE`)."""
+    for name, items in case.lists.items():
+        for item in items:
+            request = ToolCallRequest(
+                id="c_fill", name="list_add", arguments={"list": name, "item": item}
+            )
+            _, outcome = await registry.run(
+                request, conversation_id="c_eval", profile_id=None, lang=case.lang
+            )
+            if outcome.status is not ToolStatus.DONE:
+                raise CaseError(f"{case.input!r}: cannot set up the list {name!r}")
 
 
 def _bare_registry(config: JarvisConfig) -> ToolRegistry:

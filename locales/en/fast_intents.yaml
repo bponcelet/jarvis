@@ -13,12 +13,32 @@ words:
   cancel: "cancel|stop|delete|remove|kill|turn off|clear"
   the: "the|my|that|this"
   warn: "let me know|tell me|warn me|ring|beep|remind me"
+  add: "add|put|write|stick"
+  onto: "to|on|onto"
+  my: "the|my|our"
+  whats_on: "what' s|what is|whats"
 
 labels:
   determiners: "the|a|an|my|your|our|his|her|their"
   not_words: "when|if|until|before|after|while|that|i|i'|you|you'|it|it'|is|be|we|we'|they|they'|me|us|him|them|timer|timers"
   not_last: "of|for|to|and|or|the|a|an"
   max_words: 3
+
+lists:
+  determiners: "the|my|our"
+  only:                     # each to the list it stands for; others go to the model
+    shopping: "shopping|grocery|groceries"
+    to do: "to do|todo|chores"
+  not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|of|too|also|and|or|waiting|black|reading|play"
+  not_last: "for|and|or|the|a|an"
+  max_words: 3
+
+items:
+  determiners: "some more|some|more|a|an|the|my|our"     # as list.determiners in messages.yaml
+  not_words: "i|i'|you|you'|it|it'|that|this|these|those|we|they|me|us|them|and|or|list|when|if|no|not|never|none|your|his|her|its|their|him|what|everything|anything|something|stuff|thing|things|item|items|rest|same|both|another|other|first|second|last|yes|thanks|ingredients|ingredient|recipe|others|ones|one|all|mine|yours|hers|ours|theirs|whatever|usual|remaining|lot|few|couple|several|next|uh|um|er|erm|lots|plenty|each|either|half|bunch|cheapest|reminder"
+  not_last: "of|for|to|and|or|with|the|a|an|more"
+  max_words: 4
+  figures: true
 
 durations:
   numbers:
@@ -105,3 +125,10 @@ intents:
       - "what is the time [now]"
       - "(do you have|have you got) the time"
       - "[{can}] tell me the time"
+  list.add:
+    patterns:
+      - "[{can}] {add} {item} {onto} {my} {list} (list|lists)"
+  list.read:
+    patterns:
+      - "[and] {whats_on} on {my} {list} (list|lists)"
+      - "[{can}] read [me] {my} {list} (list|lists)"

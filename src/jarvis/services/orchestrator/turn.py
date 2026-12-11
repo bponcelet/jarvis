@@ -38,6 +38,7 @@ gets the same message; given back to the model, it got "C'est entendu, …" (M1-
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -67,6 +68,8 @@ from jarvis.shared.sentences import SentenceSplitter
 
 MAX_ROUNDS = 3  # the last one offers no tools: the model must answer
 TEMPERATURE = 0.15  # Mistral's recommendation for Small 3.2; 0.4 skipped tool calls (P-05)
+
+log = logging.getLogger(__name__)
 
 
 def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> str:
@@ -246,9 +249,12 @@ class Turn:
         """The text to speak, as it comes."""
         direct = await self._fast_intent(question, lang)
         if direct is not None:
+            before = len(self._calls)
             async for piece in self._run_direct(direct, lang):
                 yield piece
-            return
+            if len(self._calls) > before:  # done, said or not: never asked twice
+                return
+            self._fast = None  # data the fast path cannot say: the model answers (M2-05)
         messages = self._conversation.messages(question, self._context(question, lang))
         specs = (
             await self._registry.offered(
@@ -458,14 +464,27 @@ class Turn:
         return {spec.name for spec in self._registry.specs(self._profile_id)}
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
-        """Run a call of the fast path through the registry (`policy` included)."""
+        """Run a call of the fast path through the registry (`policy` included).
+
+        Says nothing when a tool that only reads gives data its template cannot say
+        ("qu'y a-t-il sur la liste des best-sellers ?": no such household list): the call
+        is then forgotten, and the model answers the request (M2-05)."""
         assert self._registry is not None
-        _, outcome = await self._registry.run(
+        tool, outcome = await self._registry.run(
             request,
             conversation_id=self._conversation_id,
             profile_id=self._profile_id,
             lang=lang,
         )
+        speech = outcome.speech
+        render = RENDERERS.get(self._fast or "")
+        if speech is None and outcome.status is ToolStatus.DONE and render is not None:
+            speech = render(outcome.data, request.arguments, lang)
+            if speech is None and tool is not None and tool.side_effect == "none":
+                # A read whose data it cannot say ("la liste des best-sellers"): the model
+                # reads again. Logged, since the turn log will not list it (P-08).
+                log.info("fast path left %s to the model: nothing to say", request.name)
+                return
         self._calls.append((request, outcome))
         self._trace += [
             ChatMessage(role="assistant", content="", tool_calls=(request,)),
@@ -476,10 +495,6 @@ class Turn:
                 name=request.name,
             ),
         ]
-        speech = outcome.speech
-        render = RENDERERS.get(self._fast or "")
-        if speech is None and outcome.status is ToolStatus.DONE and render is not None:
-            speech = render(outcome.data, request.arguments, lang)
         if speech is None and outcome.status is not ToolStatus.DONE:
             speech = t(f"tool.{outcome.status}", lang)
         if speech:

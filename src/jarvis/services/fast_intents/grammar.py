@@ -1,7 +1,8 @@
-"""Timers and the time without the model (ticket M2-04; technical spec, section 5).
+"""Requests answered without the model (tickets M2-04, M2-05; technical spec, section 5).
 
 A request the grammar of its language covers whole ("minuteur de dix minutes pour les
-pâtes", "quelle heure est-il") becomes a tool call at once. The orchestrator runs it
+pâtes", "quelle heure est-il", "ajoute du lait à la liste de courses") becomes a tool
+call at once. The orchestrator runs it
 through the registry, so `policy` decides as for the model's calls (AGENTS rule 3).
 Anything else, a near miss included ("mets un minuteur quand le four sera chaud"), goes
 to the model as before.
@@ -12,6 +13,7 @@ lists and the number words. A new language needs that file, never code.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 from collections.abc import Mapping
@@ -25,7 +27,10 @@ import yaml
 from jarvis.shared.i18n import LOCALES_DIR
 
 FILE = "fast_intents.yaml"
-SLOTS = ("duration", "label")
+# Slots that hold a name: a timer's label, a list and its item. Each has its rules in the
+# grammar file, under the slot's name in plural ("labels", "lists", "items").
+NAMES = ("label", "list", "item")
+SLOTS = ("duration", *NAMES)
 UNITS = {"hour": 3600, "minute": 60, "second": 1}
 MAX_SECONDS = 24 * 3600  # the timers plugin's bound
 
@@ -63,14 +68,24 @@ class _Intent:
 
 
 @dataclass(frozen=True)
+class NameRules:
+    """What a name slot accepts: "les pâtes" is "pâtes"; a sentence is no name."""
+
+    determiners: tuple[tuple[str, ...], ...] = ()
+    not_words: frozenset[str] = frozenset()
+    not_last: frozenset[str] = frozenset()
+    max_words: int = 3
+    figures: bool = False  # "6 œufs" is an item; a timer's label holds no figure
+    # When set, the only names, each to the one it stands for: "commissions" is "courses".
+    only: Mapping[tuple[str, ...], str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Grammar:
     lang: str
     intents: tuple[_Intent, ...]
     fillers: tuple[tuple[str, ...], ...]
-    determiners: tuple[tuple[str, ...], ...]
-    not_label_words: frozenset[str]
-    not_last_label_words: frozenset[str]
-    max_label_words: int
+    names: dict[str, NameRules]
     numbers: dict[tuple[str, ...], float]
     number_joiners: frozenset[str]
     units: dict[tuple[str, ...], int]
@@ -100,7 +115,9 @@ def match(text: str, lang: str, assistant_name: str = "") -> FastCall | None:
             if found is None:
                 continue
             arguments = _arguments(found.groupdict(), intent, grammar)
-            if arguments is not None:
+            if arguments is not None and all(
+                _said_together(found[slot], text) for slot in NAMES if found.groupdict().get(slot)
+            ):
                 return FastCall(intent.tool, arguments)
     return None
 
@@ -121,27 +138,53 @@ def _arguments(
         if seconds is None:
             return None
         arguments["minutes"] = seconds / 60
-    if slots.get("label") is not None:
-        label = _label(str(slots["label"]).split(), grammar)
-        if label is None:
-            return None
-        arguments["label"] = label
+    for slot in NAMES:
+        if slots.get(slot) is not None:
+            rules = grammar.names.get(slot, NameRules())
+            name = _name(str(slots[slot]).split(), rules, grammar)
+            if name is None:
+                return None
+            arguments[slot] = name
     return arguments
 
 
-def _label(said: list[str], grammar: Grammar) -> str | None:
-    """A timer's name: "les pâtes" is "pâtes". None for what reads as a sentence."""
-    for determiner in grammar.determiners:
+def _name(said: list[str], rules: NameRules, grammar: Grammar | None = None) -> str | None:
+    """A timer's label, a list or an item: "les pâtes" is "pâtes". None for what reads as
+    a sentence."""
+    for determiner in rules.determiners:
         if tuple(said[: len(determiner)]) == determiner:
             said = said[len(determiner) :]  # "pour les" alone: a cut transcript, no label
             break
-    if not said or len(said) > grammar.max_label_words:
+    if not said or len(said) > rules.max_words:
         return None
-    if any(word in grammar.not_label_words or word[0].isdigit() for word in said):
+    if any(word in rules.not_words for word in said):
         return None
-    if said[-1] in grammar.not_last_label_words:
+    if not rules.figures and any(word[0].isdigit() for word in said):
         return None
+    if said[-1] in rules.not_last:
+        return None
+    if len(said) == 1 and said[0][0].isdigit():
+        return None  # "15", "1,000": a figure alone, whatever its decimal mark
+    if grammar is not None:
+        number, end = _number(said, 0, grammar)
+        if number is not None and end == len(said):
+            return None  # "les deux", "15", "vingt-deux": a number alone stands for something
+    if rules.only:
+        return rules.only.get(tuple(said))
     return " ".join(said).replace("' ", "'")
+
+
+def _said_together(name: str, text: str) -> bool:
+    """Whether `name`'s words follow one another in `text` with nothing but spaces: "pain,
+    du beurre" is two items, "des pâtes, enfin du riz" a correction (fourth review of
+    M2-05). The grammar's words drop the comma; the text keeps it."""
+    tokens = words(name)
+    if not tokens:
+        return True
+    pattern = re.escape(tokens[0])
+    for _, token in itertools.pairwise(tokens):
+        pattern += r"\s*" + re.escape(token)  # "500g" is two words, said together
+    return re.search(pattern, text.casefold().translate(_APOSTROPHES)) is not None
 
 
 def _duration(said: list[str], grammar: Grammar) -> float | None:
@@ -248,8 +291,14 @@ def _phrases(text: str) -> list[tuple[str, ...]]:
 
 
 def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
-    lists = {name: _phrases(text) for name, text in (data.get("words") or {}).items()}
-    labels = data.get("labels") or {}
+    words_lists = data.get("words") or {}
+    odd = [name for name in words_lists if not isinstance(name, str)]
+    if odd:  # YAML 1.1 reads on, off, yes and no as booleans
+        raise ValueError(f"word list names {odd} are not text: rename or quote them")
+    shadowed = [name for name in words_lists if name in SLOTS]
+    if shadowed:  # {list} is the slot: a word list of that name would never be used
+        raise ValueError(f"word lists {shadowed} have a slot's name: rename them")
+    lists = {name: _phrases(text) for name, text in words_lists.items()}
     durations = data.get("durations") or {}
     fillers = tuple(sorted(_phrases(data.get("fillers", "")), key=len, reverse=True))
     units = {
@@ -269,10 +318,7 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
         lang=lang,
         intents=intents,
         fillers=fillers,
-        determiners=tuple(sorted(_phrases(labels.get("determiners", "")), key=len, reverse=True)),
-        not_label_words=frozenset(w for p in _phrases(labels.get("not_words", "")) for w in p),
-        not_last_label_words=frozenset(w for p in _phrases(labels.get("not_last", "")) for w in p),
-        max_label_words=int(labels.get("max_words", 3)),
+        names={slot: _name_rules(data.get(f"{slot}s") or {}) for slot in NAMES},
         numbers=_table(durations.get("numbers")),
         number_joiners=frozenset(
             w for p in _phrases(durations.get("number_joiners", "")) for w in p
@@ -283,6 +329,24 @@ def _grammar(lang: str, data: dict[str, Any]) -> Grammar:
         phrases=_table(durations.get("phrases")),
         decimal=str(durations.get("decimal", ".")),
         lists=lists,
+    )
+
+
+def _name_rules(rules: Mapping[str, Any]) -> NameRules:
+    def single(key: str) -> frozenset[str]:
+        return frozenset(word for phrase in _phrases(rules.get(key, "")) for word in phrase)
+
+    return NameRules(
+        determiners=tuple(sorted(_phrases(rules.get("determiners", "")), key=len, reverse=True)),
+        not_words=single("not_words"),
+        not_last=single("not_last"),
+        max_words=int(rules.get("max_words", 3)),
+        figures=bool(rules.get("figures", False)),
+        only={
+            phrase: str(name)
+            for name, phrases in (rules.get("only") or {}).items()
+            for phrase in _phrases(phrases)
+        },
     )
 
 
