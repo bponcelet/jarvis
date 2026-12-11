@@ -60,9 +60,6 @@ def case(**fields: Any) -> Case:
     fields.setdefault("category", "timers")
     fields.setdefault("input", "Pense à un minuteur de dix minutes pour les pâtes")
     fields.setdefault("expect", {"tool": "timer.start", "arguments": {"minutes": 10}})
-    # No embedder here: beyond 8 tools the first loaded are offered, and the lists (M2-05)
-    # would push the web search out. Only the lists' cases load them.
-    fields.setdefault("without_plugins", [] if fields["category"] == "lists" else ["lists"])
     return Case.model_validate(fields)
 
 
@@ -168,6 +165,8 @@ def test_a_case_may_expect_the_tool_to_refuse() -> None:
         False,
         "timer.start: expected failed, got done",
     )
+    guessed = [Call("timer.start", {"minutes": 10}, "failed"), *started(minutes=20)]
+    assert judge(one, guessed, "") == (False, "timer.start: expected failed, got done")
 
 
 def test_a_missing_tool_fails() -> None:

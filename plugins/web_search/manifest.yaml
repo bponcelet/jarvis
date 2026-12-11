@@ -14,6 +14,9 @@ tools:
     description: >-
       Search the web for recent or local facts you do not know (opening hours, news,
       prices, events). Results are short snippets with their site.
+    examples:               # help choose the tools of a turn, never shown (M2-01)
+      fr: [Cherche l'adresse du garage le plus proche, Qui a gagné le match hier soir, Trouve les horaires de la bibliothèque]
+      en: [Look up the library's opening hours, Who won the match last night]
     category: info
     side_effect: none       # none | reversible | irreversible
     egress: [searxng]       # the local SearXNG, which forwards the query to search engines

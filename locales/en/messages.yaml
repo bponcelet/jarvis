@@ -81,20 +81,22 @@ list.removed: "Removed from the {list} list: {item}."
 list.not_found: "I can't find {item} on the {list} list."
 list.not_found_anywhere: "I can't find {item} on any list."
 list.which: "The {list} list has {choices}. Which one should I remove?"
+list.which_list_remove: "I find {item} on several lists: {choices}. Which one should I remove it from?"
+list.did_you_mean: "I can't find {item} on the {list} list. Did you mean {choices}?"
 list.full: "The {list} list is full: remove something first."
 list.which_list: "Which list should I add it to?"
 list.too_many: "I already have too many lists to start another one."
-list.no_list: "I don't have a {list} list."
 list.empty: "The {list} list is empty."
 list.items: "On the {list} list: {items}."
 list.items_more: "On the {list} list: {items}, and {count} more."
 # What surrounds a list's name or an item, removed before comparing them.
 list.name_prefixes: "the list of|my list of|our list of|list of|the|my|our"
 list.name_suffixes: "list|lists"
-list.determiners: "some more|some|more|a|an|the"
+list.determiners: "some more|some|more|a|an|the|my|our"
 
 # The word joining the last two of a spoken list: "milk, bread and eggs".
 and: "and"
+or: "or"
 
 # Durations read aloud.
 duration.one_second: "one second"

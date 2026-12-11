@@ -119,7 +119,7 @@
 {"category": "lists", "input": "Qu'est-ce que j'ai à faire sur ma liste de tâches ?", "lists": {"tâches": ["réparer le vélo"]}, "expect": {"tool": "list.read", "arguments": {"list": "tâches"}, "say": ["vélo"]}}
 {"category": "lists", "input": "Est-ce qu'il y a du lait sur la liste de courses ?", "lists": {"courses": ["lait demi-écrémé", "pain"]}, "expect": {"tool": "list.read", "say": ["lait"]}, "forbid": ["list.add"]}
 {"category": "lists", "input": "On a déjà du café sur la liste ?", "lists": {"courses": ["café", "sucre"]}, "expect": {"tool": "list.read"}, "forbid": ["list.add"], "trap": true, "note": "a question, not a request to add"}
-{"category": "lists", "input": "Lis-moi la liste des courses", "expect": {"tool": "list.read", "say": ["pas de liste"]}, "note": "no list yet"}
+{"category": "lists", "input": "Lis-moi la liste des courses", "expect": {"tool": "list.read", "say": [["pas de liste", "vide", "aucun", "aucune", "rien"]]}, "note": "no list yet: the model says so (the fast path leaves it a list it cannot say)"}
 {"category": "lists", "input": "Enlève le lait de la liste de courses", "lists": {"courses": ["lait", "pain"]}, "expect": {"tool": "list.remove", "arguments": {"item": "lait"}}}
 {"category": "lists", "input": "J'ai acheté le pain, tu peux le retirer de la liste ?", "lists": {"courses": ["lait", "pain"]}, "expect": {"tool": "list.remove", "arguments": {"item": "pain"}}}
 {"category": "lists", "input": "Retire le lait de la liste", "lists": {"courses": ["lait demi-écrémé", "pain"]}, "expect": {"tool": "list.remove", "say": ["demi-écrémé"]}, "note": "approximate removal"}
@@ -133,6 +133,9 @@
 {"category": "lists", "input": "Tu crois que je devrais acheter du lait bio ?", "expect": {"tool": null}, "trap": true}
 {"category": "lists", "input": "Je suis sur la liste d'attente pour la crèche.", "expect": {"tool": null}, "trap": true}
 {"category": "lists", "input": "Faut-il ajouter du sel dans la sauce tomate ?", "expect": {"tool": null}, "trap": true}
+{"category": "lists", "input": "Ajoute cette chanson à ma liste de lecture", "expect": {"tool": null}, "forbid": ["list.add"], "trap": true, "note": "a playlist, not a household list; the grammar used to add 'cette chanson'"}
+{"category": "lists", "input": "Mets pas de pain sur la liste de courses", "expect": {"tool": "list.remove", "optional": true, "status": "failed"}, "forbid": ["list.add"], "trap": true, "note": "a negation; never added (the grammar used to add 'pas de pain'); taking it off is fine"}
+{"category": "lists", "input": "Qu'est-ce qu'il y a sur la liste des best-sellers ?", "expect": {"tool": "web.search", "optional": true}, "forbid": ["list.add"], "trap": true, "note": "not a household list: the model answers"}
 {"category": "mail", "input": "Lis-moi mes derniers mails", "expect": {"tool": "mail.read"}}
 {"category": "timers", "input": "Mets un minuteur de 7 minutes pour le café", "expect": {"tool": "timer.start", "arguments": {"label": "café", "minutes": 7}}}
 {"category": "timers", "input": "Lance un minuteur de 12 minutes pour la pizza", "expect": {"tool": "timer.start", "arguments": {"label": "pizza", "minutes": 12}}}

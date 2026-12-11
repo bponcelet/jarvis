@@ -246,9 +246,13 @@ class Turn:
         """The text to speak, as it comes."""
         direct = await self._fast_intent(question, lang)
         if direct is not None:
+            said = False
             async for piece in self._run_direct(direct, lang):
+                said = True
                 yield piece
-            return
+            if said:
+                return
+            self._fast = None  # data the fast path cannot say: the model answers (M2-05)
         messages = self._conversation.messages(question, self._context(question, lang))
         specs = (
             await self._registry.offered(
@@ -458,14 +462,24 @@ class Turn:
         return {spec.name for spec in self._registry.specs(self._profile_id)}
 
     async def _run_direct(self, request: ToolCallRequest, lang: str) -> AsyncIterator[str]:
-        """Run a call of the fast path through the registry (`policy` included)."""
+        """Run a call of the fast path through the registry (`policy` included).
+
+        Says nothing when a tool that only reads gives data its template cannot say
+        ("qu'y a-t-il sur la liste des best-sellers ?": no such household list): the call
+        is then forgotten, and the model answers the request (M2-05)."""
         assert self._registry is not None
-        _, outcome = await self._registry.run(
+        tool, outcome = await self._registry.run(
             request,
             conversation_id=self._conversation_id,
             profile_id=self._profile_id,
             lang=lang,
         )
+        speech = outcome.speech
+        render = RENDERERS.get(self._fast or "")
+        if speech is None and outcome.status is ToolStatus.DONE and render is not None:
+            speech = render(outcome.data, request.arguments, lang)
+            if speech is None and tool is not None and tool.side_effect == "none":
+                return
         self._calls.append((request, outcome))
         self._trace += [
             ChatMessage(role="assistant", content="", tool_calls=(request,)),
@@ -476,10 +490,6 @@ class Turn:
                 name=request.name,
             ),
         ]
-        speech = outcome.speech
-        render = RENDERERS.get(self._fast or "")
-        if speech is None and outcome.status is ToolStatus.DONE and render is not None:
-            speech = render(outcome.data, request.arguments, lang)
         if speech is None and outcome.status is not ToolStatus.DONE:
             speech = t(f"tool.{outcome.status}", lang)
         if speech:

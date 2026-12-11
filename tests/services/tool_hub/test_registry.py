@@ -284,16 +284,16 @@ class BrokenEmbedder(FakeEmbedder):
         raise EngineUnavailableError("no model")
 
 
-async def test_a_broken_embedder_falls_back_to_the_first_tools(
+async def test_a_broken_embedder_falls_back_to_shared_words(
     plugin_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # Review of M2-01: a missing model must not make every turn fail.
     caplog.set_level(logging.WARNING)
     tools = rooms_registry(plugin_dir, BrokenEmbedder())
     await tools.warm_up()  # says nothing, fails nothing
-    first = [spec.name for spec in tools.specs(None)][:MAX_TOOLS]
-    assert await offered(tools, "Please light the hallway.") == first
-    assert await offered(tools, "Light the porch.") == first
+    hallway = await offered(tools, "Please light the hallway.")
+    assert len(hallway) == MAX_TOOLS and "rooms_light_l" in hallway
+    assert "rooms_light_i" in await offered(tools, "Light the porch.")
     assert sum("embedder" in r.getMessage() for r in caplog.records) == 1
 
 
@@ -312,16 +312,34 @@ async def test_a_tool_used_earlier_in_the_conversation_stays_offered(plugin_dir:
     assert len(await offered(tools, "Cancel it.", keep=("kitchen_timer",))) == MAX_TOOLS
 
 
-async def test_without_an_embedder_the_first_tools_are_offered(
+async def test_without_an_embedder_the_tools_sharing_words_are_offered(
     plugin_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.WARNING)
     tools = rooms_registry(plugin_dir, None)
-    assert (
-        await offered(tools, "Please light the hallway.")
-        == [s.name for s in tools.specs(None)][:MAX_TOOLS]
-    )
+    chosen = await offered(tools, "Please light the hallway.")
+    assert len(chosen) == MAX_TOOLS and "rooms_light_l" in chosen
     assert any("no embedder" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("request_text", "tool"),
+    [
+        ("Quel temps fera-t-il demain ?", "weather_forecast"),
+        ("Cherche les horaires de la piscine", "web_search"),
+        ("Quelle heure est-il à Tokyo ?", "time_now"),
+        ("Enlève le lait de la liste de courses", "list_remove"),
+    ],
+)
+async def test_without_an_embedder_the_real_tools_keep_the_weather_and_the_web(
+    request_text: str, tool: str
+) -> None:
+    """Review of M2-05: with 11 tools and no embedder, the first loaded (the lists) pushed
+    the weather and the web search out of every turn."""
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    tools = ToolRegistry.load(PluginServices(config=config))
+    names = [spec.name for spec in await tools.offered(None, request_text, "fr")]
+    assert len(names) == MAX_TOOLS and tool in names
 
 
 async def test_tool_examples_bring_their_requests_nearer(plugin_dir: Path) -> None:

@@ -37,6 +37,7 @@ from jarvis.shared.config import (
     JarvisConfig,
     LLMSettings,
     TimerSettings,
+    ToolSettings,
     WakeWordSettings,
 )
 from jarvis.shared.engines import (
@@ -426,7 +427,9 @@ async def test_the_model_is_offered_the_tools() -> None:
     await harness.play(100)
     await harness.quit()
     assert harness.synthesizer.spoken[0] == ("Il est dix heures.", "fr")
-    assert {"time_now", "timer_start", "timer_cancel", "timer_list"} <= set(harness.llm.offered[0])
+    # Eleven tools since the lists (M2-05): each turn gets the budget, the time among them.
+    offered = harness.llm.offered[0]
+    assert "time_now" in offered and len(offered) == ToolSettings().max_per_turn
 
 
 def test_summary_reports_the_median_first_audio() -> None:
