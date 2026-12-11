@@ -95,6 +95,9 @@ list.name_prefixes: "la liste des|la liste de|la liste du|la liste d'|ma liste d
 list.name_suffixes: "liste"
 # Le mot dont parle un article : le premier (« lait demi-écrémé »). Un réglage, jamais dit.
 list.main_word: "first"
+# Une liste dite autrement : « nom=autre nom|autre nom » séparés par « ; ». Les mêmes que
+# lists.only dans fast_intents.yaml, qu'un test garde égaux ; jamais dit.
+list.aliases: "courses=course|commissions;tâches=taches|tâche|choses à faire|trucs à faire|à faire"
 # Ce qui précède le mot principal sans le changer (« 2 litres de lait ») ; jamais dit.
 list.quantities: "un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze|douzaine|demi|paquet|boîte|litre|kilo|gramme|bouteille|pot|sachet|tranche|barquette|botte|filet|pack|rouleau|tube|de|d'|du|des"
 # Ce qui introduit un complément qui en fait autre chose (« pommes de terre ») ; jamais dit.

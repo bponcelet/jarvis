@@ -13,6 +13,7 @@ lists and the number words. A new language needs that file, never code.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 from collections.abc import Mapping
@@ -114,7 +115,9 @@ def match(text: str, lang: str, assistant_name: str = "") -> FastCall | None:
             if found is None:
                 continue
             arguments = _arguments(found.groupdict(), intent, grammar)
-            if arguments is not None:
+            if arguments is not None and all(
+                _said_together(found[slot], text) for slot in NAMES if found.groupdict().get(slot)
+            ):
                 return FastCall(intent.tool, arguments)
     return None
 
@@ -138,16 +141,14 @@ def _arguments(
     for slot in NAMES:
         if slots.get(slot) is not None:
             rules = grammar.names.get(slot, NameRules())
-            name = _name(str(slots[slot]).split(), rules, grammar.numbers)
+            name = _name(str(slots[slot]).split(), rules, grammar)
             if name is None:
                 return None
             arguments[slot] = name
     return arguments
 
 
-def _name(
-    said: list[str], rules: NameRules, numbers: Mapping[tuple[str, ...], float] | None = None
-) -> str | None:
+def _name(said: list[str], rules: NameRules, grammar: Grammar | None = None) -> str | None:
     """A timer's label, a list or an item: "les pâtes" is "pâtes". None for what reads as
     a sentence."""
     for determiner in rules.determiners:
@@ -162,11 +163,26 @@ def _name(
         return None
     if said[-1] in rules.not_last:
         return None
-    if len(said) == 1 and (said[0][0].isdigit() or (said[0],) in (numbers or {})):
-        return None  # "les deux", "15": a number alone stands for something said before
+    if grammar is not None:
+        number, end = _number(said, 0, grammar)
+        if number is not None and end == len(said):
+            return None  # "les deux", "15", "vingt-deux": a number alone stands for something
     if rules.only:
         return rules.only.get(tuple(said))
     return " ".join(said).replace("' ", "'")
+
+
+def _said_together(name: str, text: str) -> bool:
+    """Whether `name`'s words follow one another in `text` with nothing but spaces: "pain,
+    du beurre" is two items, "des pâtes, enfin du riz" a correction (fourth review of
+    M2-05). The grammar's words drop the comma; the text keeps it."""
+    tokens = words(name)
+    if not tokens:
+        return True
+    pattern = re.escape(tokens[0])
+    for before, token in itertools.pairwise(tokens):
+        pattern += (r"\s*" if before.endswith("'") else r"\s+") + re.escape(token)
+    return re.search(pattern, text.casefold().translate(_APOSTROPHES)) is not None
 
 
 def _duration(said: list[str], grammar: Grammar) -> float | None:

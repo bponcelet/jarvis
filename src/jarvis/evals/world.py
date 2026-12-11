@@ -8,6 +8,7 @@ Nothing leaves the machine.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
 import threading
@@ -34,6 +35,8 @@ if TYPE_CHECKING:
     from jarvis.services.scheduler.timers import Timers
 
 World = Callable[[httpx.Request], httpx.Response]
+
+log = logging.getLogger(__name__)
 
 
 class WorldServer:
@@ -188,7 +191,9 @@ class EvalPlugins:
             for name in everything.data.get("lists", []):
                 listed = await _call(registry, "list_read", {"list": name})
                 for item in listed.data.get("items", []):
-                    await _call(registry, "list_remove", {"list": name, "item": item})
+                    removed = await _call(registry, "list_remove", {"list": name, "item": item})
+                    if removed.status is not ToolStatus.DONE:
+                        log.warning("a list item was left for the next request")
 
     async def fill_lists(
         self, registry: ToolRegistry, lists: Mapping[str, Sequence[str]], lang: str

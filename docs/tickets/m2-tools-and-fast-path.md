@@ -393,6 +393,12 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Text is compared in one Unicode form** (NFC), and a list name read back is the same list ("la liste de la pharmacie" is "pharmacie", not "la pharmacie"). English "the lists" is the unnamed list. "s'il te plait" without its circumflex is a filler.
 - **The tool budget is 16** (ADR 0004 amended, Ben's decision): with 11 tools, choosing 8 per turn changed the prompt from turn to turn and defeated Ollama's cache, about +380 ms on every turn through the model. See the measurements.
 
+**Fourth review**
+- **Pronouns, hesitations and corrections go to the model**: "Mets-en sur la liste de courses" (after "il n'y a plus de café") used to add "en"; "y", "euh", "enfin", "uh" are refused too, and a name whose words a comma separates ("du pain, du beurre", "des pâtes, enfin du riz") is no name. A number of several words alone ("les vingt-deux", "twenty two") is one too.
+- **The plugin knows the synonyms**: `list.aliases` maps "commissions", "choses à faire", "grocery" to the list they stand for, whoever names it, the model or the fast path; a test keeps it equal to the grammar's `lists.only`.
+- **`jarvis eval selection` keeps its budget of 8**: with the real budget of 16, it would offer every tool and test nothing. It still finds the expected tool in 237/237 cases (8 ms median).
+- A guess on another list than the one named is asked about without naming a list, and the same guess on two lists is said once.
+
 **Measurements** (`gemma4:26b`, 3 runs each; the GPU was limited to 33 W, which slows the answers, not what they are)
 - **Before review**, whole suite with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Lists 98%: the model passed "la liste" as a name (now handled), and two traps got a web search for a recipe or gift ideas, which is fine (they now forbid only the list tools).
 - **After review**, whole suite: 98% (1014/1032), traps 95%. Every failure outside the lists is one `main` already had on 2026-12-10 (two chat traps, "Combien de temps pour le gâteau ?"). Chat 98%, memory 100%, time 100%, timers 98%, weather 100%, web 100%. Lists 90%, three cases:
@@ -404,6 +410,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Tool selection** (`jarvis eval selection`, with the new examples): 234/234 (100%); choosing the tools takes 6.7 ms median, 8.6 ms p95, per model turn.
 - **Whole suite with all 11 tools offered** (1 run, GPU uncapped): 99% (343/346), traps 98%; the three failures are those `main` already had (two chat traps, "Combien de temps pour le gâteau ?").
 - **Lists after the third review**: 100% (99/99), traps 100%; 21 of the 99 runs answered without the model.
+- **Lists after the fourth review**: 100% (99/99), traps 100%.
 - **Latency** (`jarvis eval latency`, 50 requests, four of them lists; Turbo, lowest GPU power limit 90 W). Medians from the end of speech, first token / first audio:
 
   | Run | Question | Tool | Fast (first audio) |

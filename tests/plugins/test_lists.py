@@ -160,9 +160,7 @@ async def test_a_guess_is_never_taken_from_another_list(lists: Lists) -> None:
     await lists.add("vélo", "tâches")
     outcome = await lists.remove("les poires", "tâches")
     assert outcome.status is ToolStatus.FAILED  # asked about, where it is
-    assert (
-        outcome.speech == "Je ne trouve pas poires sur la liste courses. Vouliez-vous dire poivre ?"
-    )
+    assert outcome.speech == "Je ne trouve pas poires tel quel. Vouliez-vous dire poivre ?"
     assert await lists.items() == ["poivre"]
 
 
@@ -471,3 +469,27 @@ async def test_a_name_read_back_is_the_same_list(lists: Lists) -> None:
     (name,) = (await lists.read("la liste")).data["lists"]
     assert name == "pharmacie"
     assert (await lists.read(name)).data["items"] == ["pansements"]
+
+
+async def test_a_list_said_another_way_is_one_list(lists: Lists) -> None:
+    """Fourth review of M2-05: the model passing "commissions" made a second list."""
+    await lists.add("lait", "la liste des commissions")
+    await lists.add("pain", "choses à faire")
+    assert await lists.items("courses") == ["lait"]
+    assert (await lists.read("la liste")).data["lists"] == ["courses", "tâches"]
+    await lists.add("milk", "grocery", lang="en")
+    assert (await lists.read("shopping", lang="en")).data["items"] == ["milk"]
+
+
+async def test_a_guess_on_another_list_is_not_said_of_the_named_one(lists: Lists) -> None:
+    await lists.add("pain")
+    await lists.add("acheter du lait", "tâches")
+    outcome = await lists.remove("le lait", "courses")
+    assert outcome.speech == ("Je ne trouve pas lait tel quel. Vouliez-vous dire acheter du lait ?")
+
+
+async def test_the_same_guess_on_two_lists_is_said_once(lists: Lists) -> None:
+    await lists.add("lait de coco")
+    await lists.add("lait de coco", "tâches")
+    outcome = await lists.remove("le lait", "la liste")
+    assert outcome.speech == "Je ne trouve pas lait tel quel. Vouliez-vous dire lait de coco ?"

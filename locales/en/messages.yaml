@@ -95,7 +95,11 @@ list.name_prefixes: "the list of|my list of|our list of|list of|the lists|my lis
 list.name_suffixes: "list|lists"
 # The word an item is about: the last ("whole milk"); a setting, never said.
 list.main_word: "last"
-# Settings, never said: what may come before an item's main word, and what makes a complement.
+# A list said another way ("name=other|other", separated by ";"), as lists.only in
+# fast_intents.yaml, which a test keeps equal; never said.
+list.aliases: "shopping=grocery|groceries;to do=todo|chores"
+# Settings, never said: what may come before an item's main word, and what makes a
+# complement. Unused while the main word is the last one; kept for the same keys.
 list.quantities: "a|an|one|two|three|four|five|six|ten|twelve|dozen|half|pack|box|bottle|liter|litre|kilo|pound|can|jar|bag|of"
 list.complements: "of"
 list.determiners: "some more|some|more|a|an|the|my|our"

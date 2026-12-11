@@ -146,12 +146,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
                 (named, found), tier = best[0], SURE
             elif not found:  # "le vélo" for "réparer le vélo", on this list or another: asked
                 guessed = _guessed(store, text, lang)
-                if len(guessed) == 1:
+                if len(guessed) == 1 and (named is None or guessed[0][0].id == named.id):
                     (named, found), tier = guessed[0], UNSURE
-                elif guessed:  # guesses on several lists: all asked about, none removed
-                    choices = spoken_list(
-                        [entry.text for _, hits in guessed for entry in hits], lang, "or"
-                    )
+                elif guessed:  # on another list, or several: asked about, none removed
+                    texts = [entry.text for _, hits in guessed for entry in hits]
+                    choices = spoken_list(list(dict.fromkeys(texts)), lang, "or")
                     said = t("list.did_you_mean_anywhere", lang, item=text, choices=choices)
                     return _failed("unsure: nothing removed", said)
         if named is None:
@@ -266,7 +265,20 @@ def list_name(said: str, lang: str) -> str:
     lists is that list again."""
     said = unicodedata.normalize("NFC", said)
     once = _strip(said, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
-    return _strip(once, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
+    name = _strip(once, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
+    return aliases(lang).get(list_key(name), name)
+
+
+def aliases(lang: str) -> dict[str, str]:
+    """Each way of saying a list, by its key, to the list it is: "commissions" is
+    "courses", whoever names it, the fast path or the model (fourth review of M2-05)."""
+    found: dict[str, str] = {}
+    for entry in t("list.aliases", lang).split(";"):
+        name, _, others = entry.partition("=")
+        for other in [name, *others.split("|")]:
+            if other.strip():
+                found[list_key(other.strip())] = name.strip()
+    return found
 
 
 def item_text(said: str, lang: str) -> str:

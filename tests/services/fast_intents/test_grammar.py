@@ -407,6 +407,15 @@ def test_french_list_read(question: str, name: str) -> None:
         "Ajoute les quinze à la liste de courses.",
         "Ajoute onze à la liste de courses.",
         "Ajoute 100 à la liste de courses.",
+        # Fourth review: pronouns, a comma between two items, a correction, a hesitation.
+        "Mets-en sur la liste de courses.",
+        "Rajoute-en à la liste de courses.",
+        "Mets-y du lait sur la liste de courses.",
+        "Ajoute du pain, du beurre à la liste de courses.",
+        "Ajoute des pâtes, enfin du riz à la liste de courses.",
+        "Ajoute euh du lait à la liste de courses.",
+        "Ajoute les vingt-deux à la liste de courses.",
+        "Ajoute dix-sept à la liste de courses.",
     ],
 )
 def test_list_near_misses_go_to_the_model(question: str) -> None:
@@ -442,7 +451,8 @@ def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> N
      "Add mine to the shopping list.", "Add the usual to the shopping list.",
      "Add one more to the shopping list.", "Add a few to the shopping list.",
      "Add the red ones to the shopping list.", "Add 15 to the shopping list.",
-     "Add fifteen to the shopping list."],
+     "Add fifteen to the shopping list.", "Add milk, eggs to the shopping list.",
+     "Add twenty two to the shopping list.", "Add uh milk to the shopping list."],
 )  # fmt: skip
 def test_english_list_near_misses(question: str) -> None:
     assert call(question, "en") is None
@@ -480,3 +490,29 @@ def test_a_list_said_another_way_is_the_same_list(question: str, lang: str, name
     """Third review of M2-05: "commissions" made a list apart from "courses"."""
     found = call(question, lang)
     assert found is not None and found[1]["list"] == name
+
+
+@pytest.mark.parametrize(
+    ("question", "item"),
+    [("Ajoute deux baguettes à la liste de courses.", "deux baguettes"),
+     ("Ajoute des pommes de terre à la liste de courses.", "pommes de terre"),
+     ("Ajoute de l'huile d'olive à la liste de courses.", "huile d'olive"),
+     ("Jarvis, ajoute du lait à la liste de courses, s'il te plaît.", "lait")],
+)  # fmt: skip
+def test_common_items_still_take_the_fast_path(question: str, item: str) -> None:
+    found = call(question)
+    assert found is not None and found[1]["item"] == item
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_list_synonyms_are_the_plugins(lang: str) -> None:
+    """The grammar's `lists.only` and the plugin's `list.aliases` name the same lists, so
+    the fast path and the model land on one list (fourth review of M2-05)."""
+    from jarvis.plugins.lists import aliases, list_key
+
+    grammar = load_grammar(lang)
+    assert grammar is not None
+    only = {" ".join(said): name for said, name in grammar.names["list"].only.items()}
+    plugin = aliases(lang)
+    for said, name in only.items():
+        assert plugin.get(list_key(said), said) == name, said
