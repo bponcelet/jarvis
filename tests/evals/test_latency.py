@@ -95,11 +95,12 @@ def suite(texts: Sequence[str], sleeps: Sleeps, llm: LLMClient | None = None) ->
     )
 
 
-def test_the_requests_file_holds_50_measured_requests_of_each_kind() -> None:
+def test_the_requests_file_holds_58_measured_requests_of_each_kind() -> None:
     requests = latency.load_requests()
     measured = [request for request in requests if request.kind != "warm_up"]
     kinds = {kind: sum(r.kind == kind for r in measured) for kind in latency.KINDS}
-    assert len(measured) == 50 and kinds == {"question": 20, "fast": 20, "tool": 10}
+    # M2-08: alarms, reminders, lists through the model and the web search join the 50.
+    assert len(measured) == 58 and kinds == {"question": 20, "fast": 22, "tool": 16}
     assert requests[0].kind == "warm_up"  # the warm-up comes first, then never again
     assert all(r.kind == "warm_up" for r in requests[: len(requests) - len(measured)])
     inputs = [request.input for request in requests]
@@ -131,6 +132,9 @@ async def test_each_request_is_spoken_in_real_time_then_answered() -> None:
     # The fast path forgets without the model and says so.
     assert forget.first_token_ms is not None and forget.first_audio_ms is not None
     assert "Moustache" in forget.answer
+    # Its tool call is timed, for the holding phrase (M2-08); "stop" calls none.
+    assert [name for name, _ in forget.tools] == ["memory_forget"] and stop.tools == []
+    assert forget.tools[0][1] >= 0
     # Audio in 20 ms pieces at the capture rate, paced like speech, then a pause.
     assert latency.CHUNK_S in sleeps.waits or any(0 < w <= latency.CHUNK_S for w in sleeps.waits)
     assert sleeps.waits.count(latency.PAUSE_S) == len(REQUESTS)
@@ -298,6 +302,19 @@ def test_the_report_compares_first_audio_with_the_targets() -> None:
     assert "question" in text and "1500" in text
     assert "target 1800 ms: met" in text
     assert "target 1000 ms: not met" in text
+
+
+def test_the_report_lists_the_tools_slower_than_a_second() -> None:
+    # M2-08: over 1 s, Jarvis should say a holding phrase (technical spec, section 5).
+    slow, quick = measure("tool", 2500.0), measure("tool", 900.0)
+    slow.tools = [("web_search", 1400.0)]
+    quick.tools = [("web_search", 600.0), ("weather_forecast", 120.0)]
+    run = run_of([slow, quick])
+    assert latency.slow_tools(run) == {"web_search": (1, 2, 1400.0)}
+    text = latency.report(run)
+    assert "web_search" in text and "1000 / 1400 (2)" in text
+    assert "over 1 s, for the holding phrase: web_search (1 of 2)" in text
+    assert "over 1 s, for the holding phrase: none" in latency.report(run_of([quick]))
 
 
 def test_the_report_compares_the_timers_and_time_with_the_memory_requests() -> None:

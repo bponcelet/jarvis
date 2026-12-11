@@ -41,6 +41,8 @@ from jarvis.satellite.talk import Talk
 from jarvis.services.fast_intents.stop import is_stop
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.tool_hub.plugin import ToolOutcome
+from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
@@ -48,6 +50,7 @@ from jarvis.shared.engines import (
     Embedder,
     LLMClient,
     Synthesizer,
+    ToolCallRequest,
     Transcriber,
     Transcript,
     TranscriptionSession,
@@ -61,6 +64,7 @@ KINDS = ("question", "fast", "tool")
 STAGES = ("transcript", "first_token", "first_sentence", "first_audio")
 # End of speech to first audio (technical spec, section 5).
 TARGETS_MS = {"question": 1800, "fast": 1000, "tool": 4000}
+HOLDING_MS = 1000  # a tool slower than this calls for a holding phrase (spec, section 5)
 GRAMMAR_OVER_MEMORY_MS = 50  # timers and time may be this much slower than memory (M2-04)
 CHUNK_S = 0.02  # what the microphone hands over at a time
 PAUSE_S = 1.0  # between two requests: the transcriber's final pass comes after idle
@@ -111,6 +115,9 @@ class Measure:
     first_audio_ms: float | None = None
     # Fast requests: "stop", "memory" (the fast path before M2-04) or "grammar" (M2-04).
     group: str = ""
+    # Each tool call of the turn: its tool and how long it took, in ms (M2-08). Over 1 s,
+    # Jarvis should say a holding phrase (technical spec, section 5).
+    tools: list[tuple[str, float]] = field(default_factory=list)
 
     def stage(self, name: str) -> float | None:
         value: float | None = getattr(self, f"{name}_ms")
@@ -205,6 +212,7 @@ class Suite:
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
         )
+        calls = _time_calls(talk.registry)
         conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
             self.core,
             self.config.assistant_name,
@@ -224,6 +232,7 @@ class Suite:
                 await talk.registry.aclose()
             memory.close()
         measure = Measure(request.kind, request.input, session.text, conversation.last_answer())
+        measure.tools = calls
         if request.kind == "fast":
             measure.group = fast_group(request, self.config.assistant_name)
         if talk.timings:
@@ -250,6 +259,47 @@ class Suite:
             ended_at=started_at + timedelta(seconds=ended - started),
             ended_monotonic=ended,
         )
+
+
+def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
+    """Time every tool call `registry` runs, from the request to its outcome (M2-08)."""
+    calls: list[tuple[str, float]] = []
+    run = registry.run
+
+    async def timed(request: ToolCallRequest, **context: Any) -> tuple[Any, ToolOutcome]:
+        started = time.perf_counter()
+        try:
+            return await run(request, **context)
+        finally:
+            calls.append((request.name, (time.perf_counter() - started) * 1000))
+
+    registry.run = timed  # type: ignore[method-assign]
+    return calls
+
+
+def slow_tools(run: LatencyRun, over_ms: float = HOLDING_MS) -> dict[str, tuple[int, int, float]]:
+    """The tools that took over `over_ms` at least once: (slow calls, calls, max ms)."""
+    times: dict[str, list[float]] = {}
+    for measure in run.measures:
+        for name, ms in measure.tools:
+            times.setdefault(name, []).append(ms)
+    return {
+        name: (sum(ms > over_ms for ms in values), len(values), max(values))
+        for name, values in sorted(times.items())
+        if max(values) > over_ms
+    }
+
+
+def tool_times(run: LatencyRun) -> dict[str, tuple[float, float, int]]:
+    """Each tool's median and slowest call in ms, and how many calls."""
+    times: dict[str, list[float]] = {}
+    for measure in run.measures:
+        for name, ms in measure.tools:
+            times.setdefault(name, []).append(ms)
+    return {
+        name: (statistics.median(values), max(values), len(values))
+        for name, values in sorted(times.items())
+    }
 
 
 @dataclass
@@ -475,6 +525,21 @@ def report(run: LatencyRun) -> str:
         lines.append(
             f"fast, timers, time and lists: first sentence {_ms(grammar)} ms, memory {_ms(memory)} "
             f"ms ({grammar - memory:+.0f} ms; M2-04 allows {GRAMMAR_OVER_MEMORY_MS}): {verdict}"
+        )
+    times = tool_times(run)
+    if times:
+        lines.append("tool calls, median / slowest (ms):")
+        lines += [
+            f"  {name:<16} {_ms(median)} / {_ms(slowest)} ({count})"
+            for name, (median, slowest, count) in times.items()
+        ]
+        slow = slow_tools(run)
+        lines.append(
+            "over 1 s, for the holding phrase: "
+            + (
+                ", ".join(f"{name} ({n} of {total})" for name, (n, total, _) in slow.items())
+                or "none"
+            )
         )
     unheard = [m.input for m in run.measures if m.transcript_ms is None]
     misheard = [

@@ -41,6 +41,8 @@
 {"kind": "fast", "input": "Mets des œufs sur la liste de courses."}
 {"kind": "fast", "input": "Lis-moi la liste de courses.", "lists": {"courses": ["lait", "pain", "pommes"]}}
 {"kind": "fast", "input": "Qu'est-ce qu'il y a sur la liste des courses ?", "lists": {"courses": ["lait", "beurre"]}}
+{"kind": "fast", "input": "Réveille-moi demain à sept heures."}
+{"kind": "fast", "input": "Quelles alarmes ai-je ?"}
 {"kind": "tool", "input": "On est quel jour ?"}
 {"kind": "tool", "input": "Quel jour de la semaine sommes-nous ?"}
 {"kind": "tool", "input": "En quelle année sommes-nous ?"}
@@ -51,3 +53,9 @@
 {"kind": "tool", "input": "Faut-il prendre un parapluie aujourd'hui ?"}
 {"kind": "tool", "input": "Il fait froid dehors ?"}
 {"kind": "tool", "input": "Quelle météo pour ce week-end ?"}
+{"kind": "tool", "input": "Rappelle-moi dans une heure d'appeler le garage."}
+{"kind": "tool", "input": "Rappelle-moi demain à neuf heures de sortir les poubelles."}
+{"kind": "tool", "input": "Quels sont mes rappels ?"}
+{"kind": "tool", "input": "Mets une alarme jeudi à huit heures."}
+{"kind": "tool", "input": "Enlève le lait de la liste de courses.", "lists": {"courses": ["lait", "pain"]}}
+{"kind": "tool", "input": "Cherche les horaires de la piscine."}
