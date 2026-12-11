@@ -483,7 +483,8 @@ Decisions taken when the milestone was planned (2026-12-10):
 - Limits for M3: `alarm.cancel` and `replaces` ignore who asks; Jarvis's capabilities tell a guest it manages alarms. In English, "set an alarm for 5" is 05:00 on the fast path.
 
 **Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
-- `alarms`, final code, 3 runs: 100% (63/63), traps 100%; 8 of 21 answered by the fast path.
+- `alarms`, 3 runs: 100% (63/63) after `replaces`; 97% (61/63) on the final code, traps 100%; 8 of 21 answered by the fast path. The two failures: "06:30" said for "6 h 30" once, and "Change mon réveil de 7 h à 7 h 30" once cancelled 7 h before setting 7 h 30 with `replaces` (the alarms end right; the answer adds "Je ne trouve pas cette alarme").
+- The whole suite on the final code: 99% (363/367), traps 98%, `alarms` 100%. Failures: the two on main ("Combien de temps pour le gâteau ?", "efface le tableau") and two cake cases ("Combien de temps avant que le gâteau soit prêt ?", "Le gâteau cuit pendant 30 minutes…") that passed in the run before, with the same tools: variance at temperature 1.0.
 - The whole suite, before `replaces`: 99% (363/367), traps 99%. Failures: two already failing on main ("Combien de temps pour le gâteau ?", the "efface le tableau" trap); "Mon réveil sonne à quelle heure demain ?" answered "06:30" once; "Change mon réveil de 7 h à 7 h 30" cancelled without setting, fixed by `replaces`.
 - The grammar takes 0.01 to 0.02 ms per request with the alarm patterns. Latency was not measured: the GPU limit makes it meaningless, and the prompt's three new tools are measured by M2-08.
 
@@ -493,7 +494,7 @@ Decisions taken when the milestone was planned (2026-12-10):
   - after a restart, a late ring within 10 minutes, or a dropped alarm beyond;
   - a summer-time change (both changes, and a skipped time).
 - [x] Grammar tests for the fast-path forms, with near misses in both languages.
-- [x] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%: 100% over 3 runs.
+- [x] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%: 97% over 3 runs.
 
 ## M2-07 — Reminders
 
