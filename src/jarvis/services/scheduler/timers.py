@@ -52,14 +52,19 @@ class Timer:
     id: str = field(default_factory=lambda: f"timer_{uuid.uuid4().hex[:12]}")
     late: bool = False  # it ended while the plugin was down (M2-03)
     rang_at: float | None = None  # its first ring, seconds since the epoch
-    kind: str = "timer"  # or "alarm" (M2-06)
+    kind: str = "timer"  # or "alarm" (M2-06), "reminder" (M2-07: the label is its text)
     profile_id: str | None = None  # who set it; None until voices are recognised (M3)
     device_id: str | None = None  # where it was set, and rings
 
     @property
     def key(self) -> str:
-        # An alarm is its moment: two alarms at 7:00 tomorrow are one.
-        return timer_key(self.label) if self.kind == "timer" else f"{self.kind}:{self.label}"
+        # An alarm is its moment: two alarms at 7:00 tomorrow are one. A reminder is its
+        # moment and its text.
+        if self.kind == "timer":
+            return timer_key(self.label)
+        if self.kind == "reminder":
+            return f"reminder:{round(self.ends_at)}:{timer_key(self.label)}"
+        return f"{self.kind}:{self.label}"
 
 
 RingCallback = Callable[[Timer], Awaitable[None]]
@@ -277,25 +282,39 @@ class Timers:
     ) -> tuple[Timer, bool]:
         """An alarm at `at` (seconds since the epoch), and whether it is new: one already
         set for that moment stays as it is. Raises `ValueError` for a moment past."""
+        label = str(round(at))
+        return self.set_at(at, lang, "alarm", label, profile_id=profile_id, device_id=device_id)
+
+    def set_at(
+        self,
+        at: float,
+        lang: str,
+        kind: str,
+        label: str,
+        *,
+        profile_id: str | None = None,
+        device_id: str | None = None,
+    ) -> tuple[Timer, bool]:
+        """A timer of `kind` ending at `at` (an alarm, a reminder), and whether it is new:
+        one with the same key stays as it is. Raises `ValueError` for a moment past."""
         now = self._clock()
         if at <= now:
-            raise ValueError("an alarm rings in the future")
-        label = str(round(at))
-        existing = self._tasks.get(f"alarm:{label}")
-        if existing is not None:
-            return existing[0], False
-        alarm = Timer(
+            raise ValueError(f"an {kind} rings in the future")
+        timer = Timer(
             label,
             at - now,
             lang,
             ends_at=at,
-            kind="alarm",
+            kind=kind,
             profile_id=profile_id,
             device_id=device_id,
         )
-        self._schedule(alarm)
-        log.info("alarm set in %.0f s", at - now)
-        return alarm, True
+        existing = self._tasks.get(timer.key)
+        if existing is not None:
+            return existing[0], False
+        self._schedule(timer)
+        log.info("%s set in %.0f s", kind, at - now)
+        return timer, True
 
     async def restore(self) -> None:
         """Bring back the stored timers after a restart (M2-03)."""

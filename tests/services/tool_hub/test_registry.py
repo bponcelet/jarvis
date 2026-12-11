@@ -374,8 +374,8 @@ def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> 
     assert "kitchen_secret" not in [spec.name for spec in tools.specs("visitor")]
 
 
-def test_at_most_sixteen_tools_are_offered() -> None:
-    assert MAX_TOOLS == 16 == JarvisConfig(llm=LLMSettings(model="m")).tools.max_per_turn
+def test_at_most_twenty_tools_are_offered() -> None:  # ADR 0004, amended in M2-07
+    assert MAX_TOOLS == 20 == JarvisConfig(llm=LLMSettings(model="m")).tools.max_per_turn
 
 
 async def test_an_allowed_call_runs_and_returns_the_envelope(plugin_dir: Path) -> None:
@@ -539,7 +539,7 @@ async def test_an_in_process_plugin_s_rings_reach_on_event_and_stop_goes_through
         heard = await ring_of(tools)
         ((plugin_id, ring), *_) = heard
         assert plugin_id == "time_and_timers" and ring.kind == "ring" and ring.ring_id
-        assert tools.stop_tools() == {"time_and_timers": "timer.stop"}
+        assert tools.stop_tools() == {"time_and_timers": "timer.stop", "reminders": "reminder.stop"}
         assert (
             await tools.stop(
                 "weather", [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"

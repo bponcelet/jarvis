@@ -1,22 +1,6 @@
-# Tools of the plugins planned in M2 (reminders; the lists and alarms are real since M2-05
-# and M2-06),
+# Tools of plugins still planned (none in M2 now: lists, alarms and reminders are real
+# since M2-05, M2-06 and M2-07),
 # described as their manifests will be: `jarvis eval selection` adds them to the real tools
 # to check that choosing 8 tools per turn keeps the expected one (M2-01). Never loaded by
 # Jarvis.
-- id: reminders
-  version: 0.0.0
-  scope: personal
-  transport: in-process
-  entry: jarvis.evals.selection:no_handler
-  capability: {fr: rappeler des choses, en: remind things}
-  tools:
-    - name: reminder.set
-      description: Remind the person of something at a given time or after a delay, with a text.
-      category: timers
-      side_effect: reversible
-      parameters: {type: object, properties: {text: {type: string}}, required: [text]}
-    - name: reminder.list
-      description: List the reminders that are set.
-      category: timers
-      side_effect: none
-      parameters: {type: object, properties: {day: {type: string}}, required: [day]}
+[]

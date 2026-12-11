@@ -369,7 +369,7 @@ tools:
 
 `status` is `done`, `unverified` or `failed`. Jarvis only announces success on `done`. The repository's own plugins may add `speech`, a sentence from the locales; from any other plugin it is ignored (ADR 0018). All external content (web page, event text, email) is passed to the model as tagged data, never as instructions.
 
-**Tool budget**: the model receives at most 16 tools per turn (`tools.max_per_turn`), chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list; but up to the budget every allowed tool is offered, since a list that changes from turn to turn defeats the model server's prompt cache (about +380 ms per turn, [ADR 0004](adr/0004-mcp-plugins.md) as amended in M2-05). Since M2-01, an `Embedder` (multilingual-e5-small in ONNX on the CPU, about 7 ms per turn) embeds each tool once, from its description plus the optional `examples` of its manifest, and each request. Always offered: the tools whose `offered_when` phrase the request holds, and those called in the conversation's kept turns ("et annule-le"). The offered tools keep their load order. `jarvis eval selection` checks that the expected tool is offered for every case of the tool-calling suite, with the decoys of the planned plugins added.
+**Tool budget**: the model receives at most 20 tools per turn (`tools.max_per_turn`), chosen by similarity between the request and the tool descriptions, among those allowed for the profile. Small local models make far fewer mistakes with a short list; but up to the budget every allowed tool is offered, since a list that changes from turn to turn defeats the model server's prompt cache (about +380 ms per turn, [ADR 0004](adr/0004-mcp-plugins.md) as amended in M2-05 and M2-07). Since M2-01, an `Embedder` (multilingual-e5-small in ONNX on the CPU, about 7 ms per turn) embeds each tool once, from its description plus the optional `examples` of its manifest, and each request. Always offered: the tools whose `offered_when` phrase the request holds, and those called in the conversation's kept turns ("et annule-le"). The offered tools keep their load order. `jarvis eval selection` checks that the expected tool is offered for every case of the tool-calling suite, with the decoys of the planned plugins added.
 
 **Processes** ([ADR 0018](adr/0018-plugins-own-their-state.md)): every plugin, internal ones included, runs as its own MCP server over stdio, started by `tool-hub` with Jarvis's interpreter and only its own secrets and configuration. Each call carries `_meta` with `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` and `jarvis/conversation_id`. A plugin's stderr never reaches the logs verbatim; a crashed plugin is restarted at most once a minute and its tools answer `failed` meanwhile; no plugin outlives Jarvis. Tools marked `hidden` in the manifest (stop, export, erase) are never offered to the model.
 
@@ -540,7 +540,8 @@ wake_word:
 speaker_id:
   backend: ecapa-onnx
   threshold: 0.75
-quiet_hours: ["21:30", "07:00"]
+household:
+  quiet_hours: ["21:30", "07:00"]   # a top-level key before M2-07, still read
 ```
 
 **Development machine**: the laptop keeps Windows for work, and Jarvis runs on it directly, without Linux. Ubuntu is not a requirement; it is simply the most likely OS for the dedicated machine.

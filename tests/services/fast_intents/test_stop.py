@@ -25,7 +25,7 @@ def test_stop_words(text: str) -> None:
         "",
         "Jarvis",
         "Coupe le réveil.",
-    ],  # only while it rings: `intent.stop_alarm` (M2-06)
+    ],  # only while it rings: `intent.stop_ringing` (M2-06)
 )
 def test_other_requests_go_to_the_model(text: str) -> None:
     assert not is_stop(text, "fr", "Jarvis")

@@ -18,7 +18,7 @@ def test_the_decoys_are_valid_and_new() -> None:
     decoys = selection.load_decoys()
     real = {tool.name for manifest in load_manifests(PLUGINS_DIR) for tool in manifest.tools}
     names = {tool.name for manifest in decoys for tool in manifest.tools}
-    assert len(names) == 2 and not names & real  # lists and alarms are real (M2-05, M2-06)
+    assert not names & real  # lists, alarms, reminders are real (M2-05, M2-06, M2-07)
 
 
 async def test_the_expected_tool_is_offered_or_reported() -> None:
@@ -31,10 +31,10 @@ async def test_the_expected_tool_is_offered_or_reported() -> None:
     ]
     ticks = iter(range(100))
     run = await selection.run_selection(tools, cases, clock=lambda: next(ticks) / 1000)
-    assert (run.tools, run.budget, run.cases, run.found) == (16, 8, 2, 2) and run.misses == []
+    assert (run.tools, run.budget, run.cases, run.found) == (17, 8, 2, 2) and run.misses == []
     assert len(run.texts) == 12
     assert run.median_ms == 1.0
-    assert "16 tools, 8 per turn, 2 cases" in selection.report(run)
+    assert "17 tools, 8 per turn, 2 cases" in selection.report(run)
 
 
 async def test_a_miss_names_what_was_offered() -> None:

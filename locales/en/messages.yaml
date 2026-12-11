@@ -62,7 +62,7 @@ timer.offer_words: "how about starting a timer|how about starting the timer|what
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.
-timer.not_started: "I haven't started any timer: for me to tell you, ask me for a timer and its duration."
+timer.not_started: "I haven't set anything: for me to tell you, ask me again with a duration or a time."
 
 # Fast path (M2-04): the time and the timers left, said without the model.
 fast.clock_hours: "12"
@@ -76,6 +76,19 @@ fast.no_timer: "No timer is running."
 
 # Alarms (M2-06). {when}: "tomorrow at 7 AM"; {time}: "7 AM"; {day}: "tomorrow".
 alarm.set: "Alarm set for {when}."
+reminder.set: "I'll remind you {when}."
+reminder.quiet: "That's during quiet hours: I'll remind you {when}."
+reminder.already: "That reminder is already set for {when}."
+reminder.due: "Reminder: {text}."
+reminder.late: "A reminder, a little late: {text}."
+reminder.missed: "While I was unavailable, I was to remind you of this: {text}."
+reminder.heard: "Noted."
+reminder.cancelled: "Reminder cancelled: {when}."
+reminder.not_found: "I can't find that reminder."
+reminder.none: "No reminder is set."
+reminder.which: "You have reminders {choices}. Which one should I cancel?"
+reminder.past: "That moment has passed: I can't set a reminder for it."
+reminder.too_far: "I only set reminders for the next seven days."
 alarm.claim_words: "i'll wake you|i will wake you|i've set an alarm|i have set an alarm|i set an alarm|i've set your alarm|i'm setting an alarm|i'll set an alarm"
 alarm.not_set: "I haven't set any alarm: ask me for an alarm with its time."
 alarm.moved: "Alarm moved to {when}."
@@ -153,8 +166,9 @@ duration.and: "{first} and {second}"
 # A plain yes (an answer to an offer from Jarvis), separated by |.
 intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes thanks"
 intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
-# Also "stop", but only while something rings: otherwise it means cancel the alarm (M2-06).
-intent.stop_alarm: "stop the alarm|turn off the alarm|turn the alarm off|switch off the alarm"
+# Also "stop", but only while something rings or was just said: otherwise "turn off the
+# alarm" means cancel it (M2-06), and "got it" is just a remark (M2-07).
+intent.stop_ringing: "stop the alarm|turn off the alarm|turn the alarm off|switch off the alarm|got it|noted|ok got it|all right|okay|i know|on it"
 # Trial-log command (P-08): the whole utterance, with or without the name, separated by |.
 trial.words: "note that that didn't work|note that didn't work|that didn't work|that did not work|it didn't work|that's not what i expected|that is not what i expected"
 trial.noted: "Noted in the trial log."

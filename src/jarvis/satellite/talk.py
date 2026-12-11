@@ -210,7 +210,8 @@ class Talk:
         rings = timer_settings or TimerSettings()
         # A ring not heard again for this long has stopped by itself (its timeout).
         self._ring_gone_s = max(60.0, 3 * rings.ring_interval_s)
-        self._rings: dict[str, tuple[str, float]] = {}  # ring id: plugin, last heard
+        # ring id: plugin, last heard, how long "stop" still answers it
+        self._rings: dict[str, tuple[str, float, float]] = {}
         self._stopped: set[str] = set()  # ring ids "stop" ended: a late ring is ignored
         self._playing: dict[str, asyncio.Task[None]] = {}  # one playback per ring id
         # Said after the next answer (`timer.missed`, `alarm.unanswered`), on whichever
@@ -242,7 +243,8 @@ class Talk:
         ring_id = event.ring_id or event.event_id
         if ring_id in self._stopped:
             return
-        self._rings[ring_id] = (plugin_id, time.monotonic())
+        answerable = max(self._ring_gone_s, event.answerable_s or 0.0)
+        self._rings[ring_id] = (plugin_id, time.monotonic(), answerable)
         if ring_id in self._playing:
             return  # the previous ring is still playing: rings do not pile up
         task = asyncio.create_task(self._ring(event, ring_id))
@@ -357,7 +359,7 @@ class Talk:
         # Commands without the model; written before speaking, which a key press may cut.
         # "Coupe le réveil" stops a ring; with nothing ringing, it is a request (M2-06).
         if is_stop(question, lang, self._name) or (
-            self._ringing() and is_command(question, "intent.stop_alarm", lang, self._name)
+            self._ringing() and is_command(question, "intent.stop_ringing", lang, self._name)
         ):
             said = await self._stop(lang)
             self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
@@ -517,7 +519,7 @@ class Talk:
     def _ringing(self) -> bool:
         """Whether a ring was heard recently enough to be still ringing."""
         now = time.monotonic()
-        return any(now - heard < self._ring_gone_s for _, heard in self._rings.values())
+        return any(now - heard < gone for _, heard, gone in self._rings.values())
 
     async def _stop(self, lang: str) -> dict[str, str]:
         """ "Stop" without the model (ADR 0018): the speech is already cut and the local
@@ -527,8 +529,8 @@ class Talk:
         self._print("(stop)")
         now = time.monotonic()
         ringing: dict[str, set[str]] = {}
-        for ring_id, (plugin_id, heard) in self._rings.items():
-            if now - heard < self._ring_gone_s:  # older ones stopped at their timeout
+        for ring_id, (plugin_id, heard, gone) in self._rings.items():
+            if now - heard < gone:  # older ones stopped at their timeout
                 ringing.setdefault(plugin_id, set()).add(ring_id)
         self._rings.clear()
         if len(self._stopped) > MAX_STOPPED:

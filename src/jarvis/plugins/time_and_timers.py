@@ -176,7 +176,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             else timer_speech("stopped", timer.label, timer.lang)
             for timer in stopped
         )
-        speech = _fit(dict.fromkeys(said))  # "Alarme arrêtée." once for two alarms
+        speech = fit_speech(dict.fromkeys(said))  # "Alarme arrêtée." once for two alarms
         data = {"stopped": [timer.id for timer in stopped]}
         return ToolOutcome(ToolStatus.DONE, f"{len(stopped)} stopped", data, speech=speech)
 
@@ -322,7 +322,7 @@ def _exported(timer: Timer) -> dict[str, Any]:
     return {"kind": timer.kind, "label": label, "lang": timer.lang, "ends_at": ends_at}
 
 
-def _fit(sentences: Iterable[str]) -> str:
+def fit_speech(sentences: Iterable[str]) -> str:
     """The sentences that fit the envelope's speech: a stop that worked is never reported
     as failed for its length."""
     said = ""
@@ -334,10 +334,11 @@ def _fit(sentences: Iterable[str]) -> str:
     return said
 
 
-def _open_store(folder: Path) -> TimerStore:
-    """The plugin's file. A damaged one is deleted, so that the timers still work; its
-    timers are lost, and no copy of their labels is left behind."""
-    path = folder / "timers.sqlite3"
+def open_store(folder: Path, name: str = "timers.sqlite3") -> TimerStore:
+    """The plugin's file (the reminders plugin's too). A damaged one is deleted, so that
+    the timers still work; its timers are lost, and no copy of their labels is left
+    behind."""
+    path = folder / name
     try:
         store = TimerStore(path)
     except sqlite3.DatabaseError as exc:
@@ -429,7 +430,7 @@ def _own_timers(services: PluginServices) -> Timers:
             )
         )
 
-    store = _open_store(services.data_dir) if services.data_dir else None
+    store = open_store(services.data_dir) if services.data_dir else None
     settings = services.config.timers
     timers = Timers(
         ring,

@@ -9,6 +9,7 @@ import asyncio
 import io
 import json
 import re
+import time
 import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from datetime import UTC, datetime
@@ -25,6 +26,7 @@ from jarvis.backends.fake import (
     FakeVoiceActivityDetector,
     FakeWakeWordDetector,
 )
+from jarvis.satellite import talk as talk_module
 from jarvis.satellite.talk import TurnTimings, run_talk, summarize
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
@@ -428,6 +430,59 @@ async def test_turning_off_the_alarm_with_nothing_ringing_is_a_request() -> None
     await harness.quit()
     assert len(harness.llm.requests) == 1  # the model cancels tomorrow's alarm
     assert "(stop)" not in harness.printed
+
+
+class Later:
+    """`talk`'s view of time, moved forward: Jarvis waited that long for an answer."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.seconds
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)  # the rest of `time`, as it is
+
+
+def reminder_call(minutes: float = 0.003) -> FakeLLM:
+    set_ = ToolCallRequest(
+        id="c1", name="reminder_set", arguments={"text": "appeler le garage", "minutes": minutes}
+    )
+    return FakeLLM(tool_calls=[set_])
+
+
+async def test_c_est_note_two_minutes_after_a_reminder_spares_the_second_telling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # M2-07: a reminder stays answerable until its second telling (`answerable_s`).
+    llm = reminder_call()
+    harness = Harness(llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True)
+    await harness.ask()
+    await harness.play(100, sleep=0.005)  # set, then said after 0.2 s
+    assert ("Rappel : appeler le garage.", "fr") in harness.synthesizer.spoken
+    monkeypatch.setattr(talk_module, "time", Later(120))  # beyond a timer's 60 s
+    harness.transcriber.text = "C'est noté."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    assert ("C'est noté.", "fr") in harness.synthesizer.spoken
+    assert len(llm.requests) == 1  # heard as "stop", not sent to the model
+
+
+async def test_c_est_note_after_the_reminder_s_window_is_a_remark_for_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    llm = reminder_call()
+    harness = Harness(llm=llm, heard="Rappelle-moi d'appeler le garage.", tools=True)
+    await harness.ask()
+    await harness.play(100, sleep=0.005)
+    monkeypatch.setattr(talk_module, "time", Later(400))  # its second telling is past
+    harness.transcriber.text = "C'est noté."
+    await harness.ask()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    assert len(llm.requests) == 2  # nothing to answer any more: a remark
 
 
 async def test_stop_while_a_timer_rings_times_its_confirmation() -> None:

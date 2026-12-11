@@ -58,7 +58,7 @@ class SelectionRun:
         return self.found / self.cases if self.cases else 0.0
 
 
-# A stress test: 8 of the 16 real and decoy tools, though Jarvis offers 16 (M2-05).
+# A stress test: 8 of the real and decoy tools, though Jarvis offers 20 (M2-07).
 BUDGET = 8
 
 

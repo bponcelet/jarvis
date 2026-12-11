@@ -118,6 +118,9 @@ class PluginEvent(BaseModel):
     ring_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     profile_id: str | None = Field(default=None, max_length=64)
     device_id: str | None = Field(default=None, max_length=64)
+    # How long after a ring "stop" still answers it, when longer than Jarvis's default:
+    # a reminder is said again only after minutes (M2-07).
+    answerable_s: float | None = Field(default=None, gt=0, le=3600)
 
     def speech(self) -> str:
         return t(self.message, self.lang, **self.values)

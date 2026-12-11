@@ -1,0 +1,125 @@
+id: reminders
+version: 0.1.0
+scope: personal             # each reminder belongs to the person who asked for it
+transport: stdio            # its own process, an MCP server (ADR 0018)
+command: [python, -m, jarvis.plugins.reminders]
+entry: jarvis.plugins.reminders:create   # the same handlers, for tests
+secrets: []
+config: [household.timezone, household.quiet_hours, timers.reminder_repeat_s]
+events: true                # a reminder is said at its moment (M2-07)
+stop: reminder.stop         # "merci", "c'est noté", "stop": no second telling
+capability:                 # what Jarvis is told it can do, per language (M1-15)
+  fr: rappeler des choses à une heure donnée
+  en: remind people of things at a given time
+tools:
+  - name: reminder.set
+    description: >-
+      Remind the person of something: Jarvis says the text at the moment, in the next 7
+      days. Give `minutes` for a delay ("dans une heure": 60), or `time` with `day` or
+      `date` for a moment. For a countdown with nothing to say ("préviens-moi dans 10
+      minutes", "minuteur pour les pâtes"), use a timer instead.
+    examples:
+      fr: [Rappelle-moi demain à 9 h d'appeler le garage, Rappelle-moi dans une heure de sortir le linge, N'oublie pas de me rappeler ce soir de prendre mes médicaments]
+      en: [Remind me tomorrow at 9 to call the garage, Remind me in an hour to take the laundry out]
+    category: reminders
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        text:
+          type: string
+          description: >-
+            What to remind, in the user's words, as Jarvis will say it: "appeler le
+            garage", "sortir le linge".
+        minutes:
+          type: number
+          description: A delay from now, in minutes. Leave it out with `time`.
+        time:
+          type: string
+          description: 'A time of day, 24-hour "HH:MM": 9 h du soir is "21:00". Leave it out with `minutes`.'
+        day:
+          type: string
+          enum: [today, tomorrow]
+        date:
+          type: string
+          description: Another day, as "YYYY-MM-DD" worked out from the current date.
+        exact:
+          type: boolean
+          description: >-
+            false when the user gave no precise time and you chose one ("ce soir": 19:00,
+            "plus tard"); true otherwise.
+      required: [text]
+  - name: reminder.list
+    description: List the reminders set, when the user asks about them.
+    examples:
+      fr: [Quels sont mes rappels, Qu'est-ce que tu dois me rappeler demain]
+      en: [What reminders do I have]
+    category: reminders
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        day:
+          type: string
+          enum: [all, today, tomorrow]
+          description: The reminders of that day, or "all".
+      required: [day]
+  - name: reminder.cancel
+    description: >-
+      Cancel a reminder. `about` is a word of its text ("garage"), or "any" for the only
+      one. With several matching, nothing is cancelled and the user is asked.
+    examples:
+      fr: [Annule le rappel pour le garage, Je n'ai plus besoin du rappel]
+      en: [Cancel the garage reminder]
+    category: reminders
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        about:
+          type: string
+          description: A word of the reminder's text, or "any".
+      required: [about]
+  - name: reminder.stop
+    description: "The reminders just said were heard (\"merci\"): no second telling."
+    hidden: true            # called by Jarvis on "stop", never offered to the model
+    timeout_s: 2
+    category: timers        # like stopping a ring: every role, guests included
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        ring_ids:
+          type: array
+          items: {type: string}
+          description: The reminders heard.
+      required: [ring_ids]
+  - name: reminder.export
+    description: The person's reminders, for the right to their data (spec, section 6).
+    hidden: true
+    category: reminders
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is exported.}
+      required: [profile_id]
+  - name: reminder.erase
+    description: Erase the person's reminders, for the right to erasure (spec, section 6).
+    hidden: true            # irreversible: `policy` asks for a confirmation (M3)
+    category: reminders
+    side_effect: irreversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is erased.}
+      required: [profile_id]
+notes: >
+  Reminders are kept in data/plugins/reminders/reminders.sqlite3 and survive a crash. Their
+  texts are the person's words: kept as data, said inside a locale sentence, never logged.

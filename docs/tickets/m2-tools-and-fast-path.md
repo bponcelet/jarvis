@@ -474,7 +474,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - Ringing "until stop" (Ben, after merge): an alarm stops after `timers.ring_timeout_s` (5 min), as timers do; Jarvis then tells the person the next time it hears them (`alarm.unanswered`, a `message` event said after the next answer); telling them when it sees them waits for presence. One interval is left to answer the last ring first, and an alarm that timed out while Jarvis was down is reported at the next start. The spec says so now.
 
 **Second review**
-- "Coupe le réveil", "arrête l'alarme", "turn off the alarm" (`intent.stop_alarm`) are "stop" only while something rings. With nothing ringing they mean "cancel it" and reach the model; before, Jarvis said nothing and tomorrow's alarm stayed.
+- "Coupe le réveil", "arrête l'alarme", "turn off the alarm" (`intent.stop_ringing` since M2-07) are "stop" only while something rings. With nothing ringing they mean "cancel it" and reach the model; before, Jarvis said nothing and tomorrow's alarm stayed.
 - `replaces` matching no alarm, or several, keeps the new alarm, cancels none and says so (`alarm.not_found`, `alarm.which`).
 - The false-claim guard (P-06) learns alarms: "je vous réveillerai à 7 h" without `alarm.set` says `alarm.not_set`. After `alarm.list`, the same words describe an existing alarm and pass.
 - With 12, 0, "midi" or "minuit", "du matin", "du soir", "pm", "at night" go to the model ("12 at night" was set for noon).
