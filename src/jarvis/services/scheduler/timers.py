@@ -1,4 +1,4 @@
-"""Named timers that ring until "stop" (tickets P-05, M2-03).
+"""Named timers, and alarms, that ring until "stop" (tickets P-05, M2-03, M2-06).
 
 A finished timer calls `on_ring` every `ring_interval_s` until it is stopped, or by
 itself after `ring_timeout_s` when nobody answers.
@@ -12,6 +12,11 @@ Since M2-03 the timers live in the timers plugin's process (ADR 0018), and with 
 - an older one is dropped, and `on_missed` reports it.
 
 `clock` and `sleep` drive the whole timer, its rings included: tests run on a fake clock.
+
+An alarm (M2-06) is a timer that ends at a given moment, kind "alarm": the same rings,
+"stop", storage and restart rules (late within 10 minutes, else missed). Timers and
+alarms keep who set them (`profile_id`) and where (`device_id`), for the rights of each
+person once voices are recognised (M3) and for the device that rings.
 
 Labels are personal data: they are never logged.
 """
@@ -44,10 +49,14 @@ class Timer:
     id: str = field(default_factory=lambda: f"timer_{uuid.uuid4().hex[:12]}")
     late: bool = False  # it ended while the plugin was down (M2-03)
     rang_at: float | None = None  # its first ring, seconds since the epoch
+    kind: str = "timer"  # or "alarm" (M2-06)
+    profile_id: str | None = None  # who set it; None until voices are recognised (M3)
+    device_id: str | None = None  # where it was set, and rings
 
     @property
     def key(self) -> str:
-        return timer_key(self.label)
+        # An alarm is its moment: two alarms at 7:00 tomorrow are one.
+        return timer_key(self.label) if self.kind == "timer" else f"{self.kind}:{self.label}"
 
 
 RingCallback = Callable[[Timer], Awaitable[None]]
@@ -110,6 +119,14 @@ def spoken_duration(seconds: int, lang: str) -> str:
     return parts[0]
 
 
+_ADDED_COLUMNS = (
+    ("rang_at", "REAL"),
+    ("kind", "TEXT NOT NULL DEFAULT 'timer'"),
+    ("profile_id", "TEXT"),
+    ("device_id", "TEXT"),
+)
+
+
 class TimerStore:
     """Running timers in SQLite, in the plugin's own folder (ADR 0018); ":memory:" for
     tests. Each change is committed at once."""
@@ -131,35 +148,65 @@ class TimerStore:
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS timer (id TEXT PRIMARY KEY, label TEXT NOT NULL, "
                 "lang TEXT NOT NULL, duration_s REAL NOT NULL, ends_at REAL NOT NULL, "
-                "rang_at REAL)"
+                "rang_at REAL, kind TEXT NOT NULL DEFAULT 'timer', profile_id TEXT, "
+                "device_id TEXT)"
             )
             columns = {row[1] for row in self._db.execute("PRAGMA table_info(timer)")}
-            if "rang_at" not in columns:  # a file from before the first ring was stored
-                self._db.execute("ALTER TABLE timer ADD COLUMN rang_at REAL")
+            # A file from before the first ring was stored (M2-03), or before alarms.
+            for column, kind in _ADDED_COLUMNS:
+                if column not in columns:
+                    self._db.execute(f"ALTER TABLE timer ADD COLUMN {column} {kind}")
 
     def save(self, timer: Timer) -> None:
         with self._db:
             self._db.execute(
-                "INSERT OR REPLACE INTO timer (id, label, lang, duration_s, ends_at, rang_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (timer.id, timer.label, timer.lang, timer.duration_s, timer.ends_at, timer.rang_at),
+                "INSERT OR REPLACE INTO timer (id, label, lang, duration_s, ends_at, rang_at, "
+                "kind, profile_id, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    timer.id,
+                    timer.label,
+                    timer.lang,
+                    timer.duration_s,
+                    timer.ends_at,
+                    timer.rang_at,
+                    timer.kind,
+                    timer.profile_id,
+                    timer.device_id,
+                ),
             )
 
     def delete(self, timer_id: str) -> None:
         with self._db:
             self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
 
-    def clear(self) -> None:
+    def clear(self, profile_id: str | None = None) -> None:
+        """Every row, or those of `profile_id` and those without an owner."""
         with self._db:
-            self._db.execute("DELETE FROM timer")
+            if profile_id is None:
+                self._db.execute("DELETE FROM timer")
+            else:
+                self._db.execute(
+                    "DELETE FROM timer WHERE profile_id = ? OR profile_id IS NULL", (profile_id,)
+                )
 
     def all(self) -> list[Timer]:
         rows = self._db.execute(
-            "SELECT id, label, lang, duration_s, ends_at, rang_at FROM timer ORDER BY ends_at"
+            "SELECT id, label, lang, duration_s, ends_at, rang_at, kind, profile_id, device_id "
+            "FROM timer ORDER BY ends_at"
         ).fetchall()
         return [
-            Timer(label, duration_s, lang, ends_at=ends_at, id=timer_id, rang_at=rang_at)
-            for timer_id, label, lang, duration_s, ends_at, rang_at in rows
+            Timer(
+                row[1],
+                row[3],
+                row[2],
+                ends_at=row[4],
+                id=row[0],
+                rang_at=row[5],
+                kind=row[6],
+                profile_id=row[7],
+                device_id=row[8],
+            )
+            for row in rows
         ]
 
     def close(self) -> None:
@@ -188,17 +235,62 @@ class Timers:
         self._tasks: dict[str, tuple[Timer, asyncio.Task[None]]] = {}
         self._ringing: dict[str, Timer] = {}
 
-    def start(self, label: str, duration_s: float, lang: str) -> Timer:
+    def start(
+        self,
+        label: str,
+        duration_s: float,
+        lang: str,
+        *,
+        profile_id: str | None = None,
+        device_id: str | None = None,
+    ) -> Timer:
         """Start (or restart) the timer `label`. Raises `ValueError` for a bad duration."""
         label = " ".join(label.split())
         if not label:
             raise ValueError("a timer needs a label")
         if not 0 < duration_s <= MAX_DURATION_S:
             raise ValueError(f"a timer lasts between 1 s and 24 h, not {duration_s} s")
-        timer = Timer(label, duration_s, lang, ends_at=self._clock() + duration_s)
+        timer = Timer(
+            label,
+            duration_s,
+            lang,
+            ends_at=self._clock() + duration_s,
+            profile_id=profile_id,
+            device_id=device_id,
+        )
         self._schedule(timer)
         log.info("timer started for %.0f s", duration_s, extra={"duration_s": duration_s})
         return timer
+
+    def set_alarm(
+        self,
+        at: float,
+        lang: str,
+        *,
+        profile_id: str | None = None,
+        device_id: str | None = None,
+    ) -> tuple[Timer, bool]:
+        """An alarm at `at` (seconds since the epoch), and whether it is new: one already
+        set for that moment stays as it is. Raises `ValueError` for a moment past."""
+        now = self._clock()
+        if at <= now:
+            raise ValueError("an alarm rings in the future")
+        label = str(round(at))
+        existing = self._tasks.get(f"alarm:{label}")
+        if existing is not None:
+            return existing[0], False
+        alarm = Timer(
+            label,
+            at - now,
+            lang,
+            ends_at=at,
+            kind="alarm",
+            profile_id=profile_id,
+            device_id=device_id,
+        )
+        self._schedule(alarm)
+        log.info("alarm set in %.0f s", at - now)
+        return alarm, True
 
     async def restore(self) -> None:
         """Bring back the stored timers after a restart (M2-03)."""
@@ -231,30 +323,44 @@ class Timers:
         self._drop(key)
         return timer
 
-    def active(self) -> list[tuple[Timer, float]]:
-        """Running timers (not ringing) with their remaining seconds, soonest first."""
+    def cancel_alarm(self, alarm: Timer) -> None:
+        self._drop(alarm.key)
+
+    def active(self, kind: str = "timer") -> list[tuple[Timer, float]]:
+        """Running timers (not ringing) of `kind` with their remaining seconds, soonest
+        first."""
         now = self._clock()
         running = [
             (timer, max(0.0, timer.ends_at - now))
             for key, (timer, _) in self._tasks.items()
-            if key not in self._ringing
+            if key not in self._ringing and timer.kind == kind
         ]
         return sorted(running, key=lambda item: item[1])
 
-    def ringing(self) -> list[Timer]:
-        return list(self._ringing.values())
+    def ringing(self, kind: str | None = "timer") -> list[Timer]:
+        """The timers of `kind` ringing; every one with None."""
+        return [t for t in self._ringing.values() if kind is None or t.kind == kind]
 
-    def every(self) -> list[Timer]:
-        """Every timer, running or ringing, soonest first."""
-        return sorted((timer for timer, _ in self._tasks.values()), key=lambda t: t.ends_at)
+    def every(self, kind: str | None = "timer") -> list[Timer]:
+        """Every timer of `kind` (every one with None), running or ringing, soonest first."""
+        return sorted(
+            (t for t, _ in self._tasks.values() if kind is None or t.kind == kind),
+            key=lambda t: t.ends_at,
+        )
 
-    def clear(self) -> list[Timer]:
-        """Cancel every timer and forget it (erasure); returns them."""
-        cleared = self.every()
+    def owned_by(self, profile_id: str) -> list[Timer]:
+        """The timers and alarms of `profile_id`, and those without an owner: until M3
+        recognises voices, every one has none and belongs to everyone's data."""
+        return [t for t in self.every(None) if t.profile_id in (profile_id, None)]
+
+    def clear(self, profile_id: str | None = None) -> list[Timer]:
+        """Cancel and forget every timer and alarm (erasure), or only those `owned_by`
+        `profile_id`; returns them."""
+        cleared = self.every(None) if profile_id is None else self.owned_by(profile_id)
         for timer in cleared:
             self._drop(timer.key)
         if self._store is not None:
-            self._store.clear()  # whatever the file holds, not only what is running
+            self._store.clear(profile_id)  # whatever the file holds, not only what runs
         return cleared
 
     def stop_ringing(self, ids: set[str] | None = None) -> list[Timer]:

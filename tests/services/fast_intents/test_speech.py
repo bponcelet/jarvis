@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from jarvis.services.fast_intents.speech import list_speech, time_speech, timers_speech
+from jarvis.services.fast_intents.speech import (
+    alarms_speech,
+    list_speech,
+    time_speech,
+    timers_speech,
+)
 from jarvis.shared.i18n import t
 
 
@@ -84,3 +89,22 @@ def test_a_missing_list_is_left_to_the_model() -> None:
 def test_a_list_in_english() -> None:
     data = {"list": "shopping", "exists": True, "items": ["milk", "bread"], "lists": []}
     assert list_speech(data, {}, "en") == "On the shopping list: milk and bread."
+
+
+def alarms(*said: str, ringing: int = 0) -> dict[str, object]:
+    return {"alarms": [{"when": when, "date": ""} for when in said], "ringing": ringing}
+
+
+@pytest.mark.parametrize(
+    ("data", "said"),
+    [
+        (alarms(), "Aucune alarme n'est réglée."),
+        (alarms("demain à 7 h"), "Vous avez une alarme demain à 7 h."),
+        (alarms("demain à 7 h", "jeudi à 8 h"),
+         "Vous avez 2 alarmes : demain à 7 h et jeudi à 8 h."),
+        (alarms(ringing=1), "Votre alarme sonne."),
+        (alarms("jeudi à 8 h", ringing=1), "Votre alarme sonne. Vous avez une alarme jeudi à 8 h."),
+    ],
+)  # fmt: skip
+def test_the_alarms_are_said(data: dict[str, object], said: str) -> None:
+    assert alarms_speech(data, {"day": "all"}, "fr") == said

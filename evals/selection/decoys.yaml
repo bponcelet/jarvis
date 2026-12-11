@@ -1,29 +1,8 @@
-# Tools of the plugins planned in M2 (alarms, reminders; the lists are real since M2-05),
+# Tools of the plugins planned in M2 (reminders; the lists and alarms are real since M2-05
+# and M2-06),
 # described as their manifests will be: `jarvis eval selection` adds them to the real tools
 # to check that choosing 8 tools per turn keeps the expected one (M2-01). Never loaded by
 # Jarvis.
-- id: alarms
-  version: 0.0.0
-  scope: personal
-  transport: in-process
-  entry: jarvis.evals.selection:no_handler
-  capability: {fr: gérer des alarmes, en: manage alarms}
-  tools:
-    - name: alarm.set
-      description: Set an alarm or a wake-up call at a clock time, today or another day.
-      category: timers
-      side_effect: reversible
-      parameters: {type: object, properties: {time: {type: string}}, required: [time]}
-    - name: alarm.list
-      description: List the alarms that are set.
-      category: timers
-      side_effect: none
-      parameters: {type: object, properties: {day: {type: string}}, required: [day]}
-    - name: alarm.cancel
-      description: Cancel an alarm.
-      category: timers
-      side_effect: reversible
-      parameters: {type: object, properties: {time: {type: string}}, required: [time]}
 - id: reminders
   version: 0.0.0
   scope: personal

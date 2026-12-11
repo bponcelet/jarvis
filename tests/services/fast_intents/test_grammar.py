@@ -519,3 +519,88 @@ def test_list_synonyms_are_the_plugins(lang: str) -> None:
     plugin = aliases(lang)
     for said, name in only.items():
         assert plugin.get(list_key(said), said) == name, said
+
+
+# Alarms (M2-06): a time of day and, maybe, today or tomorrow. Anything else, the model.
+
+
+@pytest.mark.parametrize(
+    ("question", "arguments"),
+    [
+        ("Réveille-moi à 7 h.", {"time": "07:00"}),
+        ("Jarvis, réveille-moi demain à 6 h 30", {"time": "06:30", "day": "tomorrow"}),
+        ("Réveille-moi à sept heures et demie", {"time": "07:30"}),
+        ("Réveille-moi à 7 h du soir", {"time": "19:00"}),
+        ("Réveille-moi à 6 h 30 du matin", {"time": "06:30"}),
+        ("Tu peux me réveiller à 7 h ?", {"time": "07:00"}),
+        ("Mets une alarme demain à 6 h 30", {"time": "06:30", "day": "tomorrow"}),
+        ("Mets une alarme à 7 h demain", {"time": "07:00", "day": "tomorrow"}),
+        ("Mets une alarme pour demain 7 h", {"time": "07:00", "day": "tomorrow"}),
+        ("Programme le réveil à midi", {"time": "12:00"}),
+        ("Règle une alarme pour 6 heures moins le quart", {"time": "05:45"}),
+        ("Mets une alarme à dix-sept heures", {"time": "17:00"}),
+        ("Mets une alarme à minuit et demi", {"time": "00:30"}),
+        ("Une alarme pour demain à 8 h", {"time": "08:00", "day": "tomorrow"}),
+    ],
+)
+def test_setting_an_alarm(question: str, arguments: dict[str, Any]) -> None:
+    assert call(question) == ("alarm.set", arguments)
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Quelles alarmes ai-je ?", ("alarm.list", {"day": "all"})),
+        ("Quelles sont mes alarmes ?", ("alarm.list", {"day": "all"})),
+        ("À quelle heure sonne mon réveil ?", ("alarm.list", {"day": "all"})),
+        ("Annule l'alarme", ("alarm.cancel", {"time": "any"})),
+        ("Annule l'alarme de demain", ("alarm.cancel", {"time": "any", "day": "tomorrow"})),
+        ("Supprime le réveil de 7 h", ("alarm.cancel", {"time": "07:00"})),
+    ],
+)
+def test_listing_and_cancelling_alarms(question: str, expected: tuple[str, Any]) -> None:
+    assert call(question) == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Le réveil a sonné à 7 h.", "Arrête l'alarme.", "Réveille-moi dans 10 minutes.",
+     "Mets une alarme à 25 h.", "Réveille-moi à 7 h 75.", "Réveille-moi à 18 h du matin.",
+     "J'ai mis une alarme à 7 h.", "Mets une alarme à 7 h tous les jours.",
+     "Réveille-moi à 7 h pour aller courir.", "Mets une alarme lundi à 7 h.",
+     "Réveille-moi demain soir à 7 h.", "Réveille-moi vers 7 h.",
+     "Réveille-moi à 7 h ou 8 h.", "Mets une alarme à 7.5 h.",
+     "Ne me réveille pas à 7 h.", "Mets une alarme à quelle heure ?"],
+)  # fmt: skip
+def test_alarm_near_misses_go_to_the_model(question: str) -> None:
+    found = call(question)
+    assert found is None or not found[0].startswith("alarm."), found
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Wake me up at 7", ("alarm.set", {"time": "07:00"})),
+        ("Wake me up at 7 am tomorrow", ("alarm.set", {"time": "07:00", "day": "tomorrow"})),
+        ("Wake me up tomorrow at 6:30", ("alarm.set", {"time": "06:30", "day": "tomorrow"})),
+        ("Set an alarm for 6:30 tomorrow", ("alarm.set", {"time": "06:30", "day": "tomorrow"})),
+        ("Set an alarm for seven thirty pm", ("alarm.set", {"time": "19:30"})),
+        ("Set an alarm for noon", ("alarm.set", {"time": "12:00"})),
+        ("What alarms do I have?", ("alarm.list", {"day": "all"})),
+        ("When is my alarm?", ("alarm.list", {"day": "all"})),
+        ("Cancel my alarm", ("alarm.cancel", {"time": "any"})),
+        ("Cancel my 7 am alarm", ("alarm.cancel", {"time": "07:00"})),
+    ],
+)
+def test_english_alarms(question: str, expected: tuple[str, Any]) -> None:
+    assert call(question, "en") == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["The alarm went off at 7.", "Stop the alarm.", "Wake me up in 10 minutes.",
+     "Set an alarm for 13 pm.", "Wake me up at 7 every day.", "Don't wake me up at 7."],
+)  # fmt: skip
+def test_english_alarm_near_misses(question: str) -> None:
+    found = call(question, "en")
+    assert found is None or not found[0].startswith("alarm."), found

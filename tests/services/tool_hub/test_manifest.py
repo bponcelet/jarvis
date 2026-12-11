@@ -160,6 +160,9 @@ def test_the_repository_manifests_load() -> None:
         "timer.stop",
         "timer.export",
         "timer.erase",
+        "alarm.set",
+        "alarm.list",
+        "alarm.cancel",
     }
     assert all(not tool.egress for tool in timers.tools)  # nothing leaves the house
     # Rings are events, and "stop" calls the hidden stop tool (M2-03).

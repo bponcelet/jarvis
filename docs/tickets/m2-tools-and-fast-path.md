@@ -453,13 +453,27 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Fast path.** The grammar covers the simple forms.
 - **Data rights.** The timers plugin's `export` and `erase(profile_id)` (M2-03) cover the alarms too. Alarms and timers store their `profile_id`, so that both tools filter by person once M3 knows who speaks.
 
+**What changed**
+- **Alarms are timers of kind `alarm`** (`services/scheduler/timers.py`): the same file, rings, "stop" and restart rules. The file gains `kind`, `profile_id` and `device_id` columns, added to an older file in place. An alarm's key is its moment, so setting the same alarm twice keeps one (`alarm.already`).
+- **The moment** (`services/scheduler/alarms.py`): `alarm_moment` turns a time of day, "today", "tomorrow" or a date into a moment in the household's zone. A time already past today is tomorrow, even with "today". A date before today is refused (`alarm.past`), as is one more than 7 days ahead (`alarm.too_far`). The local time is kept across a summer-time change; a time the clocks skip (02:30 on the spring change) rings just after the jump (03:30).
+- **Three tools** in the timers plugin: `alarm.set` (`time` "HH:MM", `day` or `date`), `alarm.list` (`day`: all, today, tomorrow; it returns what to say, "demain à 7 h", and the date, not "07:00", which the model read out as written) and `alarm.cancel` (`time` or "any", `day`, `date`). With several alarms matching, `alarm.cancel` cancels none and asks which (`alarm.which`, status `failed`). Jarvis now offers 14 tools, within the budget of 16.
+- **Rings** say the time ("Il est 7 h : c'est l'heure de votre alarme."), late (`alarm.late`) or missed (`alarm.missed`) after a restart. "Stop" says `alarm.stopped`. Ring events carry the alarm's `profile_id` and `device_id`. Today `ToolContext.device_id` is always empty (one device); routing a ring to its device comes with the satellites.
+- **Data rights.** `timer.export` and `timer.erase(profile_id)` cover the person's timers and alarms, and those without an owner: all of them until M3. Exported alarms have `kind: alarm` and no label.
+- **Fast path.** Two new slots: `{clock}`, a time of day read with the grammar file's `clock` section (hour words, "midi", "et demie", "moins le quart", "du soir", "pm"), and `{day}`, one of the phrases of its `days` section ("demain"). Anything else after the time fails the match: "à 7 h pour aller courir", "tous les jours", "lundi" go to the model. `alarm.list` has a locale template (`alarm.one`, `alarm.some`, `alarm.ringing`).
+- **Evaluation.** A new `alarms` category (21 cases) and a case field `alarms` that sets alarms before the request. The suite's timers run on its clock (`NOW`), so "7 h" is the next morning. The alarm decoys of the selection suite are removed: the tools are real.
+
+**Measurements** (`gemma4:26b`; the GPU was limited to 33 W, which slows the answers, not what they are)
+- `alarms`: 95% (20/21), traps 100%; 8 of 21 answered by the fast path. The failure: "Mon réveil sonne à quelle heure demain ?" answered "06:30" for "6 h 30".
+- `timers` 98% (65/66) and `time` 100% (26/26) with the alarm tools offered. The timers failure ("Combien de temps pour le gâteau ?") already failed on main.
+- The grammar takes 0.01 to 0.02 ms per request with the alarm patterns. Latency was not measured: the GPU limit makes it meaningless, and the prompt's three new tools are measured by M2-08.
+
 **Acceptance criteria**
-- [ ] With a fake clock, unit tests cover:
+- [x] With a fake clock, unit tests cover (`tests/plugins/test_alarms.py`):
   - today or tomorrow, and an explicit past date refused;
   - after a restart, a late ring within 10 minutes, or a dropped alarm beyond;
-  - a summer-time change.
-- [ ] Grammar tests for the fast-path forms.
-- [ ] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%.
+  - a summer-time change (both changes, and a skipped time).
+- [x] Grammar tests for the fast-path forms, with near misses in both languages.
+- [x] New cases in the tool-calling suite (set, list, cancel, traps such as "le réveil a sonné à 7 h"), above 90%: 95%.
 
 ## M2-07 — Reminders
 

@@ -17,6 +17,12 @@ words:
   onto: "to|on|onto"
   my: "the|my|our"
   whats_on: "what' s|what is|whats"
+  # Alarms (M2-06). "Stop the alarm" is not here: that is "stop", not a cancellation.
+  alarm: "alarm|wake up call"
+  alarms: "alarms"
+  wake: "wake me|wake me up|wake us|wake us up|get me up"
+  an: "an|a|the|my"
+  unset: "cancel|delete|remove|unset|clear"
 
 labels:
   determiners: "the|a|an|my|your|our|his|her|their"
@@ -39,6 +45,16 @@ items:
   not_last: "of|for|to|and|or|with|the|a|an|more"
   max_words: 4
   figures: true
+
+clock:                      # a time of day, for alarms (M2-06)
+  hour_words: "o' clock"
+  named: {noon: "12:00", midnight: "00:00"}
+  morning: "am|a m|in the morning"
+  evening: "pm|p m|in the evening|at night"
+
+days:
+  today: "today"
+  tomorrow: "tomorrow|tomorrow morning"
 
 durations:
   numbers:
@@ -125,6 +141,25 @@ intents:
       - "what is the time [now]"
       - "(do you have|have you got) the time"
       - "[{can}] tell me the time"
+  alarm.set:
+    patterns:
+      - "[{can}] {wake} [{day}] at {clock}"
+      - "[{can}] {wake} at {clock} {day}"
+      - "[{can}] {set} {an} {alarm} (for|at) {clock} [{day}]"
+      - "[{can}] {set} {an} {alarm} for {day} at {clock}"
+  alarm.list:
+    arguments: {day: all}
+    patterns:
+      - "(what|which) {alarms} (do i have|are set)"
+      - "what are my {alarms}"
+      - "do i have (any|an) ({alarms}|{alarm}) [set]"
+      - "when is my {alarm}"
+  alarm.cancel:
+    arguments: {time: any}
+    patterns:
+      - "[{can}] {unset} {an} {alarm}"
+      - "[{can}] {unset} {an} {alarm} (for|at) {clock}"
+      - "[{can}] {unset} {an} {clock} {alarm}"
   list.add:
     patterns:
       - "[{can}] {add} {item} {onto} {my} {list} (list|lists)"

@@ -1,8 +1,10 @@
-"""What the fast path says for the time, the timers left (M2-04) and a list (M2-05).
+"""What the fast path says for the time, the timers left (M2-04), a list (M2-05) and the
+alarms (M2-06).
 
-`timer.start`, `timer.cancel` and `list.add` confirm themselves. `time.now`, `timer.list`
-and `list.read` return data, which the model would turn into a sentence: here, locale
-templates do (`fast.*`, `list.*`).
+`timer.start`, `timer.cancel`, `list.add`, `alarm.set` and `alarm.cancel` confirm
+themselves. `time.now`, `timer.list`, `list.read` and `alarm.list` return data, which the
+model would turn into a sentence: here, locale templates do (`fast.*`, `list.*`,
+`alarm.*`).
 """
 
 from __future__ import annotations
@@ -83,8 +85,20 @@ def list_speech(data: Mapping[str, Any], arguments: Mapping[str, Any], lang: str
     return t("list.items", lang, list=name, items=spoken_list(items, lang))
 
 
+def alarms_speech(data: Mapping[str, Any], arguments: Mapping[str, Any], lang: str) -> str | None:
+    """ "Vous avez une alarme demain à 7 h." from `alarm.list`'s data."""
+    said = [t("alarm.ringing", lang)] if data.get("ringing") else []
+    whens = [str(alarm["when"]) for alarm in data.get("alarms", [])]
+    if len(whens) == 1:
+        said.append(t("alarm.one", lang, when=whens[0]))
+    elif whens:
+        said.append(t("alarm.some", lang, count=len(whens), whens=spoken_list(whens, lang)))
+    return " ".join(said) or t("alarm.none", lang)
+
+
 RENDERERS: dict[str, Render] = {
     "time.now": time_speech,
     "timer.list": timers_speech,
     "list.read": list_speech,
+    "alarm.list": alarms_speech,
 }

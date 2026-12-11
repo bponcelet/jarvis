@@ -9,8 +9,8 @@ config: [household.timezone, timers.ring_interval_s, timers.ring_timeout_s]
 events: true                # rings (M2-03)
 stop: timer.stop            # what "stop" calls, with the ring ids
 capability:                 # what Jarvis is told it can do, per language (M1-15)
-  fr: gérer des minuteurs
-  en: manage timers
+  fr: gérer des minuteurs et des alarmes
+  en: manage timers and alarms
 tools:
   - name: time.now
     description: >-
@@ -81,6 +81,72 @@ tools:
           type: string
           description: The timer asked about, or "all".
       required: [label]
+  - name: alarm.set
+    description: >-
+      Set an alarm, a wake-up, at a time of day: today, tomorrow or a date in the next 7
+      days. A time already past today is set for tomorrow. Not for a duration ("in 10
+      minutes": that is a timer), nor for something said about an alarm that already rang.
+    examples:
+      fr: [Réveille-moi à 7 h, Mets une alarme demain à 6 h 30, Programme le réveil pour jeudi à 8 h]
+      en: [Wake me up at 7, Set an alarm for 6:30 tomorrow]
+    category: timers
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        time:
+          type: string
+          description: 'The time of day, 24-hour "HH:MM": 7 h du soir is "19:00".'
+        day:
+          type: string
+          enum: [today, tomorrow]
+          description: Today or tomorrow, when the user says so.
+        date:
+          type: string
+          description: >-
+            Another day, as "YYYY-MM-DD" worked out from the current date ("jeudi"). Leave
+            it out otherwise.
+      required: [time]
+  - name: alarm.list
+    description: List the alarms set, when the user asks about them.
+    examples:
+      fr: [Quelles alarmes ai-je, À quelle heure sonne mon réveil]
+      en: [What alarms do I have, When is my alarm]
+    category: timers
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        day:
+          type: string
+          enum: [all, today, tomorrow]
+          description: The alarms of that day, or "all".
+      required: [day]
+  - name: alarm.cancel
+    description: >-
+      Cancel an alarm. Give its time or its day when the user says them; with neither, the
+      only alarm set. With several matching, nothing is cancelled and the user is asked.
+    examples:
+      fr: [Annule l'alarme de demain, Supprime mon réveil de 7 h]
+      en: [Cancel tomorrow's alarm, Turn off my 7 o'clock alarm]
+    category: timers
+    side_effect: reversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        time:
+          type: string
+          description: 'The alarm''s time, "HH:MM", or "any" when the user does not say it.'
+        day:
+          type: string
+          enum: [today, tomorrow]
+        date:
+          type: string
+          description: '"YYYY-MM-DD", for another day.'
+      required: [time]
   - name: timer.stop
     description: Stop the timers ringing under these ring ids ("stop").
     hidden: true            # called by Jarvis on "stop", never offered to the model

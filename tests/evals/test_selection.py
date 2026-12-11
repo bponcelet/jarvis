@@ -18,7 +18,7 @@ def test_the_decoys_are_valid_and_new() -> None:
     decoys = selection.load_decoys()
     real = {tool.name for manifest in load_manifests(PLUGINS_DIR) for tool in manifest.tools}
     names = {tool.name for manifest in decoys for tool in manifest.tools}
-    assert len(names) == 5 and not names & real  # the lists are real since M2-05
+    assert len(names) == 2 and not names & real  # lists and alarms are real (M2-05, M2-06)
 
 
 async def test_the_expected_tool_is_offered_or_reported() -> None:

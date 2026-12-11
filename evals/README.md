@@ -34,7 +34,7 @@ One JSON object per line:
 
 | Field | Meaning |
 | --- | --- |
-| `category` | `timers`, `time`, `weather`, `web`, `memory`, `chat`, or a later tool's (`calendar`…) |
+| `category` | `timers`, `alarms`, `time`, `weather`, `web`, `memory`, `lists`, `chat`, or a later tool's (`calendar`…) |
 | `input` | What the person says |
 | `expect.tool` | The dotted tool name, or `null` when no tool must be called |
 | `expect.arguments` | A subset of the arguments. Texts match as whole words, ignoring case ("pâtes" matches "les pâtes"); numbers within 0.01; a list gives the values that are all right |
@@ -44,6 +44,7 @@ One JSON object per line:
 | `history` | Earlier exchanges (`user`, `assistant`), without tools, as in a real conversation |
 | `memory` | Facts Jarvis remembers |
 | `timers` | Timers already running (`label`, `minutes`) |
+| `alarms` | Alarms already set, as `alarm.set`'s arguments (`time`, `day`, `date`); the case's clock is Tuesday 8 December 2026, 08:00 in Brussels |
 | `web_results` | What the web search finds (`title`, `url`, `content`) |
 | `profile` | Who asks; every case runs as a parent until profiles exist (M3) |
 | `note` | Where the case comes from, or why it is a trap |
