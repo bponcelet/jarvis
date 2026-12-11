@@ -398,6 +398,7 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **The plugin knows the synonyms**: `list.aliases` maps "commissions", "choses à faire", "grocery" to the list they stand for, whoever names it, the model or the fast path; a test keeps it equal to the grammar's `lists.only`.
 - **`jarvis eval selection` keeps its budget of 8**: with the real budget of 16, it would offer every tool and test nothing. It still finds the expected tool in 237/237 cases (8 ms median).
 - A guess on another list than the one named is asked about without naming a list, and the same guess on two lists is said once.
+- **Fifth review** (nothing blocking): a figure alone is refused again whatever its decimal mark ("1,000", "1.5"); glued figures keep the fast path ("500g de farine"); a guess is said once whatever its case. Left as is: "en" is refused anywhere in an item, so "lait en poudre" goes to the model (slower, never wrong).
 
 **Measurements** (`gemma4:26b`, 3 runs each; the GPU was limited to 33 W, which slows the answers, not what they are)
 - **Before review**, whole suite with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Lists 98%: the model passed "la liste" as a name (now handled), and two traps got a web search for a recipe or gift ideas, which is fine (they now forbid only the list tools).

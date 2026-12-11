@@ -149,8 +149,10 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
                 if len(guessed) == 1 and (named is None or guessed[0][0].id == named.id):
                     (named, found), tier = guessed[0], UNSURE
                 elif guessed:  # on another list, or several: asked about, none removed
-                    texts = [entry.text for _, hits in guessed for entry in hits]
-                    choices = spoken_list(list(dict.fromkeys(texts)), lang, "or")
+                    texts = {
+                        entry.key: entry.text for _, hits in reversed(guessed) for entry in hits
+                    }
+                    choices = spoken_list(list(reversed(texts.values())), lang, "or")
                     said = t("list.did_you_mean_anywhere", lang, item=text, choices=choices)
                     return _failed("unsure: nothing removed", said)
         if named is None:

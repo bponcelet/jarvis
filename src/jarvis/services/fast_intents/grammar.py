@@ -163,6 +163,8 @@ def _name(said: list[str], rules: NameRules, grammar: Grammar | None = None) -> 
         return None
     if said[-1] in rules.not_last:
         return None
+    if len(said) == 1 and said[0][0].isdigit():
+        return None  # "15", "1,000": a figure alone, whatever its decimal mark
     if grammar is not None:
         number, end = _number(said, 0, grammar)
         if number is not None and end == len(said):
@@ -180,8 +182,8 @@ def _said_together(name: str, text: str) -> bool:
     if not tokens:
         return True
     pattern = re.escape(tokens[0])
-    for before, token in itertools.pairwise(tokens):
-        pattern += (r"\s*" if before.endswith("'") else r"\s+") + re.escape(token)
+    for _, token in itertools.pairwise(tokens):
+        pattern += r"\s*" + re.escape(token)  # "500g" is two words, said together
     return re.search(pattern, text.casefold().translate(_APOSTROPHES)) is not None
 
 

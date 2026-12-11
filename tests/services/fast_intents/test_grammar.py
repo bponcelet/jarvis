@@ -416,6 +416,7 @@ def test_french_list_read(question: str, name: str) -> None:
         "Ajoute euh du lait à la liste de courses.",
         "Ajoute les vingt-deux à la liste de courses.",
         "Ajoute dix-sept à la liste de courses.",
+        "Ajoute les 1.5 à la liste de courses.",
     ],
 )
 def test_list_near_misses_go_to_the_model(question: str) -> None:
@@ -452,7 +453,8 @@ def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> N
      "Add one more to the shopping list.", "Add a few to the shopping list.",
      "Add the red ones to the shopping list.", "Add 15 to the shopping list.",
      "Add fifteen to the shopping list.", "Add milk, eggs to the shopping list.",
-     "Add twenty two to the shopping list.", "Add uh milk to the shopping list."],
+     "Add twenty two to the shopping list.", "Add uh milk to the shopping list.",
+     "Add 1,000 to the shopping list."],
 )  # fmt: skip
 def test_english_list_near_misses(question: str) -> None:
     assert call(question, "en") is None
@@ -497,6 +499,7 @@ def test_a_list_said_another_way_is_the_same_list(question: str, lang: str, name
     [("Ajoute deux baguettes à la liste de courses.", "deux baguettes"),
      ("Ajoute des pommes de terre à la liste de courses.", "pommes de terre"),
      ("Ajoute de l'huile d'olive à la liste de courses.", "huile d'olive"),
+     ("Ajoute 500g de farine à la liste de courses.", "500 g de farine"),
      ("Jarvis, ajoute du lait à la liste de courses, s'il te plaît.", "lait")],
 )  # fmt: skip
 def test_common_items_still_take_the_fast_path(question: str, item: str) -> None:
