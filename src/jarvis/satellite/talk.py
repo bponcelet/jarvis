@@ -617,19 +617,32 @@ class Talk:
         # A reminder is said twice, not every 10 s: it waits for the person to finish (key
         # held, follow-up window, an answer) until its second telling, and is never skipped
         # for good. Not said by then, it is said after the next answer (reviews of M2-07).
-        deadline = time.monotonic() + event.answerable_s
-        while time.monotonic() < deadline:
-            await self._quiet(deadline - time.monotonic())
-            if await self._ring_once(event, ring_id):
-                return
-            await asyncio.sleep(QUIET_POLL_S)
-        ring = self._rings.get(ring_id)
-        if ring is not None and ring.told is None:
-            del self._rings[ring_id]  # nothing to acknowledge: it was never said
-        if ring_id not in self._stopped and len(self._notes) < MAX_NOTES:
-            self._notes.append(
-                event.model_copy(update={"kind": "message", "message": "reminder.after"})
-            )
+        first = time.monotonic() + event.answerable_s
+
+        def deadline() -> float:
+            # A telling that came while this one waits moves its deadline (review of M2-08:
+            # it was dropped as "still playing", and only the note was left).
+            ring = self._rings.get(ring_id)
+            return ring.heard + ring.answerable if ring is not None and ring.answerable else first
+
+        try:
+            while time.monotonic() < deadline():
+                await self._quiet(deadline() - time.monotonic())
+                if await self._ring_once(event, ring_id):
+                    return
+                await asyncio.sleep(QUIET_POLL_S)
+            ring = self._rings.get(ring_id)
+            if ring is not None and ring.told is None:
+                del self._rings[ring_id]  # nothing to acknowledge: it was never said
+            if ring_id not in self._stopped and len(self._notes) < MAX_NOTES:
+                self._notes.append(
+                    event.model_copy(update={"kind": "message", "message": "reminder.after"})
+                )
+        finally:
+            # At once, not in a done callback: a telling arriving in between would be
+            # taken for this one still playing.
+            if self._playing.get(ring_id) is asyncio.current_task():
+                del self._playing[ring_id]
 
     async def _ring_once(self, event: PluginEvent, ring_id: str) -> bool:
         """Ring once; False when skipped because the person is speaking."""

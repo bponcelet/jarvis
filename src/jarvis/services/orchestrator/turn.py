@@ -197,6 +197,8 @@ _CLAIMS = (
         offers="alarm.offer_words",
         true_after=("alarm_list",),
     ),
+    # "Je règle votre réveil" after a listing alone is still false (review of M2-08).
+    _Claim(ALARM_TOOL, "alarm.claim_now_words", "alarm.not_set", offers="alarm.offer_words"),
     _Claim(
         REMEMBER_TOOL,
         "memory.claim_words",

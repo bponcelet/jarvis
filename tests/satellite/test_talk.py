@@ -709,7 +709,32 @@ async def test_a_reminder_told_again_replaces_its_note() -> None:
     await asyncio.sleep(0.4)  # given up: a note waits for the next answer
     await harness.registry.on_event("reminders", reminder_due())  # its second telling
     harness.keys.release()
-    await harness.play(300, sleep=0.005)
+    deadline = time.monotonic() + 15  # a loaded machine runs fewer rounds per second
+    while GARAGE not in harness.synthesizer.spoken and time.monotonic() < deadline:
+        await harness.play(1, sleep=0.005)
+    await harness.play(100, sleep=0.005)  # time for a note, were one left
+    await harness.quit()
+    assert GARAGE in harness.synthesizer.spoken
+    after = ("Je devais aussi vous rappeler ceci : appeler le garage.", "fr")
+    assert after not in harness.synthesizer.spoken
+
+
+async def test_a_telling_that_comes_while_the_first_waits_is_not_lost() -> None:
+    # Review of M2-08: the second telling came while the first still waited for the person
+    # to finish, was taken for a ring still playing and dropped; only the note was left.
+    harness = Harness(llm=FakeLLM("Il est dix heures."), tools=True, heard="Quelle heure est-il ?")
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await speaking(harness)
+    await harness.registry.on_event("reminders", reminder_due(for_s=0.3))
+    await asyncio.sleep(0.1)  # the first telling still waits
+    await harness.registry.on_event("reminders", reminder_due())  # its second telling
+    await asyncio.sleep(0.5)  # past the first telling's deadline
+    harness.keys.release()
+    deadline = time.monotonic() + 15  # a loaded machine runs fewer rounds per second
+    while GARAGE not in harness.synthesizer.spoken and time.monotonic() < deadline:
+        await harness.play(1, sleep=0.005)
+    await harness.play(100, sleep=0.005)
     await harness.quit()
     assert GARAGE in harness.synthesizer.spoken
     after = ("Je devais aussi vous rappeler ceci : appeler le garage.", "fr")

@@ -595,9 +595,10 @@ Decisions taken when the milestone was planned (2026-12-10):
   - grammar over memory, first sentence: −2 ms, within the 50 ms of M2-04.
 - **Tool calls**, from a third run that counts only the turn's calls (its GPU was capped at 33 W, so its stage timings are not counted; the tools run on the CPU). None took over 1 s, so no tool needs the holding phrase today. Slowest calls: `web_search` 245 ms and `weather_forecast` 231 ms (the first, which opens the HTTP client; the median is 5 ms), both against the suite's local fixed world: a real SearXNG and Open-Meteo add the network. Every other tool, over stdio, takes under 20 ms.
 - **Deviation, accepted by Ben (2026-12-11).** About 330 ms of the fast path is Kokoro synthesizing the first sentence on the CPU, and the rest is the transcription's end (~160 ms). The grammar and the tool add under 20 ms. Faster synthesis (pre-synthesized fixed confirmations, synthesis on the GPU, or a shorter silence) is left to a later ticket.
-- **Left for later (review).**
-  - After `alarm_list` alone, a present-tense claim ("je règle votre réveil pour 6 h") is not checked: the past tense can be honest after a listing, and both share `true_after`.
-  - `tests/satellite/test_talk.py::test_a_reminder_told_again_replaces_its_note` failed 3 times in 10 local full runs, a timing flake from M2-07.
+- **After review.**
+  - **A reminder's second telling was lost** when it came while the first still waited for the person to finish: it was taken for a ring still playing and dropped, and the first then left only its "after the next answer" note. The waiting telling now takes the new telling's deadline, and a finished ring leaves `_playing` at once rather than in a done callback. Found through `test_a_reminder_told_again_replaces_its_note`, which failed 3 times in 10 runs and once in CI; a new test makes the race certain.
+  - **Saying an alarm is being set** ("je règle votre réveil", "i'm setting an alarm") is its own claim, `alarm.claim_now_words`, checked even after `alarm_list`: only the past and future forms can describe a listed alarm.
+  - **More offers** in `alarm.offer_words`: "voulez-vous que je vous réveille à…", "vous voulez que je règle…", "tu veux que je…", and in English "can I set an alarm". An offer next to a claim does not hide it (the offer must contain the claim's words).
 
 **Acceptance criteria**
 - [x] The whole tool-calling suite, with every M2 plugin loaded: over 90% correct calls, traps at their level or better (`jarvis eval tools --repeat 3`). Result: 99%, traps 99%.

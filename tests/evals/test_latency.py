@@ -11,9 +11,10 @@ import pytest
 
 from jarvis.backends.fake import FakeLLM
 from jarvis.backends.power import GpuState
-from jarvis.evals import latency
+from jarvis.evals import latency, world
 from jarvis.evals.latency import LatencyRun, Measure, Request, Suite
 from jarvis.services.memory.personality import load_core
+from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.config import load_config
 from jarvis.shared.engines import (
@@ -146,9 +147,15 @@ async def test_only_the_turn_s_tool_calls_are_timed_not_the_lists_set_up_before(
         Request(kind="warm_up", input="Bonjour Jarvis."),
         Request(kind="fast", input="Lis-moi la liste de courses.", lists={"courses": ["lait"]}),
     ]
-    run = await latency.run_suite(
-        suite([r.input for r in requests], Sleeps()), requests, requests_text="x"
-    )
+    measured = suite([r.input for r in requests], Sleeps())
+    reset = measured.plugins.reset
+
+    async def reset_with_a_call(registry: ToolRegistry) -> None:  # as out of process
+        await world._call(registry, "timer_list", {"label": "all"})
+        await reset(registry)
+
+    measured.plugins.reset = reset_with_a_call  # type: ignore[method-assign]
+    run = await latency.run_suite(measured, requests, requests_text="x")
     (read,) = run.measures
     assert [name for name, _ in read.tools] == ["list_read"] and "lait" in read.answer
 
