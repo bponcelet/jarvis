@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from jarvis.services.household import commands
 from jarvis.services.household.store import Household
@@ -174,3 +175,17 @@ async def test_an_erasure_left_unfinished_can_be_run_again_by_id(tmp_path: Path)
     assert (await run(config, "erase", "Iota"))[0] == 2  # the name is gone
     code, _ = await run(config, "erase", profile.id)
     assert code == 0
+
+
+async def test_a_database_that_cannot_be_used_is_reported_without_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = configuration(tmp_path)
+
+    def locked(*args: object, **kwargs: object) -> None:
+        raise OperationalError("INSERT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(Household, "add", locked)
+    assert (await run(config, "add", "Sigma", role="adult"))[0] == 1
+    monkeypatch.setattr(Household, "open", locked)
+    assert (await run(config, "list"))[0] == 1

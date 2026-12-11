@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from jarvis.services.household import rights
 from jarvis.services.household.store import Household
@@ -218,8 +219,11 @@ async def test_a_locked_database_is_reported_and_the_erasure_goes_on(
     def busy(*args: object, **kwargs: object) -> int:
         raise sqlite3.OperationalError("database is locked")
 
+    def household_busy(*args: object, **kwargs: object) -> int:
+        raise OperationalError("DELETE", {}, Exception("database is locked"))
+
     monkeypatch.setattr(world.memory, "erase_person", busy)
-    monkeypatch.setattr(world.household, "erase", busy)
+    monkeypatch.setattr(world.household, "erase", household_busy)
     report = await rights.erase(mine, world, lang="fr")
     failed = {r.store for r in report.results if r.status == "failed"}
     assert failed == {"memory", "household"} and not report.complete

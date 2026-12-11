@@ -81,13 +81,18 @@ async def profile_command(
         return 2
     action, rest = words[0], list(words[1:])
     try:
-        home, _ = Household.open(config.database.url.get_secret_value())
+        home, migrated = Household.open(config.database.url.get_secret_value())
     except MigrationError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 1
     except SQLAlchemyError as exc:
         print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
         return 1
+    if migrated.kept is not None:
+        print(
+            f"jarvis: delete the backup by hand, it holds every profile: {migrated.kept}",
+            file=sys.stderr,
+        )
     try:
         if action == "add" and rest and role:
             if lang is not None and lang not in config.languages:

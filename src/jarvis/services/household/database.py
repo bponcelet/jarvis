@@ -18,7 +18,8 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.revision import RevisionError
 from alembic.util.exc import CommandError
-from sqlalchemy import URL, Engine, create_engine, event, make_url
+from sqlalchemy import URL, Connection, Engine, create_engine, event, make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ class MigrationError(RuntimeError):
 class Migrated:
     applied: tuple[str, ...]  # the revisions applied, oldest first
     head: str
+    # A backup that could not be deleted: it holds every profile, the operator must know.
+    kept: Path | None = None
 
 
 def open_engine(url: str) -> Engine:
@@ -74,6 +77,8 @@ def open_engine(url: str) -> Engine:
         # A write takes the write lock at once (`sqlite_begin="IMMEDIATE"`), so it waits
         # for another process instead of failing when its read snapshot goes stale.
         mode = connection.get_execution_options().get("sqlite_begin", "DEFERRED")
+        if mode not in ("DEFERRED", "IMMEDIATE", "EXCLUSIVE"):
+            raise ValueError(f"sqlite_begin: {mode!r}")
         connection.exec_driver_sql(f"BEGIN {mode}")
 
     return engine
@@ -106,15 +111,32 @@ def migrate(engine: Engine) -> Migrated:
     the backup is deleted on success, so it keeps no erased profile, and kept if a
     migration fails. A backup kept from an earlier failure is never overwritten.
 
-    On SQLite the transaction is `BEGIN IMMEDIATE` (one migrating process at a time, the
-    revision read inside it), and foreign keys are off while it runs, as SQLite requires
-    for a table rebuilt by `batch_alter_table`: otherwise dropping the old table would
-    cascade to its children. `PRAGMA foreign_key_check` must then find nothing broken.
+    An up-to-date database is only read. Otherwise, on SQLite, the transaction is
+    `BEGIN IMMEDIATE` (one migrating process at a time, the revision read again inside
+    it), and foreign keys are off while it runs, as SQLite requires for a table rebuilt by
+    `batch_alter_table`: otherwise dropping the old table would cascade to its children.
+    `PRAGMA foreign_key_check` must then find nothing broken.
+
+    Every failure is a `MigrationError`, its message free of SQL parameters.
     """
+    try:
+        return _migrate(engine)
+    except MigrationError:
+        raise
+    except (SQLAlchemyError, sqlite3.Error, OSError) as exc:
+        raise MigrationError(
+            f"the household database could not be opened or migrated ({type(exc).__name__})"
+        ) from exc
+
+
+def _migrate(engine: Engine) -> Migrated:
     config = _config()
     script = ScriptDirectory.from_config(config)
     head = script.get_current_head()
     assert head is not None  # the repository ships at least one migration
+    with engine.connect() as connection:  # a read: readers are never blocked (WAL)
+        if MigrationContext.configure(connection).get_current_revision() == head:
+            return Migrated((), head)
     sqlite = engine.dialect.name == "sqlite"
     backup: Path | None = None
     with engine.connect() as connection:
@@ -125,7 +147,7 @@ def migrate(engine: Engine) -> Migrated:
         try:
             with connection.begin():
                 current = MigrationContext.configure(connection).get_current_revision()
-                if current == head:
+                if current == head:  # another process migrated it meanwhile
                     return Migrated((), head)
                 try:
                     revisions = script.iterate_revisions(head, current or "base")
@@ -154,14 +176,29 @@ def migrate(engine: Engine) -> Migrated:
         finally:
             config.attributes.pop("connection", None)
             if sqlite:
-                raw.execute("PRAGMA foreign_keys=ON")
+                _foreign_keys_on(connection, raw)
+    left = None
     if backup is not None:
         try:
             backup.unlink(missing_ok=True)
         except OSError as exc:  # Windows: another program holds it
-            log.warning("could not delete %s (%s): delete it by hand", backup, type(exc).__name__)
+            log.warning("could not delete the backup %s (%s)", backup.name, type(exc).__name__)
+            left = backup  # shown to the operator: it holds every profile
     log.info("household database migrated to %s (%d applied)", head, len(pending))
-    return Migrated(tuple(pending), head)
+    return Migrated(tuple(pending), head, left)
+
+
+def _foreign_keys_on(connection: Connection, raw: Any) -> None:
+    """Foreign keys on again; a connection where they stay off never goes back to the
+    pool (a failed COMMIT or ROLLBACK leaves it in a transaction, where the pragma is
+    ignored without an error)."""
+    try:
+        raw.execute("PRAGMA foreign_keys=ON")
+        restored = raw.execute("PRAGMA foreign_keys").fetchone() == (1,)
+    except sqlite3.Error:
+        restored = False
+    if not restored:
+        connection.invalidate()
 
 
 def _backup(engine: Engine, current: str) -> Path | None:

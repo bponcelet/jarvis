@@ -189,10 +189,15 @@ class Household:
                 count += connection.execute(delete(schema.profile).where(row)).rowcount
         if self.engine.dialect.name == "sqlite":
             # Out of the write-ahead log too, not only out of the tables.
-            with self.engine.connect() as connection:
-                busy = connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").scalar()
+            # The rows are gone: a checkpoint that fails is only a warning.
+            try:
+                with self.engine.connect() as connection:
+                    result = connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+                    busy = result.scalar()
+            except SQLAlchemyError as exc:
+                busy = type(exc).__name__
             if busy:
-                log.warning("erased rows wait in the write-ahead log: a reader is open")
+                log.warning("erased rows wait in the write-ahead log (%s)", busy)
         self._roles.invalidate()
         return count
 

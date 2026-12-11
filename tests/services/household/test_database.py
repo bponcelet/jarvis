@@ -191,3 +191,68 @@ def test_a_database_from_a_newer_jarvis_is_named_not_a_traceback(tmp_path: Path)
     with pytest.raises(database.MigrationError, match="from_the_future, unknown"):
         database.migrate(engine)
     engine.dispose()
+
+
+def _write_locked(path: Path) -> bool:
+    """Whether another connection holds the write lock now."""
+    other = sqlite3.connect(path, timeout=0)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        return False
+    except sqlite3.OperationalError:
+        return True
+    finally:
+        other.close()
+
+
+def test_a_migration_holds_the_write_lock_and_reads_the_revision_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    locked: list[bool] = []
+    real = database.MigrationContext.get_current_revision
+
+    def spy(self: object) -> str | None:
+        locked.append(_write_locked(path))
+        return real(self)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(database.MigrationContext, "get_current_revision", spy)
+    assert database.migrate(engine).applied == ("0001",)
+    assert locked[0] is False and locked[1] is True  # a read first, then inside the lock
+    engine.dispose()
+
+
+def test_an_up_to_date_database_opens_while_another_process_writes(tmp_path: Path) -> None:
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    writer = sqlite3.connect(path)
+    writer.execute("BEGIN IMMEDIATE")  # e.g. a database browser with unsaved edits
+    try:
+        assert database.migrate(engine).applied == ()
+    finally:
+        writer.rollback()
+        writer.close()
+    engine.dispose()
+
+
+def test_a_backup_that_cannot_be_deleted_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    with sqlite3.connect(path) as raw:
+        raw.execute("UPDATE alembic_version SET version_num = 'old'")
+    monkeypatch.setattr(
+        database.ScriptDirectory, "iterate_revisions", lambda self, upper, lower: []
+    )
+
+    def held(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("held by another program")
+
+    monkeypatch.setattr(Path, "unlink", held)
+    migrated = database.migrate(engine)
+    assert migrated.kept == tmp_path / "household.before-old.sqlite3"
+    engine.dispose()

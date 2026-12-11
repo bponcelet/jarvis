@@ -88,6 +88,8 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
     url = config.database.url.get_secret_value()
     household, migrated = Household.open(url)
     applied = f", {len(migrated.applied)} migrations applied" if migrated.applied else ""
+    if migrated.kept is not None:
+        applied += f"; delete its backup by hand, it holds every profile: {migrated.kept}"
     print(
         f"Household: {len(household.profiles())} profiles in {where(make_url(url))}{applied}",
         file=out,
