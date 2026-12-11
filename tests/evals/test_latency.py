@@ -19,6 +19,8 @@ from jarvis.shared.config import load_config
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
     AudioChunk,
+    EngineUnavailableError,
+    LLMDelta,
     Transcript,
     require_capture_rate,
 )
@@ -154,6 +156,35 @@ async def test_a_request_not_heard_is_kept_without_timings() -> None:
     (measure,) = run.measures
     assert measure.heard == "" and measure.transcript_ms is None
     assert run.stats()["question"]["first_audio"]["n"] == 0
+
+
+class DownLLM:
+    """A model server that is not running."""
+
+    async def stream_chat(self, *args: object, **kwargs: object) -> AsyncIterator[LLMDelta]:
+        raise EngineUnavailableError("the LLM server is unreachable")
+        yield LLMDelta()  # pragma: no cover - an async generator
+
+
+async def test_requests_the_model_never_answered_are_reported() -> None:
+    """On 2026-12-11 the model server was down for a whole run: the questions got no
+    answer and the report said nothing (M2-05)."""
+    sleeps = Sleeps()
+    texts = [r.input for r in REQUESTS]
+    down = suite(texts, sleeps, llm=DownLLM())  # type: ignore[arg-type]
+    run = await latency.run_suite(down, REQUESTS, requests_text="x")
+    (warning,) = run.warnings
+    assert "1 of 1 requests for the model" in warning and "model server" in warning
+    assert f"WARNING: {warning}" in latency.report(run)
+
+
+def test_unheard_requests_and_fast_ones_need_no_model_answer() -> None:
+    measures = [
+        Measure("question", "q", "", ""),  # not heard: no transcript, no warning here
+        Measure("fast", "Stop.", "Stop.", "", transcript_ms=100.0),  # nothing to say
+        Measure("tool", "t", "t", "Il fait beau.", transcript_ms=100.0, first_token_ms=300.0),
+    ]
+    assert latency.answer_warnings(measures) == []
 
 
 async def test_the_gpu_is_watched_during_the_whole_run() -> None:

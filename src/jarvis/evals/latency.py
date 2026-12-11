@@ -337,6 +337,20 @@ def machine_warnings(
     return warnings
 
 
+def answer_warnings(measures: Sequence[Measure]) -> list[str]:
+    """Requests heard but never answered by the model: its server was down, and their
+    timings are missing (on 2026-12-11 a whole run went by without a word of it). The fast
+    path needs no model, and a request not heard has its own mark ("x")."""
+    asked = [m for m in measures if m.kind != "fast" and m.transcript_ms is not None]
+    silent = [m for m in asked if m.first_token_ms is None]
+    if not silent:
+        return []
+    return [
+        f"{len(silent)} of {len(asked)} requests for the model got no answer: is the model "
+        "server running? Their timings are missing"
+    ]
+
+
 class _GpuWatch:
     """The busiest sample while warming up, and the lowest power limit of the whole run."""
 
@@ -403,7 +417,10 @@ async def run_suite(
         power_scheme=scheme,
         gpu=asdict(gpu.busiest) if gpu.busiest is not None else None,
         gpu_limit_w=gpu.lowest_limit_w,
-        warnings=machine_warnings(scheme, gpu.busiest, gpu.lowest_limit_w),
+        warnings=[
+            *machine_warnings(scheme, gpu.busiest, gpu.lowest_limit_w),
+            *answer_warnings(measures),
+        ],
     )
 
 
