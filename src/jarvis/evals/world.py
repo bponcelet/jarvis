@@ -86,9 +86,9 @@ class WorldServer:
         self._http.server_close()
 
 
-# Plugins whose state each case sets (running timers, remembered facts): they run in this
+# Plugins whose state each case sets (running timers, remembered facts, lists): they run in this
 # process, on the case's own `Timers` and `FactStore`, never on the household's files.
-SET_BY_CASE = frozenset({"memory", "time_and_timers"})
+SET_BY_CASE = frozenset({"lists", "memory", "time_and_timers"})
 
 
 class EvalPlugins:

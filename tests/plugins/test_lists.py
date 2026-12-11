@@ -1,0 +1,298 @@
+"""Shared lists (ticket M2-05): add, read and remove, filled by everyone."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from jarvis.plugins.lists import MAX_ITEMS, MAX_LISTS, create
+from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext
+from jarvis.shared.config import JarvisConfig, LLMSettings
+from jarvis.shared.events import ToolStatus
+
+CONFIG = JarvisConfig(llm=LLMSettings(model="m"))
+
+
+def context(profile_id: str | None = None, lang: str = "fr") -> ToolContext:
+    return ToolContext(call_id="call_1", conversation_id="c", profile_id=profile_id, lang=lang)
+
+
+class Lists:
+    """The plugin's handlers, called as the registry would."""
+
+    def __init__(self, services: PluginServices) -> None:
+        self.services = services
+        self.tools: Mapping[str, Handler] = create(services)
+
+    async def add(self, item: str, name: str = "courses", **kw: Any) -> Any:
+        return await self.tools["list.add"]({"list": name, "item": item}, context(**kw))
+
+    async def read(self, name: str = "courses", **kw: Any) -> Any:
+        return await self.tools["list.read"]({"list": name}, context(**kw))
+
+    async def remove(self, item: str, name: str = "courses", **kw: Any) -> Any:
+        return await self.tools["list.remove"]({"list": name, "item": item}, context(**kw))
+
+    async def items(self, name: str = "courses") -> list[str]:
+        return list((await self.read(name)).data["items"])
+
+    async def close(self) -> None:
+        for stop in self.services.on_stop:
+            await stop()
+
+
+@pytest.fixture
+async def lists() -> AsyncIterator[Lists]:
+    plugin = Lists(PluginServices(config=CONFIG))
+    yield plugin
+    await plugin.close()
+
+
+async def test_an_item_is_added_and_confirmed_from_the_locales(lists: Lists) -> None:
+    outcome = await lists.add("du lait")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "Ajouté à la liste courses : lait."
+    assert await lists.items() == ["lait"]
+
+
+async def test_reading_returns_data_for_the_model(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("des œufs")
+    outcome = await lists.read()
+    assert outcome.status is ToolStatus.DONE and outcome.speech is None
+    assert outcome.data == {
+        "list": "courses",
+        "exists": True,
+        "items": ["lait", "œufs"],
+        "lists": ["courses"],
+    }
+
+
+@pytest.mark.parametrize(
+    "name", ["la liste de courses", "liste des courses", "Courses", "les courses", "course"]
+)
+async def test_a_list_has_one_name_however_it_is_said(lists: Lists, name: str) -> None:
+    await lists.add("lait")
+    await lists.add("pain", name)
+    assert await lists.items() == ["lait", "pain"]
+    assert (await lists.read()).data["lists"] == ["courses"]
+
+
+async def test_lists_are_created_on_first_use_and_kept_apart(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("réparer le vélo", "tâches")
+    assert await lists.items() == ["lait"]
+    assert await lists.items("tâches") == ["réparer le vélo"]
+    assert (await lists.read("tâches")).data["lists"] == ["courses", "tâches"]
+
+
+async def test_an_unknown_list_is_read_as_missing(lists: Lists) -> None:
+    await lists.add("lait")
+    outcome = await lists.read("bricolage")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.data == {"list": "bricolage", "exists": False, "items": [], "lists": ["courses"]}
+
+
+@pytest.mark.parametrize("again", ["lait", "du lait", "Lait", "le lait"])
+async def test_the_same_item_twice_is_kept_once(lists: Lists, again: str) -> None:
+    await lists.add("lait")
+    outcome = await lists.add(again)
+    assert outcome.status is ToolStatus.DONE  # it is on the list: what was asked holds
+    assert outcome.speech == "Il y a déjà lait sur la liste courses."
+    assert await lists.items() == ["lait"]
+
+
+async def test_a_plural_is_the_same_item(lists: Lists) -> None:
+    await lists.add("œuf")
+    await lists.add("des oeufs")
+    assert await lists.items() == ["œuf"]
+
+
+async def test_removing_an_item(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("pain")
+    outcome = await lists.remove("le lait")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "Retiré de la liste courses : lait."
+    assert await lists.items() == ["pain"]
+
+
+async def test_removal_matches_approximately(lists: Lists) -> None:
+    await lists.add("lait demi-écrémé")
+    await lists.add("pain")
+    outcome = await lists.remove("le lait")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "Retiré de la liste courses : lait demi-écrémé."
+    assert await lists.items() == ["pain"]
+
+
+async def test_removal_forgives_a_misheard_word(lists: Lists) -> None:
+    await lists.add("yaourts")
+    outcome = await lists.remove("yahourt")
+    assert outcome.status is ToolStatus.DONE
+    assert await lists.items() == []
+
+
+async def test_an_exact_match_wins_over_longer_items(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("lait d'amande")
+    await lists.remove("lait")
+    assert await lists.items() == ["lait d'amande"]
+
+
+async def test_an_ambiguous_removal_asks_instead_of_guessing(lists: Lists) -> None:
+    await lists.add("lait demi-écrémé")
+    await lists.add("lait d'amande")
+    outcome = await lists.remove("le lait")
+    assert outcome.status is ToolStatus.FAILED  # nothing removed
+    assert outcome.speech == (
+        "Sur la liste courses, il y a lait demi-écrémé et lait d'amande. Lequel dois-je retirer ?"
+    )
+    assert await lists.items() == ["lait demi-écrémé", "lait d'amande"]
+
+
+async def test_removing_what_is_not_there_fails(lists: Lists) -> None:
+    await lists.add("lait")
+    outcome = await lists.remove("chocolat")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Je ne trouve pas chocolat sur la liste courses."
+    assert await lists.items() == ["lait"]
+
+
+async def test_removal_looks_in_the_other_lists_when_the_named_one_lacks_it(
+    lists: Lists,
+) -> None:
+    await lists.add("lait")
+    await lists.add("vélo", "tâches")
+    outcome = await lists.remove("vélo", "courses")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "Retiré de la liste tâches : vélo."
+    assert await lists.items("tâches") == []
+
+
+async def test_removal_from_no_list_at_all(lists: Lists) -> None:
+    outcome = await lists.remove("lait", "bricolage")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Je ne trouve lait sur aucune liste."
+
+
+async def test_who_added_an_item_is_kept_and_exported(lists: Lists) -> None:
+    await lists.add("lait", profile_id="p_parent")
+    await lists.add("pain", profile_id="p_teen")
+    outcome = await lists.tools["list.export"]({"profile_id": "p_parent"}, context())
+    assert outcome.status is ToolStatus.DONE
+    (exported,) = outcome.data["items"]
+    assert exported["list"] == "courses" and exported["item"] == "lait"
+    assert exported["added_by"] == "p_parent" and exported["added_at"].endswith("+00:00")
+
+
+async def test_erasure_removes_the_persons_items_only(lists: Lists) -> None:
+    await lists.add("lait", profile_id="p_parent")
+    await lists.add("pain", profile_id="p_teen")
+    await lists.add("vélo", "tâches", profile_id="p_parent")
+    outcome = await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
+    assert outcome.status is ToolStatus.DONE
+    assert await lists.items() == ["pain"]
+    assert (await lists.read()).data["lists"] == ["courses"]  # an emptied list goes too
+
+
+async def test_until_voices_are_recognised_items_without_author_are_everyones(
+    lists: Lists,
+) -> None:
+    """Profiles come with M3: until then an item has no known author, and the export and
+    erasure of anyone cover it, as for timers."""
+    await lists.add("lait")
+    exported = await lists.tools["list.export"]({"profile_id": "p_parent"}, context())
+    assert [entry["item"] for entry in exported.data["items"]] == ["lait"]
+    await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
+    assert await lists.items() == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"list": "courses"}, {"list": "courses", "item": ""}, {"list": "", "item": "lait"},
+     {"list": "courses", "item": "x" * 81}, {"list": "x" * 41, "item": "lait"}],
+)  # fmt: skip
+async def test_bad_arguments_are_refused(lists: Lists, arguments: dict[str, Any]) -> None:
+    with pytest.raises((ValidationError, ValueError)):
+        await lists.tools["list.add"](arguments, context())
+    assert (await lists.read()).data["lists"] == []
+
+
+async def test_a_determiner_alone_is_no_item(lists: Lists) -> None:
+    assert (await lists.add("le")).status is ToolStatus.FAILED
+    assert (await lists.remove("le")).status is ToolStatus.FAILED
+    assert (await lists.read()).data["lists"] == []
+
+
+@pytest.mark.parametrize("unnamed", ["la liste", "liste", "la liste de"])
+async def test_an_unnamed_list_is_the_only_one_there_is(lists: Lists, unnamed: str) -> None:
+    await lists.add("lait")
+    outcome = await lists.add("pain", unnamed)
+    assert outcome.speech == "Ajouté à la liste courses : pain."
+    assert (await lists.read(unnamed)).data["items"] == ["lait", "pain"]
+
+
+async def test_an_unnamed_list_among_several_is_asked(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("vélo", "tâches")
+    outcome = await lists.add("pain", "la liste")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Sur quelle liste dois-je l'ajouter ?"
+    read = await lists.read("la liste")
+    assert read.data == {"list": "", "exists": False, "items": [], "lists": ["courses", "tâches"]}
+
+
+async def test_without_any_list_an_unnamed_one_is_asked(lists: Lists) -> None:
+    outcome = await lists.add("pain", "la liste")
+    assert outcome.speech == "Sur quelle liste dois-je l'ajouter ?"
+    assert (await lists.read()).data["lists"] == []
+
+
+async def test_removing_from_an_unnamed_list_searches_them_all(lists: Lists) -> None:
+    """In the suite, "Supprime le vélo de la liste" got `list: "la liste"` (M2-05)."""
+    await lists.add("lait")
+    await lists.add("réparer le vélo", "tâches")
+    outcome = await lists.remove("le vélo", "la liste")
+    assert outcome.speech == "Retiré de la liste tâches : réparer le vélo."
+
+
+async def test_a_full_list_says_so(lists: Lists) -> None:
+    for number in range(MAX_ITEMS):
+        await lists.add(f"article {number}")
+    outcome = await lists.add("lait")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "La liste courses est pleine : retirez d'abord quelque chose."
+    assert len(await lists.items()) == MAX_ITEMS
+
+
+async def test_the_number_of_lists_is_bounded(lists: Lists) -> None:
+    for number in range(MAX_LISTS):
+        await lists.add("lait", f"liste {number}")
+    outcome = await lists.add("lait", "encore une")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "J'ai déjà trop de listes pour en commencer une autre."
+
+
+async def test_english(lists: Lists) -> None:
+    outcome = await lists.add("some milk", "the shopping list", lang="en")
+    assert outcome.speech == "Added to the shopping list: milk."
+    assert (await lists.read("shopping", lang="en")).data["items"] == ["milk"]
+    removed = await lists.remove("the milk", "shopping", lang="en")
+    assert removed.speech == "Removed from the shopping list: milk."
+
+
+async def test_lists_are_kept_in_the_plugins_folder(tmp_path: Path) -> None:
+    first = Lists(PluginServices(config=CONFIG, data_dir=tmp_path))
+    await first.add("lait", profile_id="p_parent")
+    await first.close()
+    assert (tmp_path / "lists.sqlite3").exists()
+    second = Lists(PluginServices(config=CONFIG, data_dir=tmp_path))
+    try:
+        assert await second.items() == ["lait"]
+    finally:
+        await second.close()

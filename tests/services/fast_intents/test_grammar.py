@@ -288,9 +288,107 @@ def test_a_pattern_naming_an_unknown_word_list_is_refused(tmp_path: Path) -> Non
         load_grammar("xx", tmp_path)
 
 
+def test_a_word_list_whose_name_yaml_reads_as_a_boolean_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "xx").mkdir()
+    (tmp_path / "xx" / "fast_intents.yaml").write_text(
+        "words:\n  on: 'to|on'\nintents: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(GrammarError, match="quote"):
+        load_grammar("xx", tmp_path)
+
+
 def test_a_broken_grammar_leaves_the_request_to_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(lang: str) -> None:
         raise GrammarError("broken")
 
     monkeypatch.setattr("jarvis.services.fast_intents.grammar.load_grammar", broken)
     assert match("Quelle heure est-il ?", "fr", "Jarvis") is None
+
+
+# --- Shared lists (M2-05) -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("question", "arguments"),
+    [
+        ("Ajoute du lait à la liste de courses.", {"item": "lait", "list": "courses"}),
+        ("Jarvis, ajoute des œufs à la liste des courses", {"item": "œufs", "list": "courses"}),
+        ("Rajoute du pain sur la liste de courses", {"item": "pain", "list": "courses"}),
+        ("Mets des piles sur la liste des courses", {"item": "piles", "list": "courses"}),
+        ("Ajoute lait demi-écrémé à la liste de courses",
+         {"item": "lait demi écrémé", "list": "courses"}),
+        ("Ajoute 6 œufs à la liste de courses", {"item": "6 œufs", "list": "courses"}),
+        ("Ajoute réparer le vélo à la liste des tâches",
+         {"item": "réparer le vélo", "list": "tâches"}),
+        ("Peux-tu ajouter du beurre à ma liste de courses ?",
+         {"item": "beurre", "list": "courses"}),
+        ("Note du dentifrice sur la liste de courses", {"item": "dentifrice", "list": "courses"}),
+        ("Ajoute de l'huile d'olive à la liste de courses",
+         {"item": "huile d'olive", "list": "courses"}),
+    ],
+)  # fmt: skip
+def test_french_list_add(question: str, arguments: dict[str, Any]) -> None:
+    assert call(question) == ("list.add", arguments)
+
+
+@pytest.mark.parametrize(
+    ("question", "name"),
+    [
+        ("Qu'est-ce qu'il y a sur la liste de courses ?", "courses"),
+        ("Qu'y a-t-il sur la liste des courses ?", "courses"),
+        ("Il y a quoi sur la liste de courses ?", "courses"),
+        ("Lis-moi la liste des courses.", "courses"),
+        ("Jarvis, relis-moi la liste des tâches", "tâches"),
+        ("Qu'est-ce qu'il y a sur ma liste de courses ?", "courses"),
+        ("Qu'est-ce qu'il y a sur la liste de choses à faire ?", "choses à faire"),
+    ],
+)
+def test_french_list_read(question: str, name: str) -> None:
+    assert call(question) == ("list.read", {"list": name})
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "J'ai une longue liste de choses à faire.",
+        "Ajoute du sel à la sauce.",
+        "Ajoute ça à la liste de courses.",
+        "Ajoute du lait et des œufs à la liste de courses.",
+        "Ajoute du lait à la liste.",
+        "Ajoute du lait aux courses.",
+        "Ajoute une minute au minuteur.",
+        "Donne-moi la liste des capitales européennes.",
+        "Fais-moi une liste de courses pour un gâteau.",
+        "Lis-moi la liste des ingrédients de la recette de la tarte.",
+        "Enlève le lait de la liste de courses.",
+        "Ajoute du lait à la liste de courses de",
+        "Ajoute à la liste de courses.",
+        "Ajoute le pain que j'ai oublié hier soir à la liste de courses.",
+    ],
+)
+def test_list_near_misses_go_to_the_model(question: str) -> None:
+    assert call(question) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Add milk to the shopping list.", ("list.add", {"item": "milk", "list": "shopping"})),
+        ("Put some bread on the shopping list",
+         ("list.add", {"item": "bread", "list": "shopping"})),
+        ("Add batteries to my to-do list", ("list.add", {"item": "batteries", "list": "to do"})),
+        ("What's on the shopping list?", ("list.read", {"list": "shopping"})),
+        ("Read me the shopping list", ("list.read", {"list": "shopping"})),
+    ],
+)  # fmt: skip
+def test_english_lists(question: str, expected: tuple[str, dict[str, Any]]) -> None:
+    assert call(question, "en") == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["I have a long list of things to do.", "Add milk and eggs to the shopping list.",
+     "Add that to the list."],
+)  # fmt: skip
+def test_english_list_near_misses(question: str) -> None:
+    assert call(question, "en") is None

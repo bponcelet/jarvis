@@ -8,7 +8,7 @@ Each manifest says, in `capability`, what the plugin lets Jarvis do, in every la
 
 A tool may give `examples`: requests it answers, per language. They are never shown to the model; with more tools than the budget of 8, they help choose the tools of a turn (ticket M2-01). Write requests a family would say, not the evaluation cases.
 
-**Each plugin is an MCP server in its own process** ([ADR 0018](../docs/adr/0018-plugins-own-their-state.md), tickets M2-02 and M2-03): weather, web search, the timers and the memory.
+**Each plugin is an MCP server in its own process** ([ADR 0018](../docs/adr/0018-plugins-own-their-state.md), tickets M2-02 and M2-03): weather, web search, the timers, the memory and the lists (M2-05).
 
 - **Manifest.** `transport: stdio`, with the `command` that starts it: `[python, -m, jarvis.plugins.<id>]`. `python` is Jarvis's own interpreter.
 - **Module.** The plugin's module keeps its factory, the `entry` "module:function", which returns one handler per tool. It ends with `main("<id>", create)` from `jarvis.services.tool_hub.serve`, which serves those handlers over stdio.

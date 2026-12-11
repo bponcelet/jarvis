@@ -17,6 +17,7 @@ from jarvis.shared.i18n import (
     load_catalog,
     mentions,
     placeholders,
+    spoken_list,
     t,
 )
 
@@ -223,3 +224,10 @@ def test_mentions_uses_the_language_of_the_request() -> None:
 )
 def test_is_phrase_takes_the_whole_utterance(text: str, expected: bool) -> None:
     assert is_phrase(text, "intent.yes", "fr") is expected
+
+
+def test_a_spoken_list_joins_the_last_two_with_and() -> None:
+    assert spoken_list([], "fr") == ""
+    assert spoken_list(["lait"], "fr") == "lait"
+    assert spoken_list(["lait", "pain", "œufs"], "fr") == "lait, pain et œufs"
+    assert spoken_list(["milk", "bread"], "en") == "milk and bread"

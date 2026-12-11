@@ -1,0 +1,98 @@
+id: lists
+version: 0.1.0
+scope: household            # the family's lists; each item keeps who added it
+transport: stdio            # its own process, an MCP server (ADR 0018)
+command: [python, -m, jarvis.plugins.lists]
+entry: jarvis.plugins.lists:create   # the same handlers, for tests
+secrets: []
+config: []
+capability:                 # what Jarvis is told it can do, per language (M1-15)
+  fr: tenir les listes partagées, comme celle des courses
+  en: keep shared lists, such as the shopping list
+tools:
+  - name: list.add
+    description: >-
+      Add one item to a household list, such as the shopping list or the to-do list.
+      The list is created if it does not exist. Call it once per item.
+    examples:               # help choose the tools of a turn, never shown (M2-01)
+      fr: [Ajoute du lait à la liste de courses, Mets du pain sur la liste, Note les piles dans les courses]
+      en: [Add milk to the shopping list, Put bread on the list]
+    category: lists
+    side_effect: reversible # list.remove undoes it
+    egress: []
+    parameters:
+      type: object
+      properties:
+        list:
+          type: string
+          description: >-
+            The list's name in one or two words of the user's language, e.g. "courses"
+            or "tâches". For food or things to buy, the shopping list.
+        item:
+          type: string
+          description: >-
+            One item, in a few words of the user's language, e.g. "lait" or "piles AA".
+      required: [list, item]
+  - name: list.read
+    description: >-
+      Read a household list, when the user asks what is on it. Never call it to check
+      an item you just added or removed: that is confirmed already.
+    examples:
+      fr: [Qu'y a-t-il sur la liste de courses, Lis-moi la liste des tâches]
+      en: [What's on the shopping list, Read me the to-do list]
+    category: lists
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        list:
+          type: string
+          description: The list's name in one or two words, e.g. "courses".
+      required: [list]
+  - name: list.remove
+    description: >-
+      Remove one item from a household list, when the user asks to take it off.
+    examples:
+      fr: [Enlève le lait de la liste, Retire les piles des courses, On a acheté le pain]
+      en: [Take milk off the list, Remove the batteries from the shopping list]
+    category: lists
+    side_effect: reversible # list.add puts it back
+    egress: []
+    parameters:
+      type: object
+      properties:
+        list:
+          type: string
+          description: >-
+            The list's name in one or two words, e.g. "courses"; the shopping list
+            when the user does not say.
+        item:
+          type: string
+          description: The item to remove, as the user said it.
+      required: [list, item]
+  - name: list.export
+    description: The items the person added, for the right to their data (spec, section 6).
+    hidden: true            # called by the console (M6), never offered to the model
+    category: lists
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is exported.}
+      required: [profile_id]
+  - name: list.erase
+    description: Erase the items the person added, for the right to erasure (spec, section 6).
+    hidden: true            # irreversible: `policy` asks for a confirmation (M3)
+    category: lists
+    side_effect: irreversible
+    egress: []
+    parameters:
+      type: object
+      properties:
+        profile_id: {type: string, description: The person whose data is erased.}
+      required: [profile_id]
+notes: >
+  The lists are kept in data/plugins/lists/lists.sqlite3. No tool deletes a whole list
+  (M3). Items are never logged.

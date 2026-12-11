@@ -563,11 +563,21 @@ def test_in_process_takes_plugin_ids_not_a_string() -> None:
 
 
 def test_hidden_tools_neither_count_for_nor_go_through_the_selection() -> None:
-    # Eight tools the model may be offered: no embeddings to load (review of M2-03).
+    # Eight tools the model may be offered: no embeddings to load (review of M2-03). The
+    # lists (M2-05) are left out: with them, the selection chooses (the next test).
     config = JarvisConfig(llm=LLMSettings(model="m"))
-    tools = ToolRegistry.load(PluginServices(config=config), embedder=FakeEmbedder())
+    tools = ToolRegistry.load(
+        PluginServices(config=config), embedder=FakeEmbedder(), without=("lists",)
+    )
     assert len(tools.specs(None)) <= MAX_TOOLS < len(tools.names())  # no process started
     assert not tools.chooses
+
+
+def test_with_the_lists_the_selection_chooses_the_tools() -> None:
+    config = JarvisConfig(llm=LLMSettings(model="m"))
+    tools = ToolRegistry.load(PluginServices(config=config), embedder=FakeEmbedder())
+    assert len(tools.specs(None)) > MAX_TOOLS  # hidden tools still left out
+    assert tools.chooses
 
 
 def test_erasing_timers_waits_for_a_confirmation() -> None:

@@ -347,14 +347,41 @@ Decisions taken when the milestone was planned (2026-12-10):
 - **Fast path.** The grammar covers "ajoute X à la liste Y" and reading a list.
 - **Later.** Telegram and the console will read the same lists (M6).
 
+**What changed**
+- **Plugin `lists`** (`src/jarvis/plugins/lists.py`, `plugins/lists/manifest.yaml`): an MCP server over stdio, like the others. Its lists are in `data/plugins/lists/lists.sqlite3`.
+  - A list is created when its first item is added. The tables follow the spec's data model (`list`, `list_item`); each item keeps who added it and when.
+  - Names and items are compared loosely: "la liste de courses", "les courses" and "course" are one list; "du lait" and "Lait" one item. The words removed for that are in the locales (`list.name_prefixes`, `list.name_suffixes`, `list.determiners`).
+  - The same item twice is kept once, and said to be there already.
+  - `list.remove` takes the same item first; then the items holding all its words, or held in it ("le lait" for "lait demi-écrémé"); then a near spelling ("yahourt"). With two candidates it names them and asks which, removing nothing (`failed`, with that question as its speech). When the named list lacks the item and one other list has it, it removes it from that one.
+  - Bounds: 100 items per list, 20 lists.
+  - Hidden `list.export` and `list.erase`: the items the person added. Until voices are recognised (M3), an item has no known author, so it is part of everyone's export and erasure, as for timers. An emptied list goes with its last item.
+  - A damaged file is kept, unlike the timers': the plugin fails to start rather than lose the family's lists.
+- **`policy`.** A `lists` category: allowed for every role but guests (spec, section 7: guests get timers only).
+- **Fast path.** The grammar's name slots are now `{label}`, `{list}` and `{item}`, each with its rules in the grammar file (`labels`, `lists`, `items`): determiners, words that make a sentence, last words, length, and whether figures are allowed ("6 œufs").
+  - French: "ajoute|rajoute|mets|note X à|sur la|ma|notre liste (de) Y", and "qu'est-ce qu'il y a|qu'y a-t-il|il y a quoi sur la liste Y", "lis-moi la liste Y". English: "add X to the Y list", "what's on the Y list", "read me the Y list".
+  - One item per request: "du lait et des œufs" goes to the model, which makes one call per item. Removals go to the model.
+  - `list.read` is said from `list.items`, `list.items_more` (beyond 10 items), `list.empty` and `list.no_list`. `jarvis.shared.i18n.spoken_list` joins "lait, pain et œufs" with the language's `and`.
+  - A word list whose name YAML reads as a boolean (`on`, `yes`) is refused with a clear message.
+- **Tool selection.** With the lists, Jarvis has 11 tools for the model, beyond the budget of 8: from now on each turn chooses its tools by embeddings (M2-01). The list decoys of the selection suite are gone, since the real tools exist.
+- **A list without a name.** The model sometimes passes "la liste" alone ("Supprime le vélo de la liste"). Adding or reading then uses the only list there is, and asks which otherwise (`list.which_list`); a removal searches every list.
+- **Tool-calling suite.** 28 `lists` cases. A case may hold `lists` (set up through `list.add` before the request, not counted), and `expect.status: failed` when the tool must refuse (the ambiguous removal). The lists plugin runs in process there, empty for each case.
+
+**Measurements** (`gemma4:26b`, 3 runs each)
+- **Whole suite**, with the lists and so with the tools chosen by embeddings: 99% (1011/1023), traps 97%. Every failure outside the lists is one `main` already had on 2026-12-10 (two chat traps, "Combien de temps pour le gâteau ?", a web answer quoting a phone number). Chat 98%, memory 100%, time 100%, timers 98%, weather 100%, web 99%.
+- **Lists**: 98% in that run. The two failures led to changes:
+  - "Supprime le vélo de la liste": the model passed "la liste" as the name, which the plugin refused. Fixed (above).
+  - "Donne-moi une liste d'idées de cadeaux…" got a web search, as "Quelle est la liste des ingrédients pour une pâte à crêpes ?" did in an earlier run. A web search is fine there (the `web` cases search recipes): those two traps now forbid the list tools only.
+  - After these changes: lists 100% (84/84), traps 100%; 24 of the 84 runs answered without the model.
+- **Latency.** Not measured yet: the GPU was limited to 33 W again at the end of the session. Choosing the tools adds an embedding of the request to each model turn.
+
 **Acceptance criteria**
-- [ ] Unit tests:
+- [x] Unit tests (`tests/plugins/test_lists.py`):
   - add, read and remove, including an approximate removal and an ambiguous one;
   - several lists;
   - the same item added twice;
   - export and erase.
-- [ ] Grammar tests for the fast-path forms; near misses go to the model.
-- [ ] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire").
+- [x] Grammar tests for the fast-path forms; near misses go to the model.
+- [x] Suite cases above 90%, including traps ("j'ai une longue liste de choses à faire"). Result: 100% (84/84), traps 100%.
 
 ## M2-06 — Alarms and wake-ups
 

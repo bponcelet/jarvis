@@ -60,6 +60,9 @@ def case(**fields: Any) -> Case:
     fields.setdefault("category", "timers")
     fields.setdefault("input", "Pense à un minuteur de dix minutes pour les pâtes")
     fields.setdefault("expect", {"tool": "timer.start", "arguments": {"minutes": 10}})
+    # No embedder here: beyond 8 tools the first loaded are offered, and the lists (M2-05)
+    # would push the web search out. Only the lists' cases load them.
+    fields.setdefault("without_plugins", [] if fields["category"] == "lists" else ["lists"])
     return Case.model_validate(fields)
 
 
@@ -155,6 +158,16 @@ def test_texts_match_as_whole_words_and_lists_give_the_right_values(
 def test_a_failed_call_of_the_expected_tool_fails() -> None:
     calls = [Call("timer.start", {"minutes": 10}, "failed")]
     assert judge(case(), calls, "") == (False, "timer.start did not succeed: failed")
+
+
+def test_a_case_may_expect_the_tool_to_refuse() -> None:
+    """An ambiguous removal asks instead of guessing (M2-05): the call fails on purpose."""
+    one = case(expect={"tool": "timer.start", "status": "failed"})
+    assert judge(one, [Call("timer.start", {"minutes": 10}, "failed")], "")[0]
+    assert judge(one, started(minutes=10), "") == (
+        False,
+        "timer.start: expected failed, got done",
+    )
 
 
 def test_a_missing_tool_fails() -> None:
@@ -278,6 +291,18 @@ async def test_running_timers_are_listed() -> None:
     outcome, llm = await run(listing, call("timer_list", label="pâtes"), say("Dix minutes."))
     assert outcome.passed and outcome.calls[0].status == "done"
     assert "pâtes" in llm.seen(1)
+
+
+async def test_a_case_starts_with_its_lists() -> None:
+    removal = case(
+        category="lists",
+        input="Enlève le lait de la liste de courses",
+        expect={"tool": "list.remove", "status": "failed", "say": ["demi-écrémé", "amande"]},
+        lists={"courses": ["lait demi-écrémé", "lait d'amande"]},
+    )
+    outcome, _ = await run(removal, call("list_remove", list="courses", item="lait"))
+    assert outcome.passed, outcome.reason
+    assert [c.tool for c in outcome.calls] == ["list.remove"]  # the lists set up: not counted
 
 
 async def test_a_tool_not_available_yet_is_skipped() -> None:

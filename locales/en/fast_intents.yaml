@@ -13,12 +13,29 @@ words:
   cancel: "cancel|stop|delete|remove|kill|turn off|clear"
   the: "the|my|that|this"
   warn: "let me know|tell me|warn me|ring|beep|remind me"
+  add: "add|put|write|stick"
+  onto: "to|on|onto"
+  my: "the|my|our"
+  whats_on: "what' s|what is|whats"
 
 labels:
   determiners: "the|a|an|my|your|our|his|her|their"
   not_words: "when|if|until|before|after|while|that|i|i'|you|you'|it|it'|is|be|we|we'|they|they'|me|us|him|them|timer|timers"
   not_last: "of|for|to|and|or|the|a|an"
   max_words: 3
+
+lists:
+  determiners: "the|my|our"
+  not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|of"
+  not_last: "for|and|or|the|a|an"
+  max_words: 3
+
+items:
+  determiners: "some more|some|more|a|an|the|my|our"
+  not_words: "i|i'|you|you'|it|it'|that|this|we|they|me|us|them|and|or|list|when|if"
+  not_last: "of|for|to|and|or|with|the|a|an"
+  max_words: 4
+  figures: true
 
 durations:
   numbers:
@@ -105,3 +122,10 @@ intents:
       - "what is the time [now]"
       - "(do you have|have you got) the time"
       - "[{can}] tell me the time"
+  list.add:
+    patterns:
+      - "[{can}] {add} {item} {onto} {my} {list} (list|lists)"
+  list.read:
+    patterns:
+      - "[and] {whats_on} on {my} {list} (list|lists)"
+      - "[{can}] read [me] {my} {list} (list|lists)"

@@ -1,0 +1,358 @@
+"""Shared lists (ticket M2-05): groceries, chores, filled by voice by everyone.
+
+The lists belong to the household and live in this plugin's own file, `lists.sqlite3`
+in its folder (ADR 0018). A list is created when its first item is added; no tool
+deletes a whole list (M3). Each item keeps who added it, for the right to one's data.
+
+Adding and removing confirm themselves from the locales, and only once done (AGENTS
+rules 6 and 8). Reading goes back to the model as data, or to the fast path's template.
+
+Names are compared loosely: "la liste de courses", "les courses" and "course" are one
+list, "du lait" and "lait" one item. A removal matches approximately ("le lait" finds
+"lait demi-écrémé"); with two candidates it asks which, and removes nothing.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+import sqlite3
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
+from jarvis.shared.events import ToolStatus
+from jarvis.shared.i18n import spoken_list, t
+
+MAX_ITEMS = 100  # per list: what a family says aloud, with room to spare
+MAX_LISTS = 20
+FUZZY = 0.8  # how close a misheard item must be ("yahourt" for "yaourts")
+
+_QUOTES = (chr(0x2019), chr(0x2018), chr(0x2BC))  # typographic apostrophes
+_APOSTROPHES = str.maketrans(dict.fromkeys(_QUOTES, "'"))
+_LIGATURES = str.maketrans({"œ": "oe", "æ": "ae"})
+# A word; an apostrophe ends it ("d'amande" is "d'", "amande"); a hyphen separates.
+_WORD = re.compile(r"[^\W_]+['" + "".join(_QUOTES) + "]?")
+
+
+class _Item(BaseModel):
+    list: str = Field(min_length=1, max_length=40)
+    item: str = Field(min_length=1, max_length=80)
+
+
+class _List(BaseModel):
+    list: str = Field(min_length=1, max_length=40)
+
+
+class _Person(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=64)
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: int
+    list_id: int
+    text: str
+    key: str
+    added_by: str | None
+    added_at: str
+
+
+@dataclass(frozen=True)
+class Named:
+    """A list's name as first said ("courses"), and the key it is found by."""
+
+    id: int
+    name: str
+    key: str
+
+
+def create(services: PluginServices) -> Mapping[str, Handler]:
+    store = ListStore(services.data_dir / "lists.sqlite3" if services.data_dir else ":memory:")
+
+    async def close() -> None:
+        store.close()
+
+    services.on_stop.append(close)
+
+    async def list_add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        args = _Item.model_validate(arguments)
+        lang = context.lang
+        name, text = list_name(args.list, lang), item_text(args.item, lang)
+        if not text:  # "le", a determiner alone
+            return ToolOutcome(ToolStatus.FAILED, "no item")
+        named = store.find(key(name)) if name else _only(store.lists())
+        if named is None and not name:  # "ajoute du lait à la liste", lists or none
+            return _failed("no list named", t("list.which_list", lang))
+        if named is None:
+            if len(store.lists()) >= MAX_LISTS:
+                return _failed("too many lists", t("list.too_many", lang))
+            named = store.create(name, key(name))
+        entries = store.entries(named.id)
+        same = [entry for entry in entries if entry.key == key(text)]
+        if same:
+            said = t("list.already", lang, list=named.name, item=same[0].text)
+            return ToolOutcome(ToolStatus.DONE, "already on the list", speech=said)
+        if len(entries) >= MAX_ITEMS:
+            return _failed("list full", t("list.full", lang, list=named.name))
+        store.add(named.id, text, key(text), context.profile_id, services.clock())
+        said = t("list.added", lang, list=named.name, item=text)
+        return ToolOutcome(ToolStatus.DONE, "item added", speech=said)
+
+    async def list_read(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        args = _List.model_validate(arguments)
+        name = list_name(args.list, context.lang)
+        # "la liste" alone: the only one there is; else the model gets the lists' names.
+        named = store.find(key(name)) if name else _only(store.lists())
+        items = [] if named is None else [entry.text for entry in store.entries(named.id)]
+        data = {
+            "list": name if named is None else named.name,
+            "exists": named is not None,
+            "items": items,
+            "lists": [other.name for other in store.lists()],
+        }
+        return ToolOutcome(ToolStatus.DONE, f"{len(items)} items", data)
+
+    async def list_remove(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        args = _Item.model_validate(arguments)
+        lang = context.lang
+        name, text = list_name(args.list, lang), item_text(args.item, lang)
+        if not text:
+            return ToolOutcome(ToolStatus.FAILED, "no item")
+        named = store.find(key(name)) if name else None  # unnamed: every list is searched
+        found: Sequence[Entry] = matches(store.entries(named.id), text) if named else ()
+        if not found:  # "enlève le vélo" said of the wrong list: the one that has it
+            elsewhere = [
+                (other, hits)
+                for other in store.lists()
+                if (hits := matches(store.entries(other.id), text))
+            ]
+            if len(elsewhere) == 1:
+                named, found = elsewhere[0]
+        if named is None or not found:
+            if named is None:
+                return _failed("not found", t("list.not_found_anywhere", lang, item=text))
+            return _failed("not found", t("list.not_found", lang, list=named.name, item=text))
+        if len(found) > 1:
+            choices = spoken_list([entry.text for entry in found], lang)
+            said = t("list.which", lang, list=named.name, choices=choices)
+            return _failed("ambiguous: nothing removed", said)
+        store.remove(found[0].id)
+        said = t("list.removed", lang, list=named.name, item=found[0].text)
+        return ToolOutcome(ToolStatus.DONE, "item removed", speech=said)
+
+    async def list_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """The person's data (spec, section 6): the items they added. Until voices are
+        recognised (M3), an item has no known author and belongs to everyone's export."""
+        args = _Person.model_validate(arguments)
+        names = {named.id: named.name for named in store.lists()}
+        items = [
+            {
+                "list": names[entry.list_id],
+                "item": entry.text,
+                "added_by": entry.added_by,
+                "added_at": entry.added_at,
+            }
+            for entry in store.added_by(args.profile_id)
+        ]
+        return ToolOutcome(ToolStatus.DONE, f"{len(items)} items", {"items": items})
+
+    async def list_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """Erasure (spec, section 6): irreversible, so `policy` asks for a confirmation
+        first. The same items as the export; a list left empty goes too."""
+        args = _Person.model_validate(arguments)
+        erased = store.erase(args.profile_id)
+        return ToolOutcome(ToolStatus.DONE, f"{erased} items erased")
+
+    return {
+        "list.add": list_add,
+        "list.read": list_read,
+        "list.remove": list_remove,
+        "list.export": list_export,
+        "list.erase": list_erase,
+    }
+
+
+def _failed(summary: str, speech: str) -> ToolOutcome:
+    return ToolOutcome(ToolStatus.FAILED, summary, speech=speech)
+
+
+def _only(lists: Sequence[Named]) -> Named | None:
+    return lists[0] if len(lists) == 1 else None
+
+
+# --- Names and items --------------------------------------------------------------------
+
+
+def _words(text: str) -> list[tuple[str, int]]:
+    """The words of `text`, compared casefolded, with where each starts in `text`."""
+    return [
+        (found.group().casefold().translate(_APOSTROPHES), found.start())
+        for found in _WORD.finditer(text)
+    ]
+
+
+def _phrases(message: str, lang: str) -> list[tuple[str, ...]]:
+    phrases = (tuple(word for word, _ in _words(p)) for p in t(message, lang).split("|"))
+    return sorted((p for p in phrases if p), key=len, reverse=True)
+
+
+def _strip(text: str, lang: str, *, prefixes: str, suffixes: str | None = None) -> str:
+    """`text` without the longest of the `prefixes` phrases at its start, and of the
+    `suffixes` at its end; the rest as said. "" when nothing is left ("la liste")."""
+    said = _words(text)
+    start, end = 0, len(said)
+    for phrase in _phrases(prefixes, lang):
+        if tuple(word for word, _ in said[: len(phrase)]) == phrase:
+            start = len(phrase)
+            break
+    for phrase in _phrases(suffixes, lang) if suffixes else ():
+        if end - len(phrase) > start and tuple(w for w, _ in said[-len(phrase) :]) == phrase:
+            end -= len(phrase)
+            break
+    if start >= end:
+        return ""
+    last_word, last_start = said[end - 1]
+    stop = last_start + len(last_word)
+    return text[said[start][1] : stop].strip()
+
+
+def list_name(said: str, lang: str) -> str:
+    """ "la liste de courses" is "courses"; "the shopping list" is "shopping"."""
+    return _strip(said, lang, prefixes="list.name_prefixes", suffixes="list.name_suffixes")
+
+
+def item_text(said: str, lang: str) -> str:
+    """ "du lait" is "lait": the item as said, without its determiner."""
+    return _strip(said, lang, prefixes="list.determiners")
+
+
+def key(text: str) -> str:
+    """How names and items are compared: case, ligatures and plurals aside."""
+    words = (word for word, _ in _words(text.translate(_LIGATURES)))
+    return " ".join(word[:-1] if len(word) > 3 and word[-1] in "sx" else word for word in words)
+
+
+def matches(entries: Iterable[Entry], text: str) -> list[Entry]:
+    """The items `text` may name: the same item; else those holding all its words, or
+    held whole in it ("lait" and "lait demi-écrémé"); else a near spelling."""
+    entries = list(entries)
+    wanted = key(text)
+    same = [entry for entry in entries if entry.key == wanted]
+    if same:
+        return same
+    asked = set(wanted.split())
+    words = [
+        entry
+        for entry in entries
+        if asked <= set(entry.key.split()) or set(entry.key.split()) <= asked
+    ]
+    if words:
+        return words
+    return [
+        entry
+        for entry in entries
+        if difflib.SequenceMatcher(None, entry.key, wanted).ratio() >= FUZZY
+    ]
+
+
+# --- Storage ----------------------------------------------------------------------------
+
+
+class ListStore:
+    """The household's lists, in the plugin's SQLite file (ADR 0018).
+
+    A damaged file is left as it is, unlike the timers' one: the plugin fails to start,
+    and the family's lists are not thrown away.
+    """
+
+    def __init__(self, path: Path | str) -> None:
+        self._db = sqlite3.connect(str(path))
+        self._db.executescript(
+            """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS list (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                key TEXT NOT NULL UNIQUE,
+                scope TEXT NOT NULL DEFAULT 'household'
+            );
+            CREATE TABLE IF NOT EXISTS list_item (
+                id INTEGER PRIMARY KEY,
+                list_id INTEGER NOT NULL REFERENCES list(id) ON DELETE CASCADE,
+                text TEXT NOT NULL,
+                key TEXT NOT NULL,
+                added_by TEXT,
+                added_at TEXT NOT NULL
+            );
+            """
+        )
+
+    def lists(self) -> list[Named]:
+        rows = self._db.execute("SELECT id, name, key FROM list ORDER BY id")
+        return [Named(*row) for row in rows]
+
+    def find(self, wanted: str) -> Named | None:
+        row = self._db.execute("SELECT id, name, key FROM list WHERE key = ?", (wanted,))
+        found = row.fetchone()
+        return None if found is None else Named(*found)
+
+    def create(self, name: str, wanted: str) -> Named:
+        with self._db:
+            cursor = self._db.execute("INSERT INTO list (name, key) VALUES (?, ?)", (name, wanted))
+        return Named(int(cursor.lastrowid or 0), name, wanted)
+
+    def entries(self, list_id: int) -> list[Entry]:
+        rows = self._db.execute(
+            "SELECT id, list_id, text, key, added_by, added_at FROM list_item"
+            " WHERE list_id = ? ORDER BY id",
+            (list_id,),
+        )
+        return [Entry(*row) for row in rows]
+
+    def add(
+        self, list_id: int, text: str, wanted: str, added_by: str | None, now: datetime
+    ) -> None:
+        added_at = now.astimezone(UTC).isoformat(timespec="seconds")
+        with self._db:
+            self._db.execute(
+                "INSERT INTO list_item (list_id, text, key, added_by, added_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (list_id, text, wanted, added_by, added_at),
+            )
+
+    def remove(self, item_id: int) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM list_item WHERE id = ?", (item_id,))
+
+    def added_by(self, profile_id: str) -> list[Entry]:
+        rows = self._db.execute(
+            "SELECT id, list_id, text, key, added_by, added_at FROM list_item"
+            " WHERE added_by = ? OR added_by IS NULL ORDER BY id",
+            (profile_id,),
+        )
+        return [Entry(*row) for row in rows]
+
+    def erase(self, profile_id: str) -> int:
+        with self._db:
+            erased = self._db.execute(
+                "DELETE FROM list_item WHERE added_by = ? OR added_by IS NULL", (profile_id,)
+            ).rowcount
+            self._db.execute(
+                "DELETE FROM list WHERE id NOT IN (SELECT DISTINCT list_id FROM list_item)"
+            )
+        return erased
+
+    def close(self) -> None:
+        self._db.close()
+
+
+if __name__ == "__main__":  # an MCP server over stdio, started by tool-hub (ADR 0018)
+    from jarvis.services.tool_hub.serve import main
+
+    main("lists", create)

@@ -1,4 +1,4 @@
-"""Timers and the time without the model, through the registry (ticket M2-04)."""
+"""Requests answered without the model, through the registry (M2-04, M2-05)."""
 
 from __future__ import annotations
 
@@ -137,5 +137,49 @@ async def test_a_near_miss_goes_to_the_model() -> None:
     try:
         said, turn, _ = await ask(tools, "Mets un minuteur quand le four sera chaud.")
         assert said == "Réponse du modèle." and turn.fast_intent is None
+    finally:
+        await tools.aclose()
+
+
+async def test_a_list_is_filled_and_read_without_the_model() -> None:
+    tools = registry()
+    try:
+        said, turn, model = await ask(tools, "Jarvis, ajoute du lait à la liste de courses.")
+        assert (said, turn.fast_intent, model.asked) == (
+            "Ajouté à la liste courses : lait.",
+            "list.add",
+            [],
+        )
+        ((request, outcome),) = turn.calls
+        assert request.name == "list_add" and outcome.status is ToolStatus.DONE
+        await ask(tools, "Ajoute des œufs à la liste des courses.")
+        said, turn, model = await ask(tools, "Qu'est-ce qu'il y a sur la liste de courses ?")
+        assert (said, turn.fast_intent, model.asked) == (
+            "Sur la liste courses : lait et œufs.",
+            "list.read",
+            [],
+        )
+    finally:
+        await tools.aclose()
+
+
+async def test_a_guest_adds_nothing_to_the_lists() -> None:
+    tools = registry(roles={"p_guest": "guest"})
+    try:
+        model = Model()
+        turn = Turn(
+            model,  # type: ignore[arg-type]
+            Conversation(system="s"),
+            registry=tools,
+            conversation_id="c",
+            profile_id="p_guest",
+            assistant_name="Jarvis",
+        )
+        said = "".join([p async for p in turn.reply("Ajoute du lait à la liste de courses.", "fr")])
+        ((_, outcome),) = turn.calls
+        assert outcome.status is not ToolStatus.DONE and model.asked == []
+        assert said.strip() == t("tool.denied", "fr")
+        read = await ask(tools, "Qu'est-ce qu'il y a sur la liste de courses ?")
+        assert read[0] == "Je n'ai pas de liste courses."
     finally:
         await tools.aclose()

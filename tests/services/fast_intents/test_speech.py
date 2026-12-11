@@ -1,10 +1,10 @@
-"""What the fast path says for the time and the timers left (ticket M2-04)."""
+"""What the fast path says for the time, the timers left (M2-04) and a list (M2-05)."""
 
 from __future__ import annotations
 
 import pytest
 
-from jarvis.services.fast_intents.speech import time_speech, timers_speech
+from jarvis.services.fast_intents.speech import list_speech, time_speech, timers_speech
 from jarvis.shared.i18n import t
 
 
@@ -51,3 +51,36 @@ def test_no_timer() -> None:
     assert timers_speech({"timers": [], "ringing": []}, {"label": "all"}, "en") == t(
         "fast.no_timer", "en"
     )
+
+
+def shopping(*items: str, exists: bool = True) -> dict[str, object]:
+    return {"list": "courses", "exists": exists, "items": list(items), "lists": ["courses"]}
+
+
+@pytest.mark.parametrize(
+    ("items", "said"),
+    [
+        (("lait",), "Sur la liste courses : lait."),
+        (("lait", "pain"), "Sur la liste courses : lait et pain."),
+        (("lait", "pain", "œufs"), "Sur la liste courses : lait, pain et œufs."),
+        ((), "La liste courses est vide."),
+    ],
+)
+def test_a_list_is_read(items: tuple[str, ...], said: str) -> None:
+    assert list_speech(shopping(*items), {"list": "courses"}, "fr") == said
+
+
+def test_a_long_list_is_read_in_part() -> None:
+    items = [f"article {n}" for n in range(14)]
+    said = list_speech(shopping(*items), {"list": "courses"}, "fr")
+    assert said == ("Sur la liste courses : " + ", ".join(items[:10]) + ", et 4 de plus.")
+
+
+def test_a_missing_list_is_said_missing() -> None:
+    data = shopping(exists=False) | {"list": "bricolage"}
+    assert list_speech(data, {"list": "bricolage"}, "fr") == "Je n'ai pas de liste bricolage."
+
+
+def test_a_list_in_english() -> None:
+    data = {"list": "shopping", "exists": True, "items": ["milk", "bread"], "lists": []}
+    assert list_speech(data, {}, "en") == "On the shopping list: milk and bread."
