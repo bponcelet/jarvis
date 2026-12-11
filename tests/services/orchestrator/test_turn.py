@@ -561,6 +561,7 @@ NOT_SET = t("alarm.not_set", "fr") + "\n"
             "Vous voulez que je règle votre réveil à 7 h ?",
             ["Vous voulez que je règle votre réveil à 7 h ?\n"],
         ),
+        ("Est-ce que je vous réveille à 7 h ?", ["Est-ce que je vous réveille à 7 h ?\n"]),
         # ... but an offer next to a claim does not hide it.
         ("Je règle votre réveil. Voulez-vous que je règle aussi l'alarme de samedi ?", [NOT_SET]),
     ],
