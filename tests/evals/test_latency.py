@@ -19,6 +19,9 @@ from jarvis.shared.config import load_config
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
     AudioChunk,
+    EngineUnavailableError,
+    LLMClient,
+    LLMDelta,
     Transcript,
     require_capture_rate,
 )
@@ -80,7 +83,7 @@ REQUESTS = [
 ]
 
 
-def suite(texts: Sequence[str], sleeps: Sleeps, llm: FakeLLM | None = None) -> Suite:
+def suite(texts: Sequence[str], sleeps: Sleeps, llm: LLMClient | None = None) -> Suite:
     return Suite(
         CONFIG,
         llm or FakeLLM("Bruxelles. C'est la capitale."),
@@ -154,6 +157,56 @@ async def test_a_request_not_heard_is_kept_without_timings() -> None:
     (measure,) = run.measures
     assert measure.heard == "" and measure.transcript_ms is None
     assert run.stats()["question"]["first_audio"]["n"] == 0
+
+
+class DownLLM:
+    """A model server that is not running."""
+
+    async def stream_chat(self, *args: object, **kwargs: object) -> AsyncIterator[LLMDelta]:
+        raise EngineUnavailableError("the LLM server is unreachable")
+        yield LLMDelta()  # pragma: no cover - an async generator
+
+
+async def test_requests_the_model_never_answered_are_reported() -> None:
+    """On 2026-12-11 the model server was down for a whole run: the questions got no
+    answer and the report said nothing (M2-05)."""
+    sleeps = Sleeps()
+    texts = [r.input for r in REQUESTS]
+    down = suite(texts, sleeps, llm=DownLLM())
+    run = await latency.run_suite(down, REQUESTS, requests_text="x")
+    (warning,) = run.warnings
+    assert "1 of 1 requests got no answer from the model" in warning
+    assert f"WARNING: {warning}" in latency.report(run)
+
+
+def test_unheard_requests_and_fast_ones_need_no_model_answer() -> None:
+    measures = [
+        Measure("question", "q", "", ""),  # not heard: no transcript, no warning here
+        Measure("fast", "Stop.", "Stop.", "", transcript_ms=100.0),  # nothing to say
+        Measure("tool", "t", "t", "Il fait beau.", transcript_ms=100.0, first_token_ms=300.0),
+    ]
+    assert latency.answer_warnings(measures) == []
+    silent = [
+        Measure("question", "q", "q", "", transcript_ms=100.0),
+        Measure("tool", "t", "t", "", transcript_ms=100.0),
+    ]
+    (warning,) = latency.answer_warnings([*measures, *silent])
+    assert warning.startswith("2 of 3 requests got no answer")
+
+
+def test_a_kind_with_unanswered_requests_gets_no_verdict() -> None:
+    answered = Measure(
+        "question", "q1", "q1", "Oui.", transcript_ms=100.0, first_token_ms=300.0,
+        first_sentence_ms=400.0, first_audio_ms=1200.0,
+    )  # fmt: skip
+    silent = Measure("question", "q2", "q2", "", transcript_ms=100.0)
+    run = LatencyRun(
+        model="m", stt_model="s", voice="v", started_at="2026-12-11T06:00:00+00:00",
+        requests="x", duration_s=1.0, measures=[answered, silent],
+        warnings=latency.answer_warnings([answered, silent]),
+    )  # fmt: skip
+    report = latency.report(run)
+    assert "question: first audio" not in report and "WARNING: 1 of 2" in report
 
 
 async def test_the_gpu_is_watched_during_the_whole_run() -> None:
