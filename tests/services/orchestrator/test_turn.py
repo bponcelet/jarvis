@@ -973,11 +973,8 @@ async def test_a_fact_about_the_speaker_is_stored_as_theirs() -> None:
     )
 
 
-async def test_an_offer_to_note_is_not_accepted_by_another_speaker() -> None:
-    # M3-04: a "Oui" from someone else in the follow-up window would store the first
-    # speaker's words as the second one's own fact.
-    memory = FactStore(":memory:")
-    llm = ScriptedLLM(text("D'accord."))
+def offer_turn(llm: ScriptedLLM, memory: FactStore) -> Turn:
+    """B speaks in the follow-up window after Jarvis offered A to note a fact."""
     conversation = Conversation(system="s")
     conversation.select("prf_a", follow_up=False, now=0.0)
     conversation.add("Je suis allergique aux noix.", "Je peux noter ça si vous voulez.")
@@ -988,8 +985,25 @@ async def test_an_offer_to_note_is_not_accepted_by_another_speaker() -> None:
         Policy(roles={"prf_a": "adult", "prf_b": "adult"}),
         [(manifest, memory_plugin.create(services))],
     )
-    current = Turn(
+    return Turn(
         llm, conversation, registry=tools, conversation_id="c", profile_id="prf_b", memory=memory
     )
-    await said(current, "Oui.")
+
+
+@pytest.mark.parametrize("answer", ["Oui.", "Oui, note-le."])
+async def test_an_offer_to_note_is_not_accepted_by_another_speaker(answer: str) -> None:
+    # M3-04: a yes from someone else in the follow-up window would store the first
+    # speaker's words as the second one's own fact, by the fast path or by the model.
+    memory = FactStore(":memory:")
+    remember = ToolCallRequest(
+        id="c0",
+        name="memory_remember",
+        arguments={"fact": "vous êtes allergique aux noix", "scope": "person"},
+    )
+    extraction = text("AUCUN")  # "note-le" asks to remember, but names no fact of B's
+    model = [LLMDelta(tool_call=remember), LLMDelta(finish_reason="tool_calls")]
+    scripted = [extraction, model, text("D'accord.")] if "note" in answer else [model]
+    llm = ScriptedLLM(*scripted, text("D'accord."))
+    await said(offer_turn(llm, memory), answer)
     assert memory.all() == []
+    assert all("memory_remember" not in offered for _, offered in llm.requests)

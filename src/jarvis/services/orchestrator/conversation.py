@@ -34,7 +34,7 @@ class Conversation:
     _speaker: str | None = field(default=None, init=False, repr=False)  # the thread in use
     # The exchange the room just heard, from another speaker's thread (a follow-up).
     _heard: Exchange | None = field(default=None, init=False, repr=False)
-    _last_at: float | None = field(default=None, init=False, repr=False)
+    _last_at: dict[str | None, float] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def turns(self) -> list[Exchange]:
@@ -53,19 +53,22 @@ class Conversation:
         The speaker gets their own earlier turns only. A reply inside the follow-up
         window (`follow_up`) from someone else also gets the exchange the room has just
         heard, the last of the thread in use, and nothing older; the new turn goes into
-        the speaker's own thread, so no one's turns reach another's thread. After
-        `idle_reset_s` without a turn, every thread starts again, follow-up or not.
+        the speaker's own thread, so no one's turns reach another's thread. A thread
+        without a turn of its own for `idle_reset_s` starts again; a follow-up after
+        that long is none.
         `now`: a monotonic clock, in seconds.
         """
         idle = self.settings.idle_reset_s
-        if idle and self._last_at is not None and now - self._last_at >= idle:
-            self._threads.clear()
-            follow_up = False
-        self._last_at = now
+        if idle:  # each thread on its own: a busy house does not keep a guest's alive
+            for owner, last in list(self._last_at.items()):
+                if now - last >= idle:
+                    self._threads.pop(owner, None)
+                    del self._last_at[owner]
         previous = self._threads.get(self._speaker, [])
         shared = follow_up and speaker != self._speaker and previous
         self._heard = previous[-1] if shared else None
         self._speaker = speaker
+        self._last_at[speaker] = now
 
     def messages(self, question: str, context: str = "") -> list[ChatMessage]:
         history = [message for turn in self._sent() for message in turn]

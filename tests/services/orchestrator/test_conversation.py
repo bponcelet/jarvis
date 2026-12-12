@@ -67,7 +67,7 @@ def test_the_cut_must_leave_fewer_turns_than_the_length() -> None:
         ConversationSettings(history_turns=2, trim_to=0)  # the turn just added must stay
 
 
-def test_the_default_is_the_old_window_of_four_turns() -> None:
+def test_the_default_never_sends_more_than_the_old_four_turns() -> None:
     conversation = Conversation(system="s")
     for index in range(9):
         conversation.add(f"question {index}", f"answer {index}")
@@ -190,3 +190,18 @@ def test_without_an_idle_limit_nothing_expires() -> None:
     conversation.add("Quel temps demain ?", "Il pleuvra.")
     conversation.select(None, follow_up=False, now=1e6)
     assert asked(conversation) == ["Quel temps demain ?"]
+
+
+def test_a_busy_house_does_not_keep_a_guest_s_thread_alive() -> None:
+    # Each thread expires on its own: members talking every few minutes do not keep
+    # the guests' thread for the next visitor.
+    conversation = Conversation(system="s", settings=ConversationSettings(idle_reset_s=600))
+    conversation.select(None, follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    for minute in range(1, 15):
+        conversation.select("prf_a", follow_up=False, now=minute * 60.0)
+        conversation.add(f"question {minute}", f"answer {minute}")
+    conversation.select(None, follow_up=False, now=15 * 60.0)
+    assert asked(conversation) == []
+    conversation.select("prf_a", follow_up=False, now=15 * 60.0 + 1)
+    assert asked(conversation)  # the member's own thread is still alive

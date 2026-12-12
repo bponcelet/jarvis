@@ -46,7 +46,7 @@ memory:
 conversation:
   history_turns: 4           # a speaker's earlier turns sent back to the model, at most
   trim_to: 3                 # past history_turns, cut back to this many at once (the cache holds)
-  idle_reset_s: 600          # a new conversation after this long without a turn; 0: never
+  idle_reset_s: 600          # a speaker's thread starts again after this long without their turn; 0: never
 personality:
   core_path: personality/core.md  # who Jarvis is; sent before the rules of the language
 turn_log:

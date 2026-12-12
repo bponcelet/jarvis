@@ -286,6 +286,11 @@ class Turn:
             if self._registry
             else []
         )
+        if self._conversation.heard_from_another:
+            # The exchange sent along is another speaker's (M3-04): "Oui, note-le" must
+            # not let the model store their words as this speaker's. What this speaker
+            # states in their own words was already kept by the fast path.
+            specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
