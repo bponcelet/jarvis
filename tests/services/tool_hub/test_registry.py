@@ -397,7 +397,7 @@ def test_at_most_twenty_tools_are_offered() -> None:  # ADR 0004, amended in M2-
 async def test_an_allowed_call_runs_and_returns_the_envelope(plugin_dir: Path) -> None:
     tools = registry(plugin_dir)
     tool, outcome = await tools.run(
-        request(label="pâtes"), conversation_id="conv_1", profile_id=None, lang="fr"
+        request(label="pâtes"), conversation_id="conv_1", profile_id=None, lang="fr", role=None
     )
     assert tool is not None and tool.name == "kitchen.timer"
     assert outcome.status is ToolStatus.DONE and outcome.summary == "timer pâtes started"
@@ -415,7 +415,7 @@ async def test_an_allowed_call_runs_and_returns_the_envelope(plugin_dir: Path) -
 async def test_execution_needs_the_allowed_decision_of_that_very_call(plugin_dir: Path) -> None:
     tools = registry(plugin_dir)
     call, decision = tools.submit(
-        request(label="x"), conversation_id="conv_1", profile_id=None, lang="fr"
+        request(label="x"), conversation_id="conv_1", profile_id=None, lang="fr", role=None
     )
     assert decision.decision is Decision.ALLOWED
 
@@ -433,7 +433,7 @@ async def test_the_decision_is_checked_again_at_execution(plugin_dir: Path) -> N
     roles: dict[str, str] = {"ben": "parent"}
     tools = registry(plugin_dir, roles=roles)
     call, decision = tools.submit(
-        request("kitchen_secret"), conversation_id="conv_1", profile_id="ben", lang="fr"
+        request("kitchen_secret"), conversation_id="conv_1", profile_id="ben", lang="fr", role=None
     )
     assert decision.decision is Decision.ALLOWED
     roles["ben"] = "guest"  # permissions changed between the decision and the execution
@@ -443,7 +443,11 @@ async def test_the_decision_is_checked_again_at_execution(plugin_dir: Path) -> N
 async def test_a_denied_call_is_not_run_and_says_so(plugin_dir: Path) -> None:
     tools = registry(plugin_dir, roles={"visitor": "guest"})
     _, outcome = await tools.run(
-        request("kitchen_secret"), conversation_id="conv_1", profile_id="visitor", lang="fr"
+        request("kitchen_secret"),
+        conversation_id="conv_1",
+        profile_id="visitor",
+        lang="fr",
+        role=None,
     )
     assert outcome.status is ToolStatus.FAILED
     assert outcome.speech == "Je n'ai pas le droit de faire ça."
@@ -459,7 +463,9 @@ async def test_a_denied_call_is_not_run_and_says_so(plugin_dir: Path) -> None:
 )
 async def test_bad_calls_fail_without_running(plugin_dir: Path, bad: ToolCallRequest) -> None:
     tools = registry(plugin_dir)
-    _, outcome = await tools.run(bad, conversation_id="conv_1", profile_id=None, lang="fr")
+    _, outcome = await tools.run(
+        bad, conversation_id="conv_1", profile_id=None, lang="fr", role=None
+    )
     assert outcome.status is ToolStatus.FAILED
     assert plugins.CALLS == []
 
@@ -474,6 +480,7 @@ async def test_a_crashing_tool_fails_and_its_arguments_are_not_logged(
         conversation_id="conv_1",
         profile_id=None,
         lang="fr",
+        role=None,
     )
     assert outcome.status is ToolStatus.FAILED
     logged = " ".join(record.getMessage() + str(record.__dict__) for record in caplog.records)
@@ -540,7 +547,7 @@ async def ring_of(tools: ToolRegistry) -> list[tuple[str, PluginEvent]]:
     start = ToolCallRequest(
         id="c1", name="timer_start", arguments={"label": "pâtes", "minutes": 0.01}
     )
-    _, outcome = await tools.run(start, conversation_id="c", profile_id=None, lang="fr")
+    _, outcome = await tools.run(start, conversation_id="c", profile_id=None, lang="fr", role=None)
     assert outcome.status is ToolStatus.DONE
     for _ in range(300):
         if heard:
@@ -558,12 +565,17 @@ async def test_an_in_process_plugin_s_rings_reach_on_event_and_stop_goes_through
         assert tools.stop_tools() == {"time_and_timers": "timer.stop", "reminders": "reminder.stop"}
         assert (
             await tools.stop(
-                "weather", [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"
+                "weather",
+                [ring.ring_id],
+                conversation_id="c",
+                profile_id=None,
+                lang="fr",
+                role=None,
             )
             is None
         )
         outcome = await tools.stop(
-            plugin_id, [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"
+            plugin_id, [ring.ring_id], conversation_id="c", profile_id=None, lang="fr", role=None
         )
         assert outcome is not None and outcome.speech == "Minuteur pâtes arrêté."
     finally:
@@ -575,7 +587,12 @@ async def test_stop_is_refused_when_policy_refuses_it() -> None:
     tools = timers_registry(permissions={**DEFAULT_PERMISSIONS, **denied})
     try:
         outcome = await tools.stop(
-            "time_and_timers", ["timer_x"], conversation_id="c", profile_id=None, lang="fr"
+            "time_and_timers",
+            ["timer_x"],
+            conversation_id="c",
+            profile_id=None,
+            lang="fr",
+            role=None,
         )
         assert outcome is not None and outcome.status is ToolStatus.FAILED
     finally:
@@ -588,7 +605,7 @@ async def test_the_model_cannot_call_a_hidden_tool() -> None:
         assert "timer_stop" not in {spec.name for spec in tools.specs(None)}
         request = ToolCallRequest(id="c1", name="timer_stop", arguments={"ring_ids": ["timer_x"]})
         manifest, outcome = await tools.run(
-            request, conversation_id="c", profile_id=None, lang="fr"
+            request, conversation_id="c", profile_id=None, lang="fr", role=None
         )
         assert manifest is None and outcome.status is ToolStatus.FAILED
         assert "unknown tool" in outcome.summary
@@ -626,7 +643,7 @@ def test_erasing_timers_waits_for_a_confirmation() -> None:
     erase = tools.tool("timer_erase")
     assert erase is not None and erase.hidden
     request = ToolCallRequest(id="c1", name="timer_erase", arguments={"profile_id": "p_1"})
-    _, decision = tools.submit(request, conversation_id="c", profile_id=None, lang="fr")
+    _, decision = tools.submit(request, conversation_id="c", profile_id=None, lang="fr", role=None)
     assert decision.decision is Decision.NEEDS_APPROVAL
 
 
@@ -635,7 +652,7 @@ async def test_the_model_cannot_call_erase() -> None:
     try:
         request = ToolCallRequest(id="c1", name="timer_erase", arguments={"profile_id": "p_1"})
         manifest, outcome = await tools.run(
-            request, conversation_id="c", profile_id=None, lang="fr"
+            request, conversation_id="c", profile_id=None, lang="fr", role=None
         )
         assert manifest is None and "unknown tool" in outcome.summary
     finally:
@@ -673,6 +690,6 @@ async def test_a_member_s_role_wins_over_the_call_s_role(plugin_dir: Path) -> No
 async def test_an_unknown_profile_id_is_a_guest(plugin_dir: Path) -> None:
     tools = registry(plugin_dir, roles={})
     _, outcome = await tools.run(
-        request("kitchen_secret"), conversation_id="c", profile_id="prf_gone", lang="fr"
+        request("kitchen_secret"), conversation_id="c", profile_id="prf_gone", lang="fr", role=None
     )
     assert outcome.status is ToolStatus.FAILED

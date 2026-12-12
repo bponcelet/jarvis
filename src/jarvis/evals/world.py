@@ -222,7 +222,9 @@ async def _call(
     registry: ToolRegistry, name: str, arguments: dict[str, Any], lang: str = "fr"
 ) -> Any:
     request = ToolCallRequest(id=f"reset_{name}", name=name, arguments=arguments)
-    _, outcome = await registry.run(request, conversation_id="c_eval", profile_id=None, lang=lang)
+    _, outcome = await registry.run(
+        request, conversation_id="c_eval", profile_id=None, lang=lang, role=None
+    )
     return outcome
 
 

@@ -70,7 +70,9 @@ class Policy:
         return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
 
     def allows(self, tool: ToolManifest, profile_id: str | None) -> bool:
-        """Whether the model may be offered `tool` for this profile."""
+        """Whether the model may be offered `tool` for this profile. A call without a
+        profile is offered the default role's tools whatever its `ToolCall.role`:
+        `decide` applies that role (M3-04; M3-05 stops filtering the offer)."""
         return self._decide(tool, self.role(profile_id))[0] is not Decision.DENIED
 
     def _decide(self, tool: ToolManifest, role: Role) -> tuple[Decision, str]:

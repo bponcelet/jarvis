@@ -11,12 +11,12 @@ import pytest
 
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
-from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Decision, Policy
+from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Policy
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import ChatMessage, LLMDelta, ToolSpec
-from jarvis.shared.events import ToolStatus
+from jarvis.shared.events import Decision, ToolStatus
 from jarvis.shared.i18n import t
 
 NOW = datetime(2026, 12, 8, 7, 5, tzinfo=UTC)  # 8:05 in Brussels

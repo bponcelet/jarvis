@@ -272,7 +272,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
-        role: Role | None = None,
+        role: Role | None,
     ) -> ToolOutcome | None:
         """ "Stop" for one plugin's rings, through `policy` like any call (ADR 0018)."""
         name = self.stop_tools().get(plugin_id)
@@ -311,7 +311,7 @@ class ToolRegistry:
             id=f"export_{uuid.uuid4().hex[:12]}", name=name, arguments={"profile_id": profile_id}
         )
         _, outcome = await self._run(
-            request, conversation_id="c_keyboard", profile_id=None, lang=lang
+            request, conversation_id="c_keyboard", profile_id=None, lang=lang, role=None
         )
         return outcome
 
@@ -412,7 +412,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
-        role: Role | None = None,
+        role: Role | None,
     ) -> tuple[ToolCall, ActionDecision]:
         """The `ToolCall` built from the model's request and `policy`'s decision on it."""
         tool = self._tools[request.name]
@@ -475,7 +475,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
-        role: Role | None = None,
+        role: Role | None,
     ) -> tuple[ToolManifest | None, ToolOutcome]:
         """Submit the model's request to `policy`, then execute it if allowed. A hidden
         tool is not the model's to call: it is unknown to it."""
@@ -498,7 +498,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
-        role: Role | None = None,
+        role: Role | None,
     ) -> tuple[ToolManifest | None, ToolOutcome]:
         tool = self._tools.get(request.name)
         if tool is None:

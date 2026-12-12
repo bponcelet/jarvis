@@ -211,6 +211,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - once voiceprints exist, an unknown voice is a guest.
 - **Close voices.** The turn takes the less privileged role, without a profile. If that role allows the action, it runs without an owner. "Qui me parle ?" is asked only when the role denies it.
 - **Person facts are about the speaker themself:** "je suis", "j'aime", "mon travail". "Mon chat s'appelle Moustache" stays a household fact. Allergies are kept, as person facts.
+- **A profile id `policy` does not know is a guest:** erased, never a profile, or roles unreadable. It no longer gets the default role.
+- **The registry's `role` is a required argument,** so every call site states it and none falls back to a parent by omission.
 - **`jarvis eval speakers --live` is built here.** It is the family-session scorer: each member says about 20 requests, and only scores are kept. The threshold is calibrated with it; M3-10 reuses it.
 
 **Delivery, in five PRs:**
