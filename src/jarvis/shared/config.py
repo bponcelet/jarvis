@@ -206,9 +206,28 @@ class TTSSettings(_Section):
     espeak_path: str | None = None
 
 
+def _speaker_backend(value: object) -> object:
+    # The name before M3-02: still read, so older configuration files keep working.
+    return "wespeaker-onnx" if value == "ecapa-onnx" else value
+
+
 class SpeakerIdSettings(_Section):
-    backend: Literal["ecapa-onnx", "fake"] = "ecapa-onnx"
+    """Speaker identification (M3): WeSpeaker's ECAPA-TDNN in ONNX on the CPU (M3-02,
+    ADR 0020), from Hugging Face at a pinned revision whose file is checked by sha256."""
+
+    backend: Annotated[Literal["wespeaker-onnx", "fake"], BeforeValidator(_speaker_backend)] = (
+        "wespeaker-onnx"
+    )
     threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    model: str = "Wespeaker/wespeaker-voxceleb-ecapa-tdnn512"
+    model_revision: str = "89426e111abc9ffcc40279baf808e087693c6e9b"
+    model_file: str = "voxceleb_ECAPA512.onnx"
+    model_sha256: str = "f901ae3571912bad4e11e157744cb8b7d77a0b46923b83c410bdbb6c77d69736"
+    model_dir: str | None = None  # None: the Hugging Face cache
+    # CPU threads: 4 embed 10 s in 36 ms on the laptop, 2 take 57 (M3-02 measurement).
+    threads: int = Field(default=4, ge=1, le=16)
+    # Only the end of a long utterance is embedded: 30 s cost no more than 10 s.
+    max_seconds: float = Field(default=10.0, gt=0.5, le=60.0)
 
 
 class AudioSettings(_Section):

@@ -101,7 +101,7 @@ Decisions taken after the tickets' review (2026-12-11):
 
 **Scope**
 - **`backends/wespeaker_onnx.py`.**
-  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on 2 CPU threads. It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
+  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on the CPU (`speaker_id.threads`: 4, since 2 threads miss the 50 ms criterion for 10 s; Ben, 2026-12-12; see Done). It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
   - Its `config.yaml` sets the front end: 80-band log-mel fbank, 25 ms frames, 10 ms shift, and 192 dimensions out. The fbank is computed in numpy, so the backend loads no torch. It uses no dither at inference.
   - The input scale, window and mean normalisation follow WeSpeaker's own code, which the ticket links.
   - At most the last `speaker_id.max_seconds` (10 s) of an utterance is embedded, so a 30 s utterance costs no more than a 10 s one. Spec section 5 (step 4) and ADR 0009, which say "the whole utterance", change.
@@ -118,11 +118,35 @@ Decisions taken after the tickets' review (2026-12-11):
   - Kokoro's voices are few and very regular, so these numbers are a signal, not a target. The family session (M3-10) is the target.
 
 **Acceptance criteria**
-- [ ] The numpy features of a generated signal match a committed reference within a stated tolerance. The reference is computed once with WeSpeaker's own front end (torch and torchaudio, in a throwaway environment outside the project's dependencies), from generated audio only.
-- [ ] Embedding takes under 50 ms (median) on the laptop's CPU, for 3 s and for 10 s of audio. The times are written in the ticket.
-- [ ] No `torch` import in the backend, and nothing vendor-specific outside `backends/`.
-- [ ] ADR 0020 is written, and `NOTICE` and the allowlist are updated.
-- [ ] `jarvis eval speakers` runs, and its results are in `evals/results/`.
+- [x] The numpy features of a generated signal match a committed reference within a stated tolerance. The reference is computed once with WeSpeaker's own front end (torch and torchaudio, in a throwaway environment outside the project's dependencies), from generated audio only.
+- [x] Embedding takes under 50 ms (median) on the laptop's CPU, for 3 s and for 10 s of audio. The times are written in the ticket.
+- [x] No `torch` import in the backend, and nothing vendor-specific outside `backends/`.
+- [x] ADR 0020 is written, and `NOTICE` and the allowlist are updated.
+- [x] `jarvis eval speakers` runs, and its results are in `evals/results/`.
+
+**Done** (measured 2026-12-11 on the dev laptop)
+- **Front end.** The numpy features match torchaudio's `kaldi.fbank`, called as WeSpeaker's `infer_onnx.py` calls it.
+  - Largest difference 5.4e-4 (7e-6 on average) on log-mel values up to about 14, so the test's tolerance is 2e-3 absolute.
+  - The reference is `tests/backends/references/wespeaker_fbank_reference.npy`: a `data/` folder would be ignored by git.
+- **Time per embedding, median, front end included:**
+
+  | Threads | 3 s | 10 s |
+  | --- | --- | --- |
+  | 2 | 17.3 ms | 56.8 ms |
+  | 3 | 14.1 ms | 43.6 ms |
+  | 4 | 12.0 ms | 36.4 ms |
+  | 6 | 10.7 ms | 31.4 ms |
+
+  Two threads miss the target for 10 s, so `speaker_id.threads` defaults to 4. The fbank alone takes 2.7 ms for 3 s and 9.5 ms for 10 s.
+- **`jarvis eval speakers`** (50 voices, 5 sentences, median 2.6 s):
+  - Clean: identified 98.0%, EER 0.4% at a threshold of 0.57.
+  - With noise at 10 dB: identified 92.4%, EER 2.8% at 0.32.
+  - The three Japanese female voices (jf_*) are confused with each other.
+- **For M3-04: the threshold is wrong for this model.** At the configured 0.75 no other voice is accepted, but 34% of clean same-voice pairs are refused, and 100% of noisy ones.
+  - M3-04 must set the threshold from enrolment and the family session, not keep 0.75.
+  - The scores here are raw cosines; WeSpeaker's own scoring maps them to (cos + 1) / 2.
+- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk. RIRS_NOISES, Apache-2.0 as a package, holds RWCP impulse responses (research and development use only) and REVERB 2014 ones (LDC challenge licence, unread). Ben accepted both points on 2026-12-12 (ADR 0020).
+- **Configuration.** `ecapa-onnx`, the backend's earlier name, is still read, so existing configuration files keep working.
 
 ## M3-03 — Voice enrolment
 
@@ -134,7 +158,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **`jarvis enrol <name>`**, run by a parent for anyone (no consent step: Ben's decision). It runs with Jarvis stopped, so the wake word does not answer on the same microphone; it says so if the microphone is busy.
   - Jarvis shows a sentence from `locales/<lang>/enrol.yaml`. The person reads it with the key held, or after the wake word, and Jarvis embeds it in memory.
   - This repeats for 5 sentences.
-  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score and the date. The audio is dropped right after embedding.
+  - Each sample becomes one `voiceprint` row: the vector, its duration, a quality score, the date and the model it came from (`speaker_id.model_sha256` and the speaker backend's front-end version, ADR 0020). The audio is dropped right after embedding. Voiceprints of another model are never compared; Jarvis says who must enrol again.
 - **Quality checks.** Jarvis says what is wrong, and the person repeats the sentence:
   - too short: under 1.5 s of speech;
   - too quiet;

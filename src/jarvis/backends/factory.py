@@ -16,6 +16,7 @@ import numpy.typing as npt
 from jarvis.backends.fake import (
     FakeEchoCanceller,
     FakeLLM,
+    FakeSpeakerEncoder,
     FakeSynthesizer,
     FakeTranscriber,
     FakeVoiceActivityDetector,
@@ -27,6 +28,7 @@ from jarvis.shared.engines import (
     EmbeddingRole,
     EngineUnavailableError,
     LLMClient,
+    SpeakerEncoder,
     Synthesizer,
     Transcriber,
     VoiceActivityDetector,
@@ -42,6 +44,15 @@ def make_synthesizer(config: JarvisConfig) -> Synthesizer:
     from jarvis.backends.kokoro import KokoroSynthesizer
 
     return KokoroSynthesizer.load(config.tts)
+
+
+def make_speaker_encoder(config: JarvisConfig) -> SpeakerEncoder:
+    """Load the speaker encoder (M3-02). Slow the first time (model download)."""
+    if config.speaker_id.backend == "fake":
+        return FakeSpeakerEncoder()
+    from jarvis.backends.wespeaker_onnx import WespeakerEncoder
+
+    return WespeakerEncoder.load(config.speaker_id)
 
 
 def make_llm(config: JarvisConfig) -> LLMClient:

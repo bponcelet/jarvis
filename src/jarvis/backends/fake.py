@@ -18,6 +18,7 @@ import numpy.typing as npt
 
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.engines import (
+    CAPTURE_SAMPLE_RATE,
     AudioChunk,
     ChatMessage,
     EmbeddingRole,
@@ -140,7 +141,9 @@ class FakeSynthesizer:
 
 
 class FakeSpeakerEncoder:
-    """Embedding derived from the audio content: same audio, same vector."""
+    """A "voice" is a tone pattern: its strongest frequency, to the nearest 25 Hz, picks
+    a fixed vector. Two utterances of one generated voice (another phase, length or a
+    little noise) get the same vector; another pitch gets another one (M3-02)."""
 
     def __init__(self, *, available: bool = True) -> None:
         self.available = available
@@ -156,9 +159,21 @@ class FakeSpeakerEncoder:
         if audio.samples.size == 0:
             raise ValueError("cannot embed empty audio")
 
-        seed = int.from_bytes(hashlib.sha256(audio.samples.tobytes()).digest()[:8], "little")
-        vector = np.random.default_rng(seed).standard_normal(self.dimension).astype(np.float32)
-        return (vector / np.linalg.norm(vector)).astype(np.float32)
+        return voice_vector(pitch(audio.samples), self.dimension)
+
+
+def pitch(samples: npt.NDArray[np.float32], rate: int = CAPTURE_SAMPLE_RATE) -> int:
+    """The strongest frequency of `samples`, to the nearest 25 Hz: a fake voice's id."""
+    spectrum = np.abs(np.fft.rfft(samples.astype(np.float64) - float(samples.mean())))
+    strongest = float(np.argmax(spectrum)) * rate / max(len(samples), 1)
+    return round(strongest / 25.0) * 25
+
+
+def voice_vector(voice: int, dimension: int = 192) -> npt.NDArray[np.float32]:
+    """The fixed unit vector of the fake voice `voice`."""
+    seed = int.from_bytes(hashlib.sha256(str(voice).encode()).digest()[:8], "little")
+    vector = np.random.default_rng(seed).standard_normal(dimension)
+    return (vector / np.linalg.norm(vector)).astype(np.float32)
 
 
 class FakeWakeWordDetector:

@@ -318,8 +318,10 @@ class SpeakerEncoder(Protocol):
         always gives the same embedding. Judging whether the audio is long or
         clean enough is the caller's job (voiceprint quality).
 
-        Raises `ValueError` for empty audio or another sample rate, and
-        `EngineUnavailableError` if the model cannot be loaded or run.
+        Raises `ValueError` for empty audio, audio shorter than one analysis
+        frame (25 ms for the WeSpeaker backend) or another sample rate, and
+        `EngineUnavailableError` if the model cannot be loaded or run, or gives
+        a vector of another length than `dimension`.
         """
         ...
 
