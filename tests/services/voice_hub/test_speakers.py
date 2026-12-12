@@ -327,3 +327,17 @@ def test_the_shared_voiceprints_cannot_be_changed_by_a_caller() -> None:
         seen[camille.id] = seen[camille.id]  # type: ignore[index]
     with pytest.raises(ValueError):
         seen[camille.id].vectors[0, 0] = 1.0
+
+
+async def test_a_later_model_change_is_told_again(caplog: pytest.LogCaptureFixture) -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.enrol(camille.id, prints(voice_vector(200)), model="old-model", keep=10)
+    found = identifier(home)
+    await found.identify(voice(200), speech_s=2.0)
+    home.enrol(camille.id, prints(voice_vector(200)), model=MODEL, keep=10)  # enrolled again
+    assert (await found.identify(voice(200), speech_s=2.0)).outcome is Outcome.RECOGNISED
+    alpha = home.add("Alpha", "child", "fr")  # enrolled with an old model meanwhile
+    home.enrol(alpha.id, prints(voice_vector(300)), model="old-model", keep=10)
+    assert (await found.identify(voice(200), speech_s=2.0)).outcome is Outcome.UNAVAILABLE
+    assert caplog.text.count("enrol again") == 2

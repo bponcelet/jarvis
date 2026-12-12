@@ -97,4 +97,13 @@ The report gives the median and 90th percentile of each stage, from the end of s
   - As a stranger, with its own voice left out, it must stay a guest.
   - A stranger meets 49 voices here, far more look-alikes than at home. So the same is measured on 400 random households of 4 voices, at thresholds from 0.50 to 0.75.
 
-One line per condition goes to `results/speaker-identification.md`. One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).
+One line per condition goes to `results/speaker-identification.md`.
+
+`uv run jarvis eval speakers --live <name> ... [invité]` is the family session (M3-04; M3-10 reuses it).
+- **What is said.** Each named member says the requests of `locales/<lang>/speaker_session.yaml` in turn (20 by default, `--turns`). `invité` is a voice that is not enrolled. Jarvis must be stopped.
+- **What is kept.** Each request is identified as a turn is, and only its scores are kept; the audio is dropped once embedded.
+- **What is measured**, at `speaker_id.threshold` and over 0.40 to 0.80:
+  - members recognised, close, missed (a guest) or taken for another;
+  - guests taken for a member;
+  - the highest score a voice gave someone else's profile.
+- **Where it goes.** Requests under `speaker_id.min_turn_speech_s` are not counted. One line of counts and rates, with no name and no id, goes to `results/speakers-live.md`. The scores, with profile ids, go to `results/speakers-live-<date>.json` (not committed). One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).

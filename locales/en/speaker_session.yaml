@@ -1,0 +1,24 @@
+# Requests said in the family session (`jarvis eval speakers --live`, ticket M3-04): what
+# the family says to Jarvis, of every length; the two short ones are not identified (under
+# `speaker_id.min_turn_speech_s`). Never a family member's name or words.
+sentences:
+  - What will the weather be like tomorrow morning?
+  - Set a ten-minute timer for the pasta.
+  - Add milk and eggs to the shopping list.
+  - Wake me up at a quarter past seven tomorrow.
+  - "Yes."
+  - Remind me to call the garage on Thursday afternoon.
+  - What is on the shopping list?
+  - How much time is left on the timer?
+  - Is it going to rain this weekend?
+  - Delete tomorrow's alarm.
+  - Stop.
+  - What is the capital of Australia?
+  - Add potatoes to the list.
+  - Remind me to take the bins out tonight at eight.
+  - What time is it?
+  - What is twelve times fifteen?
+  - Cancel the pasta timer.
+  - Can you tell me a joke?
+  - What are my reminders for this week?
+  - Set a three-minute timer for the tea.

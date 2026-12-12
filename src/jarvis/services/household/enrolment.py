@@ -156,9 +156,10 @@ class Enrolment:
         return [NewVoiceprint(vector, m.duration_s, m.quality) for vector, m in self.accepted]
 
 
-def load_sentences(lang: str, root: Path = LOCALES_DIR) -> list[str]:
-    """The sentences read at enrolment, from `locales/<lang>/enrol.yaml`."""
-    path = root / lang / "enrol.yaml"
+def load_sentences(lang: str, root: Path = LOCALES_DIR, file: str = "enrol.yaml") -> list[str]:
+    """The sentences read at enrolment, from `locales/<lang>/enrol.yaml`; or another
+    file's (the family session's requests, `speaker_session.yaml`)."""
+    path = root / lang / file
     try:
         sentences = yaml.safe_load(path.read_text(encoding="utf-8"))["sentences"]
     except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
