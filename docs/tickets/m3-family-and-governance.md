@@ -174,7 +174,9 @@ Decisions taken after the tickets' review (2026-12-11):
 **Done** (2026-12-12)
 - **The consistency bar is `speaker_id.enrol_threshold` (0.5), not `speaker_id.threshold`.**
   - Why: the threshold is calibrated in M3-04 from enrolled voices, so enrolment cannot depend on it. At 0.75, a third of same-voice pairs fail on Kokoro voices (M3-02).
-  - The bar is loose on purpose: it catches someone else reading, not a voice that varies. Other-voice pairs stay under 0.57 on Kokoro.
+  - The bar is loose on purpose: it catches someone else reading, not a voice that varies.
+  - Measured on Kokoro voices (`jarvis eval speakers` at 0.5): no clean same-voice pair is refused, and 1.0% of other-voice pairs pass. With noise at 10 dB, 40% of same-voice pairs are refused.
+  - So a voice that passes is caught by the too-close warning. A re-enrolment refused 3 times in a row, perhaps from another microphone or a noisier room, stops: nothing is stored, and the message points to `--reset`.
   - A sample is compared with the person's other samples (their 3 best similarities, as M3-04 will score). The first two are compared with each other; if they differ, both are dropped and the enrolment starts again.
 - **Nothing is stored until the end.** The samples are kept in memory, then stored in one transaction, so an interrupted enrolment (Ctrl+C) stores nothing and says so. In that transaction:
   - the profile's voiceprints of another model are dropped (or all of them, with `--reset`);
@@ -187,6 +189,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - Sound is checked before embedding.
 - **Too close.** `speaker_id.margin` (0.1, provisional until M3-04) is introduced here. A new sample whose score against another member is within the margin of its score against the person's own samples gets a warning naming both people.
 - **Messages.** Every line the person reads comes from `locales/fr/messages.yaml` (`enrol.*`), and the sentences from `locales/fr/enrol.yaml`. They are shown, not spoken: no speech synthesis is loaded.
+- **Voice mode.** A sentence ends after at least 1.2 s of silence during enrolment, not the turn's 0.5 s: a pause at a comma would otherwise cut it.
 - **Jarvis running.** It is not detected: Windows lets two programs share a microphone. `jarvis enrol` says Jarvis must be stopped, and says the microphone is busy when it cannot be opened.
 - **The no-file test.**
   - An audit hook records every file opened for writing, and every SQLite database opened, during a whole `jarvis enrol` through the fake microphone.

@@ -249,5 +249,6 @@ enrol.first_two_differ: "The first two sentences do not seem to be read by the s
 enrol.done: "All done: I have {count} samples of {name}'s voice. I kept no recording, only a voiceprint."
 enrol.too_close: "{name}'s and {other}'s voices sound very much alike: record a few more sentences for each of them (jarvis enrol), so that I do not mix them up."
 enrol.interrupted: "Recording interrupted: nothing was kept."
-enrol.microphone_busy: "The microphone is not available: stop Jarvis or the application using it, then try again."
-enrol.stop_jarvis: "Jarvis must be stopped while recording, or it would answer on the same microphone."
+enrol.microphone_busy: "The microphone is not available: stop {name} or the application using it, then try again."
+enrol.stop_jarvis: "{name} must be stopped while recording, or it would answer on the same microphone."
+enrol.give_up: "This voice still does not sound like the samples already recorded for {name}, perhaps taken with another microphone or in another room. Nothing was kept. To start from scratch: jarvis enrol {name} --reset"

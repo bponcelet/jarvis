@@ -254,5 +254,6 @@ enrol.first_two_differ: "Les deux premières phrases ne semblent pas lues par la
 enrol.done: "C'est terminé : j'ai {count} échantillons de la voix de {name}. Je n'ai gardé aucun enregistrement, seulement une empreinte de la voix."
 enrol.too_close: "Les voix de {name} et de {other} se ressemblent beaucoup : enregistrez quelques phrases de plus pour chacun (jarvis enrol), pour que je ne les confonde pas."
 enrol.interrupted: "Enregistrement interrompu : rien n'a été gardé."
-enrol.microphone_busy: "Le micro n'est pas disponible : arrêtez Jarvis ou l'application qui l'utilise, puis recommencez."
-enrol.stop_jarvis: "Jarvis doit être arrêté pendant l'enregistrement, sinon il répondrait au micro en même temps."
+enrol.microphone_busy: "Le micro n'est pas disponible : arrêtez {name} ou l'application qui l'utilise, puis recommencez."
+enrol.stop_jarvis: "{name} doit être arrêté pendant l'enregistrement, sinon il répondrait au micro en même temps."
+enrol.give_up: "Cette voix ne ressemble toujours pas aux échantillons déjà enregistrés pour {name}, peut-être pris avec un autre micro ou dans une autre pièce. Rien n'a été gardé. Pour repartir de zéro : jarvis enrol {name} --reset"

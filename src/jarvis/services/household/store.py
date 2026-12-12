@@ -190,6 +190,8 @@ class Household:
         again), and so are all its earlier ones with `reset`; then the oldest beyond
         `keep`. An interrupted enrolment stores nothing.
         """
+        if len(samples) > keep:
+            raise ValueError("an enrolment cannot hold more samples than are kept")
         found = self._active(profile_id)
         now = _now()
         table = schema.voiceprint

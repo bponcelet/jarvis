@@ -234,8 +234,9 @@ class SpeakerIdSettings(_Section):
     margin: float = Field(default=0.1, ge=0.0, le=1.0)
     # Enrolment (M3-03). A sample must score at least `enrol_threshold` against the
     # person's other samples: loose on purpose, it catches someone else reading, not a
-    # voice that varies. On Kokoro voices, other-voice pairs stay under 0.57 (equal error
-    # rate 0.4%) while a third of same-voice pairs fall under 0.75 (M3-02).
+    # voice that varies. On Kokoro voices (M3-03), at 0.5 no clean same-voice pair is
+    # refused and 1.0% of other-voice pairs pass; at 0.75 a third of same-voice pairs
+    # fail. The too-close warning (`margin`) is the net for a voice that passes.
     enrol_threshold: float = Field(default=0.5, ge=-1.0, le=1.0)
     enrol_samples: int = Field(default=5, ge=2, le=20)  # sentences read per enrolment
     max_voiceprints: int = Field(default=10, ge=2, le=50)  # the oldest beyond are dropped

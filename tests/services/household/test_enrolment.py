@@ -11,7 +11,9 @@ import pytest
 
 from jarvis.backends.fake import FakeSpeakerEncoder, FakeVoiceActivityDetector
 from jarvis.services.household.enrolment import (
+    MAX_VOICE_REFUSALS,
     Enrolment,
+    EnrolmentStopped,
     Measured,
     Problem,
     load_sentences,
@@ -141,6 +143,8 @@ async def test_the_first_two_must_agree_or_everything_starts_again() -> None:
     count, printed = await enrol(home, "Camille", chunks)
     assert count == 5
     assert printed.count(t("enrol.first_two_differ", "fr")) == 1
+    first, second = load_sentences("fr")[:2]
+    assert printed.count(first) == 2 and printed.count(second) == 2  # from the start again
     stored = {p.vector.tobytes() for p in home.voiceprints()}
     assert stored == {vector(200).tobytes()}  # the other voice was dropped too
 
@@ -167,13 +171,13 @@ async def test_reset_replaces_the_voice() -> None:
 async def test_a_voice_too_close_to_another_member_is_reported() -> None:
     home = household()
     home.add("Camille", "parent", "fr")
-    home.add("Dominique", "teen", "fr")
-    home.add("Sacha", "child", "fr")
+    home.add("Beta", "teen", "fr")
+    home.add("Gamma", "child", "fr")
     await enrol(home, "Camille", [voice(200)] * 5)
-    await enrol(home, "Sacha", [voice(700)] * 5)
-    _, printed = await enrol(home, "Dominique", [voice(200)] * 5)  # the same "voice"
-    assert t("enrol.too_close", "fr", name="Dominique", other="Camille") in printed
-    assert "Sacha" not in printed
+    await enrol(home, "Gamma", [voice(700)] * 5)
+    _, printed = await enrol(home, "Beta", [voice(200)] * 5)  # the same "voice"
+    assert t("enrol.too_close", "fr", name="Beta", other="Camille") in printed
+    assert "Gamma" not in printed
 
 
 async def test_samples_of_another_model_are_replaced() -> None:
@@ -212,3 +216,15 @@ def test_every_problem_has_a_message() -> None:
 def test_every_language_has_enough_distinct_sentences(lang: str) -> None:
     sentences = load_sentences(lang)
     assert len(set(sentences)) == len(sentences) >= SETTINGS.enrol_samples
+
+
+async def test_a_voice_refused_again_and_again_points_to_reset() -> None:
+    # Stored samples from another microphone, say: only --reset gets past them.
+    home = household()
+    home.add("Camille", "parent", "fr")
+    await enrol(home, "Camille", [voice(200)] * 5)
+    with pytest.raises(EnrolmentStopped):
+        await enrol(home, "Camille", [voice(450)] * MAX_VOICE_REFUSALS)
+    assert len(home.voiceprints()) == 5  # nothing added
+    count, _ = await enrol(home, "Camille", [voice(450)] * 5, reset=True)
+    assert count == 5

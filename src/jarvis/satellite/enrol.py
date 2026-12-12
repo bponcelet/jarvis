@@ -19,11 +19,16 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from jarvis.satellite import streams
 from jarvis.satellite.capture import Microphone, Recording, utterances
-from jarvis.satellite.devices import AudioDeviceError, DeviceTable, select_device
+from jarvis.satellite.devices import (
+    AudioDeviceError,
+    AudioSupportMissingError,
+    DeviceTable,
+    select_device,
+)
 from jarvis.satellite.end_of_speech import make_capture
 from jarvis.satellite.keys import KeyListener
 from jarvis.services.household.database import MigrationError
-from jarvis.services.household.enrolment import load_sentences, run_enrolment
+from jarvis.services.household.enrolment import EnrolmentStopped, load_sentences, run_enrolment
 from jarvis.services.household.store import Household
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
@@ -35,6 +40,9 @@ from jarvis.shared.engines import (
 from jarvis.shared.i18n import t
 
 USAGE = "use `jarvis enrol <name>`, or `jarvis enrol <name> --reset` to start over"
+# A sentence read aloud has pauses at its commas: in `audio.mode: voice`, the
+# utterance ends after this much silence at least, not the turn's shorter one.
+END_SILENCE_S = 1.2
 
 
 async def enrol_command(
@@ -83,7 +91,7 @@ async def enrol_command(
         voice = config.audio.mode == "voice"
         speaker, detector = encoder(), vad()
         capture_vad, word = (vad(), wake_word()) if voice else (None, None)
-        print(t("enrol.stop_jarvis", lang), file=out, flush=True)
+        print(t("enrol.stop_jarvis", lang, name=config.assistant_name), file=out, flush=True)
         if reset:
             print(t("enrol.reset", lang, name=profile.name), file=out, flush=True)
         key = config.audio.push_to_talk_key
@@ -96,8 +104,11 @@ async def enrol_command(
         device = select_device(
             table, config.audio.input_device, "input", host_api=config.audio.host_api
         )
+        audio = config.audio.model_copy(
+            update={"end_silence_s": max(config.audio.end_silence_s, END_SILENCE_S)}
+        )
         capture = make_capture(
-            config.audio,
+            audio,
             capture_vad,
             clock=time.monotonic,
             wake_word=word,
@@ -119,8 +130,18 @@ async def enrol_command(
                 out=out,
                 reset=reset,
             )
+        except AudioSupportMissingError:  # no sound or key support: not a busy device
+            raise
         except AudioDeviceError:
-            print(t("enrol.microphone_busy", lang), file=out, flush=True)
+            print(
+                t("enrol.microphone_busy", lang, name=config.assistant_name), file=out, flush=True
+            )
+            return 1
+        except EnrolmentStopped:
+            return 1
+        except SQLAlchemyError as exc:  # e.g. Jarvis running, holding the write lock
+            print(t("enrol.interrupted", lang), file=out, flush=True)
+            print(f"jarvis: the database refused the voiceprints ({exc})", file=sys.stderr)
             return 1
         except StopAsyncIteration:  # the microphone stopped
             print(t("enrol.interrupted", lang), file=out, flush=True)
@@ -136,10 +157,13 @@ async def enrol_command(
 
 
 async def _audio(recordings: AsyncIterator[Recording]) -> AsyncGenerator[AudioChunk, None]:
-    """Each recording's audio, nothing else (dates, timings) is needed."""
+    """Each recording's audio, nothing else (dates, timings) is needed. This frame
+    keeps no reference while the audio is out: the consumer's `del` drops it."""
     try:
         async for recording in recordings:
-            yield recording.audio
+            held = [recording.audio]
+            del recording
+            yield held.pop()
     finally:
         close = getattr(recordings, "aclose", None)  # stops the microphone and the keys
         if close is not None:

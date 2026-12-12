@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ import numpy as np
 import pytest
 
 from jarvis.backends.fake import FakeSpeakerEncoder, FakeVoiceActivityDetector
-from jarvis.satellite.devices import AudioDeviceError
+from jarvis.satellite.devices import AudioDeviceError, AudioSupportMissingError
 from jarvis.satellite.enrol import enrol_command
 from jarvis.services.household.store import Household
 from jarvis.shared.config import (
@@ -117,6 +118,11 @@ async def test_enrolment_writes_nothing_but_the_database(
         for _ in range(5):
             await say(fake_input, keys, 200)
         assert await asyncio.wait_for(task, 5) == 0
+        canary = tmp_path / "canary.wav"  # the hook itself is checked, on every run
+        canary.write_bytes(b"")
+        assert written[-1] == str(canary)
+        written.pop()
+        canary.unlink()
     finally:
         watching[0] = False
     database = tmp_path / "household.sqlite3"
@@ -127,10 +133,18 @@ async def test_enrolment_writes_nothing_but_the_database(
         "household.sqlite3-shm",
     }
     home, _ = Household.open(config.database.url.get_secret_value())
-    assert len(home.voiceprints()) == 5
+    prints = home.voiceprints()
+    assert len(prints) == 5 and all(p.vector.shape == (192,) for p in prints)
     home.close()
+    # No audio inside the database either: no value longer than one 192-float vector.
+    with sqlite3.connect(database) as raw:
+        for (table,) in raw.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+            columns = [row[1] for row in raw.execute(f"PRAGMA table_info({table})")]
+            for column in columns:
+                (longest,) = raw.execute(f"SELECT max(length({column})) FROM {table}").fetchone()
+                assert (longest or 0) <= 192 * 4, (table, column)
     printed = out.getvalue()
-    assert t("enrol.stop_jarvis", "fr") in printed
+    assert t("enrol.stop_jarvis", "fr", name="Jarvis") in printed
     assert t("enrol.how.push_to_talk", "fr", key="ctrl_r") in printed
     assert keys.stopped and fake_input.stream.closed
 
@@ -163,7 +177,7 @@ async def test_a_busy_microphone_is_said(tmp_path: Path) -> None:
 
     out = io.StringIO()
     result = await start(config, "Camille", busy, FakeKeys(), out)
-    assert result == 1 and t("enrol.microphone_busy", "fr") in out.getvalue()
+    assert result == 1 and t("enrol.microphone_busy", "fr", name="Jarvis") in out.getvalue()
 
 
 async def test_ctrl_c_stores_nothing_and_says_so(tmp_path: Path) -> None:
@@ -180,3 +194,51 @@ async def test_ctrl_c_stores_nothing_and_says_so(tmp_path: Path) -> None:
     home, _ = Household.open(config.database.url.get_secret_value())
     assert home.voiceprints() == []
     home.close()
+
+
+async def test_missing_sound_support_is_not_called_a_busy_microphone(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    add_profile(config, "Camille")
+
+    def unsupported(device: Any, *, on_block: Any) -> Any:
+        raise AudioSupportMissingError("no sound support")
+
+    with pytest.raises(AudioSupportMissingError):
+        await start(config, "Camille", unsupported, FakeKeys(), io.StringIO())
+
+
+async def test_in_voice_mode_a_pause_at_a_comma_does_not_end_the_sentence(
+    tmp_path: Path,
+) -> None:
+    config = configuration(tmp_path)
+    config = config.model_copy(
+        update={
+            "audio": config.audio.model_copy(
+                update={"mode": "voice", "vad": "fake", "end_silence_s": 0.5}
+            )
+        }
+    )
+    add_profile(config, "Camille")
+    fake_input, keys, out = FakeInput(), FakeKeys(), io.StringIO()
+    task = start(config, "Camille", fake_input, keys, out)
+    await settle()
+
+    async def feed(samples: np.ndarray) -> None:
+        for block in np.array_split(samples, max(1, len(samples) // 960)):
+            fake_input.feed(np.repeat(block[:, None], 4, axis=1))
+            await asyncio.sleep(0)
+
+    time = np.arange(int(DEVICE_RATE * 1.0)) / DEVICE_RATE
+    half = (0.3 * np.sin(2 * np.pi * 200 * time)).astype(np.float32)
+    pause = np.zeros(int(DEVICE_RATE * 0.7), np.float32)  # a comma: longer than 0.5 s
+    for _ in range(5):
+        keys.press()
+        keys.release()
+        await settle()
+        await feed(np.concatenate([half, pause, half]))  # 2 s of speech, one sentence
+        await feed(np.zeros(int(DEVICE_RATE * 1.5), np.float32))
+        await settle()
+    assert await asyncio.wait_for(task, 5) == 0
+    printed = out.getvalue()
+    assert t("enrol.how.tap", "fr", key="ctrl_r") in printed
+    assert t("enrol.too_short", "fr") not in printed

@@ -544,6 +544,10 @@ speaker_id:
   max_seconds: 10.0          # only the utterance's last 10 s are embedded
   margin: 0.1                # a profile this close to another is not told apart (M3-04)
   enrol_threshold: 0.5       # an enrolment sample must score this against the person's others
+  enrol_samples: 5           # sentences read per enrolment (jarvis enrol, M3-03)
+  max_voiceprints: 10        # the oldest beyond are dropped
+  min_speech_s: 1.5          # a shorter sample is read again
+  min_speech_dbfs: -45       # a quieter one too
 household:
   quiet_hours: ["21:30", "07:00"]   # a top-level key before M2-07, still read (not both);
                                     # environment: JARVIS__HOUSEHOLD__QUIET_HOURS
