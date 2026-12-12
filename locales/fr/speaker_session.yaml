@@ -1,0 +1,24 @@
+# Requests said in the family session (`jarvis eval speakers --live`, ticket M3-04): what
+# the family says to Jarvis, of every length; the two short ones are not identified (under
+# `speaker_id.min_turn_speech_s`). Never a family member's name or words.
+sentences:
+  - Quel temps fera-t-il demain matin ?
+  - Mets un minuteur de dix minutes pour les pâtes.
+  - Ajoute du lait et des œufs à la liste des courses.
+  - Réveille-moi à sept heures et quart demain.
+  - Oui.
+  - Rappelle-moi d'appeler le garagiste jeudi après-midi.
+  - Qu'est-ce qu'il y a sur la liste des courses ?
+  - Combien de temps reste-t-il sur le minuteur ?
+  - Est-ce qu'il va pleuvoir ce week-end ?
+  - Supprime le réveil de demain.
+  - Stop.
+  - Quelle est la capitale de l'Australie ?
+  - Ajoute des pommes de terre à la liste.
+  - Rappelle-moi de sortir les poubelles ce soir à vingt heures.
+  - Quelle heure est-il ?
+  - Combien font douze fois quinze ?
+  - Annule le minuteur des pâtes.
+  - Est-ce que tu peux me raconter une blague ?
+  - Quels sont mes rappels pour cette semaine ?
+  - Mets un minuteur de trois minutes pour le thé.

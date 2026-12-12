@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
         "transcribe what you say and time it (listen), "
         "send a question to the LLM and time the answer (ask), "
         "run the tool-calling suite (eval tools), the latency suite (eval latency), "
-        "the speaker suite (eval speakers) or compare two runs (eval compare a b); "
+        "the speaker suite (eval speakers; the family session: eval speakers --live <names>) "
+        "or compare two runs (eval compare a b); "
         "manage the household's profiles (profile add, list, rename, role, export, erase); "
         "record a member's voice (enrol <name>); "
         "talk is the same as run",
@@ -81,6 +82,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lang", help="profile add: the person's language (default: the first)")
     parser.add_argument(
         "--reset", action="store_true", help="enrol: drop the person's voiceprints and start over"
+    )
+    parser.add_argument(
+        "--live",
+        nargs="+",
+        metavar="NAME",
+        help="eval speakers: the family session, members in turn (invité: a guest's voice)",
+    )
+    parser.add_argument(
+        "--turns", type=int, default=20, help="eval speakers --live: requests per person"
     )
     args = parser.parse_args(argv)
     try:
@@ -136,6 +146,8 @@ def _eval(config: JarvisConfig, args: argparse.Namespace) -> int:
         return asyncio.run(_eval_latency(config, args))
     if words == ["selection"]:
         return asyncio.run(_eval_selection(config, args))
+    if words == ["speakers"] and args.live:
+        return _eval_speakers_live(config, args)
     if words == ["speakers"]:
         return asyncio.run(_eval_speakers(config))
     if words != ["tools"]:
@@ -444,6 +456,40 @@ def _listen(config: JarvisConfig) -> int:
         missing = (devices.AudioSupportMissingError, BackendMissingError)
         return 1 if isinstance(exc, missing) else 2
     return 0
+
+
+def _eval_speakers_live(config: JarvisConfig, args: argparse.Namespace) -> int:
+    """The family session: real voices against their voiceprints (M3-04)."""
+    from jarvis.backends import BackendMissingError
+    from jarvis.backends.factory import (
+        make_speaker_encoder,
+        make_voice_activity_detector,
+        make_wake_word_detector,
+    )
+    from jarvis.satellite.keys import PynputKeyListener
+    from jarvis.satellite.speakers_live import live_command
+    from jarvis.shared.engines import EngineUnavailableError
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        return asyncio.run(
+            live_command(
+                config,
+                args.live,
+                turns=args.turns,
+                table=devices.query(),
+                keys=PynputKeyListener(config.audio.push_to_talk_key),
+                encoder=lambda: make_speaker_encoder(config),
+                vad=lambda: make_voice_activity_detector(config),
+                wake_word=lambda: make_wake_word_detector(config),
+            )
+        )
+    except KeyboardInterrupt:  # the session said it kept nothing
+        return 1
+    except (EngineUnavailableError, ValueError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        missing = (devices.AudioSupportMissingError, BackendMissingError)
+        return 1 if isinstance(exc, missing) else 2
 
 
 def _enrol(config: JarvisConfig, args: argparse.Namespace) -> int:
