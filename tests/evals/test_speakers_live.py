@@ -61,6 +61,16 @@ def test_a_score_that_is_not_a_number_counts_as_a_guest_s_turn_as_in_production(
     assert run.highest_other == 0.3  # the NaN is left out
 
 
+def test_a_damaged_score_is_saved_as_null_and_nothing_measured_reads_n_a(tmp_path: Path) -> None:
+    alone = [LiveTurn("prf_p", 2.0, {"prf_p": float("nan")})]
+    run = speakers_live.summarise(alone, ROLES, model="m", settings=SETTINGS)
+    text = speakers_live.report(run, {"prf_p": "Camille"})
+    assert "median n/a, lowest n/a" in text and "someone else's profile: n/a" in text
+    speakers_live.save(run, tmp_path / "speakers-live.md")
+    (details,) = tmp_path.glob("speakers-live-*.json")
+    assert json.loads(details.read_text("utf-8"))["turns"][0]["scores"] == {"prf_p": None}
+
+
 def test_own_scores_leave_out_short_turns_and_nothing_measured_is_n_a() -> None:
     members_only = [
         LiveTurn("prf_p", 2.0, {"prf_p": 0.80, "prf_c": 0.20}),

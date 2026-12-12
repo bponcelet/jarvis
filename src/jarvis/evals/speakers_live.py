@@ -64,6 +64,10 @@ class Point:
     guests_taken: int  # a guest taken for a member (recognised or close)
 
 
+def _score(value: float | None) -> str:
+    return f"{value:.2f}" if value is not None else "n/a"
+
+
 def _pct(count: int, total: int, digits: int = 1) -> str:
     """A rate, or "n/a" when nothing was measured (no guest in the session, say)."""
     return f"{count / total:.{digits}%}" if total else "n/a"
@@ -79,7 +83,7 @@ class LiveRun:
     short: int  # turns under min_turn_speech_s: guests', not counted below
     at_threshold: Point
     sweep: list[Point]
-    highest_other: float  # the highest score a turn gave a profile not its speaker's
+    highest_other: float | None  # the highest score a turn gave a profile not its speaker's
     per_member: dict[str, Point] = field(default_factory=dict)  # at the threshold
     turns: list[LiveTurn] = field(default_factory=list)
 
@@ -134,7 +138,7 @@ def summarise(
         short=len(turns) - len(long),
         at_threshold=point(long, roles, settings.threshold, settings.margin),
         sweep=[point(long, roles, threshold, settings.margin) for threshold in SWEEP],
-        highest_other=max(others, default=-1.0),
+        highest_other=max(others, default=None),
         per_member={
             speaker: point(
                 [turn for turn in long if turn.speaker == speaker],
@@ -242,11 +246,12 @@ def report(run: LiveRun, names: Mapping[str, str]) -> str:
             if turn.speaker == speaker
             and turn.speech_s >= run.min_turn_speech_s
             and math.isfinite(turn.scores[speaker])
-        ] or [float("nan")]
+        ]
         lines.append(
             f"  {names.get(speaker, speaker)}: recognised "
             f"{_pct(found.recognised, found.member_turns, 0)} of {found.member_turns}, "
-            f"own score median {statistics.median(own):.2f}, lowest {min(own):.2f}"
+            f"own score median {_score(statistics.median(own) if own else None)}, "
+            f"lowest {_score(min(own) if own else None)}"
         )
     lines.append("threshold: recognised / close / missed / wrong; guests taken")
     for found in run.sweep:
@@ -258,7 +263,7 @@ def report(run: LiveRun, names: Mapping[str, str]) -> str:
             f"{_pct(found.guests_taken, found.guest_turns)}"
         )
     lines.append(
-        f"the highest score a voice gave someone else's profile: {run.highest_other:.2f} "
+        f"the highest score a voice gave someone else's profile: {_score(run.highest_other)} "
         "(above it, nobody in this session is taken for someone else)"
     )
     return "\n".join(lines)
@@ -292,8 +297,11 @@ def save(run: LiveRun, path: Path = LIVE_RESULTS) -> Path:
             f"| {_pct(at.missed, at.member_turns)} "
             f"| {_pct(at.wrong, at.member_turns)} "
             f"| {_pct(at.guests_taken, at.guest_turns)} "
-            f"| {run.highest_other:.2f} |\n"
+            f"| {_score(run.highest_other)} |\n"
         )
     details = path.with_name(f"speakers-live-{now:%Y%m%dT%H%M%S}.json")
-    details.write_text(json.dumps(asdict(run), indent=2), encoding="utf-8")
+    data = asdict(run)
+    for turn in data["turns"]:  # strict JSON: a damaged score is null, not NaN
+        turn["scores"] = {k: v if math.isfinite(v) else None for k, v in turn["scores"].items()}
+    details.write_text(json.dumps(data, indent=2, allow_nan=False), encoding="utf-8")
     return path
