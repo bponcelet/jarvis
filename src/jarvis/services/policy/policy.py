@@ -4,20 +4,23 @@ The model only sees the tools `allows` lets through for the profile, and every c
 decided again here, then checked once more at execution: a model error or manipulation
 is never enough to trigger an action.
 
-Prototype: profiles come with milestone M3, so everyone is the default role (parent),
-and the table below holds only the categories the prototype's tools use. An irreversible
-action always needs a confirmation that comes from the interface, never from the model.
+The role of a call: a member's comes fresh from their profile (`roles`, which may change
+at runtime), at decision and again at execution. A call with no profile uses the role
+the orchestrator set (`ToolCall.role`: a guest, or the less privileged of two close
+voices, M3-04), else the default role: the keyboard's, a parent. An id that is not a
+known profile (erased, or never one) is a guest. The table below holds only the
+categories the tools use so far. An irreversible action always needs a confirmation
+that comes from the interface, never from the model.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal
 
 from jarvis.services.tool_hub.manifest import ToolManifest
-from jarvis.shared.events import ActionDecision, Decision, ToolCall
+from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 
-Role = Literal["parent", "adult", "teen", "child", "guest"]
+__all__ = ["DEFAULT_PERMISSIONS", "NO_CONFIRMATION", "Policy", "Role"]
 
 _ALL_ALLOWED: dict[Role, Decision] = dict.fromkeys(
     ("parent", "adult", "teen", "child", "guest"), Decision.ALLOWED
@@ -55,21 +58,22 @@ class Policy:
         self._default_role = default_role
         self._permissions = permissions
 
-    def role(self, profile_id: str | None) -> Role:
+    def role(self, profile_id: str | None, fallback: Role | None = None) -> Role:
+        """The role of a call: the profile's if there is one (an unknown id is a guest),
+        else `fallback`, else the default role."""
         if profile_id is None:
-            return self._default_role
-        return self._roles.get(profile_id, self._default_role)
+            return fallback if fallback is not None else self._default_role
+        return self._roles.get(profile_id, "guest")
 
     def decide(self, call: ToolCall, tool: ToolManifest) -> ActionDecision:
-        decision, reason = self._decide(tool, call.profile_id)
+        decision, reason = self._decide(tool, self.role(call.profile_id, call.role))
         return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
 
     def allows(self, tool: ToolManifest, profile_id: str | None) -> bool:
         """Whether the model may be offered `tool` for this profile."""
-        return self._decide(tool, profile_id)[0] is not Decision.DENIED
+        return self._decide(tool, self.role(profile_id))[0] is not Decision.DENIED
 
-    def _decide(self, tool: ToolManifest, profile_id: str | None) -> tuple[Decision, str]:
-        role = self.role(profile_id)
+    def _decide(self, tool: ToolManifest, role: Role) -> tuple[Decision, str]:
         row = self._permissions.get(tool.category)
         if row is None:
             return Decision.DENIED, f"unknown category {tool.category!r}"

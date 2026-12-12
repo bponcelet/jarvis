@@ -430,7 +430,7 @@ async def test_execution_needs_the_allowed_decision_of_that_very_call(plugin_dir
 
 
 async def test_the_decision_is_checked_again_at_execution(plugin_dir: Path) -> None:
-    roles: dict[str, str] = {}
+    roles: dict[str, str] = {"ben": "parent"}
     tools = registry(plugin_dir, roles=roles)
     call, decision = tools.submit(
         request("kitchen_secret"), conversation_id="conv_1", profile_id="ben", lang="fr"
@@ -640,3 +640,39 @@ async def test_the_model_cannot_call_erase() -> None:
         assert manifest is None and "unknown tool" in outcome.summary
     finally:
         await tools.aclose()
+
+
+async def test_a_role_only_call_is_decided_by_its_role(plugin_dir: Path) -> None:
+    # A guest, or the less privileged of two close voices (M3-04): no profile, a role.
+    tools = registry(plugin_dir, roles={})
+    _, denied = await tools.run(
+        request("kitchen_secret"), conversation_id="c", profile_id=None, lang="fr", role="guest"
+    )
+    assert (
+        denied.status is ToolStatus.FAILED and denied.speech == "Je n'ai pas le droit de faire ça."
+    )
+    call, decision = tools.submit(
+        request("kitchen_secret"), conversation_id="c", profile_id=None, lang="fr", role="child"
+    )
+    assert call.role == "child" and decision.decision is Decision.ALLOWED
+
+
+async def test_a_member_s_role_wins_over_the_call_s_role(plugin_dir: Path) -> None:
+    roles = {"prf_child": "guest"}  # read fresh from the profile, at decision and execution
+    tools = registry(plugin_dir, roles=roles)
+    _, outcome = await tools.run(
+        request("kitchen_secret"),
+        conversation_id="c",
+        profile_id="prf_child",
+        lang="fr",
+        role="parent",
+    )
+    assert outcome.status is ToolStatus.FAILED
+
+
+async def test_an_unknown_profile_id_is_a_guest(plugin_dir: Path) -> None:
+    tools = registry(plugin_dir, roles={})
+    _, outcome = await tools.run(
+        request("kitchen_secret"), conversation_id="c", profile_id="prf_gone", lang="fr"
+    )
+    assert outcome.status is ToolStatus.FAILED
