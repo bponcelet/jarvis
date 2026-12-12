@@ -72,3 +72,11 @@ def test_allows_tells_which_tools_the_model_may_see() -> None:
     policy = Policy(roles={"visitor": "guest"})
     assert policy.allows(tool("timers"), "visitor")
     assert not policy.allows(tool("messages"), "visitor")
+
+
+def test_the_role_of_a_call_without_a_profile_is_the_one_the_orchestrator_set() -> None:
+    policy = Policy(roles={"prf_kid": "child"})
+    assert policy.role(None) == "parent"  # the keyboard, until M3-05
+    assert policy.role(None, "guest") == "guest"
+    assert policy.role("prf_kid", "parent") == "child"  # a member's own role wins
+    assert policy.role("prf_unknown") == "guest"  # erased, or never a profile

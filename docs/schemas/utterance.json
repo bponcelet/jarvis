@@ -2,9 +2,10 @@
   "$defs": {
     "Speaker": {
       "additionalProperties": false,
-      "description": "Who spoke an utterance, as identified by voice. Part of `Utterance`.",
+      "description": "Who spoke an utterance, as identified by voice (M3-04). Part of `Utterance`.\n\nA turn decided by role only (a guest; the less privileged of two close voices)\ncarries a role and no `profile_id`, so no one's facts, history or ownership are used.",
       "properties": {
         "confidence": {
+          "description": "the best profile's cosine score, clamped to [0, 1]",
           "maximum": 1.0,
           "minimum": 0.0,
           "title": "Confidence",
@@ -19,12 +20,25 @@
               "type": "null"
             }
           ],
-          "description": "None when the voice is unknown",
+          "description": "None when no single member is recognised",
           "title": "Profile Id"
+        },
+        "role": {
+          "description": "the turn's role: the member's, or the role-only one",
+          "enum": [
+            "parent",
+            "adult",
+            "teen",
+            "child",
+            "guest"
+          ],
+          "title": "Role",
+          "type": "string"
         }
       },
       "required": [
         "profile_id",
+        "role",
         "confidence"
       ],
       "title": "Speaker",

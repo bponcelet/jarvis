@@ -205,6 +205,23 @@ Decisions taken after the tickets' review (2026-12-11):
 
 **Label**: `voice`, `latency`. F03. Technical spec, sections 4 and 5.
 
+**Decisions taken before coding (Ben, 2026-12-12)**
+- **M3-05's two rules come early.** M3-04 needs them; M3-05 then formalises them (ADR, full table):
+  - the model is offered every tool, whatever the role;
+  - once voiceprints exist, an unknown voice is a guest.
+- **Close voices.** The turn takes the less privileged role, without a profile. If that role allows the action, it runs without an owner. "Qui me parle ?" is asked only when the role denies it.
+- **Person facts are about the speaker themself:** "je suis", "j'aime", "mon travail". "Mon chat s'appelle Moustache" stays a household fact. Allergies are kept, as person facts.
+- **A profile id `policy` does not know is a guest:** erased, never a profile, or roles unreadable. It no longer gets the default role.
+- **The registry's `role` is a required argument,** so every call site states it and none falls back to a parent by omission.
+- **`jarvis eval speakers --live` is built here.** It is the family-session scorer: each member says about 20 requests, and only scores are kept. The threshold is calibrated with it; M3-10 reuses it.
+
+**Delivery, in five PRs:**
+1. contracts and role resolution;
+2. the identifier, the provisional threshold and the live scorer;
+3. history and memory per speaker;
+4. the speaker on every turn, with latency measured;
+5. "qui me parle ?".
+
 **Goal**: each turn carries the speaker's profile and confidence. Below the threshold, it runs as a guest. When identity matters, Jarvis asks who is speaking.
 
 **Scope**

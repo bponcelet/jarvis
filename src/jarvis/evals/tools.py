@@ -364,7 +364,7 @@ async def _fill_lists(registry: ToolRegistry, case: Case) -> None:
                 id="c_fill", name="list_add", arguments={"list": name, "item": item}
             )
             _, outcome = await registry.run(
-                request, conversation_id="c_eval", profile_id=None, lang=case.lang
+                request, conversation_id="c_eval", profile_id=None, lang=case.lang, role=None
             )
             if outcome.status is not ToolStatus.DONE:
                 raise CaseError(f"{case.input!r}: cannot set up the list {name!r}")
@@ -377,7 +377,7 @@ async def _set_alarms(registry: ToolRegistry, case: Case) -> None:
             id="c_alarm", name="alarm_set", arguments=alarm.model_dump(exclude_none=True)
         )
         _, outcome = await registry.run(
-            request, conversation_id="c_eval", profile_id=None, lang=case.lang
+            request, conversation_id="c_eval", profile_id=None, lang=case.lang, role=None
         )
         if outcome.status is not ToolStatus.DONE:
             raise CaseError(f"{case.input!r}: cannot set the alarm {alarm.time!r}")
@@ -388,7 +388,7 @@ async def _set_reminders(registry: ToolRegistry, case: Case) -> None:
     for arguments in case.reminders:
         request = ToolCallRequest(id="c_reminder", name="reminder_set", arguments=arguments)
         _, outcome = await registry.run(
-            request, conversation_id="c_eval", profile_id=None, lang=case.lang
+            request, conversation_id="c_eval", profile_id=None, lang=case.lang, role=None
         )
         if outcome.status is not ToolStatus.DONE:
             raise CaseError(f"{case.input!r}: cannot set the reminder {arguments!r}")

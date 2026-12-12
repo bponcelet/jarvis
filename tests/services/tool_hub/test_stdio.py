@@ -115,7 +115,9 @@ class Clock:
 
 def load(plugins: Path, host: PluginHost, tmp_path: Path) -> ToolRegistry:
     services = PluginServices(config=config(tmp_path))
-    return ToolRegistry.load(services, directory=plugins, host=host, policy=Policy())
+    return ToolRegistry.load(
+        services, directory=plugins, host=host, policy=Policy(roles={"p_1": "parent"})
+    )
 
 
 async def close(tools: ToolRegistry) -> None:
@@ -131,7 +133,9 @@ def host_for(tmp_path: Path, **options: Any) -> PluginHost:
 
 async def run(tools: ToolRegistry, name: str, q: str = "x", **arguments: Any) -> Any:
     request = ToolCallRequest(id="c1", name=f"probe_{name}", arguments={"q": q, **arguments})
-    return (await tools.run(request, conversation_id="c_1", profile_id="p_1", lang="en"))[1]
+    return (
+        await tools.run(request, conversation_id="c_1", profile_id="p_1", lang="en", role=None)
+    )[1]
 
 
 async def test_tools_are_listed_and_an_undeclared_one_is_refused(
@@ -280,7 +284,7 @@ async def test_an_event_reaches_jarvis_and_is_said_from_the_locales(
     tools = load(plugins, host_for(tmp_path, on_event=on_event), tmp_path)
     try:
         request = ToolCallRequest(id="c1", name="probe_ring", arguments={"q": "ring_1"})
-        await tools.run(request, conversation_id="c_1", profile_id=None, lang="fr")
+        await tools.run(request, conversation_id="c_1", profile_id=None, lang="fr", role=None)
         await asyncio.wait_for(arrived.wait(), 10)
         await asyncio.sleep(0.6)  # the second, identical publication
     finally:
@@ -299,7 +303,7 @@ async def test_events_from_another_plugin_are_ignored(plugins: Path, tmp_path: P
     tools = load(plugins, host, tmp_path)
     try:
         request = ToolCallRequest(id="c1", name="probe_ring", arguments={"q": "ring_1"})
-        await tools.run(request, conversation_id="c_1", profile_id=None, lang="fr")
+        await tools.run(request, conversation_id="c_1", profile_id=None, lang="fr", role=None)
         await asyncio.sleep(0.6)
     finally:
         await close(tools)
@@ -433,7 +437,9 @@ async def main():
     services, folder = PluginServices(config=config), Path(sys.argv[1])
     tools = ToolRegistry.load(services, directory=folder, host=host, policy=Policy())
     request = ToolCallRequest(id="c1", name="probe_environment", arguments={"q": "x"})
-    _, outcome = await tools.run(request, conversation_id="c", profile_id=None, lang="fr")
+    _, outcome = await tools.run(
+        request, conversation_id="c", profile_id=None, lang="fr", role=None
+    )
     print(outcome.data["pid"], flush=True)
     await asyncio.sleep(60)
 
@@ -479,7 +485,7 @@ async def test_weather_and_web_search_answer_from_their_own_processes(tmp_path: 
             ):
                 request = ToolCallRequest(id="c1", name=name, arguments=arguments)
                 _, outcome = await tools.run(
-                    request, conversation_id="c", profile_id=None, lang="fr"
+                    request, conversation_id="c", profile_id=None, lang="fr", role=None
                 )
                 assert outcome.status is ToolStatus.DONE, (name, outcome.summary)
                 assert outcome.data
@@ -656,7 +662,7 @@ async def heard_events(tools: ToolRegistry) -> list[tuple[float, PluginEvent]]:
 
 async def call(tools: ToolRegistry, name: str, **arguments: Any) -> ToolOutcome:
     request = ToolCallRequest(id="c1", name=name, arguments=arguments)
-    return (await tools.run(request, conversation_id="c", profile_id=None, lang="fr"))[1]
+    return (await tools.run(request, conversation_id="c", profile_id=None, lang="fr", role=None))[1]
 
 
 async def until(condition: Any, timeout_s: float) -> None:
@@ -682,7 +688,12 @@ async def test_the_timers_plugin_rings_repeats_and_stops_from_its_own_process(
 
         assert ring.ring_id is not None
         stop = await tools.stop(
-            "time_and_timers", [ring.ring_id], conversation_id="c", profile_id=None, lang="fr"
+            "time_and_timers",
+            [ring.ring_id],
+            conversation_id="c",
+            profile_id=None,
+            lang="fr",
+            role=None,
         )
         assert stop is not None and stop.speech == "Minuteur pâtes arrêté."
         count = len(heard)
@@ -709,7 +720,7 @@ async def main():
         request = ToolCallRequest(
             id="c1", name="timer_start", arguments={"label": label, "minutes": minutes}
         )
-        await tools.run(request, conversation_id="c", profile_id=None, lang="fr")
+        await tools.run(request, conversation_id="c", profile_id=None, lang="fr", role=None)
     print("started", flush=True)
     await asyncio.sleep(60)
 

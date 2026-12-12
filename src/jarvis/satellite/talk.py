@@ -598,8 +598,9 @@ class Talk:
                     plugin_id,
                     ring_ids,
                     conversation_id=self._conversation_id,
-                    profile_id=None,  # until voices are recognised (M3)
+                    profile_id=None,  # "stop" never waits for the speaker (M3-04)
                     lang=lang,
+                    role=None,  # the default role (parent); the timers row allows every role anyway
                 )
                 for plugin_id, ring_ids in ringing.items()
             )

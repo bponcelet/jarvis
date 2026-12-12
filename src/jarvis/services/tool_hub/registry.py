@@ -49,7 +49,7 @@ from jarvis.shared.engines import (
     ToolCallRequest,
     ToolSpec,
 )
-from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
+from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall, ToolStatus
 from jarvis.shared.i18n import mentions, t
 
 log = logging.getLogger(__name__)
@@ -272,6 +272,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
+        role: Role | None,
     ) -> ToolOutcome | None:
         """ "Stop" for one plugin's rings, through `policy` like any call (ADR 0018)."""
         name = self.stop_tools().get(plugin_id)
@@ -283,7 +284,11 @@ class ToolRegistry:
             arguments={"ring_ids": sorted(ring_ids)},
         )
         _, outcome = await self._run(
-            request, conversation_id=conversation_id, profile_id=profile_id, lang=lang
+            request,
+            conversation_id=conversation_id,
+            profile_id=profile_id,
+            lang=lang,
+            role=role,
         )
         return outcome
 
@@ -306,7 +311,7 @@ class ToolRegistry:
             id=f"export_{uuid.uuid4().hex[:12]}", name=name, arguments={"profile_id": profile_id}
         )
         _, outcome = await self._run(
-            request, conversation_id="c_keyboard", profile_id=None, lang=lang
+            request, conversation_id="c_keyboard", profile_id=None, lang=lang, role=None
         )
         return outcome
 
@@ -407,12 +412,14 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
+        role: Role | None,
     ) -> tuple[ToolCall, ActionDecision]:
         """The `ToolCall` built from the model's request and `policy`'s decision on it."""
         tool = self._tools[request.name]
         call = ToolCall(
             conversation_id=conversation_id,
             profile_id=profile_id,
+            role=role,
             tool=tool.manifest.name,
             arguments=request.arguments,
             lang=lang,
@@ -468,6 +475,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
+        role: Role | None,
     ) -> tuple[ToolManifest | None, ToolOutcome]:
         """Submit the model's request to `policy`, then execute it if allowed. A hidden
         tool is not the model's to call: it is unknown to it."""
@@ -476,7 +484,11 @@ class ToolRegistry:
             log.warning("the model called a hidden tool", extra={"tool": request.name[:64]})
             return None, _failed(f"unknown tool {request.name!r}")
         return await self._run(
-            request, conversation_id=conversation_id, profile_id=profile_id, lang=lang
+            request,
+            conversation_id=conversation_id,
+            profile_id=profile_id,
+            lang=lang,
+            role=role,
         )
 
     async def _run(
@@ -486,6 +498,7 @@ class ToolRegistry:
         conversation_id: str,
         profile_id: str | None,
         lang: str,
+        role: Role | None,
     ) -> tuple[ToolManifest | None, ToolOutcome]:
         tool = self._tools.get(request.name)
         if tool is None:
@@ -494,7 +507,11 @@ class ToolRegistry:
         if request.invalid_arguments is not None:
             return tool.manifest, _failed("the arguments are not a JSON object")
         call, decision = self.submit(
-            request, conversation_id=conversation_id, profile_id=profile_id, lang=lang
+            request,
+            conversation_id=conversation_id,
+            profile_id=profile_id,
+            lang=lang,
+            role=role,
         )
         log.info(
             "tool %s: %s (%s)",

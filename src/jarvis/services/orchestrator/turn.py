@@ -373,6 +373,7 @@ class Turn:
                         conversation_id=self._conversation_id,
                         profile_id=self._profile_id,
                         lang=lang,
+                        role=None,  # the speaker's role comes with M3-04's PR 4
                     )
                 ran.append((tool, outcome))
                 self._calls.append((request, outcome))
@@ -499,6 +500,7 @@ class Turn:
             conversation_id=self._conversation_id,
             profile_id=self._profile_id,
             lang=lang,
+            role=None,  # the speaker's role comes with M3-04's PR 4
         )
         speech = outcome.speech
         render = RENDERERS.get(self._fast or "")

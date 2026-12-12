@@ -140,7 +140,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
   "room": "living_room",
   "text": "Jarvis, à quelle heure je dois partir pour le dentiste ?",
   "lang": "fr",
-  "speaker": {"profile_id": "prf_01J9...", "confidence": 0.91},
+  "speaker": {"profile_id": "prf_01J9...", "role": "parent", "confidence": 0.91},
   "started_at": "2026-12-02T08:41:12.300Z",
   "ended_at": "2026-12-02T08:41:15.020Z",
   "conversation_id": "conv_01J9...",

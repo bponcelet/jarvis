@@ -66,11 +66,21 @@ class Event(_Frozen):
     created_at: UtcDatetime = Field(default_factory=_now)
 
 
-class Speaker(_Frozen):
-    """Who spoke an utterance, as identified by voice. Part of `Utterance`."""
+Role = Literal["parent", "adult", "teen", "child", "guest"]
 
-    profile_id: str | None = Field(description="None when the voice is unknown")
-    confidence: float = Field(ge=0.0, le=1.0)
+
+class Speaker(_Frozen):
+    """Who spoke an utterance, as identified by voice (M3-04). Part of `Utterance`.
+
+    A turn decided by role only (a guest; the less privileged of two close voices)
+    carries a role and no `profile_id`, so no one's facts, history or ownership are used.
+    """
+
+    profile_id: str | None = Field(description="None when no single member is recognised")
+    role: Role = Field(description="the turn's role: the member's, or the role-only one")
+    confidence: float = Field(
+        ge=0.0, le=1.0, description="the best profile's cosine score, clamped to [0, 1]"
+    )
 
 
 class Utterance(Event):
@@ -110,6 +120,9 @@ class ToolCall(Event):
     id: str = _event_id("call")
     conversation_id: str
     profile_id: str | None
+    # Used by `policy` only when `profile_id` is None (M3-04): a member's role is always
+    # read fresh from their profile. Set by the orchestrator, never by the model.
+    role: Role | None = None
     tool: str
     arguments: dict[str, Any] = Field(default_factory=dict)
 
