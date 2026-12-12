@@ -63,6 +63,15 @@ def test_the_history_is_cut_in_steps() -> None:
 def test_the_cut_must_leave_fewer_turns_than_the_length() -> None:
     with pytest.raises(ValidationError, match="trim_to"):
         ConversationSettings(history_turns=4, trim_to=4)
+    with pytest.raises(ValidationError):
+        ConversationSettings(history_turns=2, trim_to=0)  # the turn just added must stay
+
+
+def test_the_default_is_the_old_window_of_four_turns() -> None:
+    conversation = Conversation(system="s")
+    for index in range(9):
+        conversation.add(f"question {index}", f"answer {index}")
+        assert 3 <= len(asked(conversation)) <= 4 or index < 3
 
 
 def test_the_context_comes_before_the_question_for_this_turn_only() -> None:
@@ -124,18 +133,45 @@ def test_outside_the_follow_up_window_a_speaker_gets_only_their_own_turns() -> N
     assert conversation.last_answer() == "Oui, aux noix."
 
 
-def test_inside_the_follow_up_window_another_voice_continues_the_conversation() -> None:
-    # The room has just heard the answer: "Et après-demain ?" from anyone follows it.
+def test_inside_the_follow_up_window_another_voice_gets_only_what_the_room_heard() -> None:
+    # "Et après-demain ?" from anyone follows the answer just heard, but nothing older,
+    # and the new turn goes into the speaker's own thread: no one's turns reach another's.
     conversation = Conversation(system="s")
     conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Je suis allergique à quoi ?", "Aux noix.")
     conversation.add("Quel temps demain ?", "Il pleuvra.")
     conversation.select("prf_b", follow_up=True, now=10.0)
     assert asked(conversation) == ["Quel temps demain ?"]
+    assert conversation.heard_from_another
+    assert conversation.last_exchange() == ("Quel temps demain ?", "Il pleuvra.")
     conversation.add("Et après-demain ?", "Du soleil.")
-    conversation.select("prf_b", follow_up=False, now=60.0)
-    assert asked(conversation) == []  # the shared turns stay in the first thread
-    conversation.select("prf_a", follow_up=False, now=90.0)
-    assert asked(conversation) == ["Quel temps demain ?", "Et après-demain ?"]
+    assert not conversation.heard_from_another
+    assert asked(conversation) == ["Et après-demain ?"]
+    conversation.select("prf_a", follow_up=False, now=60.0)
+    assert asked(conversation) == ["Je suis allergique à quoi ?", "Quel temps demain ?"]
+    conversation.select(None, follow_up=False, now=90.0)
+    assert asked(conversation) == []
+
+
+def test_a_follow_up_by_the_same_speaker_is_their_own_thread() -> None:
+    conversation = Conversation(system="s")
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select("prf_a", follow_up=True, now=5.0)
+    assert asked(conversation) == ["Quel temps demain ?"]
+    assert not conversation.heard_from_another
+
+
+def test_a_follow_up_after_a_long_silence_starts_afresh_too() -> None:
+    settings = ConversationSettings(idle_reset_s=5)
+    conversation = Conversation(system="s", settings=settings)
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select("prf_b", follow_up=True, now=6.0)
+    assert asked(conversation) == [] and not conversation.heard_from_another
+    conversation.add("Et après-demain ?", "Du soleil.")
+    conversation.select("prf_a", follow_up=False, now=7.0)
+    assert asked(conversation) == []  # B's turn went into B's thread
 
 
 def test_a_long_silence_starts_a_new_conversation() -> None:

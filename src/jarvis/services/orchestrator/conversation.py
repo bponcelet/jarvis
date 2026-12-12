@@ -30,32 +30,45 @@ class Conversation:
 
     system: str
     settings: ConversationSettings = field(default_factory=ConversationSettings)
-    _threads: dict[str | None, list[Exchange]] = field(default_factory=dict, repr=False)
-    _speaker: str | None = field(default=None, repr=False)  # whose thread is in use
-    _last_at: float | None = field(default=None, repr=False)
+    _threads: dict[str | None, list[Exchange]] = field(default_factory=dict, init=False, repr=False)
+    _speaker: str | None = field(default=None, init=False, repr=False)  # the thread in use
+    # The exchange the room just heard, from another speaker's thread (a follow-up).
+    _heard: Exchange | None = field(default=None, init=False, repr=False)
+    _last_at: float | None = field(default=None, init=False, repr=False)
 
     @property
     def turns(self) -> list[Exchange]:
-        """The thread in use, oldest turn first."""
-        return self._threads.setdefault(self._speaker, [])
+        """The speaker's thread, oldest turn first."""
+        return self._threads.get(self._speaker, [])
+
+    @property
+    def heard_from_another(self) -> bool:
+        """Whether the last exchange sent is another speaker's (a follow-up): its offer
+        to note something was not made to this speaker."""
+        return self._heard is not None
 
     def select(self, speaker: str | None, *, follow_up: bool, now: float) -> None:
         """Pick the thread for a new turn of `speaker` (a profile id; None for a guest).
 
-        A reply inside the follow-up window (`follow_up`) continues the thread in use:
-        the room has just heard the answer. Otherwise the speaker gets their own earlier
-        turns only. After `idle_reset_s` without a turn, every thread starts again.
+        The speaker gets their own earlier turns only. A reply inside the follow-up
+        window (`follow_up`) from someone else also gets the exchange the room has just
+        heard, the last of the thread in use, and nothing older; the new turn goes into
+        the speaker's own thread, so no one's turns reach another's thread. After
+        `idle_reset_s` without a turn, every thread starts again, follow-up or not.
         `now`: a monotonic clock, in seconds.
         """
         idle = self.settings.idle_reset_s
         if idle and self._last_at is not None and now - self._last_at >= idle:
             self._threads.clear()
+            follow_up = False
         self._last_at = now
-        if not follow_up:
-            self._speaker = speaker
+        previous = self._threads.get(self._speaker, [])
+        shared = follow_up and speaker != self._speaker and previous
+        self._heard = previous[-1] if shared else None
+        self._speaker = speaker
 
     def messages(self, question: str, context: str = "") -> list[ChatMessage]:
-        history = [message for turn in self.turns for message in turn]
+        history = [message for turn in self._sent() for message in turn]
         asked = f"{context}\n\n{question}" if context else question
         return [
             ChatMessage(role="system", content=self.system),
@@ -70,19 +83,24 @@ class Conversation:
         no timer, yet answers one.
         """
         names = [
-            call.name for turn in self.turns for message in turn for call in message.tool_calls
+            call.name for turn in self._sent() for message in turn for call in message.tool_calls
         ]
         return tuple(dict.fromkeys(names))
 
     def last_answer(self) -> str:
-        """What Jarvis said last in this thread, "" at the start."""
+        """What Jarvis said last, as sent with this turn; "" at the start."""
         return self.last_exchange()[1]
 
     def last_exchange(self) -> tuple[str, str]:
-        """The last question and its answer in this thread, ("", "") at the start."""
-        if not self.turns:
+        """The last question and answer sent with this turn, ("", "") at the start."""
+        sent = self._sent()
+        if not sent:
             return "", ""
-        return self.turns[-1][0].content, self.turns[-1][-1].content
+        return sent[-1][0].content, sent[-1][-1].content
+
+    def _sent(self) -> list[Exchange]:
+        own = self.turns
+        return [*own, self._heard] if self._heard is not None else own
 
     def add(self, question: str, answer: str, trace: Sequence[ChatMessage] = ()) -> None:
         """Keep a turn: `trace` holds its tool calls, each followed by its results.
@@ -90,7 +108,8 @@ class Conversation:
         Past `history_turns`, the thread is cut back to its last `trim_to` turns."""
         if not answer:
             return
-        turns = self.turns
+        turns = self._threads.setdefault(self._speaker, [])
+        self._heard = None  # this turn's answer is now the last one heard
         turns.append(
             (
                 ChatMessage(role="user", content=question),

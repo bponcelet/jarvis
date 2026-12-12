@@ -143,13 +143,13 @@ async def test_a_fact_about_the_speaker_is_kept_under_their_profile(
     assert (fact.scope, fact.profile_id) == ("person", "prf_a")
 
 
-async def test_without_a_recognised_voice_a_person_s_fact_is_not_kept(
+async def test_without_a_profile_a_person_s_fact_is_not_kept(
     tools: dict[str, Handler], store: FactStore
 ) -> None:
     arguments = {"fact": "vous êtes allergique aux noix", "scope": "person"}
     outcome = await tools["memory.remember"](arguments, as_speaker(None))
     assert outcome.status is ToolStatus.FAILED and store.all() == []
-    assert outcome.speech == "Je ne reconnais pas votre voix : je ne peux pas retenir ça pour vous."
+    assert outcome.speech == "Je ne sais pas qui me parle : je ne peux pas retenir ça pour vous."
 
 
 async def test_one_member_s_fact_is_never_another_s_nor_a_guest_s(store: FactStore) -> None:

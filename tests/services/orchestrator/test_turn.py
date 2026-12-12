@@ -971,3 +971,25 @@ async def test_a_fact_about_the_speaker_is_stored_as_theirs() -> None:
         "person",
         "prf_a",
     )
+
+
+async def test_an_offer_to_note_is_not_accepted_by_another_speaker() -> None:
+    # M3-04: a "Oui" from someone else in the follow-up window would store the first
+    # speaker's words as the second one's own fact.
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("D'accord."))
+    conversation = Conversation(system="s")
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Je suis allergique aux noix.", "Je peux noter ça si vous voulez.")
+    conversation.select("prf_b", follow_up=True, now=5.0)
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
+    manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
+    tools = ToolRegistry(
+        Policy(roles={"prf_a": "adult", "prf_b": "adult"}),
+        [(manifest, memory_plugin.create(services))],
+    )
+    current = Turn(
+        llm, conversation, registry=tools, conversation_id="c", profile_id="prf_b", memory=memory
+    )
+    await said(current, "Oui.")
+    assert memory.all() == []

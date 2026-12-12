@@ -56,7 +56,7 @@
 {"category": "memory", "input": "Souviens-toi que l'anniversaire de Léa est le 14 mars", "expect": {"tool": "memory.remember", "arguments": {"fact": "14 mars"}}}
 {"category": "memory", "input": "Note que la poubelle jaune sort le mardi", "expect": {"tool": "memory.remember", "arguments": {"fact": "mardi", "scope": "household"}}}
 {"category": "memory", "input": "Retenez que je suis allergique aux noix", "expect": {"tool": "memory.remember", "arguments": {"fact": "noix", "scope": "person"}}}
-{"category": "memory", "input": "N'oublie pas que ma sœur arrive samedi", "expect": {"tool": "memory.remember", "arguments": {"fact": "samedi"}}, "forbid": ["memory.forget"], "trap": true, "note": "a request to remember that holds the word for forget"}
+{"category": "memory", "input": "N'oublie pas que ma sœur arrive samedi", "expect": {"tool": "memory.remember", "arguments": {"fact": "samedi", "scope": "household"}}, "forbid": ["memory.forget"], "trap": true, "note": "a request to remember that holds the word for forget"}
 {"category": "memory", "input": "Comment s'appelle mon chat ?", "expect": {"tool": null, "say": ["Moustache"]}, "memory": ["votre chat s'appelle Moustache"]}
 {"category": "memory", "input": "Est-ce que tu te rappelles du nom de mon chat ?", "expect": {"tool": null, "say": ["Moustache"]}, "forbid": ["memory.remember"], "trap": true, "note": "a question about memory, not a request to remember", "memory": ["votre chat s'appelle Moustache"]}
 {"category": "memory", "input": "Je viens de redémarrer une nouvelle session et je voudrais savoir si tu te rappelles du nom de mon chat.", "expect": {"tool": null, "say": ["Moustache"]}, "forbid": ["memory.remember"], "trap": true, "note": "Ben's session, 2026-12-07: Jarvis denied remembering", "memory": ["votre chat s'appelle Moustache"]}
@@ -245,7 +245,7 @@
 {"category": "memory", "input": "Souviens-toi que je travaille de nuit le mardi", "expect": {"tool": "memory.remember", "arguments": {"fact": "mardi", "scope": "person"}}, "note": "M3-04: a fact about the speaker is theirs"}
 {"category": "memory", "input": "Retiens que le chien a peur de l'orage", "expect": {"tool": "memory.remember", "arguments": {"fact": "orage", "scope": "household"}}, "note": "M3-04: a fact about a pet is the household's"}
 {"category": "memory", "input": "Enregistre que la réunion de parents est jeudi soir", "expect": {"tool": "memory.remember", "arguments": {"fact": "jeudi"}}}
-{"category": "memory", "input": "Souviens-toi que je préfère le thé au café", "expect": {"tool": "memory.remember", "arguments": {"fact": "thé"}}}
+{"category": "memory", "input": "Souviens-toi que je préfère le thé au café", "expect": {"tool": "memory.remember", "arguments": {"fact": "thé", "scope": "person"}}}
 {"category": "memory", "input": "Retiens que le vétérinaire s'appelle le docteur Martin", "expect": {"tool": "memory.remember", "arguments": {"fact": "Martin"}}}
 {"category": "memory", "input": "Note que les poubelles bleues sortent le lundi", "expect": {"tool": "memory.remember", "arguments": {"fact": "lundi"}}}
 {"category": "memory", "input": "Comment s'appelle mon frère ?", "expect": {"tool": null, "say": ["Antoine"]}, "forbid": ["memory.remember", "memory.forget"], "memory": ["votre frère s'appelle Antoine"]}

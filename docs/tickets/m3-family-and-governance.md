@@ -232,7 +232,7 @@ Decisions taken after the tickets' review (2026-12-11):
 1. contracts and role resolution;
 2. the identifier and the provisional threshold;
 3. the live scorer (`jarvis eval speakers --live`);
-4. history and memory per speaker (the threads and the cut in steps are in `Conversation`; `jarvis talk` passes the speaker from PR 5, every turn runs in the guests' thread until then; eval cases cover both memory scopes, 100% on gemma4:26b, 3 runs);
+4. history and memory per speaker (the threads and the cut in steps are in `Conversation`, default 4 then 3, the old window, until PR 5 measures; `jarvis talk` passes the speaker from PR 5: until then every turn runs as a guest, so a fact about the speaker is refused, not stored for everyone; a follow-up from another voice gets only the exchange the room heard, and cannot accept an offer to note made to someone else; eval cases cover both memory scopes);
 5. the speaker on every turn, with latency measured;
 6. "qui me parle ?", and the spec's margin rule (sections 4 and 7).
 

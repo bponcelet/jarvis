@@ -421,11 +421,12 @@ class ConversationSettings(_Section):
     A speaker's history grows to `history_turns`, then is cut back to the last `trim_to`
     at once: between two cuts the start of the prompt does not change, so the model
     server keeps it cached. After `idle_reset_s` of silence (0: never) a new conversation
-    starts, whatever the count. 12 and 6 are provisional: M3-04 measures 4, 8 and 12.
+    starts, whatever the count. 4 and 3 keep the sliding window of 4 turns used before
+    M3-04 until its latency measurements (4, 8 and 12 turns) choose the default.
     """
 
-    history_turns: int = Field(default=12, ge=1)
-    trim_to: int = Field(default=6, ge=0)
+    history_turns: int = Field(default=4, ge=2)
+    trim_to: int = Field(default=3, ge=1)
     idle_reset_s: float = Field(default=600.0, ge=0.0)
 
     @model_validator(mode="after")

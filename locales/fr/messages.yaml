@@ -213,8 +213,8 @@ memory.extract_input: "Question précédente : {question}\nRéponse précédente
 memory.extract_none: "AUCUN"
 # Fact about the speaker themself (M3-04): the extraction starts with this marker.
 memory.extract_person: "MOI :"
-# A fact about the speaker, when the voice was not recognised (M3-04).
-memory.not_identified: "Je ne reconnais pas votre voix : je ne peux pas retenir ça pour vous."
+# A fact about the speaker, when the turn has no profile: not recognised, or nobody enrolled (M3-04).
+memory.not_identified: "Je ne sais pas qui me parle : je ne peux pas retenir ça pour vous."
 # Phrases du modèle qui prétendent retenir (P-06) : sans souvenir enregistré dans le tour, elles ne sont pas dites.
 memory.claim_words: "je m'en souviendrai|je m'en rappellerai|je vais m'en souvenir|je le retiendrai|je la retiendrai|je retiendrai|je retiens|je l'ai retenu|je l'ai retenue|c'est noté|bien noté|noté|je note|je le note|j'ai noté|je l'ai noté|je prends note|c'est enregistré|je l'ai enregistré|je garde ça en mémoire|je le garde en mémoire|je vais le noter|je vais le retenir|je l'ai enregistrée|je les ai enregistrés|je les ai enregistrées|je l'ai notée|je les ai notés|je les ai notées|je l'ai mémorisé|je l'ai mémorisée|c'est mémorisé"
 # Quand le modèle a prétendu retenir sans qu'aucun fait n'ait été enregistré.

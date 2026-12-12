@@ -44,8 +44,8 @@ wake_word:                   # our own model (M1-07); train it with `uv run pyth
 memory:
   db_path: data/memory.sqlite3  # facts the family asked Jarvis to remember; never committed
 conversation:
-  history_turns: 12          # a speaker's earlier turns sent back to the model, at most
-  trim_to: 6                 # past history_turns, cut back to this many at once (the cache holds)
+  history_turns: 4           # a speaker's earlier turns sent back to the model, at most
+  trim_to: 3                 # past history_turns, cut back to this many at once (the cache holds)
   idle_reset_s: 600          # a new conversation after this long without a turn; 0: never
 personality:
   core_path: personality/core.md  # who Jarvis is; sent before the rules of the language

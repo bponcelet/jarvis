@@ -447,9 +447,13 @@ class Turn:
         if forget is not None:
             self._fast = "memory.forget"
             return forget
-        if not asks_to_remember(question, lang, self._conversation.last_answer()):
+        # "Oui" accepts an offer to note only when it was made to this speaker (M3-04):
+        # a follow-up from someone else would store another person's words as theirs.
+        accepted = not self._conversation.heard_from_another
+        last_answer = self._conversation.last_answer() if accepted else ""
+        if not asks_to_remember(question, lang, last_answer):
             return None
-        previous = self._conversation.last_exchange()
+        previous = self._conversation.last_exchange() if accepted else ("", "")
         extracted = await fact_to_remember(self._llm, question, lang, previous=previous)
         if extracted is None:
             return None

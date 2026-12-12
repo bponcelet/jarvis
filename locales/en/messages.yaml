@@ -212,8 +212,8 @@ memory.extract_input: "Previous question: {question}\nPrevious answer: {answer}\
 memory.extract_none: "NONE"
 # Fact about the speaker themself (M3-04): the extraction starts with this marker.
 memory.extract_person: "ME:"
-# A fact about the speaker, when the voice was not recognised (M3-04).
-memory.not_identified: "I don't recognise your voice, so I can't remember that for you."
+# A fact about the speaker, when the turn has no profile: not recognised, or nobody enrolled (M3-04).
+memory.not_identified: "I don't know who is speaking, so I can't remember that for you."
 # Model sentences that claim to remember (P-06): without a fact stored in the turn, they are not said.
 memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered"
 # When the model claimed to remember while no fact was stored.
