@@ -32,8 +32,9 @@ from jarvis.shared.i18n import LOCALES_DIR, t
 
 Vector = npt.NDArray[np.float32]
 BEST = 3  # a profile's score: the mean of its best similarities (technical spec, M3-04)
-# Other voices in a row before giving up: the stored samples may come from another
-# microphone or room, and only `--reset` gets past them.
+# Other voices since the last kept sample before acting: with stored samples (perhaps
+# from another microphone or room), the enrolment stops and points to `--reset`;
+# without, the samples kept so far may be the odd ones, and it starts again.
 MAX_VOICE_REFUSALS = 3
 
 
@@ -191,8 +192,8 @@ async def run_enrolment(
 
     Every line shown comes from the locales, in the profile's language. `recordings`
     yields one utterance per sentence read; each is dropped once embedded. Raises
-    `EnrolmentStopped`, storing nothing, after `MAX_VOICE_REFUSALS` other voices in a
-    row.
+    `EnrolmentStopped`, storing nothing, when samples are stored already and
+    `MAX_VOICE_REFUSALS` other voices come before a sample is kept.
     """
     lang = lang or profile.lang
     model = encoder.model_id
@@ -225,10 +226,16 @@ async def run_enrolment(
         del audio  # measured and embedded: nothing here keeps the audio (AGENTS rule 4)
         if vector is not None:
             problem = enrolment.offer(vector, measured)
-        refusals = refusals + 1 if problem is Problem.NOT_THE_SAME_VOICE else 0
+        if problem is Problem.NOT_THE_SAME_VOICE:
+            refusals += 1  # a too short or too quiet sample in between does not reset it
         if refusals >= MAX_VOICE_REFUSALS:
-            say("enrol.give_up", name=profile.name)
-            raise EnrolmentStopped
+            if existing:
+                say("enrol.give_up", name=profile.name)
+                raise EnrolmentStopped
+            enrolment.accepted.clear()  # the kept ones may be the odd ones out
+            refusals, index = 0, 0
+            say("enrol.start_again")
+            continue
         if problem is not None:
             say(f"enrol.{problem}")
             if problem is Problem.FIRST_TWO_DIFFER:
@@ -236,7 +243,9 @@ async def run_enrolment(
             continue
         say("enrol.kept")
         index += 1
+        refusals = 0
 
+    names = {p.id: p.name for p in home.profiles()}
     count = home.enrol(
         profile.id,
         enrolment.voiceprints(),
@@ -245,7 +254,6 @@ async def run_enrolment(
         reset=reset,
     )
     say("enrol.done", name=profile.name, count=count)
-    names = {p.id: p.name for p in home.profiles()}
     for profile_id in enrolment.too_close():
         if (other := names.get(profile_id)) is not None:
             say("enrol.too_close", name=profile.name, other=other)

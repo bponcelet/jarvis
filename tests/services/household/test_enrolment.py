@@ -62,10 +62,11 @@ async def enrol(
     *,
     reset: bool = False,
     vad: FakeVoiceActivityDetector | None = None,
+    out: io.StringIO | None = None,
 ) -> tuple[int, str]:
     profile = home.find(name)
     assert profile is not None
-    out = io.StringIO()
+    out = out if out is not None else io.StringIO()
     count = await run_enrolment(
         home,
         profile,
@@ -223,8 +224,22 @@ async def test_a_voice_refused_again_and_again_points_to_reset() -> None:
     home = household()
     home.add("Camille", "parent", "fr")
     await enrol(home, "Camille", [voice(200)] * 5)
-    with pytest.raises(EnrolmentStopped):
-        await enrol(home, "Camille", [voice(450)] * MAX_VOICE_REFUSALS)
+    out = io.StringIO()
+    chunks = [voice(450), voice(450, amplitude=0.3, seconds=1.0), voice(450), voice(450)]
+    with pytest.raises(EnrolmentStopped):  # a too-short sample in between changes nothing
+        await enrol(home, "Camille", chunks, out=out)
+    assert t("enrol.give_up", "fr", name="Camille") in out.getvalue()
     assert len(home.voiceprints()) == 5  # nothing added
     count, _ = await enrol(home, "Camille", [voice(450)] * 5, reset=True)
     assert count == 5
+
+
+async def test_without_stored_samples_other_voices_make_it_start_again() -> None:
+    # A parent reads the first two sentences to show the way, then the child reads.
+    home = household()
+    home.add("Camille", "child", "fr")
+    chunks = [voice(200), voice(200), *[voice(450)] * MAX_VOICE_REFUSALS, *[voice(450)] * 5]
+    count, printed = await enrol(home, "Camille", chunks)
+    assert count == 5 and printed.count(t("enrol.start_again", "fr")) == 1
+    assert t("enrol.give_up", "fr", name="Camille") not in printed
+    assert {p.vector.tobytes() for p in home.voiceprints()} == {vector(450).tobytes()}

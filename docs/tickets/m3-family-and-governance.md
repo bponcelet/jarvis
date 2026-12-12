@@ -176,7 +176,10 @@ Decisions taken after the tickets' review (2026-12-11):
   - Why: the threshold is calibrated in M3-04 from enrolled voices, so enrolment cannot depend on it. At 0.75, a third of same-voice pairs fail on Kokoro voices (M3-02).
   - The bar is loose on purpose: it catches someone else reading, not a voice that varies.
   - Measured on Kokoro voices (`jarvis eval speakers` at 0.5): no clean same-voice pair is refused, and 1.0% of other-voice pairs pass. With noise at 10 dB, 40% of same-voice pairs are refused.
-  - So a voice that passes is caught by the too-close warning. A re-enrolment refused 3 times in a row, perhaps from another microphone or a noisier room, stops: nothing is stored, and the message points to `--reset`.
+  - So a voice that passes is caught by the too-close warning, once the other person is enrolled too.
+  - Three other voices before a sample is kept:
+    - in a re-enrolment (perhaps from another microphone or a noisier room), it stops; nothing is stored, and the message points to `--reset`;
+    - in a first enrolment or with `--reset`, the samples kept so far may be the odd ones, so it starts again from the first sentence.
   - A sample is compared with the person's other samples (their 3 best similarities, as M3-04 will score). The first two are compared with each other; if they differ, both are dropped and the enrolment starts again.
 - **Nothing is stored until the end.** The samples are kept in memory, then stored in one transaction, so an interrupted enrolment (Ctrl+C) stores nothing and says so. In that transaction:
   - the profile's voiceprints of another model are dropped (or all of them, with `--reset`);
@@ -195,6 +198,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - An audit hook records every file opened for writing, and every SQLite database opened, during a whole `jarvis enrol` through the fake microphone.
   - Only the database and its `-wal`/`-shm` files may appear, and the folder is compared before and after.
   - Bytecode writing is off for the test.
+  - No value in any table of the database is longer than one 192-float vector, so no audio hides there.
+  - The hook proves itself on every run: a canary file written while it watches must be caught.
 
 ## M3-04 — Who is speaking, on every turn
 

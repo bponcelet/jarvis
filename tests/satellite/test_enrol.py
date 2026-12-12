@@ -242,3 +242,25 @@ async def test_in_voice_mode_a_pause_at_a_comma_does_not_end_the_sentence(
     printed = out.getvalue()
     assert t("enrol.how.tap", "fr", key="ctrl_r") in printed
     assert t("enrol.too_short", "fr") not in printed
+
+
+async def test_a_stopped_enrolment_exits_with_an_error(tmp_path: Path) -> None:
+    from jarvis.backends.fake import voice_vector
+    from jarvis.services.household.store import NewVoiceprint
+
+    config = configuration(tmp_path)
+    add_profile(config, "Camille")
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.find("Camille")
+    assert camille is not None
+    stored = [NewVoiceprint(voice_vector(450), 2.0, 30.0)] * 5
+    home.enrol(camille.id, stored, model=FakeSpeakerEncoder().model_id, keep=10)
+    home.close()
+    fake_input, keys, out = FakeInput(), FakeKeys(), io.StringIO()
+    task = start(config, "Camille", fake_input, keys, out)
+    await settle()
+    for _ in range(3):
+        await say(fake_input, keys, 200)
+    assert await asyncio.wait_for(task, 5) == 1
+    assert t("enrol.give_up", "fr", name="Camille") in out.getvalue()
+    assert keys.stopped and fake_input.stream.closed
