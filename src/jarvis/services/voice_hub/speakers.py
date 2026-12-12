@@ -8,10 +8,11 @@ takes the least privileged role of the profiles that close, with no profile: nei
 person's facts, history or ownership.
 
 Every failure fails closed, to a guest: unreadable or damaged voiceprints, an encoder
-that is unavailable or crashes, voiceprints of another model only (the members must
-enrol again). Only a household where nobody is enrolled keeps the role a turn had
-before M3 (`role` None: `policy`'s default role). The embedding stays in memory, in the
-`Identity`, for the turn that needs it ("qui me parle ?"); it is never stored.
+that is unavailable or crashes, a member whose voiceprints are of another model (they
+must enrol again: their voice could be taken for another member's). Only a household
+where nobody is enrolled keeps the role a turn had before M3 (`role` None: `policy`'s
+default role). The embedding stays in memory, in the `Identity`, for the turn that
+needs it ("qui me parle ?"); it is never stored.
 """
 
 from __future__ import annotations
@@ -37,13 +38,9 @@ log = logging.getLogger(__name__)
 ROLES_BY_PRIVILEGE: tuple[Role, ...] = ("guest", "child", "teen", "adult", "parent")
 
 
-def less_privileged(first: Role, second: Role) -> Role:
-    return min(first, second, key=ROLES_BY_PRIVILEGE.index)
-
-
 class Outcome(enum.StrEnum):
     RECOGNISED = "recognised"  # one member: over the threshold, ahead by the margin
-    CLOSE = "close"  # two members within the margin: the less privileged role
+    CLOSE = "close"  # members within the margin: the least privileged of their roles
     UNKNOWN = "unknown"  # no member over the threshold: a guest
     TOO_SHORT = "too_short"  # too little speech to tell ("oui", "stop"): a guest
     UNAVAILABLE = "unavailable"  # voiceprints or encoder failed: a guest
@@ -73,13 +70,12 @@ def decide(
 
     Every profile within `margin` of the best counts as close, not only the second: a
     child scoring near two adults gets the child's role. A score that is not a number
-    (a damaged voiceprint) is left out."""
+    (a damaged voiceprint) makes the turn a guest's."""
     if not scores:
         return Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
     valid = [(profile, role, value) for profile, (role, value) in scores.items()]
-    valid = [item for item in valid if math.isfinite(item[2])]
-    if not valid:
-        return Identity(Outcome.UNKNOWN, None, "guest", 0.0)
+    if not all(math.isfinite(value) for _, _, value in valid):
+        return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
     best_id, best_role, best = max(valid, key=lambda item: (item[2], item[0]))
     if best < threshold:
         return Identity(Outcome.UNKNOWN, None, "guest", clamp(best))
@@ -127,16 +123,17 @@ class SpeakerIdentifier:
         voices = self._voices()
         if voices is None:
             return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
-        if not voices.members:
-            if not voices.other_model:
-                return Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
-            if not self._told_to_enrol_again:  # enrolled, but with another model
+        if voices.other_model:  # a member to compare with is missing
+            if not self._told_to_enrol_again:
                 log.warning(
-                    "voiceprints of another model only: every voice is a guest until "
-                    "the members enrol again (jarvis enrol <name> --reset)"
+                    "a member's voiceprints are of another model: every voice is a guest "
+                    "until they enrol again (jarvis profile list; jarvis enrol <name> --reset)"
                 )
                 self._told_to_enrol_again = True
             return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
+        self._told_to_enrol_again = False  # told again after a later model change
+        if not voices.members:
+            return Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
         if speech_s < self._settings.min_turn_speech_s:
             return Identity(Outcome.TOO_SHORT, None, "guest", 0.0)
         vector = await self._encoder.embed(audio)

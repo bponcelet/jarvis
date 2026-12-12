@@ -224,6 +224,8 @@ Decisions taken after the tickets' review (2026-12-11):
   No member was taken for another. Each profile leaves out the probe's own sentence, in every voice.
 
   With white noise at 10 dB, recognition at 0.65 falls to 6.1%. The noisy turn then runs as a guest's, and is asked who is speaking when that matters. The family session calibrates the threshold on real voices.
+- **After a model change, identification waits for everyone.** While an active member has voiceprints of another model only, every voice is a guest's. Otherwise their voice could be taken for a member who has enrolled again. `jarvis profile list` shows who must enrol again.
+- **Follow-up (M3-03):** enrolment should refuse an embedding that is not finite. Identification already treats such a score as a guest's.
 - **`jarvis eval speakers --live` is built here.** It is the family-session scorer: each member says about 20 requests, and only scores are kept. The threshold is calibrated with it; M3-10 reuses it.
 
 **Delivery, in six PRs:**

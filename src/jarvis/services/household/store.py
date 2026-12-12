@@ -92,15 +92,19 @@ class Household:
 
     def close(self) -> None:
         self._roles.close()
-        for voices in self._voices.values():
+        for voices in self._voice_views():
             voices.close()
         self.engine.dispose()
 
     def _changed(self) -> None:
         """This process wrote: the live views read again at their next use."""
         self._roles.invalidate()
-        for voices in self._voices.values():
+        for voices in self._voice_views():
             voices.invalidate()
+
+    def _voice_views(self) -> list[LiveVoiceprints]:
+        with self._voices_lock:  # another thread may add a model's view meanwhile
+            return list(self._voices.values())
 
     @contextlib.contextmanager
     def _writing(self) -> Iterator[Connection]:
@@ -437,9 +441,10 @@ class EnrolledVoice:
 
 @dataclass(frozen=True)
 class HouseholdVoices:
-    """The members' voiceprints of one model (read-only), and whether active members
-    have voiceprints of another model only: the household is enrolled, but must enrol
-    again before a voice can be recognised."""
+    """The members' voiceprints of one model (read-only), and whether an active member
+    has voiceprints of another model only. Such a member must enrol again: until then
+    their voice could only be compared with the others', and be taken for one of them,
+    so identification treats every voice as a guest's."""
 
     members: Mapping[str, EnrolledVoice]
     other_model: bool
@@ -465,10 +470,10 @@ class LiveVoiceprints(_Live[HouseholdVoices]):
             .order_by(voiceprint.c.created_at, voiceprint.c.id)
         ).all()
         grouped: dict[str, tuple[Role, list[npt.NDArray[np.float32]]]] = {}
-        other_model = False
+        stale: set[str] = set()  # members with voiceprints of another model
         for row in rows:
             if row.model != self.model:
-                other_model = True
+                stale.add(row.profile_id)
                 continue
             vector = np.frombuffer(row.vector, dtype=np.float32)
             grouped.setdefault(row.profile_id, (cast(Role, row.role), []))[1].append(vector)
@@ -477,7 +482,7 @@ class LiveVoiceprints(_Live[HouseholdVoices]):
             stacked = np.stack(vectors)  # a copy, never written again
             stacked.setflags(write=False)
             members[profile_id] = EnrolledVoice(role, stacked)
-        return HouseholdVoices(MappingProxyType(members), other_model and not members)
+        return HouseholdVoices(MappingProxyType(members), bool(stale - members.keys()))
 
     def __call__(self) -> HouseholdVoices | None:
         return self._fresh()

@@ -19,11 +19,11 @@ from jarvis.services.household.store import (
     NewVoiceprint,
 )
 from jarvis.services.voice_hub.speakers import (
+    ROLES_BY_PRIVILEGE,
     Identity,
     Outcome,
     SpeakerIdentifier,
     decide,
-    less_privileged,
 )
 from jarvis.shared.config import SpeakerIdSettings
 from jarvis.shared.engines import AudioChunk
@@ -95,13 +95,13 @@ def test_every_close_profile_counts_not_only_the_second() -> None:
     assert identity == Identity(Outcome.CLOSE, None, "child", 0.80)
 
 
-def test_a_score_that_is_not_a_number_is_left_out() -> None:
+def test_a_score_that_is_not_a_number_makes_the_turn_a_guest_s() -> None:
+    # Leaving the damaged profile out could take its owner for the other member.
     nan = float("nan")
-    assert decide({"prf_a": ("parent", nan)}, threshold=0.6, margin=0.1).role == "guest"
     identity = decide(
-        {"prf_a": ("parent", nan), "prf_b": ("child", 0.9)}, threshold=0.6, margin=0.1
+        {"prf_a": ("child", nan), "prf_b": ("parent", 0.9)}, threshold=0.6, margin=0.1
     )
-    assert identity == Identity(Outcome.RECOGNISED, "prf_b", "child", 0.9)
+    assert identity == Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
 
 
 def test_with_no_margin_an_exact_tie_is_still_close() -> None:
@@ -123,9 +123,7 @@ def test_nobody_enrolled_keeps_the_default_role() -> None:
 
 
 def test_roles_from_the_least_privileged() -> None:
-    assert less_privileged("teen", "adult") == "teen"
-    assert less_privileged("guest", "child") == "guest"
-    assert less_privileged("parent", "parent") == "parent"
+    assert ROLES_BY_PRIVILEGE == ("guest", "child", "teen", "adult", "parent")
 
 
 # The identifier, on the household's voiceprints
@@ -224,14 +222,19 @@ async def test_voiceprints_of_another_model_only_make_every_voice_a_guest(
     assert caplog.text.count("enrol again") == 1
 
 
-async def test_a_member_still_on_another_model_is_a_guest_s_voice() -> None:
+async def test_while_a_member_is_on_another_model_every_voice_is_a_guest_s() -> None:
+    # The child, not yet enrolled again, could otherwise be taken for the parent.
     home = household()
     camille = home.add("Camille", "parent", "fr")
     alpha = home.add("Alpha", "child", "fr")
-    home.enrol(camille.id, prints(voice_vector(200)), model="another-model", keep=10)
-    home.enrol(alpha.id, prints(voice_vector(300)), model=MODEL, keep=10)
-    identity = await identifier(home).identify(voice(200), speech_s=2.0)
-    assert (identity.outcome, identity.role) == (Outcome.UNKNOWN, "guest")
+    home.enrol(camille.id, prints(voice_vector(200)), model=MODEL, keep=10)
+    home.enrol(alpha.id, prints(voice_vector(201)), model="another-model", keep=10)
+    found = identifier(home)
+    identity = await found.identify(voice(200), speech_s=2.0)
+    assert (identity.outcome, identity.role) == (Outcome.UNAVAILABLE, "guest")
+    home.enrol(alpha.id, prints(voice_vector(300)), model=MODEL, keep=10)  # enrolled again
+    identity = await found.identify(voice(200), speech_s=2.0)
+    assert (identity.outcome, identity.profile_id) == (Outcome.RECOGNISED, camille.id)
 
 
 async def test_a_damaged_voiceprint_makes_the_turn_a_guest_s() -> None:
