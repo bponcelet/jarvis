@@ -76,7 +76,14 @@ async def live_command(
             return 1
         voices = found.members
         missing = [name for profile, name in speakers if profile and profile not in voices]
-        if missing or not voices or found.other_model:
+        if found.other_model:
+            print(
+                "jarvis: a member's voiceprints are of another model: `jarvis profile list` "
+                "shows who must run `jarvis enrol <name> --reset`",
+                file=sys.stderr,
+            )
+            return 1
+        if missing or not voices:
             print(
                 "jarvis: enrol every member first (`jarvis profile list`, then "
                 "`jarvis enrol <name>`)" + (f": {', '.join(missing)}" if missing else ""),
@@ -107,7 +114,7 @@ async def live_command(
                 turns=turns,
                 how=how,
                 lang=lang,
-                model=config.speaker_id.model,
+                model="fake" if config.speaker_id.backend == "fake" else config.speaker_id.model,
                 out=out,
             )
         except AudioSupportMissingError:  # no sound or key support: not a busy device

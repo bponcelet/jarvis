@@ -17,6 +17,7 @@ JSON file that is not committed.
 from __future__ import annotations
 
 import json
+import math
 import statistics
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -35,6 +36,7 @@ from jarvis.shared.i18n import t
 
 LIVE_RESULTS = RESULTS.with_name("speakers-live.md")
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80)
+UNIDENTIFIED = (Outcome.UNKNOWN, Outcome.UNAVAILABLE)  # a guest, as in production
 GUEST_NAMES = frozenset({"guest", "invité", "invite"})  # a voice that is not enrolled
 
 
@@ -61,9 +63,10 @@ class Point:
     guest_turns: int
     guests_taken: int  # a guest taken for a member (recognised or close)
 
-    @staticmethod
-    def rate(count: int, total: int) -> float:
-        return count / total if total else 0.0
+
+def _pct(count: int, total: int, digits: int = 1) -> str:
+    """A rate, or "n/a" when nothing was measured (no guest in the session, say)."""
+    return f"{count / total:.{digits}%}" if total else "n/a"
 
 
 @dataclass
@@ -93,12 +96,12 @@ def point(
         identity = decide(scores, threshold=threshold, margin=margin)
         if turn.speaker is None:
             guests += 1
-            taken += identity.outcome is not Outcome.UNKNOWN
+            taken += identity.outcome not in UNIDENTIFIED
             continue
         members += 1
         if identity.outcome is Outcome.CLOSE:
             close += 1
-        elif identity.outcome is Outcome.UNKNOWN:
+        elif identity.outcome in UNIDENTIFIED:
             missed += 1
         elif identity.profile_id == turn.speaker:
             recognised += 1
@@ -116,7 +119,10 @@ def summarise(
 ) -> LiveRun:
     long = [turn for turn in turns if turn.speech_s >= settings.min_turn_speech_s]
     others = [
-        value for turn in long for profile, value in turn.scores.items() if profile != turn.speaker
+        value
+        for turn in long
+        for profile, value in turn.scores.items()
+        if profile != turn.speaker and math.isfinite(value)
     ]
     speakers = sorted({turn.speaker for turn in long if turn.speaker is not None})
     return LiveRun(
@@ -194,7 +200,7 @@ async def run_session(
                     margin=settings.margin,
                 )
             _show(identity, names, say)
-            collected.append(LiveTurn(profile, round(measured.speech_s, 2), scores))
+            collected.append(LiveTurn(profile, measured.speech_s, scores))
             index += 1
     return summarise(collected, roles, model=model, settings=settings)
 
@@ -209,7 +215,7 @@ def _show(identity: Identity, names: Mapping[str, str], say: Callable[..., None]
             score=shown,
         )
     elif identity.outcome is Outcome.CLOSE:
-        say("speaker_session.close", role=identity.role, score=shown)
+        say("speaker_session.close", score=shown)
     elif identity.outcome is Outcome.TOO_SHORT:
         say("speaker_session.too_short")
     else:
@@ -223,27 +229,33 @@ def report(run: LiveRun, names: Mapping[str, str]) -> str:
         f"{at.member_turns} members' turns ({run.members} members), {at.guest_turns} guests' "
         f"turns, {run.short} too short (under {run.min_turn_speech_s:.1f} s, not counted)",
         f"at {run.threshold:.2f} (margin {run.margin:.2f}): "
-        f"recognised {Point.rate(at.recognised, at.member_turns):.1%}, "
-        f"close {Point.rate(at.close, at.member_turns):.1%}, "
-        f"missed {Point.rate(at.missed, at.member_turns):.1%}, "
-        f"wrong {Point.rate(at.wrong, at.member_turns):.1%}; "
-        f"guests taken for a member {Point.rate(at.guests_taken, at.guest_turns):.1%}",
+        f"recognised {_pct(at.recognised, at.member_turns)}, "
+        f"close {_pct(at.close, at.member_turns)}, "
+        f"missed {_pct(at.missed, at.member_turns)}, "
+        f"wrong {_pct(at.wrong, at.member_turns)}; "
+        f"guests taken for a member {_pct(at.guests_taken, at.guest_turns)}",
     ]
     for speaker, found in run.per_member.items():
-        own = [turn.scores[speaker] for turn in run.turns if turn.speaker == speaker]
+        own = [
+            turn.scores[speaker]
+            for turn in run.turns
+            if turn.speaker == speaker
+            and turn.speech_s >= run.min_turn_speech_s
+            and math.isfinite(turn.scores[speaker])
+        ] or [float("nan")]
         lines.append(
             f"  {names.get(speaker, speaker)}: recognised "
-            f"{Point.rate(found.recognised, found.member_turns):.0%} of {found.member_turns}, "
+            f"{_pct(found.recognised, found.member_turns, 0)} of {found.member_turns}, "
             f"own score median {statistics.median(own):.2f}, lowest {min(own):.2f}"
         )
     lines.append("threshold: recognised / close / missed / wrong; guests taken")
     for found in run.sweep:
         lines.append(
-            f"  {found.threshold:.2f}: {Point.rate(found.recognised, found.member_turns):.1%} / "
-            f"{Point.rate(found.close, found.member_turns):.1%} / "
-            f"{Point.rate(found.missed, found.member_turns):.1%} / "
-            f"{Point.rate(found.wrong, found.member_turns):.1%}; "
-            f"{Point.rate(found.guests_taken, found.guest_turns):.1%}"
+            f"  {found.threshold:.2f}: {_pct(found.recognised, found.member_turns)} / "
+            f"{_pct(found.close, found.member_turns)} / "
+            f"{_pct(found.missed, found.member_turns)} / "
+            f"{_pct(found.wrong, found.member_turns)}; "
+            f"{_pct(found.guests_taken, found.guest_turns)}"
         )
     lines.append(
         f"the highest score a voice gave someone else's profile: {run.highest_other:.2f} "
@@ -275,11 +287,11 @@ def save(run: LiveRun, path: Path = LIVE_RESULTS) -> Path:
         file.write(
             f"| {now:%Y-%m-%dT%H:%M} | {run.model} | {run.members} | {at.member_turns} "
             f"| {at.guest_turns} | {run.short} | {run.threshold:.2f} | {run.margin:.2f} "
-            f"| {Point.rate(at.recognised, at.member_turns):.1%} "
-            f"| {Point.rate(at.close, at.member_turns):.1%} "
-            f"| {Point.rate(at.missed, at.member_turns):.1%} "
-            f"| {Point.rate(at.wrong, at.member_turns):.1%} "
-            f"| {Point.rate(at.guests_taken, at.guest_turns):.1%} "
+            f"| {_pct(at.recognised, at.member_turns)} "
+            f"| {_pct(at.close, at.member_turns)} "
+            f"| {_pct(at.missed, at.member_turns)} "
+            f"| {_pct(at.wrong, at.member_turns)} "
+            f"| {_pct(at.guests_taken, at.guest_turns)} "
             f"| {run.highest_other:.2f} |\n"
         )
     details = path.with_name(f"speakers-live-{now:%Y%m%dT%H%M%S}.json")

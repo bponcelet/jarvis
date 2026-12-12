@@ -47,3 +47,25 @@ def test_the_report_names_members_and_the_saved_line_does_not(tmp_path: Path) ->
     (details,) = tmp_path.glob("speakers-live-*.json")
     data = json.loads(details.read_text("utf-8"))
     assert "Camille" not in details.read_text("utf-8") and len(data["turns"]) == 7
+
+
+def test_a_score_that_is_not_a_number_counts_as_a_guest_s_turn_as_in_production() -> None:
+    nan = float("nan")
+    damaged = [
+        LiveTurn("prf_p", 2.0, {"prf_p": nan, "prf_c": 0.2}),
+        LiveTurn(None, 2.0, {"prf_p": 0.3, "prf_c": nan}),
+    ]
+    run = speakers_live.summarise(damaged, ROLES, model="m", settings=SETTINGS)
+    at = run.at_threshold
+    assert (at.missed, at.wrong, at.guests_taken) == (1, 0, 0)
+    assert run.highest_other == 0.3  # the NaN is left out
+
+
+def test_own_scores_leave_out_short_turns_and_nothing_measured_is_n_a() -> None:
+    members_only = [
+        LiveTurn("prf_p", 2.0, {"prf_p": 0.80, "prf_c": 0.20}),
+        LiveTurn("prf_p", 0.5, {"prf_p": 0.10, "prf_c": 0.05}),  # "Oui.": not identified
+    ]
+    run = speakers_live.summarise(members_only, ROLES, model="m", settings=SETTINGS)
+    text = speakers_live.report(run, {"prf_p": "Camille"})
+    assert "lowest 0.80" in text and "guests taken for a member n/a" in text
