@@ -225,7 +225,7 @@ async def test_a_voice_refused_again_and_again_points_to_reset() -> None:
     home.add("Camille", "parent", "fr")
     await enrol(home, "Camille", [voice(200)] * 5)
     out = io.StringIO()
-    chunks = [voice(450), voice(450, amplitude=0.3, seconds=1.0), voice(450), voice(450)]
+    chunks = [voice(450), voice(450, seconds=1.0), voice(450), voice(450)]
     with pytest.raises(EnrolmentStopped):  # a too-short sample in between changes nothing
         await enrol(home, "Camille", chunks, out=out)
     assert t("enrol.give_up", "fr", name="Camille") in out.getvalue()
@@ -242,4 +242,14 @@ async def test_without_stored_samples_other_voices_make_it_start_again() -> None
     count, printed = await enrol(home, "Camille", chunks)
     assert count == 5 and printed.count(t("enrol.start_again", "fr")) == 1
     assert t("enrol.give_up", "fr", name="Camille") not in printed
+    assert printed.count(load_sentences("fr")[0]) == 2  # from the first sentence again
     assert {p.vector.tobytes() for p in home.voiceprints()} == {vector(450).tobytes()}
+
+
+async def test_a_kept_sample_clears_the_refusals() -> None:
+    home = household()
+    home.add("Camille", "parent", "fr")
+    await enrol(home, "Camille", [voice(200)] * 5)
+    chunks = [voice(450), voice(450), voice(200), voice(450), *[voice(200)] * 4]
+    count, printed = await enrol(home, "Camille", chunks)  # never 3 in a row: no stop
+    assert count == 10 and printed.count(t("enrol.not_the_same_voice", "fr")) == 3

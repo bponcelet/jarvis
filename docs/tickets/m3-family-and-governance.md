@@ -176,7 +176,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - Why: the threshold is calibrated in M3-04 from enrolled voices, so enrolment cannot depend on it. At 0.75, a third of same-voice pairs fail on Kokoro voices (M3-02).
   - The bar is loose on purpose: it catches someone else reading, not a voice that varies.
   - Measured on Kokoro voices (`jarvis eval speakers` at 0.5): no clean same-voice pair is refused, and 1.0% of other-voice pairs pass. With noise at 10 dB, 40% of same-voice pairs are refused.
-  - So a voice that passes is caught by the too-close warning, once the other person is enrolled too.
+  - So a voice that passes is caught by the too-close warning only if the other person was enrolled before.
   - Three other voices before a sample is kept:
     - in a re-enrolment (perhaps from another microphone or a noisier room), it stops; nothing is stored, and the message points to `--reset`;
     - in a first enrolment or with `--reset`, the samples kept so far may be the odd ones, so it starts again from the first sentence.

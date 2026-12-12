@@ -236,8 +236,8 @@ class SpeakerIdSettings(_Section):
     # person's other samples: loose on purpose, it catches someone else reading, not a
     # voice that varies. On Kokoro voices (M3-03), at 0.5 no clean same-voice pair is
     # refused and 1.0% of other-voice pairs pass; at 0.75 a third of same-voice pairs
-    # fail. A voice that passes is caught by the too-close warning (`margin`) once the
-    # other person is enrolled too.
+    # fail. A voice that passes is caught by the too-close warning (`margin`) only if the
+    # other person was enrolled before.
     enrol_threshold: float = Field(default=0.5, ge=-1.0, le=1.0)
     enrol_samples: int = Field(default=5, ge=2, le=20)  # sentences read per enrolment
     max_voiceprints: int = Field(default=10, ge=2, le=50)  # the oldest beyond are dropped
