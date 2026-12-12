@@ -23,7 +23,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0017](0017-abilities-come-from-plugin-manifests.md) | What Jarvis can do comes from the plugin manifests | Accepted |
 | [0018](0018-plugins-own-their-state.md) | Plugins own their state and tell Jarvis about events through MCP (completes 0004) | Accepted |
 | [0019](0019-sqlite-now-postgresql-later.md) | The household database: SQLite now, PostgreSQL later (amends 0008) | Accepted |
-| [0020](0020-speaker-embeddings-from-wespeaker.md) | Speaker embeddings from WeSpeaker's ECAPA-TDNN, pretrained on VoxCeleb (amends 0009's speaker step) | Proposed |
+| [0020](0020-speaker-embeddings-from-wespeaker.md) | Speaker embeddings from WeSpeaker's ECAPA-TDNN, pretrained on VoxCeleb (amends 0009's speaker step) | Accepted |
 
 Template for a new ADR:
 

@@ -101,7 +101,7 @@ Decisions taken after the tickets' review (2026-12-11):
 
 **Scope**
 - **`backends/wespeaker_onnx.py`.**
-  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on the CPU (`speaker_id.threads`: 4, since 2 threads miss the 50 ms criterion for 10 s; see Done). It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
+  - The model is `Wespeaker/wespeaker-voxceleb-ecapa-tdnn512`. Its `voxceleb_ECAPA512.onnx` file is run by `onnxruntime` on the CPU (`speaker_id.threads`: 4, since 2 threads miss the 50 ms criterion for 10 s; Ben, 2026-12-12; see Done). It is downloaded once to the Hugging Face cache, at a pinned revision, and its sha256 is checked.
   - Its `config.yaml` sets the front end: 80-band log-mel fbank, 25 ms frames, 10 ms shift, and 192 dimensions out. The fbank is computed in numpy, so the backend loads no torch. It uses no dither at inference.
   - The input scale, window and mean normalisation follow WeSpeaker's own code, which the ticket links.
   - At most the last `speaker_id.max_seconds` (10 s) of an utterance is embedded, so a 30 s utterance costs no more than a 10 s one. Spec section 5 (step 4) and ADR 0009, which say "the whole utterance", change.
@@ -145,7 +145,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **For M3-04: the threshold is wrong for this model.** At the configured 0.75 no other voice is accepted, but 34% of clean same-voice pairs are refused, and 100% of noisy ones.
   - M3-04 must set the threshold from enrolment and the family session, not keep 0.75.
   - The scores here are raw cosines; WeSpeaker's own scoring maps them to (cos + 1) / 2.
-- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk. RIRS_NOISES, Apache-2.0 as a package, holds RWCP impulse responses (research and development use only) and REVERB 2014 ones (LDC challenge licence, unread). Ben's confirmation of both points is pending; ADR 0020 stays Proposed until then.
+- **Licences.** Oxford's VoxCeleb2 page says CC BY-SA 4.0, for the metadata only; WeSpeaker says CC BY 4.0. ADR 0020 records both and the risk. RIRS_NOISES, Apache-2.0 as a package, holds RWCP impulse responses (research and development use only) and REVERB 2014 ones (LDC challenge licence, unread). Ben accepted both points on 2026-12-12 (ADR 0020).
 - **Configuration.** `ecapa-onnx`, the backend's earlier name, is still read, so existing configuration files keep working.
 
 ## M3-03 — Voice enrolment
