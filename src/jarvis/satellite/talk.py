@@ -56,7 +56,12 @@ from jarvis.services.orchestrator.turn_log import (
 )
 from jarvis.services.tool_hub.plugin import PluginEvent
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.shared.config import AudioSettings, TimerSettings, WakeWordSettings
+from jarvis.shared.config import (
+    AudioSettings,
+    ConversationSettings,
+    TimerSettings,
+    WakeWordSettings,
+)
 from jarvis.shared.engines import (
     AudioChunk,
     EchoCanceller,
@@ -424,6 +429,9 @@ class Talk:
             self._played_all = self._pardon_opened = played and not after_pardon
             return None  # a "Pardon ?": the repeated "c'est noté" still answers a reminder
         self._last_turn = time.monotonic()
+        # Every turn is a guest's until the speaker comes with it (M3-04, PR 5): one
+        # thread, cut in steps, and started again after a long silence.
+        self._conversation.select(None, follow_up=False, now=self._last_turn)
         turn = Turn(
             self._llm,
             self._conversation,
@@ -767,6 +775,7 @@ async def run_talk(
     timezone: str | None = None,
     echo: EchoCanceller | None = None,
     min_confidence: float = 0.0,
+    conversation_settings: ConversationSettings | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
@@ -809,7 +818,7 @@ async def run_talk(
 
     # The system prompt names what the plugins let Jarvis do (M1-15): it is written once
     # the registry is built, before the warm-up caches it.
-    conversation = Conversation("")
+    conversation = Conversation("", conversation_settings or ConversationSettings())
     with Speaker(output_device, open_output=open_output) as device:
         speaker = WatchedPlayback(device)
         talk = Talk(

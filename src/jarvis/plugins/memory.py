@@ -20,7 +20,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from jarvis.services.memory.recall import is_sensitive, match, same
-from jarvis.services.memory.store import FactStore
+from jarvis.services.memory.store import FactStore, Scope
 from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext, ToolOutcome
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
@@ -35,6 +35,12 @@ AMBIGUOUS_CHARS = 120
 
 class _Fact(BaseModel):
     fact: str = Field(min_length=1, max_length=300)
+
+
+class _NewFact(_Fact):
+    # A fact about the speaker themself is theirs (M3-04): kept under their profile and
+    # offered to them only. Any other is the household's, offered to everyone.
+    scope: Scope = "household"
 
 
 def create(services: PluginServices) -> Mapping[str, Handler]:
@@ -52,22 +58,34 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         services.on_stop.append(close)
 
     async def remember(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        text = _clean(_Fact.model_validate(arguments).fact)
+        new = _NewFact.model_validate(arguments)
+        text = _clean(new.fact)
         if not text:
             speech = t("tool.failed", context.lang)
             return ToolOutcome(ToolStatus.FAILED, "empty fact", speech=speech)
         if is_sensitive(text):
             speech = t("memory.sensitive", context.lang)
             return ToolOutcome(ToolStatus.FAILED, "refused: a number or a code", speech=speech)
-        known = next((fact for fact in store.all() if same(fact.text, text, context.lang)), None)
-        fact = known or store.add(text, context.lang)
+        owner = context.profile_id if new.scope == "person" else None
+        if new.scope == "person" and owner is None:  # a guest, or close voices: unknown
+            speech = t("memory.not_identified", context.lang)
+            return ToolOutcome(ToolStatus.FAILED, "a person's fact, no profile", speech=speech)
+        known = next(
+            (
+                fact
+                for fact in store.visible_to(owner)
+                if fact.profile_id == owner and same(fact.text, text, context.lang)
+            ),
+            None,
+        )
+        fact = known or store.add(text, context.lang, scope=new.scope, profile_id=owner)
         log.info("memory: fact %s %s", fact.id, "known" if known else "stored")
         speech = t("memory.saved", context.lang, fact=fact.text)
         return ToolOutcome(ToolStatus.DONE, "fact stored", speech=speech)
 
     async def forget(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         text = _clean(_Fact.model_validate(arguments).fact)
-        found = match(store.all(), text, context.lang)
+        found = match(store.visible_to(context.profile_id), text, context.lang)  # never another's
         if not found:
             speech = t("memory.not_found", context.lang)
             return ToolOutcome(ToolStatus.FAILED, "no such fact", speech=speech)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 
+from jarvis.services.memory.store import Scope
 from jarvis.shared.engines import ChatMessage, EngineUnavailableError, LLMClient
 from jarvis.shared.i18n import t
 
@@ -24,8 +25,11 @@ _QUOTES = "\"' " + "".join(map(chr, (0x00AB, 0x00BB, 0x201C, 0x201D, 0x2018, 0x2
 
 async def fact_to_remember(
     llm: LLMClient, request: str, lang: str, *, previous: tuple[str, str] = ("", "")
-) -> str | None:
-    """The fact to keep, or None when there is none or the model answer is unusable.
+) -> tuple[str, Scope] | None:
+    """The fact to keep and its scope, or None when there is none or the model answer
+    is unusable. The model marks a fact about the speaker themself (who they are, what
+    they like, their health, their work: `memory.extract_person`) as the person's; any
+    other is the household's ("le chat s'appelle Moustache"), as before M3-04.
 
     `previous`: the last question and answer, for "Oui, note-le." after an offer.
     """
@@ -54,11 +58,24 @@ async def fact_to_remember(
     return _checked("".join(pieces), lang)
 
 
-def _checked(text: str, lang: str) -> str | None:
+def _checked(text: str, lang: str) -> tuple[str, Scope] | None:
     lines = [line for line in text.strip().splitlines() if line.strip()]
     if len(lines) != 1:
         return None
-    fact = lines[0].strip(_QUOTES).rstrip(" .!;").strip(_QUOTES)
+    line = lines[0].strip(_QUOTES)
+    scope: Scope = "household"
+    head, colon, rest = line.partition(":")  # "MOI : …", "moi: …"
+    if (
+        colon
+        and head.strip().casefold() == t("memory.extract_person", lang).rstrip(" :").casefold()
+    ):
+        line, scope = rest.strip(), "person"
+    fact = _sentence(line, lang)
+    return (fact, scope) if fact is not None else None
+
+
+def _sentence(line: str, lang: str) -> str | None:
+    fact = line.strip(_QUOTES).rstrip(" .!;").strip(_QUOTES)
     if not fact or len(fact) > MAX_FACT_CHARS or any(char in fact for char in "<>{}[]_"):
         return None
     if fact.casefold() == t("memory.extract_none", lang).casefold():

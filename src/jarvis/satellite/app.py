@@ -172,4 +172,5 @@ async def run_jarvis(
         timezone=config.household.timezone,
         echo=engines.echo,
         min_confidence=config.stt.min_confidence,
+        conversation_settings=config.conversation,
     )

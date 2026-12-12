@@ -1,8 +1,12 @@
-"""The conversation kept for the model (tickets P-04, P-05)."""
+"""The conversation kept for the model (tickets P-04, P-05, M3-04)."""
 
 from __future__ import annotations
 
-from jarvis.services.orchestrator.conversation import HISTORY_TURNS, Conversation
+import pytest
+from pydantic import ValidationError
+
+from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.shared.config import ConversationSettings
 from jarvis.shared.engines import ChatMessage, ToolCallRequest
 
 CALL = ToolCallRequest(id="c0", name="weather_forecast", arguments={"day": "tomorrow"})
@@ -32,17 +36,33 @@ def test_the_tools_of_a_past_turn_stay_between_its_question_and_its_answer() -> 
     assert messages[4].content == "Je regarde. Je ne sais pas où est la maison."
 
 
-def test_only_the_last_turns_are_kept_whole() -> None:
-    conversation = Conversation(system="s")
-    for index in range(HISTORY_TURNS + 2):
+SHORT = ConversationSettings(history_turns=4, trim_to=2)
+
+
+def asked(conversation: Conversation) -> list[str]:
+    return [m.content for m in conversation.messages("now") if m.role == "user"][:-1]
+
+
+def test_the_history_is_cut_in_steps() -> None:
+    # M3-04: it grows to `history_turns`, then goes back to `trim_to` at once, so the
+    # start of the prompt stays the same between two cuts and the cache holds.
+    conversation = Conversation(system="s", settings=SHORT)
+    seen = []
+    for index in range(7):
         conversation.add(f"question {index}", f"answer {index}", TRACE if index % 2 else ())
+        seen.append(len(asked(conversation)))
+    assert seen == [1, 2, 3, 4, 2, 3, 4]
+    assert asked(conversation) == ["question 3", "question 4", "question 5", "question 6"]
     messages = conversation.messages("now")
-    asked = [m.content for m in messages if m.role == "user"]
-    assert asked == [f"question {index}" for index in range(2, HISTORY_TURNS + 2)] + ["now"]
     # Every tool call kept has its result: a turn is never cut in the middle.
     calls = [m for m in messages if m.tool_calls]
     results = [m for m in messages if m.role == "tool"]
-    assert len(calls) == len(results) == HISTORY_TURNS // 2
+    assert len(calls) == len(results) == 2
+
+
+def test_the_cut_must_leave_fewer_turns_than_the_length() -> None:
+    with pytest.raises(ValidationError, match="trim_to"):
+        ConversationSettings(history_turns=4, trim_to=4)
 
 
 def test_the_context_comes_before_the_question_for_this_turn_only() -> None:
@@ -77,11 +97,60 @@ def test_the_last_answer() -> None:
 
 def test_the_tools_of_the_kept_turns_are_recent() -> None:
     # M2-01: "Annule-le" after a timer keeps the timer tools offered.
-    conversation = Conversation(system="s")
+    conversation = Conversation(system="s", settings=SHORT)
     assert conversation.recent_tools() == ()
     conversation.add("Météo demain ?", "Il pleuvra.", TRACE)
     conversation.add("Merci.", "De rien.")
     assert conversation.recent_tools() == ("weather_forecast",)
-    for index in range(HISTORY_TURNS):
+    for index in range(3):
         conversation.add(f"question {index}", f"answer {index}")
     assert conversation.recent_tools() == ()  # beyond the kept turns
+
+
+# History follows the speaker (M3-04)
+
+
+def test_outside_the_follow_up_window_a_speaker_gets_only_their_own_turns() -> None:
+    conversation = Conversation(system="s")
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Je suis allergique aux noix ?", "Oui, aux noix.")
+    conversation.select("prf_b", follow_up=False, now=60.0)
+    assert asked(conversation) == []  # never the other person's turns
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select(None, follow_up=False, now=120.0)
+    assert asked(conversation) == []  # a guest: guest turns only
+    conversation.select("prf_a", follow_up=False, now=180.0)
+    assert asked(conversation) == ["Je suis allergique aux noix ?"]
+    assert conversation.last_answer() == "Oui, aux noix."
+
+
+def test_inside_the_follow_up_window_another_voice_continues_the_conversation() -> None:
+    # The room has just heard the answer: "Et après-demain ?" from anyone follows it.
+    conversation = Conversation(system="s")
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select("prf_b", follow_up=True, now=10.0)
+    assert asked(conversation) == ["Quel temps demain ?"]
+    conversation.add("Et après-demain ?", "Du soleil.")
+    conversation.select("prf_b", follow_up=False, now=60.0)
+    assert asked(conversation) == []  # the shared turns stay in the first thread
+    conversation.select("prf_a", follow_up=False, now=90.0)
+    assert asked(conversation) == ["Quel temps demain ?", "Et après-demain ?"]
+
+
+def test_a_long_silence_starts_a_new_conversation() -> None:
+    conversation = Conversation(system="s", settings=ConversationSettings(idle_reset_s=600))
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select("prf_a", follow_up=False, now=599.0)
+    assert asked(conversation) == ["Quel temps demain ?"]
+    conversation.add("Merci.", "De rien.")
+    conversation.select("prf_a", follow_up=True, now=1199.0)
+    assert asked(conversation) == []  # even a follow-up, after 10 minutes
+
+
+def test_without_an_idle_limit_nothing_expires() -> None:
+    conversation = Conversation(system="s", settings=ConversationSettings(idle_reset_s=0))
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select(None, follow_up=False, now=1e6)
+    assert asked(conversation) == ["Quel temps demain ?"]

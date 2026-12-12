@@ -443,18 +443,18 @@ class Turn:
                 )
         if self._memory is None:
             return None
-        forget = forget_request(question, lang, self._memory.all())
+        forget = forget_request(question, lang, self._memory.visible_to(self._profile_id))
         if forget is not None:
             self._fast = "memory.forget"
             return forget
         if not asks_to_remember(question, lang, self._conversation.last_answer()):
             return None
         previous = self._conversation.last_exchange()
-        fact = await fact_to_remember(self._llm, question, lang, previous=previous)
-        if fact is None:
+        extracted = await fact_to_remember(self._llm, question, lang, previous=previous)
+        if extracted is None:
             return None
         self._fast = "memory.remember"
-        return remember_request(fact)
+        return remember_request(*extracted)
 
     def _claim(self, sentence: str, question: str, before: list[str], lang: str) -> str | None:
         """The message to say instead of a model sentence that claims an action not done
@@ -535,7 +535,8 @@ class Turn:
         """
         blocks = []
         if self._memory is not None:
-            blocks.append(facts_block(recall(self._memory.all(), question, lang)))
+            visible = self._memory.visible_to(self._profile_id)  # never another's (M3-04)
+            blocks.append(facts_block(recall(visible, question, lang)))
         if self._now is not None:
             blocks.append(clock_block(self._now()))
         return "\n\n".join(blocks)

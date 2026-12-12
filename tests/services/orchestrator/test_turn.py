@@ -916,3 +916,58 @@ async def test_the_tools_used_earlier_are_kept_when_tools_are_chosen() -> None:
     )
     await said(current, "Et annule-le.")
     assert Recording.keep == ("timer_start",)
+
+
+@pytest.mark.parametrize(
+    ("speaker", "seen", "unseen"),
+    [
+        ("prf_a", "allergique aux noix", "aimez le jazz"),
+        ("prf_b", "aimez le jazz", "allergique aux noix"),
+        (None, "Moustache", "allergique aux noix"),  # a guest: household facts only
+    ],
+)
+async def test_a_member_s_facts_reach_only_their_own_turns(
+    speaker: str | None, seen: str, unseen: str
+) -> None:
+    # M3-04: one member's fact never reaches another member's context nor a guest's.
+    memory = FactStore(":memory:")
+    memory.add("le chat s'appelle Moustache", "fr")
+    memory.add("vous êtes allergique aux noix", "fr", scope="person", profile_id="prf_a")
+    memory.add("vous aimez le jazz", "fr", scope="person", profile_id="prf_b")
+    llm = ScriptedLLM(text("D'accord."))
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=None,
+        conversation_id="c",
+        profile_id=speaker,
+        memory=memory,
+    )
+    await said(current, "Qu'est-ce que tu sais sur moi et sur le chat ?")
+    question = llm.requests[0][0][-1].content
+    assert seen in question and "Moustache" in question and unseen not in question
+
+
+async def test_a_fact_about_the_speaker_is_stored_as_theirs() -> None:
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("MOI : vous êtes allergique aux noix"))  # the extraction
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
+    manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
+    tools = ToolRegistry(
+        Policy(roles={"prf_a": "adult"}), [(manifest, memory_plugin.create(services))]
+    )
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        profile_id="prf_a",
+        memory=memory,
+    )
+    await said(current, "Retiens que je suis allergique aux noix.")
+    (fact,) = memory.all()
+    assert (fact.text, fact.scope, fact.profile_id) == (
+        "vous êtes allergique aux noix",
+        "person",
+        "prf_a",
+    )

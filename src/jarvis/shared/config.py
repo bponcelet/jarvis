@@ -415,6 +415,26 @@ class MemorySettings(_Section):
     db_path: str = Field(default="data/memory.sqlite3", min_length=1)
 
 
+class ConversationSettings(_Section):
+    """The earlier turns sent back to the model (M3-04).
+
+    A speaker's history grows to `history_turns`, then is cut back to the last `trim_to`
+    at once: between two cuts the start of the prompt does not change, so the model
+    server keeps it cached. After `idle_reset_s` of silence (0: never) a new conversation
+    starts, whatever the count. 12 and 6 are provisional: M3-04 measures 4, 8 and 12.
+    """
+
+    history_turns: int = Field(default=12, ge=1)
+    trim_to: int = Field(default=6, ge=0)
+    idle_reset_s: float = Field(default=600.0, ge=0.0)
+
+    @model_validator(mode="after")
+    def _trim_below_the_length(self) -> ConversationSettings:
+        if self.trim_to >= self.history_turns:
+            raise ValueError("conversation.trim_to must be lower than conversation.history_turns")
+        return self
+
+
 class DatabaseSettings(_Section):
     """The household database (M3-01): profiles, voiceprints, permissions, the action log
     and approvals. SQLite now; PostgreSQL later by this string alone (ADR 0019). A
@@ -453,6 +473,7 @@ class JarvisConfig(BaseSettings):
     timers: TimerSettings = Field(default_factory=TimerSettings)
     tools: ToolSettings = Field(default_factory=ToolSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
+    conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     personality: PersonalitySettings = Field(default_factory=PersonalitySettings)
     turn_log: TurnLogSettings = Field(default_factory=TurnLogSettings)

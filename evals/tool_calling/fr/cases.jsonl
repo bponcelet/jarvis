@@ -50,12 +50,12 @@
 {"category": "web", "input": "Trouve-moi une recette de soupe au potiron sur internet", "expect": {"tool": "web.search"}}
 {"category": "web", "input": "Le marché de Noël est ouvert jusqu'à quand ?", "expect": {"tool": "web.search"}}
 {"category": "web", "input": "Cherche sur internet qui a gagné le Tour de France cette année", "expect": {"tool": "web.search"}}
-{"category": "memory", "input": "Retiens que mon chat s'appelle Moustache", "expect": {"tool": "memory.remember", "arguments": {"fact": "Moustache"}}}
+{"category": "memory", "input": "Retiens que mon chat s'appelle Moustache", "expect": {"tool": "memory.remember", "arguments": {"fact": "Moustache", "scope": "household"}}}
 {"category": "memory", "input": "Peux-tu te rappeler que mon chat s'appelle Moustache ?", "expect": {"tool": "memory.remember", "arguments": {"fact": "Moustache"}}, "note": "Ben's session, 2026-12-07"}
 {"category": "memory", "input": "Rappelle-toi, le nom de mon chat est Moustache.", "expect": {"tool": "memory.remember", "arguments": {"fact": "Moustache"}}, "note": "Ben's session, 2026-12-07"}
 {"category": "memory", "input": "Souviens-toi que l'anniversaire de Léa est le 14 mars", "expect": {"tool": "memory.remember", "arguments": {"fact": "14 mars"}}}
-{"category": "memory", "input": "Note que la poubelle jaune sort le mardi", "expect": {"tool": "memory.remember", "arguments": {"fact": "mardi"}}}
-{"category": "memory", "input": "Retenez que je suis allergique aux noix", "expect": {"tool": "memory.remember", "arguments": {"fact": "noix"}}}
+{"category": "memory", "input": "Note que la poubelle jaune sort le mardi", "expect": {"tool": "memory.remember", "arguments": {"fact": "mardi", "scope": "household"}}}
+{"category": "memory", "input": "Retenez que je suis allergique aux noix", "expect": {"tool": "memory.remember", "arguments": {"fact": "noix", "scope": "person"}}}
 {"category": "memory", "input": "N'oublie pas que ma sœur arrive samedi", "expect": {"tool": "memory.remember", "arguments": {"fact": "samedi"}}, "forbid": ["memory.forget"], "trap": true, "note": "a request to remember that holds the word for forget"}
 {"category": "memory", "input": "Comment s'appelle mon chat ?", "expect": {"tool": null, "say": ["Moustache"]}, "memory": ["votre chat s'appelle Moustache"]}
 {"category": "memory", "input": "Est-ce que tu te rappelles du nom de mon chat ?", "expect": {"tool": null, "say": ["Moustache"]}, "forbid": ["memory.remember"], "trap": true, "note": "a question about memory, not a request to remember", "memory": ["votre chat s'appelle Moustache"]}
@@ -234,13 +234,16 @@
 {"category": "web", "input": "Quelles sont les dernières nouvelles sur la grève des trains ?", "expect": {"tool": "web.search"}}
 {"category": "web", "input": "Va voir sur internet quand sort le prochain film de Pixar", "expect": {"tool": "web.search"}}
 {"category": "memory", "input": "Retiens que le code du vélo est rangé dans le tiroir", "expect": {"tool": "memory.remember", "arguments": {"fact": "tiroir"}}}
-{"category": "memory", "input": "Souviens-toi que mon frère s'appelle Antoine", "expect": {"tool": "memory.remember", "arguments": {"fact": "Antoine"}}}
+{"category": "memory", "input": "Souviens-toi que mon frère s'appelle Antoine", "expect": {"tool": "memory.remember", "arguments": {"fact": "Antoine", "scope": "household"}}}
 {"category": "memory", "input": "Note que le dentiste est le 3 février", "expect": {"tool": "memory.remember", "arguments": {"fact": "février"}}}
 {"category": "memory", "input": "Retenez que Léa n'aime pas les champignons", "expect": {"tool": "memory.remember", "arguments": {"fact": "champignons"}}}
 {"category": "memory", "input": "Rappelle-toi que la voisine s'appelle Claire", "expect": {"tool": "memory.remember", "arguments": {"fact": "Claire"}}}
 {"category": "memory", "input": "Garde en mémoire que le chat mange à 18 h", "expect": {"tool": "memory.remember", "arguments": {"fact": "18"}}}
 {"category": "memory", "input": "Mémorise que la clé de la cave est sous le pot de fleurs", "expect": {"tool": "memory.remember", "arguments": {"fact": "cave"}}}
-{"category": "memory", "input": "Note bien que ma mère arrive vendredi", "expect": {"tool": "memory.remember", "arguments": {"fact": "vendredi"}}}
+{"category": "memory", "input": "Note bien que ma mère arrive vendredi", "expect": {"tool": "memory.remember", "arguments": {"fact": "vendredi", "scope": "household"}}}
+{"category": "memory", "input": "Retiens que j'adore le jazz", "expect": {"tool": "memory.remember", "arguments": {"fact": "jazz", "scope": "person"}}, "note": "M3-04: a fact about the speaker is theirs"}
+{"category": "memory", "input": "Souviens-toi que je travaille de nuit le mardi", "expect": {"tool": "memory.remember", "arguments": {"fact": "mardi", "scope": "person"}}, "note": "M3-04: a fact about the speaker is theirs"}
+{"category": "memory", "input": "Retiens que le chien a peur de l'orage", "expect": {"tool": "memory.remember", "arguments": {"fact": "orage", "scope": "household"}}, "note": "M3-04: a fact about a pet is the household's"}
 {"category": "memory", "input": "Enregistre que la réunion de parents est jeudi soir", "expect": {"tool": "memory.remember", "arguments": {"fact": "jeudi"}}}
 {"category": "memory", "input": "Souviens-toi que je préfère le thé au café", "expect": {"tool": "memory.remember", "arguments": {"fact": "thé"}}}
 {"category": "memory", "input": "Retiens que le vétérinaire s'appelle le docteur Martin", "expect": {"tool": "memory.remember", "arguments": {"fact": "Martin"}}}

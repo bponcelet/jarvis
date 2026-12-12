@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 
+from jarvis.services.memory.store import Scope
 from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.i18n import is_phrase, mentions
 
@@ -28,7 +29,9 @@ def asks_to_remember(question: str, lang: str, last_answer: str = "") -> bool:
     )
 
 
-def remember_request(fact: str) -> ToolCallRequest:
+def remember_request(fact: str, scope: Scope = "household") -> ToolCallRequest:
     return ToolCallRequest(
-        id=f"call_{uuid.uuid4().hex[:12]}", name=REMEMBER_TOOL, arguments={"fact": fact}
+        id=f"call_{uuid.uuid4().hex[:12]}",
+        name=REMEMBER_TOOL,
+        arguments={"fact": fact, "scope": scope},
     )

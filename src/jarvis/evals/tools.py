@@ -44,6 +44,7 @@ from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
+from jarvis.services.policy.policy import Policy, Role
 from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -128,7 +129,9 @@ class Case(_Model):
     input: str = Field(min_length=1)
     expect: Expect
     lang: Literal["fr", "en"] = "fr"
-    profile: str = "parent"  # profiles come with M3; every case runs as a parent until then
+    # The speaker's role. Each case runs as one recognised profile with this role
+    # (M3-04): a fact about the speaker is kept under it.
+    profile: Role = "parent"
     forbid: list[str] = Field(default_factory=list)
     trap: bool = False
     note: str = ""  # where the case comes from, why it is a trap
@@ -143,6 +146,9 @@ class Case(_Model):
     web_results: list[WebResult] | None = None  # what the web search finds
     # Plugin ids left out for this case (M1-15): Jarvis must not offer what they do.
     without_plugins: list[str] = Field(default_factory=list)
+
+
+EVAL_PROFILE = "prf_eval"  # the speaker of every case (M3-04)
 
 
 class CaseError(ValueError):
@@ -297,6 +303,7 @@ class Suite:
             await self.plugins.open()
             registry = self.plugins.registry(
                 _world(case),
+                policy=Policy(roles={EVAL_PROFILE: case.profile}),
                 timers=timers,
                 memory=memory,
                 clock=lambda: NOW,
@@ -322,6 +329,7 @@ class Suite:
                 conversation,
                 registry=registry,
                 conversation_id="c_eval",
+                profile_id=EVAL_PROFILE,
                 memory=memory,
                 temperature=self.config.llm.temperature,
                 # As `jarvis talk` does (M1-12): the household's date and time.

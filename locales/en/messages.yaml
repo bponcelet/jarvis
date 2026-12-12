@@ -207,9 +207,13 @@ memory.other_objects: "timer|timers|alarm|alarms|list|lists|appointment|appointm
 # An offer from Jarvis to remember ("I can note that if you like."): a "yes" answers it.
 memory.offer_words: "note|remember|keep in mind|memorize|write it down"
 # For the model to word the fact to remember; NONE when there is none.
-memory.extract_prompt: "You extract a fact to remember for a family voice assistant. Rewrite the fact in the person's own words, without the words of the request (remember that, note that, yes), and only change the person to say it back: my brother is called Tom becomes your brother is called Tom, I am becomes you are. Nothing else changes. Write only that short sentence, without quotes. When the request accepts an offer to note (yes, go ahead), the fact is in the previous question. If the person does not ask to remember something (I never remember dates), or gives no fact, answer only: NONE"
+memory.extract_prompt: "You extract a fact to remember for a family voice assistant. Rewrite the fact in the person's own words, without the words of the request (remember that, note that, yes), and only change the person to say it back: my brother is called Tom becomes your brother is called Tom, I am becomes you are. Nothing else changes. Write only that short sentence, without quotes. If the fact is about the person themself (who they are, what they like or dislike, their health, their allergies, their work), start with ME: so I am allergic to nuts becomes ME: you are allergic to nuts. A fact about the house, the family, pets or other people does not start that way: my cat is called Moustache becomes your cat is called Moustache. When the request accepts an offer to note (yes, go ahead), the fact is in the previous question. If the person does not ask to remember something (I never remember dates), or gives no fact, answer only: NONE"
 memory.extract_input: "Previous question: {question}\nPrevious answer: {answer}\nRequest: {request}"
 memory.extract_none: "NONE"
+# Fact about the speaker themself (M3-04): the extraction starts with this marker.
+memory.extract_person: "ME:"
+# A fact about the speaker, when the voice was not recognised (M3-04).
+memory.not_identified: "I don't recognise your voice, so I can't remember that for you."
 # Model sentences that claim to remember (P-06): without a fact stored in the turn, they are not said.
 memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered"
 # When the model claimed to remember while no fact was stored.

@@ -124,3 +124,59 @@ def test_the_plugin_needs_the_store() -> None:
     config = JarvisConfig(llm=LLMSettings(model="m"))
     with pytest.raises(ValueError, match="memory"):
         create(PluginServices(config=config))
+
+
+# A person's facts (M3-04)
+
+
+def as_speaker(profile_id: str | None) -> ToolContext:
+    return ToolContext(call_id="call_1", conversation_id="c_1", profile_id=profile_id, lang="fr")
+
+
+async def test_a_fact_about_the_speaker_is_kept_under_their_profile(
+    tools: dict[str, Handler], store: FactStore
+) -> None:
+    arguments = {"fact": "vous êtes allergique aux noix", "scope": "person"}
+    outcome = await tools["memory.remember"](arguments, as_speaker("prf_a"))
+    assert outcome.status is ToolStatus.DONE
+    (fact,) = store.all()
+    assert (fact.scope, fact.profile_id) == ("person", "prf_a")
+
+
+async def test_without_a_recognised_voice_a_person_s_fact_is_not_kept(
+    tools: dict[str, Handler], store: FactStore
+) -> None:
+    arguments = {"fact": "vous êtes allergique aux noix", "scope": "person"}
+    outcome = await tools["memory.remember"](arguments, as_speaker(None))
+    assert outcome.status is ToolStatus.FAILED and store.all() == []
+    assert outcome.speech == "Je ne reconnais pas votre voix : je ne peux pas retenir ça pour vous."
+
+
+async def test_one_member_s_fact_is_never_another_s_nor_a_guest_s(store: FactStore) -> None:
+    store.add("le chat s'appelle Moustache", "fr")
+    store.add("vous êtes allergique aux noix", "fr", scope="person", profile_id="prf_a")
+    store.add("vous aimez le jazz", "fr", scope="person", profile_id="prf_b")
+    seen = {who: {f.text for f in store.visible_to(who)} for who in ("prf_a", "prf_b", None)}
+    assert seen["prf_a"] == {"le chat s'appelle Moustache", "vous êtes allergique aux noix"}
+    assert seen["prf_b"] == {"le chat s'appelle Moustache", "vous aimez le jazz"}
+    assert seen[None] == {"le chat s'appelle Moustache"}  # a guest: household facts only
+
+
+async def test_a_member_cannot_forget_another_s_fact(
+    tools: dict[str, Handler], store: FactStore
+) -> None:
+    store.add("vous êtes allergique aux noix", "fr", scope="person", profile_id="prf_a")
+    arguments = {"fact": "allergique aux noix"}
+    outcome = await tools["memory.forget"](arguments, as_speaker("prf_b"))
+    assert outcome.status is ToolStatus.FAILED and len(store.all()) == 1
+    outcome = await tools["memory.forget"](arguments, as_speaker("prf_a"))
+    assert outcome.status is ToolStatus.DONE and store.all() == []
+
+
+async def test_the_same_words_from_two_members_are_two_facts(
+    tools: dict[str, Handler], store: FactStore
+) -> None:
+    arguments = {"fact": "vous aimez le jazz", "scope": "person"}
+    for who in ("prf_a", "prf_b", "prf_a"):
+        await tools["memory.remember"](arguments, as_speaker(who))
+    assert sorted(fact.profile_id or "" for fact in store.all()) == ["prf_a", "prf_b"]
