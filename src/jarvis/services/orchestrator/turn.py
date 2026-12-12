@@ -286,6 +286,11 @@ class Turn:
             if self._registry
             else []
         )
+        if self._conversation.heard_from_another:
+            # The exchange sent along is another speaker's (M3-04): "Oui, note-le" must
+            # not let the model store their words as this speaker's. What this speaker
+            # states in their own words was already kept by the fast path.
+            specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
@@ -443,18 +448,22 @@ class Turn:
                 )
         if self._memory is None:
             return None
-        forget = forget_request(question, lang, self._memory.all())
+        forget = forget_request(question, lang, self._memory.visible_to(self._profile_id))
         if forget is not None:
             self._fast = "memory.forget"
             return forget
-        if not asks_to_remember(question, lang, self._conversation.last_answer()):
+        # "Oui" accepts an offer to note only when it was made to this speaker (M3-04):
+        # a follow-up from someone else would store another person's words as theirs.
+        accepted = not self._conversation.heard_from_another
+        last_answer = self._conversation.last_answer() if accepted else ""
+        if not asks_to_remember(question, lang, last_answer):
             return None
-        previous = self._conversation.last_exchange()
-        fact = await fact_to_remember(self._llm, question, lang, previous=previous)
-        if fact is None:
+        previous = self._conversation.last_exchange() if accepted else ("", "")
+        extracted = await fact_to_remember(self._llm, question, lang, previous=previous)
+        if extracted is None:
             return None
         self._fast = "memory.remember"
-        return remember_request(fact)
+        return remember_request(*extracted)
 
     def _claim(self, sentence: str, question: str, before: list[str], lang: str) -> str | None:
         """The message to say instead of a model sentence that claims an action not done
@@ -535,7 +544,8 @@ class Turn:
         """
         blocks = []
         if self._memory is not None:
-            blocks.append(facts_block(recall(self._memory.all(), question, lang)))
+            visible = self._memory.visible_to(self._profile_id)  # never another's (M3-04)
+            blocks.append(facts_block(recall(visible, question, lang)))
         if self._now is not None:
             blocks.append(clock_block(self._now()))
         return "\n\n".join(blocks)

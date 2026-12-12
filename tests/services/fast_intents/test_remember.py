@@ -51,5 +51,8 @@ def test_english() -> None:
 
 def test_the_call() -> None:
     call = remember_request("tu as un chat")
-    assert call.name == "memory_remember" and call.arguments == {"fact": "tu as un chat"}
+    assert call.name == "memory_remember" and call.arguments == {
+        "fact": "tu as un chat",
+        "scope": "household",
+    }
     assert call.id.startswith("call_") and call.id != remember_request("x").id

@@ -232,7 +232,7 @@ Decisions taken after the tickets' review (2026-12-11):
 1. contracts and role resolution;
 2. the identifier and the provisional threshold;
 3. the live scorer (`jarvis eval speakers --live`);
-4. history and memory per speaker;
+4. history and memory per speaker (the threads and the cut in steps are in `Conversation`, default 4 then 3, never more than the old 4 turns, until PR 5 measures; each thread expires on its own after `idle_reset_s`; `jarvis talk` passes the speaker from PR 5: until then every turn runs as a guest, so a fact about the speaker is refused, not stored for everyone; a follow-up from another voice gets only the exchange the room heard, and cannot accept an offer to note made to someone else; eval cases cover both memory scopes);
 5. the speaker on every turn, with latency measured;
 6. "qui me parle ?", and the spec's margin rule (sections 4 and 7).
 
@@ -285,7 +285,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - a short reply;
   - "qui me parle ?" answered by the right voice, by another voice giving the right name, by another member giving their own name, by a close sibling, by a too-short answer, and by silence;
   - history inside and outside the follow-up window, with two speakers.
-- [ ] Memory isolation has a test: one member's fact never reaches another member's or a guest's context; household facts reach everyone.
+- [x] Memory isolation has a test: one member's fact never reaches another member's or a guest's context; household facts reach everyone. (PR 4: `tests/plugins/test_memory.py` and `tests/services/orchestrator/test_turn.py`.)
 - [ ] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
 
 ## M3-05 — Permissions per role, and the action log

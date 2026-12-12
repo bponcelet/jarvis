@@ -100,6 +100,17 @@ class FactStore:
             for fact_id, scope, profile_id, text, lang, created_at in rows
         ]
 
+    def visible_to(self, profile_id: str | None) -> list[Fact]:
+        """The facts a turn may use, newest first (M3-04): the household's, offered to
+        everyone, guests included; and the speaker's own, offered to them only. A turn
+        with no profile (a guest, or close voices) gets household facts only."""
+        return [
+            fact
+            for fact in self.all()
+            if fact.scope == "household"
+            or (profile_id is not None and fact.profile_id == profile_id)
+        ]
+
     def of_person(self, profile_id: str) -> list[Fact]:
         """The person's own facts, for the right to their data (M3-01). Household facts
         belong to no one and stay."""

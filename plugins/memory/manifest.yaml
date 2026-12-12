@@ -1,6 +1,6 @@
 id: memory
 version: 0.1.0
-scope: household            # personal facts come with voice recognition (M3)
+scope: personal             # a speaker's own facts, and the household's (M3-04)
 transport: stdio            # its own process, an MCP server (ADR 0018, the memory exception)
 command: [python, -m, jarvis.plugins.memory]
 entry: jarvis.plugins.memory:create   # the same handlers, for tests
@@ -34,6 +34,13 @@ tools:
             The fact in one short sentence of the user's language, in the second person
             as you would say it back: "mon frère s'appelle Antoine" becomes "ton frère
             s'appelle Antoine".
+        scope:
+          type: string
+          enum: [person, household]
+          description: >-
+            person when the fact is about the user themself (who they are, what they like,
+            their health, their allergies, their work): only they will be told it again.
+            household otherwise (the house, the family, pets, other people), the default.
       required: [fact]
   - name: memory.forget
     description: >-
@@ -54,5 +61,6 @@ tools:
             The fact to forget, copied from the memory data block when it is there.
       required: [fact]
 notes: >
-  Facts stay in the house, in SQLite (memory.db_path). They reach the model with each
+  A person's facts are offered to that person only; the household's to everyone, guests
+  included (M3-04). Facts stay in the house, in SQLite (memory.db_path). They reach the model with each
   question, inside a data block, so no tool lists them. Their text is never logged.

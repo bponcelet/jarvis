@@ -191,7 +191,8 @@ class Suite:
         memory = self.plugins.memory()  # the memory plugin's file, as in `jarvis talk`
         for fact in request.memory:
             memory.add(fact, request.lang)
-        conversation = Conversation("")  # written once the registry says what Jarvis can do
+        # Written once the registry says what Jarvis can do; history as `jarvis talk` keeps it.
+        conversation = Conversation("", self.config.conversation)
         talk = Talk(
             llm=self.llm,
             synthesizer=self.synthesizer,
