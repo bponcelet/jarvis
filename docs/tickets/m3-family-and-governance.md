@@ -213,14 +213,28 @@ Decisions taken after the tickets' review (2026-12-11):
 - **Person facts are about the speaker themself:** "je suis", "j'aime", "mon travail". "Mon chat s'appelle Moustache" stays a household fact. Allergies are kept, as person facts.
 - **A profile id `policy` does not know is a guest:** erased, never a profile, or roles unreadable. It no longer gets the default role.
 - **The registry's `role` is a required argument,** so every call site states it and none falls back to a parent by omission.
+- **Provisional threshold: 0.65** (`jarvis eval speakers`, 2026-12-12). On 400 random households of 4 Kokoro voices (clean samples):
+
+  | Threshold | Members recognised | Strangers taken for a member |
+  | --- | --- | --- |
+  | 0.60 | 99.9% | 0.84% |
+  | 0.65 | 99.5% | 0.15% |
+  | 0.75 | 80.2% | 0.00% |
+
+  No member was taken for another. Each profile leaves out the probe's own sentence, in every voice.
+
+  With white noise at 10 dB, recognition at 0.65 falls to 6.1%. The noisy turn then runs as a guest's, and is asked who is speaking when that matters. The family session calibrates the threshold on real voices.
+- **After a model change, identification waits for everyone.** While an active member has voiceprints of another model only, every voice is a guest's. Otherwise their voice could be taken for a member who has enrolled again. `jarvis profile list` shows who must enrol again.
+- **Follow-up (M3-03):** enrolment should refuse an embedding that is not finite. Identification already treats such a score as a guest's.
 - **`jarvis eval speakers --live` is built here.** It is the family-session scorer: each member says about 20 requests, and only scores are kept. The threshold is calibrated with it; M3-10 reuses it.
 
-**Delivery, in five PRs:**
+**Delivery, in six PRs:**
 1. contracts and role resolution;
-2. the identifier, the provisional threshold and the live scorer;
-3. history and memory per speaker;
-4. the speaker on every turn, with latency measured;
-5. "qui me parle ?".
+2. the identifier and the provisional threshold;
+3. the live scorer (`jarvis eval speakers --live`);
+4. history and memory per speaker;
+5. the speaker on every turn, with latency measured;
+6. "qui me parle ?", and the spec's margin rule (sections 4 and 7).
 
 **Goal**: each turn carries the speaker's profile and confidence. Below the threshold, it runs as a guest. When identity matters, Jarvis asks who is speaking.
 

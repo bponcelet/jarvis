@@ -72,7 +72,7 @@ class Policy:
     def allows(self, tool: ToolManifest, profile_id: str | None) -> bool:
         """Whether the model may be offered `tool` for this profile. A call without a
         profile is offered the default role's tools whatever its `ToolCall.role`:
-        `decide` applies that role. The offer stops being filtered in M3-04's PR 4
+        `decide` applies that role. The offer stops being filtered in M3-04's PR 5
         (the ticket's decisions)."""
         return self._decide(tool, self.role(profile_id))[0] is not Decision.DENIED
 

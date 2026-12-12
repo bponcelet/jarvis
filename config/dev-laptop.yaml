@@ -25,8 +25,7 @@ tts:
   voice: ff_siwis            # the French Kokoro voice
   speed: 1.1                 # ff_siwis is a little slow at 1.0 (P-04 listening)
 speaker_id:
-  backend: ecapa-onnx
-  threshold: 0.75
+  backend: wespeaker-onnx    # the threshold is the default's, until the family session
 audio:                       # list devices with: uv run jarvis devices
   host_api: wasapi           # 3 ms latency on this laptop, against 90 ms with MME
   input_device: null         # index or part of the name; null = default of host_api
