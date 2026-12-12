@@ -45,7 +45,7 @@ def test_dev_laptop_config_loads() -> None:
 
     assert cfg.hardware == "nvidia-cuda"
     assert cfg.languages == ["fr"]
-    assert cfg.speaker_id.threshold == 0.75
+    assert cfg.speaker_id.backend == "wespeaker-onnx" and cfg.speaker_id.threshold == 0.65
     assert cfg.household.quiet_hours == (time(21, 30), time(7, 0))
 
 

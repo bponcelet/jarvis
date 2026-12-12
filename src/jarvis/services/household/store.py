@@ -1,4 +1,5 @@
-"""Profiles in the household database, and the roles `policy` reads (ticket M3-01).
+"""Profiles in the household database, the roles `policy` reads (ticket M3-01) and
+the voiceprints speaker identification reads (M3-04).
 
 Names are personal data: they live in this database only, never in logs, the repository
 or tests. Everything else refers to a profile by its opaque id (`prf_` + ULID).
@@ -79,6 +80,7 @@ class Household:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
         self._roles = LiveRoles(engine)
+        self._voices: dict[str, LiveVoiceprints] = {}
 
     @classmethod
     def open(cls, url: str) -> tuple[Household, Migrated]:
@@ -88,7 +90,15 @@ class Household:
 
     def close(self) -> None:
         self._roles.close()
+        for voices in self._voices.values():
+            voices.close()
         self.engine.dispose()
+
+    def _changed(self) -> None:
+        """This process wrote: the live views read again at their next use."""
+        self._roles.invalidate()
+        for voices in self._voices.values():
+            voices.invalidate()
 
     @contextlib.contextmanager
     def _writing(self) -> Iterator[Connection]:
@@ -134,7 +144,7 @@ class Household:
                     created_at=created.created_at,
                 )
             )
-        self._roles.invalidate()
+        self._changed()
         return created
 
     def rename(self, name_or_id: str, new_name: str) -> Profile:
@@ -150,13 +160,20 @@ class Household:
         found = self._active(name_or_id)
         _role(role)
         self._set(found.id, role=role)
-        self._roles.invalidate()
+        self._changed()
         return self._active(found.id)
 
     def roles(self) -> LiveRoles:
         """Profile id -> role, for `policy`; a change made by another process (the
         `jarvis profile` commands) is seen at the next decision, without a restart."""
         return self._roles
+
+    def voices(self, model: str) -> LiveVoiceprints:
+        """Active members' voiceprints of `model`, for speaker identification (M3-04);
+        an enrolment by another process (`jarvis enrol`) is seen at the next turn."""
+        if model not in self._voices:
+            self._voices[model] = LiveVoiceprints(self.engine, model)
+        return self._voices[model]
 
     # Data rights (the household's own tables; plugins and logs: `rights`)
 
@@ -223,7 +240,8 @@ class Household:
             ]
             if len(ids) > keep:
                 connection.execute(delete(table).where(table.c.id.in_(ids[: len(ids) - keep])))
-            return min(len(ids), keep)
+        self._changed()
+        return min(len(ids), keep)
 
     def to_enrol_again(self, model: str) -> list[Profile]:
         """Active profiles with voiceprints, none of them from `model`."""
@@ -296,7 +314,7 @@ class Household:
                 busy = type(exc).__name__
             if busy:
                 log.warning("erased rows wait in the write-ahead log (%s)", busy)
-        self._roles.invalidate()
+        self._changed()
         return count
 
     def _active(self, name_or_id: str) -> Profile:
@@ -320,20 +338,24 @@ class Household:
             connection.execute(insert(schema.household).values(id=HOUSEHOLD_ID, created_at=_now()))
 
 
-class LiveRoles(Mapping[str, Role]):
-    """Profile id -> role, reloaded when the database changed.
+class _Live[T]:
+    """A read of the database kept in memory, and done again once the database changed.
 
-    `policy` decides synchronously: the roles stay in memory and are reloaded when
-    SQLite's `PRAGMA data_version` says another connection wrote (another process: the
-    `jarvis profile` commands). Other databases are read again at each decision.
+    `policy` and speaker identification read synchronously and often: the result stays
+    in memory and is read again when SQLite's `PRAGMA data_version` says another
+    connection wrote (another process: the `jarvis profile` and `jarvis enrol`
+    commands), or after `invalidate` (this process's own writes). Other databases are
+    read at each use. An unreadable database gives None: the caller fails closed.
     """
+
+    unreadable = "the household database is unreadable"  # logged once per failure
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._connection = engine.connect()  # reads only: deferred transactions
         self._lock = threading.Lock()  # one connection: one reader at a time
         self._version: int | None = None
-        self._roles: dict[str, Role] = {}
+        self._value: T | None = None
         self._failing = False
 
     def invalidate(self) -> None:
@@ -343,34 +365,46 @@ class LiveRoles(Mapping[str, Role]):
         with self._lock:
             self._connection.close()
 
-    def _fresh(self) -> dict[str, Role] | None:
-        """The roles; None if the database cannot be read (logged once)."""
+    def _load(self, connection: Connection) -> T:
+        raise NotImplementedError
+
+    def _fresh(self) -> T | None:
+        """The value; None if the database cannot be read (logged once)."""
         with self._lock:
             try:
                 version = None
                 if self._engine.dialect.name == "sqlite":
                     version = self._connection.exec_driver_sql("PRAGMA data_version").scalar()
                     if version is not None and version == self._version:
-                        return self._roles
-                rows = self._connection.execute(
-                    select(schema.profile.c.id, schema.profile.c.role).where(
-                        schema.profile.c.status == "active"
-                    )
-                ).all()
+                        return self._value
+                value = self._load(self._connection)
             except SQLAlchemyError as exc:
                 if not self._failing:
-                    log.warning(
-                        "roles unreadable (%s): every profile is a guest", type(exc).__name__
-                    )
+                    log.warning("%s (%s)", self.unreadable, type(exc).__name__)
                 self._failing, self._version = True, None  # read again next time
                 return None
             finally:
                 with contextlib.suppress(SQLAlchemyError):
                     self._connection.rollback()  # end the read: the next sees new commits
-            self._roles = {row.id: cast(Role, row.role) for row in rows}
-            self._version = cast(int | None, version)  # only once the roles are loaded
+            self._value = value
+            self._version = cast(int | None, version)  # only once the value is loaded
             self._failing = False
-            return self._roles
+            return value
+
+
+class LiveRoles(_Live[dict[str, Role]], Mapping[str, Role]):
+    """Profile id -> role of active profiles, for `policy`. Unreadable: every profile is
+    a guest."""
+
+    unreadable = "roles unreadable: every profile is a guest"
+
+    def _load(self, connection: Connection) -> dict[str, Role]:
+        rows = connection.execute(
+            select(schema.profile.c.id, schema.profile.c.role).where(
+                schema.profile.c.status == "active"
+            )
+        ).all()
+        return {row.id: cast(Role, row.role) for row in rows}
 
     def __getitem__(self, profile_id: str) -> Role:
         roles = self._fresh()
@@ -387,6 +421,46 @@ class LiveRoles(Mapping[str, Role]):
 
     def __len__(self) -> int:
         return len(self._fresh() or {})
+
+
+@dataclass(frozen=True)
+class EnrolledVoice:
+    """A member's voiceprints of one model, as identification compares them (M3-04)."""
+
+    role: Role
+    vectors: npt.NDArray[np.float32]  # one unit-length row per voiceprint, oldest first
+
+
+class LiveVoiceprints(_Live[dict[str, EnrolledVoice]]):
+    """Profile id -> voiceprints of `model`, for the active profiles that have some.
+    Called, it gives None while the database is unreadable: identification then fails
+    closed (a guest). Voiceprints of another model are never compared (ADR 0020)."""
+
+    unreadable = "voiceprints unreadable: every voice is a guest"
+
+    def __init__(self, engine: Engine, model: str) -> None:
+        super().__init__(engine)
+        self.model = model
+
+    def _load(self, connection: Connection) -> dict[str, EnrolledVoice]:
+        voiceprint, profile = schema.voiceprint, schema.profile
+        rows = connection.execute(
+            select(voiceprint.c.profile_id, voiceprint.c.vector, profile.c.role)
+            .join(profile, profile.c.id == voiceprint.c.profile_id)
+            .where(profile.c.status == "active", voiceprint.c.model == self.model)
+            .order_by(voiceprint.c.created_at, voiceprint.c.id)
+        ).all()
+        grouped: dict[str, tuple[Role, list[npt.NDArray[np.float32]]]] = {}
+        for row in rows:
+            vector = np.frombuffer(row.vector, dtype=np.float32)
+            grouped.setdefault(row.profile_id, (cast(Role, row.role), []))[1].append(vector)
+        return {
+            profile_id: EnrolledVoice(role, np.stack(vectors))
+            for profile_id, (role, vectors) in grouped.items()
+        }
+
+    def __call__(self) -> dict[str, EnrolledVoice] | None:
+        return self._fresh()
 
 
 def _profile(row: Any) -> Profile:

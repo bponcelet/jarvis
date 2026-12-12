@@ -213,6 +213,15 @@ Decisions taken after the tickets' review (2026-12-11):
 - **Person facts are about the speaker themself:** "je suis", "j'aime", "mon travail". "Mon chat s'appelle Moustache" stays a household fact. Allergies are kept, as person facts.
 - **A profile id `policy` does not know is a guest:** erased, never a profile, or roles unreadable. It no longer gets the default role.
 - **The registry's `role` is a required argument,** so every call site states it and none falls back to a parent by omission.
+- **Provisional threshold: 0.65** (`jarvis eval speakers`, 2026-12-12). On 400 random households of 4 Kokoro voices (clean samples):
+
+  | Threshold | Members recognised | Strangers taken for a member |
+  | --- | --- | --- |
+  | 0.60 | 99.5% | 1.61% |
+  | 0.65 | 99.2% | 0.41% |
+  | 0.75 | 80.1% | 0.09% |
+
+  With white noise at 10 dB, recognition at 0.65 falls to 6.1%. The noisy turn then runs as a guest's, and is asked who is speaking when that matters. The family session calibrates the threshold on real voices.
 - **`jarvis eval speakers --live` is built here.** It is the family-session scorer: each member says about 20 requests, and only scores are kept. The threshold is calibrated with it; M3-10 reuses it.
 
 **Delivery, in five PRs:**

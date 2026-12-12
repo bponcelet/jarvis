@@ -91,5 +91,10 @@ The report gives the median and 90th percentile of each stage, from the end of s
 - **Identified.** The closest other sample is of the same voice. Clean samples are compared with the other clean ones. Noisy ones are compared with the clean ones, never with their own clean version.
 - **EER.** The equal error rate over every pair, with its threshold.
 - **At threshold.** The same-voice pairs refused, and the other-voice pairs accepted, at `speaker_id.threshold`.
+- **Profiles (M3-04).** Identification as a turn does it.
+  - Each sample is scored against every voice's profile: the mean of its 3 best cosines, leaving out the sample itself and its clean version.
+  - It is then decided at `speaker_id.threshold` and `speaker_id.margin`: recognised, close, wrong, or missed (a guest).
+  - As a stranger, with its own voice left out, it must stay a guest.
+  - A stranger meets 49 voices here, far more look-alikes than at home. So the same is measured on 400 random households of 4 voices, at thresholds from 0.50 to 0.75.
 
-One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).
+One line per condition goes to `results/speaker-identification.md`. One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).

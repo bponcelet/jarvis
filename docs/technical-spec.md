@@ -150,7 +150,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
 
 Every event carries `type`, `id` (prefixed per type), `lang` (ISO 639-1) and `created_at`; timestamps are UTC. The JSON Schemas of all events are generated into [`docs/schemas/`](schemas/).
 
-Below a speaker confidence of 0.75, the request runs with "guest" permissions, and Jarvis may ask "who is this?" if the action requires it.
+Below a speaker confidence of `speaker_id.threshold` (provisional 0.65, calibrated on the family's voices, M3-04), the request runs with "guest" permissions, and Jarvis may ask "who is this?" if the action requires it.
 
 ## 5. Voice pipeline and latency budget
 
@@ -250,7 +250,7 @@ Every tool call goes through the `policy` service, which answers allowed, needs 
 
 **Rules**
 
-- **Uncertain identity**: below a voice confidence of 0.75, guest permissions apply.
+- **Uncertain identity**: below a voice confidence of `speaker_id.threshold` (M3-04), guest permissions apply.
 - **Parental approval**: sent on Telegram with two buttons, "Allow" and "Deny". With no answer within 10 minutes, the action is denied. Voice approval is never accepted for these actions, because a voice can be imitated or recorded.
 - **Irreversible actions** (delete, send, pay): Jarvis restates the action and asks "shall I confirm?", even when the action is allowed. This prompt comes from the interface, never from the model alone. One exception: forgetting a memory ("forget that…") happens at once and Jarvis says which fact it forgot, because forgetting protects privacy and a mistake is repaired by telling the fact again.
 - **"Jarvis, stop"** cuts the current speech. **"Jarvis, stop everything"** cancels running actions and suspends proactive actions until a parent re-enables them.
@@ -539,10 +539,11 @@ wake_word:
   reply_after_s: 1.0         # the name alone: "Oui ?" after this long without speech
 speaker_id:
   backend: wespeaker-onnx
-  threshold: 0.75            # to be calibrated in M3-04: equal error at 0.57 on Kokoro voices
+  threshold: 0.65            # provisional (M3-04, Kokoro voices); the family session calibrates it
   threads: 4                 # CPU threads; 2 take 57 ms for 10 s, over the 50 ms budget
   max_seconds: 10.0          # only the utterance's last 10 s are embedded
   margin: 0.1                # a profile this close to another is not told apart (M3-04)
+  min_turn_speech_s: 1.0     # a shorter turn ("oui", "stop") is not identified: a guest's
   enrol_threshold: 0.5       # an enrolment sample must score this against the person's others
   enrol_samples: 5           # sentences read per enrolment (jarvis enrol, M3-03)
   max_voiceprints: 10        # the oldest beyond are dropped

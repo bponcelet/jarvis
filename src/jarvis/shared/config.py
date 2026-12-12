@@ -218,7 +218,11 @@ class SpeakerIdSettings(_Section):
     backend: Annotated[Literal["wespeaker-onnx", "fake"], BeforeValidator(_speaker_backend)] = (
         "wespeaker-onnx"
     )
-    threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    # A profile's score (the mean of its 3 best cosines) must reach this. Provisional
+    # (M3-04): on households of 4 Kokoro voices, 0.65 recognises 99.2% of members' clean
+    # samples and takes 0.41% of strangers for one (0.75: 80.1% / 0.09%). The family
+    # session (`jarvis eval speakers --live`) calibrates it on real voices.
+    threshold: float = Field(default=0.65, ge=0.0, le=1.0)
     model: str = "Wespeaker/wespeaker-voxceleb-ecapa-tdnn512"
     model_revision: str = "89426e111abc9ffcc40279baf808e087693c6e9b"
     model_file: str = "voxceleb_ECAPA512.onnx"
@@ -232,6 +236,8 @@ class SpeakerIdSettings(_Section):
     # (M3-04); enrolment warns when a sample is that close to another member (M3-03).
     # Provisional until M3-04 calibrates it.
     margin: float = Field(default=0.1, ge=0.0, le=1.0)
+    # A turn with less speech than this is not identified ("oui", "stop"): a guest's.
+    min_turn_speech_s: float = Field(default=1.0, ge=0.0, le=10.0)
     # Enrolment (M3-03). A sample must score at least `enrol_threshold` against the
     # person's other samples: loose on purpose, it catches someone else reading, not a
     # voice that varies. On Kokoro voices (M3-03), at 0.5 no clean same-voice pair is

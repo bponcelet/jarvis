@@ -180,6 +180,7 @@ async def _eval_speakers(config: JarvisConfig) -> int:
             embed,
             sentences,
             threshold=config.speaker_id.threshold,
+            margin=config.speaker_id.margin,
             model=config.speaker_id.model if config.speaker_id.backend != "fake" else "fake",
             progress=lambda line: print(f"  {line}", flush=True),
         )

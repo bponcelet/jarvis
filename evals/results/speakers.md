@@ -8,3 +8,4 @@ The 2026-12-12T06:47 row was run with `JARVIS__SPEAKER_ID__THRESHOLD=0.5`, to me
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-11T21:14 | Wespeaker/wespeaker-voxceleb-ecapa-tdnn512 | 50 | 5 | 98.0% | 0.4% at 0.57 | 92.4% | 2.8% at 0.32 | 0.75 | 33.8% / 0.0% | 100.0% / 0.0% | 12.9 ms |
 | 2026-12-12T06:47 | Wespeaker/wespeaker-voxceleb-ecapa-tdnn512 | 50 | 5 | 98.0% | 0.4% at 0.57 | 92.4% | 2.8% at 0.32 | 0.50 | 0.0% / 1.0% | 40.3% / 0.1% | 32.8 ms |
+| 2026-12-12T08:16 | Wespeaker/wespeaker-voxceleb-ecapa-tdnn512 | 50 | 5 | 98.0% | 0.4% at 0.57 | 92.4% | 2.8% at 0.32 | 0.65 | 2.0% / 0.1% | 92.8% / 0.0% | 14.3 ms |
