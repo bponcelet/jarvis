@@ -1,0 +1,11 @@
+# Sentences read aloud at voice enrolment (`jarvis enrol`, ticket M3-03). Each takes about
+# three seconds and covers varied French sounds; never a family member's name or words.
+sentences:
+  - Le petit chat gris dort sur le canapé du salon depuis ce matin.
+  - Demain, nous irons acheter du pain frais et des fruits au marché.
+  - Peux-tu baisser un peu la musique pendant que je passe un coup de fil ?
+  - Les feuilles jaunes tombent doucement dans le jardin quand le vent souffle.
+  - Il faudra penser à arroser les plantes avant de partir en vacances.
+  - Mon vélo bleu a un pneu crevé, je le réparerai samedi après-midi.
+  - Quel plaisir de boire un chocolat chaud au coin du feu en hiver.
+  - La voisine nous a prêté une échelle pour nettoyer les gouttières.

@@ -183,7 +183,7 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
         ["Quelle heure est-il à Tokyo ?", "Retenez que mon chat s'appelle Moustache."],
         model,
     )
-    assert "Household: 0 profiles" in printed and "1 migrations applied" in printed
+    assert "Household: 0 profiles" in printed and "2 migrations applied" in printed
     assert "Il est l'heure du test." in " ".join(spoken)  # after the clock, through policy
     assert "C'est noté : votre chat s'appelle Moustache." in spoken
     assert "Memory: 0 facts" in printed

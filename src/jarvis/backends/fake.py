@@ -152,6 +152,10 @@ class FakeSpeakerEncoder:
     def dimension(self) -> int:
         return 192
 
+    @property
+    def model_id(self) -> str:
+        return "fake-pitch-1"
+
     async def embed(self, audio: AudioChunk) -> npt.NDArray[np.float32]:
         if not self.available:
             raise EngineUnavailableError("fake speaker encoder is unavailable")

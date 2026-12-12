@@ -307,6 +307,12 @@ class SpeakerEncoder(Protocol):
         """Length of the embeddings (192 for ECAPA-TDNN)."""
         ...
 
+    @property
+    def model_id(self) -> str:
+        """Which model and front end made the embeddings (ADR 0020). Embeddings of two
+        model ids are never compared: each voiceprint records it (M3-03)."""
+        ...
+
     async def embed(self, audio: AudioChunk) -> npt.NDArray[np.float32]:
         """Embed the voice in one utterance.
 

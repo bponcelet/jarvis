@@ -102,17 +102,36 @@ class Session(Protocol):
 
 
 DIMENSION = 192  # the ECAPA-TDNN models' embedding size (the model's config.yaml)
+# Raised whenever `fbank` or the input scale changes: old voiceprints then mean nothing
+# with the same ONNX file, and their owners enrol again (ADR 0020).
+FRONT_END_VERSION = 1
+
+
+def model_id(model_sha256: str) -> str:
+    """The id voiceprints record: the ONNX file's sha256 and the front end's version."""
+    return f"{model_sha256.lower()}+fbank{FRONT_END_VERSION}"
 
 
 class WespeakerEncoder:
     """`SpeakerEncoder` over WeSpeaker's ECAPA-TDNN ONNX model."""
 
     def __init__(
-        self, session: Session, *, max_seconds: float = 10.0, dimension: int = DIMENSION
+        self,
+        session: Session,
+        *,
+        max_seconds: float = 10.0,
+        dimension: int = DIMENSION,
+        model_sha256: str = "unknown",
     ) -> None:
         self._session = session
         self._max_samples = int(max_seconds * CAPTURE_SAMPLE_RATE)
         self._dimension = dimension
+        self._model_id = model_id(model_sha256)
+
+    @property
+    def model_id(self) -> str:
+        """The ONNX file's sha256 and the front end's version."""
+        return self._model_id
 
     @property
     def dimension(self) -> int:
@@ -151,7 +170,7 @@ class WespeakerEncoder:
             )
         except Exception as exc:
             raise EngineUnavailableError(f"speaker model unusable: {exc}") from exc
-        encoder = cls(session, max_seconds=settings.max_seconds)
+        encoder = cls(session, max_seconds=settings.max_seconds, model_sha256=settings.model_sha256)
         # One embedding now: the first call is slower, and the first turn should not pay it.
         # A model of another size fails here, not at someone's first words.
         encoder.embed_now(

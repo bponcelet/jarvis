@@ -83,6 +83,13 @@ uv run jarvis profile export Camille               # everything about the person
 uv run jarvis profile erase Camille                # asks first; reports each store; also deletes the exports
 ```
 
+Each member then records their voice once (M3-03), with Jarvis stopped: they read five sentences, and only their voiceprints are kept, never the audio. `profile list` shows whose voice is enrolled, and who must enrol again after a model change:
+
+```powershell
+uv run jarvis enrol Camille            # adds samples, keeping the 10 newest
+uv run jarvis enrol Camille --reset    # starts over
+```
+
 ## Repository layout
 
 ```text

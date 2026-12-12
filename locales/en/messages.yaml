@@ -232,3 +232,22 @@ memory.stop_words: >-
   no not all very also so but if can could will would know tell remember forget note
   please erase delete drop keep stop remembering anything wipe name names named called call
   jarvis
+# Voice enrolment (`jarvis enrol`, M3-03): shown to the person who enrols.
+enrol.start: "Recording {name}'s voice: read aloud the {count} sentences that will appear, one at a time, in your usual voice. {how}"
+enrol.how.push_to_talk: "Hold the {key} key while you read, then release it."
+enrol.how.voice: "Say \"{word}\" or press {key}, then read the sentence."
+enrol.how.tap: "Press {key}, then read the sentence."
+enrol.reset: "The samples already recorded for {name} will be replaced."
+enrol.model_changed: "The recognition model has changed since the last recording: the old samples will be replaced."
+enrol.read: "Sentence {number} of {count}:"
+enrol.sentence: "  \"{sentence}\""
+enrol.kept: "Thank you, got it."
+enrol.too_short: "That was too short: please read the whole sentence."
+enrol.too_quiet: "I could not hear you well: come closer to the microphone or speak a little louder, and read the sentence again."
+enrol.not_the_same_voice: "This voice does not sound like the other samples: the same person must read every sentence. Read this one again."
+enrol.first_two_differ: "The first two sentences do not seem to be read by the same person: let's start again from the beginning."
+enrol.done: "All done: I have {count} samples of {name}'s voice. I kept no recording, only a voiceprint."
+enrol.too_close: "{name}'s and {other}'s voices sound very much alike: record a few more sentences for each of them (jarvis enrol), so that I do not mix them up."
+enrol.interrupted: "Recording interrupted: nothing was kept."
+enrol.microphone_busy: "The microphone is not available: stop Jarvis or the application using it, then try again."
+enrol.stop_jarvis: "Jarvis must be stopped while recording, or it would answer on the same microphone."
