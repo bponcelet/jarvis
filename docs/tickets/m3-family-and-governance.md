@@ -233,7 +233,7 @@ Decisions taken after the tickets' review (2026-12-11):
 2. the identifier and the provisional threshold;
 3. the live scorer (`jarvis eval speakers --live`);
 4. history and memory per speaker (the threads and the cut in steps are in `Conversation`, default 4 then 3, never more than the old 4 turns, until PR 5 measures; each thread expires on its own after `idle_reset_s`; `jarvis talk` passes the speaker from PR 5: until then every turn runs as a guest, so a fact about the speaker is refused, not stored for everyone; a follow-up from another voice gets only the exchange the room heard, and cannot accept an offer to note made to someone else; eval cases cover both memory scopes);
-5. the speaker on every turn, with latency measured;
+5. the speaker on every turn, with latency measured. 5a: `jarvis talk` identifies each turn alongside the transcription (`TurnSpeaker`: the speech measured by a detector of its own, then the identifier); stop never waits; the wait is timed and logged with the profile id and confidence; every tool is offered whatever the role; a turn without a profile gets no history and leaves none, except a follow-up (Ben, 2026-12-12), and before anyone enrols the household shares one thread. Identification alone costs 24 ms (median) for 3 s of speech and 66 ms for 10 s on the dev laptop's CPU, against about 150 ms of transcription after the end of speech. 5b: the latency suite with speakers and history lengths;
 6. "qui me parle ?", and the spec's margin rule (sections 4 and 7).
 
 **Goal**: each turn carries the speaker's profile and confidence. Below the threshold, it runs as a guest. When identity matters, Jarvis asks who is speaking.
@@ -266,8 +266,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - The tool list is the same for everyone (M3-05), and so is the system prompt.
   - Per-profile content (personal facts, the child rule) goes with the question, as the facts already do (P-06), never in the system prompt.
 - **History follows the speaker** (Ben's decision).
-  - A reply inside the follow-up window continues the conversation.
-  - Outside it, a turn only gets the earlier turns of the same profile. A guest's turn gets only guest turns.
+  - A reply inside the follow-up window gets the exchange the room has just heard.
+  - Outside it, a turn only gets the earlier turns of the same profile. A turn without a profile (a guest, a member not recognised, close voices) gets no history and leaves none (Ben, 2026-12-12: a misrecognised member's exchange must not reach the next guest).
 - **More history, kept cheap.**
   - `HISTORY_TURNS = 4` becomes `conversation.history_turns`.
   - The history is trimmed in steps (`conversation.trim_to`): up to 12 turns, then back to 6 at once. Between two trims the start of the prompt does not change, so the cache holds.

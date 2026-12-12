@@ -16,6 +16,7 @@ that comes from the interface, never from the model.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import get_args
 
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
@@ -69,12 +70,13 @@ class Policy:
         decision, reason = self._decide(tool, self.role(call.profile_id, call.role))
         return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
 
-    def allows(self, tool: ToolManifest, profile_id: str | None) -> bool:
-        """Whether the model may be offered `tool` for this profile. A call without a
-        profile is offered the default role's tools whatever its `ToolCall.role`:
-        `decide` applies that role. The offer stops being filtered in M3-04's PR 5
-        (the ticket's decisions)."""
-        return self._decide(tool, self.role(profile_id))[0] is not Decision.DENIED
+    def offers(self, tool: ToolManifest) -> bool:
+        """Whether the model may be offered `tool`, whoever speaks: when some role may use
+        it. The offer is the same for every role (M3-04, Ben's decision; M3-05 amends
+        ADR 0004): a tool list per role would break the prompt cache at each change of
+        speaker, and a guest asking for a denied tool must reach `decide`, which leads to
+        "qui me parle ?". `decide` still judges every call, again at execution."""
+        return any(self._decide(tool, role)[0] is not Decision.DENIED for role in get_args(Role))
 
     def _decide(self, tool: ToolManifest, role: Role) -> tuple[Decision, str]:
         row = self._permissions.get(tool.category)

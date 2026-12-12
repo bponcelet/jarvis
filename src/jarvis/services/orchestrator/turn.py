@@ -62,7 +62,7 @@ from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
-from jarvis.shared.events import ToolStatus
+from jarvis.shared.events import Role, ToolStatus
 from jarvis.shared.i18n import mentions, t
 from jarvis.shared.sentences import SentenceSplitter
 
@@ -225,6 +225,7 @@ class Turn:
         registry: ToolRegistry | None,
         conversation_id: str,
         profile_id: str | None = None,
+        role: Role | None = None,
         memory: FactStore | None = None,
         max_rounds: int = MAX_ROUNDS,
         temperature: float = TEMPERATURE,
@@ -232,7 +233,10 @@ class Turn:
         assistant_name: str = "",
     ) -> None:
         """`now`: the household's local time, sent with the question (M1-12).
-        `assistant_name`: left out when the fast path reads a request (M2-04)."""
+        `assistant_name`: left out when the fast path reads a request (M2-04).
+        `profile_id` and `role`: the speaker (M3-04). `policy` reads the role from the
+        profile when there is one; `role` counts only without it (a guest, close voices),
+        and None keeps `policy`'s default (nobody enrolled)."""
         self._now = now
         self._assistant_name = assistant_name
         self._fast: str | None = None
@@ -241,6 +245,7 @@ class Turn:
         self._registry = registry
         self._conversation_id = conversation_id
         self._profile_id = profile_id
+        self._role = role
         self._memory = memory
         self._max_rounds = max_rounds
         self._temperature = temperature
@@ -378,7 +383,7 @@ class Turn:
                         conversation_id=self._conversation_id,
                         profile_id=self._profile_id,
                         lang=lang,
-                        role=None,  # the speaker's role comes with M3-04's PR 5
+                        role=self._role,
                     )
                 ran.append((tool, outcome))
                 self._calls.append((request, outcome))
@@ -509,7 +514,7 @@ class Turn:
             conversation_id=self._conversation_id,
             profile_id=self._profile_id,
             lang=lang,
-            role=None,  # the speaker's role comes with M3-04's PR 5
+            role=self._role,
         )
         speech = outcome.speech
         render = RENDERERS.get(self._fast or "")

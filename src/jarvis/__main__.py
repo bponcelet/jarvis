@@ -565,6 +565,7 @@ def _talk(config: JarvisConfig) -> int:
         make_echo_canceller,
         make_embedder,
         make_llm,
+        make_speaker_encoder,
         make_synthesizer,
         make_transcriber,
         make_voice_activity_detector,
@@ -596,6 +597,10 @@ def _talk(config: JarvisConfig) -> int:
                 wake_word=make_wake_word_detector(config),
                 echo=make_echo_canceller(config),
                 embedder=make_embedder(config),
+                # Who speaks (M3-04): loaded even before anyone enrols, so an enrolment
+                # made while Jarvis runs counts from the next turn.
+                speaker_encoder=make_speaker_encoder(config),
+                speech_detector=make_voice_activity_detector(config),
             )
             audio = AudioIO(table, PynputKeyListener(config.audio.push_to_talk_key))
             with contextlib.suppress(KeyboardInterrupt):

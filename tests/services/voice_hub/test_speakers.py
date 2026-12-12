@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from jarvis.backends.fake import FakeSpeakerEncoder, voice_vector
+from jarvis.backends.fake import FakeSpeakerEncoder, FakeVoiceActivityDetector, voice_vector
 from jarvis.services.household.store import (
     EnrolledVoice,
     Household,
@@ -23,6 +23,7 @@ from jarvis.services.voice_hub.speakers import (
     Identity,
     Outcome,
     SpeakerIdentifier,
+    TurnSpeaker,
     decide,
 )
 from jarvis.shared.config import SpeakerIdSettings
@@ -341,3 +342,34 @@ async def test_a_later_model_change_is_told_again(caplog: pytest.LogCaptureFixtu
     home.enrol(alpha.id, prints(voice_vector(300)), model="old-model", keep=10)
     assert (await found.identify(voice(200), speech_s=2.0)).outcome is Outcome.UNAVAILABLE
     assert caplog.text.count("enrol again") == 2
+
+
+# The speaker of a turn: its speech measured, then identified (M3-04)
+
+
+def silence_then(pitch: float, speech_s: float) -> AudioChunk:
+    spoken = voice(pitch, speech_s).samples
+    return AudioChunk(np.concatenate([np.zeros(RATE * 2, np.float32), spoken]), RATE)
+
+
+async def test_a_turn_s_speech_is_measured_before_identifying() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.enrol(camille.id, prints(voice_vector(200)), model=MODEL, keep=10)
+    speaker = TurnSpeaker(identifier(home), FakeVoiceActivityDetector(), 0.5)
+    recognised = await speaker(silence_then(200, 1.5))  # 3.5 s of audio, 1.5 s of speech
+    assert (recognised.outcome, recognised.profile_id) == (Outcome.RECOGNISED, camille.id)
+    short = await speaker(silence_then(200, 0.6))  # "oui": too short, whatever its length
+    assert (short.outcome, short.role) == (Outcome.TOO_SHORT, "guest")
+
+
+async def test_a_detector_that_fails_makes_the_turn_a_guest_s() -> None:
+    class Broken(FakeVoiceActivityDetector):
+        def probability(self, frame: np.ndarray) -> float:
+            raise RuntimeError("broken")
+
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.enrol(camille.id, prints(voice_vector(200)), model=MODEL, keep=10)
+    identity = await TurnSpeaker(identifier(home), Broken(), 0.5)(voice(200))
+    assert (identity.outcome, identity.role) == (Outcome.UNAVAILABLE, "guest")

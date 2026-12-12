@@ -25,7 +25,14 @@ import statistics
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Callable, Collection, Sequence
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -45,7 +52,7 @@ from jarvis.services.fast_intents.stop import is_command, is_stop
 from jarvis.services.fast_intents.trial import is_trial
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
-from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.orchestrator.conversation import SHARED, Conversation
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.orchestrator.turn_log import (
@@ -56,6 +63,7 @@ from jarvis.services.orchestrator.turn_log import (
 )
 from jarvis.services.tool_hub.plugin import PluginEvent
 from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.voice_hub.speakers import Identity, Outcome
 from jarvis.shared.config import (
     AudioSettings,
     ConversationSettings,
@@ -154,14 +162,17 @@ class TurnTimings:
     first_sentence: float | None = None
     first_audio: float | None = None
     interrupted: bool = False
+    # How long the turn waited for the speaker once transcribed (M3-04); None: not asked.
+    speaker_wait: float | None = None
 
     def line(self) -> str:
         def ms(value: float | None) -> str:
             return f"{value:.0f} ms" if value is not None else "-"
 
         stopped = " (interrupted)" if self.interrupted else ""
+        wait = f"speaker wait {ms(self.speaker_wait)} | " if self.speaker_wait is not None else ""
         return (
-            f"transcript {ms(self.transcript)} | first token {ms(self.first_token)} | "
+            f"transcript {ms(self.transcript)} | {wait}first token {ms(self.first_token)} | "
             f"first sentence {ms(self.first_sentence)} | first audio {ms(self.first_audio)}"
             f"{stopped}"
         )
@@ -194,8 +205,16 @@ class Talk:
         clock: Callable[[], datetime] = utc_now,
         timezone: str | None = None,
         min_confidence: float = 0.0,
+        identify: Callable[[AudioChunk], Awaitable[Identity]] | None = None,
+        follow_up_s: float = 0.0,
     ) -> None:
+        """`identify`: who spoke a turn, from its audio (M3-04); without it, every turn is
+        the household's, as before M3. `follow_up_s`: a turn started that soon after an
+        answer heard to the end is a follow-up, which gets the exchange just heard."""
         self._llm = llm
+        self._identify = identify
+        self._follow_up_s = follow_up_s
+        self._heard_at = float("-inf")  # when the last answer was heard to the end
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
         self._min_confidence = min_confidence
         # The follow-up window now open came from a "Pardon": a second one will not reopen it.
@@ -333,7 +352,15 @@ class Talk:
         self._played_all = False
         # Taken now, not in the task: a failed or cancelled turn must not leave it set.
         after_pardon, self._pardon_opened = self._pardon_opened, False
-        self._reply = asyncio.ensure_future(self._answer(recording, session, after_pardon))
+        # Who spoke, alongside the transcription, on the same audio in memory (M3-04).
+        speaker = (
+            None
+            if self._identify is None
+            else asyncio.ensure_future(self._identify(recording.audio))
+        )
+        self._reply = asyncio.ensure_future(self._answer(recording, session, after_pardon, speaker))
+        if speaker is not None:
+            self._reply.add_done_callback(lambda _: speaker.cancel())
         self._reply.add_done_callback(self._record)
         self._reply.add_done_callback(self._finished)
 
@@ -341,9 +368,25 @@ class Talk:
         if self._reply is not None:
             await asyncio.gather(self._reply, return_exceptions=True)
 
+    async def _speaker_of(
+        self, speaker: asyncio.Future[Identity] | None, timings: TurnTimings
+    ) -> Identity | None:
+        """Who spoke, waiting for it if needed; the wait goes into `timings` (M3-04)."""
+        if speaker is None:
+            return None
+        started = time.perf_counter()
+        try:
+            identity = await speaker
+        except Exception as exc:  # the turn goes on, as a guest's
+            log.warning("speaker not identified (%s): a guest", type(exc).__name__)
+            identity = Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
+        timings.speaker_wait = (time.perf_counter() - started) * 1000
+        return identity
+
     def _finished(self, task: asyncio.Task[TurnTimings | None]) -> None:
         if task.cancelled() or task.exception() is not None or not self._played_all:
             return  # interrupted, failed, or nothing said
+        self._heard_at = time.perf_counter()  # the capture's clock
         if self.on_finished is not None:
             self.on_finished()
 
@@ -352,9 +395,14 @@ class Talk:
             self.timings.append(timing)
 
     async def _answer(
-        self, recording: Recording, session: TranscriptionSession, after_pardon: bool = False
+        self,
+        recording: Recording,
+        session: TranscriptionSession,
+        after_pardon: bool = False,
+        speaker: asyncio.Future[Identity] | None = None,
     ) -> TurnTimings | None:
-        """`after_pardon`: heard in the follow-up window a "Pardon" opened."""
+        """`after_pardon`: heard in the follow-up window a "Pardon" opened. `speaker`:
+        who spoke, being worked out; "stop" never waits for it."""
         released = recording.ended_monotonic
 
         def since_release() -> float:
@@ -428,15 +476,27 @@ class Talk:
             # a "Pardon" heard in the window another "Pardon" opened does not reopen it.
             self._played_all = self._pardon_opened = played and not after_pardon
             return None  # a "Pardon ?": the repeated "c'est noté" still answers a reminder
+        identity = await self._speaker_of(speaker, timings)
+        if identity is not None:
+            heard = heard.model_copy(
+                update={
+                    "profile_id": identity.profile_id,
+                    "speaker_confidence": identity.confidence,
+                    "speaker_wait_ms": timings.speaker_wait,
+                }
+            )
         self._last_turn = time.monotonic()
-        # Every turn is a guest's until the speaker comes with it (M3-04, PR 5): one
-        # thread, cut in steps, and started again after a long silence.
-        self._conversation.select(None, follow_up=False, now=self._last_turn)
+        spoken_s = (recording.ended_at - recording.started_at).total_seconds()
+        started = recording.ended_monotonic - spoken_s
+        follow_up = 0 <= started - self._heard_at <= self._follow_up_s
+        self._conversation.select(_thread(identity), follow_up=follow_up, now=self._last_turn)
         turn = Turn(
             self._llm,
             self._conversation,
             registry=self.registry,
             conversation_id=self._conversation_id,
+            profile_id=identity.profile_id if identity is not None else None,
+            role=identity.role if identity is not None else None,
             memory=self._memory,
             temperature=self._temperature,
             now=self._local_now if self._zone is not None else None,
@@ -743,6 +803,15 @@ class Talk:
         print(line, file=self._out, flush=True)
 
 
+def _thread(identity: Identity | None) -> str | None:
+    """The history a turn gets (M3-04): the member's own; the household's before anyone
+    enrols, or without identification; none for a turn without a profile (a guest, a
+    member not recognised, close voices: Ben's decision)."""
+    if identity is None or identity.outcome is Outcome.NOBODY_ENROLLED:
+        return SHARED
+    return identity.profile_id
+
+
 def _log_failure(task: asyncio.Task[TurnTimings | None]) -> None:
     if not task.cancelled() and (exc := task.exception()) is not None:
         log.error("reply to the name failed", exc_info=exc)
@@ -776,6 +845,7 @@ async def run_talk(
     echo: EchoCanceller | None = None,
     min_confidence: float = 0.0,
     conversation_settings: ConversationSettings | None = None,
+    identify: Callable[[AudioChunk], Awaitable[Identity]] | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
@@ -835,6 +905,8 @@ async def run_talk(
             trial_log=trial_log,
             timezone=timezone,
             min_confidence=min_confidence,
+            identify=identify,
+            follow_up_s=settings.follow_up_s,
         )
         if tools is not None:
             talk.registry = tools()

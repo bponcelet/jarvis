@@ -170,7 +170,7 @@ class ToolRegistry:
             ToolSpec(tool.manifest.model_name, tool.manifest.description, tool.manifest.parameters)
             for tool in self._all()
             if not tool.manifest.hidden  # stop, export, erase: Jarvis calls them itself
-            and self._policy.allows(tool.manifest, profile_id)
+            and self._policy.offers(tool.manifest)
             and (
                 request is None
                 or tool.manifest.offered_when is None

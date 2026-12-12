@@ -48,8 +48,8 @@ class TurnRecord(BaseModel):
     id: str = Field(default_factory=_turn_id)
     conversation_id: str
     ended_at: AwareDatetime  # end of speech
-    # Who spoke: an opaque id, never a name; None until voices are recognised (M3-04),
-    # and for a guest. Export and erasure go by it (M3-01).
+    # Who spoke: an opaque id, never a name; None for a guest, close voices, or before
+    # anyone enrols (M3-04). Export and erasure go by it (M3-01).
     profile_id: str | None = None
     lang: str
     # unsure: Whisper was too unsure, Jarvis asked again (M1-14).
@@ -65,6 +65,10 @@ class TurnRecord(BaseModel):
     first_sentence_ms: float | None = None
     first_audio_ms: float | None = None
     interrupted: bool = False
+    # The voice's score against the best profile, clamped to [0, 1]; None when not
+    # measured (M3-04). Never a name.
+    speaker_confidence: float | None = None
+    speaker_wait_ms: float | None = None  # how long the turn waited for the speaker
     # What produced the answer, to compare configurations (improvement loop).
     model: str | None = None
     voice: str | None = None
