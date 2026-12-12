@@ -92,7 +92,7 @@ The report gives the median and 90th percentile of each stage, from the end of s
 - **EER.** The equal error rate over every pair, with its threshold.
 - **At threshold.** The same-voice pairs refused, and the other-voice pairs accepted, at `speaker_id.threshold`.
 - **Profiles (M3-04).** Identification as a turn does it.
-  - Each sample is scored against every voice's profile: the mean of its 3 best cosines, leaving out the sample itself and its clean version.
+  - Each sample is scored against every voice's profile: the mean of its 3 best cosines over the samples of the other sentences. No profile gains from saying the same words, as at home, where requests are not the enrolment's sentences.
   - It is then decided at `speaker_id.threshold` and `speaker_id.margin`: recognised, close, wrong, or missed (a guest).
   - As a stranger, with its own voice left out, it must stay a guest.
   - A stranger meets 49 voices here, far more look-alikes than at home. So the same is measured on 400 random households of 4 voices, at thresholds from 0.50 to 0.75.

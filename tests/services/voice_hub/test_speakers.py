@@ -4,6 +4,7 @@ pitch to a fixed vector); names are neutral."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,12 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from jarvis.backends.fake import FakeSpeakerEncoder, voice_vector
-from jarvis.services.household.store import EnrolledVoice, Household, NewVoiceprint
+from jarvis.services.household.store import (
+    EnrolledVoice,
+    Household,
+    LiveVoiceprints,
+    NewVoiceprint,
+)
 from jarvis.services.voice_hub.speakers import (
     Identity,
     Outcome,
@@ -40,13 +46,19 @@ def unit(vector: np.ndarray) -> np.ndarray:
     return (vector / np.linalg.norm(vector)).astype(np.float32)
 
 
+def members(voices: LiveVoiceprints) -> Mapping[str, EnrolledVoice]:
+    found = voices()
+    assert found is not None
+    return found.members
+
+
 def household() -> Household:
     opened, _ = Household.open("sqlite:///:memory:")
     return opened
 
 
 def identifier(home: Household, encoder: FakeSpeakerEncoder | None = None) -> SpeakerIdentifier:
-    return SpeakerIdentifier(encoder or FakeSpeakerEncoder(), home.voices(MODEL), SETTINGS)
+    return SpeakerIdentifier.for_household(encoder or FakeSpeakerEncoder(), home, SETTINGS)
 
 
 # The decision
@@ -71,6 +83,32 @@ def test_two_close_members_take_the_less_privileged_role_and_no_profile() -> Non
             {"prf_a": (best, 0.80), "prf_b": (second, 0.75)}, threshold=0.6, margin=0.1
         )
         assert identity == Identity(Outcome.CLOSE, None, "child", 0.80)
+
+
+def test_every_close_profile_counts_not_only_the_second() -> None:
+    # A child scoring near two adults keeps the child's role.
+    identity = decide(
+        {"prf_p": ("parent", 0.80), "prf_a": ("adult", 0.79), "prf_c": ("child", 0.74)},
+        threshold=0.65,
+        margin=0.1,
+    )
+    assert identity == Identity(Outcome.CLOSE, None, "child", 0.80)
+
+
+def test_a_score_that_is_not_a_number_is_left_out() -> None:
+    nan = float("nan")
+    assert decide({"prf_a": ("parent", nan)}, threshold=0.6, margin=0.1).role == "guest"
+    identity = decide(
+        {"prf_a": ("parent", nan), "prf_b": ("child", 0.9)}, threshold=0.6, margin=0.1
+    )
+    assert identity == Identity(Outcome.RECOGNISED, "prf_b", "child", 0.9)
+
+
+def test_with_no_margin_an_exact_tie_is_still_close() -> None:
+    identity = decide(
+        {"prf_a": ("parent", 0.8), "prf_b": ("child", 0.8)}, threshold=0.6, margin=0.0
+    )
+    assert (identity.outcome, identity.role) == (Outcome.CLOSE, "child")
 
 
 def test_a_stranger_s_negative_score_is_clamped() -> None:
@@ -163,15 +201,48 @@ async def test_with_nobody_enrolled_nothing_is_embedded_and_the_default_role_sta
     )
 
 
-async def test_voiceprints_of_another_model_or_an_erased_member_are_not_compared() -> None:
+async def test_an_erased_member_s_voiceprints_are_not_compared() -> None:
     home = household()
-    camille = home.add("Camille", "parent", "fr")
     gamma = home.add("Gamma", "adult", "fr")
-    home.enrol(camille.id, prints(voice_vector(200)), model="another-model", keep=10)
     home.enrol(gamma.id, prints(voice_vector(300)), model=MODEL, keep=10)
     home.erase(gamma.id, tombstone=True)
-    identity = await identifier(home).identify(voice(200), speech_s=2.0)
+    identity = await identifier(home).identify(voice(300), speech_s=2.0)
     assert identity.outcome is Outcome.NOBODY_ENROLLED
+
+
+async def test_voiceprints_of_another_model_only_make_every_voice_a_guest(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A new model or front end: enrolled, but nothing to compare until enrolled again.
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.enrol(camille.id, prints(voice_vector(200)), model="another-model", keep=10)
+    found = identifier(home)
+    for _ in range(2):
+        identity = await found.identify(voice(200), speech_s=2.0)
+        assert (identity.outcome, identity.role) == (Outcome.UNAVAILABLE, "guest")
+    assert caplog.text.count("enrol again") == 1
+
+
+async def test_a_member_still_on_another_model_is_a_guest_s_voice() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    alpha = home.add("Alpha", "child", "fr")
+    home.enrol(camille.id, prints(voice_vector(200)), model="another-model", keep=10)
+    home.enrol(alpha.id, prints(voice_vector(300)), model=MODEL, keep=10)
+    identity = await identifier(home).identify(voice(200), speech_s=2.0)
+    assert (identity.outcome, identity.role) == (Outcome.UNKNOWN, "guest")
+
+
+async def test_a_damaged_voiceprint_makes_the_turn_a_guest_s() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.enrol(camille.id, prints(voice_vector(200)), model=MODEL, keep=10)
+    with home.engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE voiceprint SET vector = x'00010203040506'")
+    home.voices(MODEL).invalidate()
+    identity = await identifier(home).identify(voice(200), speech_s=2.0)
+    assert (identity.outcome, identity.role) == (Outcome.UNAVAILABLE, "guest")
 
 
 async def test_an_encoder_that_fails_makes_the_turn_a_guest_s(
@@ -219,15 +290,15 @@ def test_an_enrolment_by_another_process_is_seen_at_the_next_turn(tmp_path: Path
     command, _ = Household.open(url)  # `jarvis enrol`, in another process
     try:
         voices = running.voices(MODEL)
-        assert voices() == {}
+        assert members(voices) == {}
         camille = command.add("Camille", "adult", "fr")
         command.enrol(camille.id, prints(voice_vector(200), 3), model=MODEL, keep=10)
-        seen = voices()
-        assert seen is not None and list(seen) == [camille.id]
+        seen = members(voices)
+        assert list(seen) == [camille.id]
         enrolled: EnrolledVoice = seen[camille.id]
         assert enrolled.role == "adult" and enrolled.vectors.shape == (3, 192)
         command.set_role(camille.id, "parent")
-        assert voices()[camille.id].role == "parent"  # type: ignore[index]
+        assert members(voices)[camille.id].role == "parent"
     finally:
         running.close()
         command.close()
@@ -236,9 +307,20 @@ def test_an_enrolment_by_another_process_is_seen_at_the_next_turn(tmp_path: Path
 def test_the_same_process_s_writes_are_seen_at_once() -> None:
     home = household()  # one in-memory connection: no data_version change to see
     voices = home.voices(MODEL)
-    assert voices() == {}
+    assert members(voices) == {}
     camille = home.add("Camille", "parent", "fr")
     home.enrol(camille.id, prints(voice_vector(200), 2), model=MODEL, keep=10)
-    assert list(voices() or {}) == [camille.id]
+    assert list(members(voices)) == [camille.id]
     home.erase(camille.id, tombstone=False)
-    assert voices() == {}
+    assert members(voices) == {}
+
+
+def test_the_shared_voiceprints_cannot_be_changed_by_a_caller() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.enrol(camille.id, prints(voice_vector(200), 2), model=MODEL, keep=10)
+    seen = members(home.voices(MODEL))
+    with pytest.raises(TypeError):
+        seen[camille.id] = seen[camille.id]  # type: ignore[index]
+    with pytest.raises(ValueError):
+        seen[camille.id].vectors[0, 0] = 1.0

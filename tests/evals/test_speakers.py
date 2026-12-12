@@ -132,3 +132,17 @@ def test_households_count_members_recognised_and_strangers_taken() -> None:
     assert low.recognised == 1.0 and high.recognised == 1.0
     # Two of three voices: a stranger always meets the voice it scores 0.7 against.
     assert low.strangers == 1.0 and high.strangers == 0.0
+
+
+def test_no_profile_meets_a_sample_of_the_probe_s_own_sentence() -> None:
+    # Two voices say two sentences; sentence 0 is an exact match across voices.
+    same_words = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    vectors = np.stack([same_words, [0.0, 1.0, 0.0], same_words, [0.0, 0.0, 1.0]]).astype(
+        np.float32
+    )
+    profiles, order = speakers.profile_scores(
+        vectors, vectors, ["a", "a", "b", "b"], same_set=True, sentences=[0, 1, 0, 1]
+    )
+    assert order == ["a", "b"]
+    # Probe 0 (a, sentence 0) meets only sentence 1 of each voice: never b's same words.
+    assert profiles[0].tolist() == [0.0, 0.0]

@@ -14,6 +14,7 @@ import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any, cast, get_args
 
 import numpy as np
@@ -81,6 +82,7 @@ class Household:
         self.engine = engine
         self._roles = LiveRoles(engine)
         self._voices: dict[str, LiveVoiceprints] = {}
+        self._voices_lock = threading.Lock()
 
     @classmethod
     def open(cls, url: str) -> tuple[Household, Migrated]:
@@ -171,9 +173,10 @@ class Household:
     def voices(self, model: str) -> LiveVoiceprints:
         """Active members' voiceprints of `model`, for speaker identification (M3-04);
         an enrolment by another process (`jarvis enrol`) is seen at the next turn."""
-        if model not in self._voices:
-            self._voices[model] = LiveVoiceprints(self.engine, model)
-        return self._voices[model]
+        with self._voices_lock:
+            if model not in self._voices:
+                self._voices[model] = LiveVoiceprints(self.engine, model)
+            return self._voices[model]
 
     # Data rights (the household's own tables; plugins and logs: `rights`)
 
@@ -359,7 +362,8 @@ class _Live[T]:
         self._failing = False
 
     def invalidate(self) -> None:
-        self._version = None
+        with self._lock:
+            self._version = None
 
     def close(self) -> None:
         with self._lock:
@@ -431,10 +435,20 @@ class EnrolledVoice:
     vectors: npt.NDArray[np.float32]  # one unit-length row per voiceprint, oldest first
 
 
-class LiveVoiceprints(_Live[dict[str, EnrolledVoice]]):
-    """Profile id -> voiceprints of `model`, for the active profiles that have some.
-    Called, it gives None while the database is unreadable: identification then fails
-    closed (a guest). Voiceprints of another model are never compared (ADR 0020)."""
+@dataclass(frozen=True)
+class HouseholdVoices:
+    """The members' voiceprints of one model (read-only), and whether active members
+    have voiceprints of another model only: the household is enrolled, but must enrol
+    again before a voice can be recognised."""
+
+    members: Mapping[str, EnrolledVoice]
+    other_model: bool
+
+
+class LiveVoiceprints(_Live[HouseholdVoices]):
+    """The active members' voiceprints of `model`. Called, it gives None while the
+    database is unreadable: identification then fails closed (a guest). Voiceprints of
+    another model are never compared (ADR 0020)."""
 
     unreadable = "voiceprints unreadable: every voice is a guest"
 
@@ -442,24 +456,30 @@ class LiveVoiceprints(_Live[dict[str, EnrolledVoice]]):
         super().__init__(engine)
         self.model = model
 
-    def _load(self, connection: Connection) -> dict[str, EnrolledVoice]:
+    def _load(self, connection: Connection) -> HouseholdVoices:
         voiceprint, profile = schema.voiceprint, schema.profile
         rows = connection.execute(
-            select(voiceprint.c.profile_id, voiceprint.c.vector, profile.c.role)
+            select(voiceprint.c.profile_id, voiceprint.c.vector, voiceprint.c.model, profile.c.role)
             .join(profile, profile.c.id == voiceprint.c.profile_id)
-            .where(profile.c.status == "active", voiceprint.c.model == self.model)
+            .where(profile.c.status == "active")
             .order_by(voiceprint.c.created_at, voiceprint.c.id)
         ).all()
         grouped: dict[str, tuple[Role, list[npt.NDArray[np.float32]]]] = {}
+        other_model = False
         for row in rows:
+            if row.model != self.model:
+                other_model = True
+                continue
             vector = np.frombuffer(row.vector, dtype=np.float32)
             grouped.setdefault(row.profile_id, (cast(Role, row.role), []))[1].append(vector)
-        return {
-            profile_id: EnrolledVoice(role, np.stack(vectors))
-            for profile_id, (role, vectors) in grouped.items()
-        }
+        members = {}
+        for profile_id, (role, vectors) in grouped.items():
+            stacked = np.stack(vectors)  # a copy, never written again
+            stacked.setflags(write=False)
+            members[profile_id] = EnrolledVoice(role, stacked)
+        return HouseholdVoices(MappingProxyType(members), other_model and not members)
 
-    def __call__(self) -> dict[str, EnrolledVoice] | None:
+    def __call__(self) -> HouseholdVoices | None:
         return self._fresh()
 
 

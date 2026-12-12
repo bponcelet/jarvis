@@ -11,13 +11,13 @@ once clean and once with generated noise at 10 dB. Two measures:
 - **Equal error rate:** the threshold where as many same-voice pairs are refused as
   other-voice pairs accepted; and, at `speaker_id.threshold`, both rates.
 - **Profiles (M3-04):** identification as a turn does it. Each sample is scored against
-  every voice's profile (the mean of its 3 best cosines, the sample itself and its
-  clean version left out), then decided at `speaker_id.threshold` and `margin`:
-  recognised, close, wrong, or missed (a guest). As a stranger, with its own voice left
-  out, a sample must be a guest. Also the threshold where at most 1% of strangers pass,
-  and the recognition there. Against 49 voices, a stranger meets far more look-alikes
-  than in a home: the same is measured on random households of 4 voices, at a few
-  thresholds.
+  every voice's profile (the mean of its 3 best cosines over the samples of the other
+  sentences: no profile gains from the same words), then decided at
+  `speaker_id.threshold` and `margin`: recognised, close, wrong, or missed (a guest).
+  As a stranger, with its own voice left out, a sample must be a guest. Also the
+  threshold where at most 1% of strangers pass, and the recognition there. Against 49
+  voices, a stranger meets far more look-alikes than in a home: the same is measured
+  on random households of 4 voices, at a few thresholds.
 
 Kokoro's voices are few and very regular: these numbers are a signal, not a target. The
 family session (M3-10) is the target.
@@ -95,6 +95,7 @@ class HouseholdPoint:
     threshold: float
     recognised: float
     strangers: float
+    wrong: float  # members' samples taken for another member
 
 
 @dataclass(frozen=True)
@@ -197,14 +198,25 @@ def measure(
 
 
 def profile_scores(
-    probes: Floats, enrolled: Floats, voices: Sequence[str], *, same_set: bool
+    probes: Floats,
+    enrolled: Floats,
+    voices: Sequence[str],
+    *,
+    same_set: bool,
+    sentences: Sequence[int] | None = None,
 ) -> tuple[npt.NDArray[np.float64], list[str]]:
     """Each probe's score against each voice's profile: the mean of its `BEST` highest
     cosines with that voice's enrolled samples. With `same_set`, probe i never meets
-    enrolled sample i (itself, or its clean version)."""
+    enrolled sample i (itself, or its clean version). With `sentences` (each sample's
+    sentence), a probe meets no sample of its own sentence, in any voice: no profile
+    gains from saying the same words, as at home, where requests are not the enrolment's
+    sentences."""
     scores = (probes @ enrolled.T).astype(np.float64)
     if same_set:
         np.fill_diagonal(scores, -np.inf)
+    if sentences is not None:
+        said = np.asarray(sentences)
+        scores[said[:, None] == said[None, :]] = -np.inf
     names = np.asarray(voices)
     order = sorted(set(voices))
     profiles = np.empty((len(probes), len(order)))
@@ -232,7 +244,7 @@ def households(
     picks = [rng.choice(voices, size, replace=False) for _ in range(count)]
     points = []
     for threshold in thresholds:
-        recognised = members = taken = strangers = 0
+        recognised = wrong = members = taken = strangers = 0
         for pick in picks:
             scores = profiles[:, pick]
             ranked = -np.sort(-scores, axis=1)
@@ -241,7 +253,9 @@ def households(
             chosen = pick[np.argmax(scores, axis=1)]
             member = np.isin(own, pick)
             passes = best >= threshold
-            recognised += int(np.sum(member & passes & (best - second >= margin) & (chosen == own)))
+            ahead = passes & (best - second > margin)  # as `decide`: within it is close
+            recognised += int(np.sum(member & ahead & (chosen == own)))
+            wrong += int(np.sum(member & ahead & (chosen != own)))
             members += int(np.sum(member))
             taken += int(np.sum(~member & passes))
             strangers += int(np.sum(~member))
@@ -250,6 +264,7 @@ def households(
                 float(threshold),
                 recognised / members if members else 0.0,
                 taken / strangers if strangers else 0.0,
+                wrong / members if members else 0.0,
             )
         )
     return tuple(points)
@@ -264,8 +279,11 @@ def identify_profiles(
     margin: float,
     *,
     same_set: bool,
+    sentences: Sequence[int] | None = None,
 ) -> Profiles:
-    profiles, order = profile_scores(probes, enrolled, voices, same_set=same_set)
+    profiles, order = profile_scores(
+        probes, enrolled, voices, same_set=same_set, sentences=sentences
+    )
     own = np.asarray([order.index(voice) for voice in voices], dtype=np.int_)
     others = profiles.copy()
     others[np.arange(len(own)), own] = -np.inf
@@ -351,11 +369,12 @@ async def run_speakers(
     noisy_condition, _ = measure(
         "noisy", noisy_probes, names, enrolled, names, threshold, same_set=True
     )
+    said = [index % len(sentences) for index in range(len(names))]  # voice by voice
     clean_profiles = identify_profiles(
-        "clean", enrolled, enrolled, names, threshold, margin, same_set=True
+        "clean", enrolled, enrolled, names, threshold, margin, same_set=True, sentences=said
     )
     noisy_profiles = identify_profiles(
-        "noisy", noisy_probes, enrolled, names, threshold, margin, same_set=True
+        "noisy", noisy_probes, enrolled, names, threshold, margin, same_set=True, sentences=said
     )
     worst = sorted(per_voice.items(), key=lambda item: (item[1], item[0]))[:5]
     return SpeakersRun(
@@ -399,7 +418,8 @@ def report(run: SpeakersRun) -> str:
         lines.append(
             f"  households of {HOUSEHOLD} (members recognised / strangers taken): "
             + ", ".join(
-                f"{point.threshold:.2f} {point.recognised:.1%} / {point.strangers:.2%}"
+                f"{point.threshold:.2f} {point.recognised:.1%} / {point.strangers:.2%} "
+                f"(wrong {point.wrong:.1%})"
                 for point in found.households[1:]
             )
         )
@@ -442,13 +462,15 @@ def save(run: SpeakersRun, path: Path = RESULTS) -> Path:
         profiles.write_text(
             "# Speaker identification on synthetic voices (M3-04)\n\n"
             "`jarvis eval speakers`: each Kokoro sample against every voice's profile (the "
-            "mean of its 3 best cosines, the sample itself left out), decided as a turn is. "
+            "mean of its 3 best cosines over the other sentences' samples), decided as a "
+            "turn is. "
             "*Recognised / close / wrong / missed*: at the threshold and margin. *Strangers*: "
             "with its own voice left out, a voice taken for it. *1% strangers*: the lowest "
             "threshold where at most 1% of strangers pass, and the recognition there. A "
             "signal: the family session (`jarvis eval speakers --live`) calibrates. "
             f"*Household of {HOUSEHOLD}*: the same on {HOUSEHOLDS} random households of "
-            f"{HOUSEHOLD} voices, at the threshold: members recognised / strangers taken."
+            f"{HOUSEHOLD} voices, at the threshold: members recognised / strangers taken "
+            "/ members taken for another."
             "\n\n"
             "| Date (UTC) | Model | Voices | Threshold | Margin | Condition "
             "| Recognised | Close | Wrong | Missed | Strangers | EER "
@@ -467,7 +489,8 @@ def save(run: SpeakersRun, path: Path = RESULTS) -> Path:
                 f"| {found.rate(found.strangers_accepted):.1%} "
                 f"| {found.eer:.1%} at {found.eer_threshold:.2f} | {found.suggested:.2f} "
                 f"| {found.rate(found.recognised_at_suggested):.1%} "
-                f"| {found.households[0].recognised:.1%} / {found.households[0].strangers:.2%} |\n"
+                f"| {found.households[0].recognised:.1%} / {found.households[0].strangers:.2%} "
+                f"/ {found.households[0].wrong:.1%} |\n"
             )
     details = path.with_name(f"speakers-{now:%Y%m%dT%H%M%S}.json")
     details.write_text(json.dumps(asdict(run), indent=2), encoding="utf-8")

@@ -219,9 +219,10 @@ class SpeakerIdSettings(_Section):
         "wespeaker-onnx"
     )
     # A profile's score (the mean of its 3 best cosines) must reach this. Provisional
-    # (M3-04): on households of 4 Kokoro voices, 0.65 recognises 99.2% of members' clean
-    # samples and takes 0.41% of strangers for one (0.75: 80.1% / 0.09%). The family
-    # session (`jarvis eval speakers --live`) calibrates it on real voices.
+    # (M3-04): on households of 4 Kokoro voices, 0.65 recognises 99.5% of members' clean
+    # samples and takes 0.15% of strangers for one (0.75: 80.2% / 0.00%); with white
+    # noise at 10 dB it recognises 6.1%, the rest are guests. The family session
+    # (`jarvis eval speakers --live`) calibrates it on real voices.
     threshold: float = Field(default=0.65, ge=0.0, le=1.0)
     model: str = "Wespeaker/wespeaker-voxceleb-ecapa-tdnn512"
     model_revision: str = "89426e111abc9ffcc40279baf808e087693c6e9b"

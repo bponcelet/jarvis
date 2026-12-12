@@ -2,20 +2,23 @@
 
 A profile's score is the mean of its 3 best cosine similarities with the turn's
 embedding (as enrolment scores a sample, M3-03). The best profile is the speaker if its
-score passes `speaker_id.threshold` and leads the second by `speaker_id.margin`. Below
-the threshold, the turn is a guest's. Within the margin, it takes the less privileged
-of the two roles, with no profile: neither person's facts, history or ownership.
+score passes `speaker_id.threshold` and leads every other by more than
+`speaker_id.margin`. Below the threshold, the turn is a guest's. Within the margin, it
+takes the least privileged role of the profiles that close, with no profile: neither
+person's facts, history or ownership.
 
-Every failure fails closed, to a guest: unreadable voiceprints, an encoder that is
-unavailable or crashes. Only a household where nobody is enrolled keeps the role a turn
-had before M3 (`role` None: `policy`'s default role). The embedding stays in memory, in
-the `Identity`, for the turn that needs it ("qui me parle ?"); it is never stored.
+Every failure fails closed, to a guest: unreadable or damaged voiceprints, an encoder
+that is unavailable or crashes, voiceprints of another model only (the members must
+enrol again). Only a household where nobody is enrolled keeps the role a turn had
+before M3 (`role` None: `policy`'s default role). The embedding stays in memory, in the
+`Identity`, for the turn that needs it ("qui me parle ?"); it is never stored.
 """
 
 from __future__ import annotations
 
 import enum
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
@@ -23,7 +26,7 @@ import numpy as np
 import numpy.typing as npt
 
 from jarvis.services.household.enrolment import score
-from jarvis.services.household.store import EnrolledVoice
+from jarvis.services.household.store import Household, HouseholdVoices
 from jarvis.shared.config import SpeakerIdSettings
 from jarvis.shared.engines import AudioChunk, SpeakerEncoder
 from jarvis.shared.events import Role
@@ -66,28 +69,36 @@ def clamp(value: float) -> float:
 def decide(
     scores: Mapping[str, tuple[Role, float]], *, threshold: float, margin: float
 ) -> Identity:
-    """The identity given each profile's (role, score). No profile: nobody enrolled."""
-    ranked = sorted(scores.items(), key=lambda item: (-item[1][1], item[0]))
-    if not ranked:
+    """The identity given each profile's (role, score). No profile: nobody enrolled.
+
+    Every profile within `margin` of the best counts as close, not only the second: a
+    child scoring near two adults gets the child's role. A score that is not a number
+    (a damaged voiceprint) is left out."""
+    if not scores:
         return Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
-    best_id, (best_role, best) = ranked[0]
+    valid = [(profile, role, value) for profile, (role, value) in scores.items()]
+    valid = [item for item in valid if math.isfinite(item[2])]
+    if not valid:
+        return Identity(Outcome.UNKNOWN, None, "guest", 0.0)
+    best_id, best_role, best = max(valid, key=lambda item: (item[2], item[0]))
     if best < threshold:
         return Identity(Outcome.UNKNOWN, None, "guest", clamp(best))
-    if len(ranked) > 1:
-        second_role, second = ranked[1][1]
-        if best - second < margin:
-            return Identity(
-                Outcome.CLOSE, None, less_privileged(best_role, second_role), clamp(best)
-            )
+    close = [
+        role for profile, role, value in valid if profile != best_id and best - value <= margin
+    ]
+    if close:
+        role = min([best_role, *close], key=ROLES_BY_PRIVILEGE.index)
+        return Identity(Outcome.CLOSE, None, role, clamp(best))
     return Identity(Outcome.RECOGNISED, best_id, best_role, clamp(best))
 
 
-Voices = Callable[[], Mapping[str, EnrolledVoice] | None]  # None: unreadable
+Voices = Callable[[], HouseholdVoices | None]  # None: unreadable
 
 
 class SpeakerIdentifier:
     """Identifies the speaker of a turn's audio. `voices` gives the members' voiceprints
-    of the encoder's model at each call (`Household.voices`)."""
+    of the encoder's model at each call: build it with `for_household`, which ties them
+    to the encoder's model id."""
 
     def __init__(
         self, encoder: SpeakerEncoder, voices: Voices, settings: SpeakerIdSettings
@@ -95,24 +106,43 @@ class SpeakerIdentifier:
         self._encoder = encoder
         self._voices = voices
         self._settings = settings
+        self._told_to_enrol_again = False
+
+    @classmethod
+    def for_household(
+        cls, encoder: SpeakerEncoder, household: Household, settings: SpeakerIdSettings
+    ) -> SpeakerIdentifier:
+        return cls(encoder, household.voices(encoder.model_id), settings)
 
     async def identify(self, audio: AudioChunk, speech_s: float) -> Identity:
-        """`speech_s`: the speech the voice activity detector heard in `audio`."""
-        voices = self._voices()
-        if voices is None:
-            return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
-        if not voices:
-            return Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
-        if speech_s < self._settings.min_turn_speech_s:
-            return Identity(Outcome.TOO_SHORT, None, "guest", 0.0)
+        """`speech_s`: the speech the voice activity detector heard in `audio`. Never
+        raises: whatever fails makes the turn a guest's."""
         try:
-            vector = await self._encoder.embed(audio)
+            return await self._identify(audio, speech_s)
         except Exception as exc:  # the turn goes on, as a guest's
             log.warning("speaker not identified (%s): a guest", type(exc).__name__)
             return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
+
+    async def _identify(self, audio: AudioChunk, speech_s: float) -> Identity:
+        voices = self._voices()
+        if voices is None:
+            return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
+        if not voices.members:
+            if not voices.other_model:
+                return Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
+            if not self._told_to_enrol_again:  # enrolled, but with another model
+                log.warning(
+                    "voiceprints of another model only: every voice is a guest until "
+                    "the members enrol again (jarvis enrol <name> --reset)"
+                )
+                self._told_to_enrol_again = True
+            return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
+        if speech_s < self._settings.min_turn_speech_s:
+            return Identity(Outcome.TOO_SHORT, None, "guest", 0.0)
+        vector = await self._encoder.embed(audio)
         scores = {
             profile_id: (voice.role, score(vector, list(voice.vectors)))
-            for profile_id, voice in voices.items()
+            for profile_id, voice in voices.members.items()
         }
         identity = decide(scores, threshold=self._settings.threshold, margin=self._settings.margin)
         return replace(identity, vector=vector)
