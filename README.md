@@ -90,6 +90,13 @@ uv run jarvis enrol Camille            # adds samples, keeping the 10 newest
 uv run jarvis enrol Camille --reset    # starts over
 ```
 
+Then the family session (M3-04) measures how well the voices are told apart. Jarvis must be stopped. Each named member says 20 everyday requests in turn, and `invité` adds a voice that is not enrolled. Only scores are kept. Use the report to choose `speaker_id.threshold`:
+
+```powershell
+uv run jarvis eval speakers --live Camille Alpha invité
+uv run jarvis eval speakers --live Camille --turns 10
+```
+
 ## Repository layout
 
 ```text

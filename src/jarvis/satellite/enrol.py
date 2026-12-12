@@ -88,34 +88,19 @@ async def enrol_command(
             return 1
         lang = profile.lang
         sentences = load_sentences(lang)
-        voice = config.audio.mode == "voice"
         speaker, detector = encoder(), vad()
-        capture_vad, word = (vad(), wake_word()) if voice else (None, None)
         print(t("enrol.stop_jarvis", lang, name=config.assistant_name), file=out, flush=True)
         if reset:
             print(t("enrol.reset", lang, name=profile.name), file=out, flush=True)
-        key = config.audio.push_to_talk_key
-        if word is not None:
-            how = t("enrol.how.voice", lang, word=word.word, key=key)
-        elif voice:
-            how = t("enrol.how.tap", lang, key=key)
-        else:
-            how = t("enrol.how.push_to_talk", lang, key=key)
-        device = select_device(
-            table, config.audio.input_device, "input", host_api=config.audio.host_api
+        recordings, how = open_recordings(
+            config,
+            lang,
+            table=table,
+            keys=keys,
+            vad=vad,
+            wake_word=wake_word,
+            open_input=open_input,
         )
-        audio = config.audio.model_copy(
-            update={"end_silence_s": max(config.audio.end_silence_s, END_SILENCE_S)}
-        )
-        capture = make_capture(
-            audio,
-            capture_vad,
-            clock=time.monotonic,
-            wake_word=word,
-            wake=config.wake_word,
-        )
-        microphone = Microphone(device, open_input=open_input)
-        recordings = _audio(utterances(microphone, keys, capture))
         try:
             await run_enrolment(
                 home,
@@ -154,6 +139,45 @@ async def enrol_command(
     finally:
         home.close()
     return 0
+
+
+def open_recordings(
+    config: JarvisConfig,
+    lang: str,
+    *,
+    table: DeviceTable,
+    keys: KeyListener,
+    vad: Callable[[], VoiceActivityDetector],
+    wake_word: Callable[[], WakeWordDetector | None],
+    open_input: streams.InputOpener = streams.open_input,
+) -> tuple[AsyncGenerator[AudioChunk, None], str]:
+    """One utterance's audio per sentence said, with the key held or after the wake word
+    (`audio.mode: voice`), and how to say it (from the locales). Also used by the
+    family session (`jarvis eval speakers --live`, M3-04)."""
+    voice = config.audio.mode == "voice"
+    capture_vad, word = (vad(), wake_word()) if voice else (None, None)
+    key = config.audio.push_to_talk_key
+    if word is not None:
+        how = t("enrol.how.voice", lang, word=word.word, key=key)
+    elif voice:
+        how = t("enrol.how.tap", lang, key=key)
+    else:
+        how = t("enrol.how.push_to_talk", lang, key=key)
+    device = select_device(
+        table, config.audio.input_device, "input", host_api=config.audio.host_api
+    )
+    audio = config.audio.model_copy(
+        update={"end_silence_s": max(config.audio.end_silence_s, END_SILENCE_S)}
+    )
+    capture = make_capture(
+        audio,
+        capture_vad,
+        clock=time.monotonic,
+        wake_word=word,
+        wake=config.wake_word,
+    )
+    microphone = Microphone(device, open_input=open_input)
+    return _audio(utterances(microphone, keys, capture)), how
 
 
 async def _audio(recordings: AsyncIterator[Recording]) -> AsyncGenerator[AudioChunk, None]:
