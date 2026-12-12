@@ -209,7 +209,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 | --- | --- | --- |
 | `household` | id, created at; name, time zone, address, quiet hours, enabled languages and assistant name stay in the configuration and `.env` until the console edits them (M6) | The household |
 | `profile` | id (`prf_` + ULID), household\_id, first name (none once erased), role (parent, adult, teen, child, guest), language, status (active, erased); age band and preferred style come with the ticket that uses them | A family member |
-| `voiceprint` | id, profile\_id, vector (float32, never audio), dimension (192 for ECAPA-TDNN), duration, quality, created at (the enrolment date) | Voice embeddings, several per person |
+| `voiceprint` | id, profile\_id, vector (float32, never audio), dimension (192 for ECAPA-TDNN), duration, quality (speech over the room's level, in dB), created at (the enrolment date), model (the encoder's ONNX sha256 and front-end version: voiceprints of another model are never compared, [ADR 0020](adr/0020-speaker-embeddings-from-wespeaker.md)) | Voice embeddings, 5 to 10 per person (`jarvis enrol`, M3-03) |
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
 | `channel_link` | id, profile\_id, channel (telegram), external id, created at | Links a Telegram account to a profile |
 | `account_link` | id, profile\_id or household, provider (Google, Microsoft, Apple), encrypted token, scopes | Connected accounts |
@@ -542,6 +542,12 @@ speaker_id:
   threshold: 0.75            # to be calibrated in M3-04: equal error at 0.57 on Kokoro voices
   threads: 4                 # CPU threads; 2 take 57 ms for 10 s, over the 50 ms budget
   max_seconds: 10.0          # only the utterance's last 10 s are embedded
+  margin: 0.1                # a profile this close to another is not told apart (M3-04)
+  enrol_threshold: 0.5       # an enrolment sample must score this against the person's others
+  enrol_samples: 5           # sentences read per enrolment (jarvis enrol, M3-03)
+  max_voiceprints: 10        # the oldest beyond are dropped
+  min_speech_s: 1.5          # a shorter sample is read again
+  min_speech_dbfs: -45       # a quieter one too
 household:
   quiet_hours: ["21:30", "07:00"]   # a top-level key before M2-07, still read (not both);
                                     # environment: JARVIS__HOUSEHOLD__QUIET_HOURS

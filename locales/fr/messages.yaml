@@ -237,3 +237,24 @@ memory.stop_words: >-
   pouvez pourriez pourrais savez laisse laissez laisser tomber garde gardez garder rien
   retenez accord passe passez passer eponge nom nomme appelle appelles appellent appelait
   appeler appele appelee jarvis
+# Voice enrolment (`jarvis enrol`, M3-03): shown to the person who enrols.
+enrol.start: "Enregistrement de la voix de {name} : lisez à voix haute les {count} phrases qui vont s'afficher, une à la fois, de votre voix habituelle. {how}"
+enrol.how.push_to_talk: "Maintenez la touche {key} pendant que vous lisez, puis relâchez-la."
+enrol.how.voice: "Dites « {word} » ou appuyez sur {key}, puis lisez la phrase."
+enrol.how.tap: "Appuyez sur {key}, puis lisez la phrase."
+enrol.reset: "Les échantillons déjà enregistrés pour {name} seront remplacés."
+enrol.model_changed: "Le modèle de reconnaissance a changé depuis le dernier enregistrement : les anciens échantillons seront remplacés."
+enrol.read: "Phrase {number} sur {count} :"
+enrol.sentence: "  « {sentence} »"
+enrol.kept: "Merci, c'est noté."
+enrol.too_short: "C'était trop court : lisez toute la phrase, s'il vous plaît."
+enrol.too_quiet: "Je vous ai mal entendu : rapprochez-vous du micro ou parlez un peu plus fort, et relisez la phrase."
+enrol.not_the_same_voice: "Cette voix ne ressemble pas aux autres échantillons : la même personne doit lire toutes les phrases. Relisez celle-ci."
+enrol.first_two_differ: "Les deux premières phrases ne semblent pas lues par la même personne : on recommence depuis le début."
+enrol.done: "C'est terminé : j'ai {count} échantillons de la voix de {name}. Je n'ai gardé aucun enregistrement, seulement une empreinte de la voix."
+enrol.too_close: "Les voix de {name} et de {other} se ressemblent beaucoup : enregistrez quelques phrases de plus pour chacun (jarvis enrol), pour que je ne les confonde pas."
+enrol.interrupted: "Enregistrement interrompu : rien n'a été gardé."
+enrol.microphone_busy: "Le micro n'est pas disponible : arrêtez {name} ou l'application qui l'utilise, puis recommencez."
+enrol.stop_jarvis: "{name} doit être arrêté pendant l'enregistrement, sinon il répondrait au micro en même temps."
+enrol.give_up: "Cette voix ne ressemble toujours pas aux échantillons déjà enregistrés pour {name}, peut-être pris avec un autre micro ou dans une autre pièce. Rien n'a été gardé. Pour repartir de zéro : jarvis enrol {name} --reset"
+enrol.start_again: "Plusieurs phrases ne ressemblent pas aux précédentes : on recommence depuis le début. La même personne doit lire toutes les phrases, si possible dans une pièce calme."

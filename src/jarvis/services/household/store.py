@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast, get_args
 
+import numpy as np
+import numpy.typing as npt
 from sqlalchemy import Connection, Engine, delete, insert, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
@@ -39,6 +41,26 @@ def new_id(prefix: str) -> str:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+@dataclass(frozen=True)
+class Voiceprint:
+    """One enrolled sample's embedding (never its audio)."""
+
+    id: str
+    profile_id: str
+    vector: npt.NDArray[np.float32]
+    duration_s: float
+    quality: float
+    model: str  # the encoder's model id; "" before M3-03
+    created_at: str
+
+
+@dataclass(frozen=True)
+class NewVoiceprint:
+    vector: npt.NDArray[np.float32]
+    duration_s: float
+    quality: float
 
 
 @dataclass(frozen=True)
@@ -137,6 +159,82 @@ class Household:
         return self._roles
 
     # Data rights (the household's own tables; plugins and logs: `rights`)
+
+    # Voiceprints (M3-03)
+
+    def voiceprints(self, profile_id: str | None = None) -> list[Voiceprint]:
+        """Voiceprints of active profiles (one profile's, or all), oldest first."""
+        query = (
+            select(schema.voiceprint)
+            .join(schema.profile, schema.profile.c.id == schema.voiceprint.c.profile_id)
+            .where(schema.profile.c.status == "active")
+            .order_by(schema.voiceprint.c.created_at, schema.voiceprint.c.id)
+        )
+        if profile_id is not None:
+            query = query.where(schema.voiceprint.c.profile_id == profile_id)
+        with self.engine.connect() as connection:
+            return [_voiceprint(row) for row in connection.execute(query).mappings()]
+
+    def enrol(
+        self,
+        profile_id: str,
+        samples: list[NewVoiceprint],
+        *,
+        model: str,
+        keep: int,
+        reset: bool = False,
+    ) -> int:
+        """Store a finished enrolment in one transaction; returns the profile's count.
+
+        The profile's voiceprints of another model are dropped (they are never compared
+        again), and so are all its earlier ones with `reset`; then the oldest beyond
+        `keep`. An interrupted enrolment stores nothing.
+        """
+        if len(samples) > keep:
+            raise ValueError("an enrolment cannot hold more samples than are kept")
+        found = self._active(profile_id)
+        now = _now()
+        table = schema.voiceprint
+        with self._writing() as connection:
+            mine = table.c.profile_id == found.id
+            stale = mine if reset else mine & (table.c.model != model)
+            connection.execute(delete(table).where(stale))
+            for sample in samples:
+                vector = np.asarray(sample.vector, np.float32).reshape(-1)
+                connection.execute(
+                    insert(table).values(
+                        id=new_id("vp"),
+                        profile_id=found.id,
+                        vector=vector.tobytes(),
+                        dimension=int(vector.size),
+                        duration_s=float(sample.duration_s),
+                        quality=float(sample.quality),
+                        created_at=now,
+                        model=model,
+                    )
+                )
+            # Older enrolments first; the samples of one enrolment share their date, and
+            # `enrol_samples <= max_voiceprints` (config) keeps them all.
+            ids = [
+                row.id
+                for row in connection.execute(
+                    select(table.c.id).where(mine).order_by(table.c.created_at, table.c.id)
+                )
+            ]
+            if len(ids) > keep:
+                connection.execute(delete(table).where(table.c.id.in_(ids[: len(ids) - keep])))
+            return min(len(ids), keep)
+
+    def to_enrol_again(self, model: str) -> list[Profile]:
+        """Active profiles with voiceprints, none of them from `model`."""
+        by_profile: dict[str, set[str]] = {}
+        for print_ in self.voiceprints():
+            by_profile.setdefault(print_.profile_id, set()).add(print_.model)
+        return [
+            found
+            for found in self.profiles()
+            if found.id in by_profile and model not in by_profile[found.id]
+        ]
 
     def export(self, profile_id: str) -> dict[str, Any]:
         tables: dict[str, list[dict[str, Any]]] = {}
@@ -318,12 +416,22 @@ def _role(role: str) -> None:
         raise ProfileError(f"the role is one of {', '.join(get_args(Role))}")
 
 
+def _voiceprint(row: Any) -> Voiceprint:
+    return Voiceprint(
+        id=row["id"],
+        profile_id=row["profile_id"],
+        vector=np.frombuffer(row["vector"], dtype=np.float32).copy(),
+        duration_s=row["duration_s"],
+        quality=row["quality"],
+        model=row["model"],
+        created_at=row["created_at"],
+    )
+
+
 def _plain(row: dict[str, Any]) -> dict[str, Any]:
     """A row as JSON can hold it: a voiceprint's vector as its float32 numbers."""
     vector = row.get("vector")
     if isinstance(vector, bytes):
-        import numpy as np
-
         row["vector"] = np.frombuffer(vector, dtype=np.float32).round(6).tolist()
     plain: dict[str, Any] = json.loads(json.dumps(row, default=str))
     return plain

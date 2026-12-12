@@ -1,0 +1,11 @@
+# Sentences read aloud at voice enrolment (`jarvis enrol`, ticket M3-03). Each takes about
+# three seconds and covers varied English sounds; never a family member's name or words.
+sentences:
+  - The little grey cat has been asleep on the sofa since this morning.
+  - Tomorrow we will buy fresh bread and some fruit at the market.
+  - Could you turn the music down a little while I make a phone call?
+  - Yellow leaves fall slowly in the garden whenever the wind blows.
+  - We must remember to water the plants before we go on holiday.
+  - My blue bike has a flat tyre, so I will fix it on Saturday afternoon.
+  - What a treat to drink hot chocolate by the fire in winter.
+  - The neighbour lent us a ladder to clean out the gutters.

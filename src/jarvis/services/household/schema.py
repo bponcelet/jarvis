@@ -60,6 +60,9 @@ voiceprint = Table(
     Column("duration_s", Float, nullable=False),
     Column("quality", Float, nullable=False),
     Column("created_at", String(32), nullable=False),
+    # The encoder's model id (ONNX sha256 and front-end version, ADR 0020): voiceprints
+    # of another model are never compared. "" for rows from before M3-03.
+    Column("model", String(128), nullable=False, server_default=""),
 )
 
 permission = Table(

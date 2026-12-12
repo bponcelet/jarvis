@@ -46,6 +46,15 @@ def make_synthesizer(config: JarvisConfig) -> Synthesizer:
     return KokoroSynthesizer.load(config.tts)
 
 
+def speaker_model_id(config: JarvisConfig) -> str:
+    """The model id the configured encoder gives its voiceprints, without loading it."""
+    if config.speaker_id.backend == "fake":
+        return FakeSpeakerEncoder().model_id
+    from jarvis.backends import wespeaker_onnx
+
+    return wespeaker_onnx.model_id(config.speaker_id.model_sha256)
+
+
 def make_speaker_encoder(config: JarvisConfig) -> SpeakerEncoder:
     """Load the speaker encoder (M3-02). Slow the first time (model download)."""
     if config.speaker_id.backend == "fake":

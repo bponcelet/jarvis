@@ -16,7 +16,7 @@ from jarvis.services.household import database, schema
 def test_migrations_create_every_table_on_an_empty_database() -> None:
     engine = database.open_engine("sqlite:///:memory:")
     migrated = database.migrate(engine)
-    assert migrated.applied == ("0001",) and migrated.head == "0001"
+    assert migrated.applied == ("0001", "0002") and migrated.head == "0002"
     tables = set(inspect(engine).get_table_names())
     assert {t.name for t in schema.metadata.sorted_tables} <= tables
 
@@ -72,7 +72,7 @@ def test_a_failed_migration_names_itself_and_keeps_the_backup(
         raw.execute("UPDATE alembic_version SET version_num = 'old'")
 
     class Revision:
-        revision = "0002"
+        revision = "0003"
 
     def broken(config: object, revision: str) -> None:
         raise RuntimeError("boom")
@@ -81,7 +81,7 @@ def test_a_failed_migration_names_itself_and_keeps_the_backup(
         database.ScriptDirectory, "iterate_revisions", lambda self, upper, lower: [Revision()]
     )
     monkeypatch.setattr(database.command, "upgrade", broken)
-    with pytest.raises(database.MigrationError, match="migration 0002 failed") as failed:
+    with pytest.raises(database.MigrationError, match="migration 0003 failed") as failed:
         database.migrate(engine)
     assert "before-old" in str(failed.value)
     assert (tmp_path / "household.before-old.sqlite3").exists()
@@ -111,7 +111,7 @@ def test_a_first_migration_that_fails_halfway_leaves_nothing_behind(
         database.migrate(engine)
     assert "half_done" not in inspect(engine).get_table_names()
     monkeypatch.undo()
-    assert database.migrate(engine).applied == ("0001",)  # the next start works
+    assert database.migrate(engine).applied == ("0001", "0002")  # the next start works
     engine.dispose()
 
 
@@ -125,13 +125,13 @@ def test_a_retry_never_overwrites_the_backup_kept_by_a_failure(
         raw.execute("UPDATE alembic_version SET version_num = 'old'")
 
     class Revision:
-        revision = "0002"
+        revision = "0003"
 
     monkeypatch.setattr(
         database.ScriptDirectory, "iterate_revisions", lambda self, upper, lower: [Revision()]
     )
     monkeypatch.setattr(database.command, "upgrade", _half_done)
-    with pytest.raises(database.MigrationError, match="migration 0002 failed"):
+    with pytest.raises(database.MigrationError, match="migration 0003 failed"):
         database.migrate(engine)
     assert "half_done" not in inspect(engine).get_table_names()  # rolled back
     backup = tmp_path / "household.before-old.sqlite3"
@@ -154,7 +154,7 @@ def test_foreign_keys_are_off_while_migrating_and_a_broken_reference_is_refused(
         raw.execute("UPDATE alembic_version SET version_num = 'old'")
 
     class Revision:
-        revision = "0002"
+        revision = "0003"
 
     seen: list[int] = []
 
@@ -162,7 +162,7 @@ def test_foreign_keys_are_off_while_migrating_and_a_broken_reference_is_refused(
         connection = config.attributes["connection"]  # type: ignore[attr-defined]
         seen.append(connection.exec_driver_sql("PRAGMA foreign_keys").scalar())
         connection.exec_driver_sql(
-            "INSERT INTO voiceprint VALUES ('vp_1', 'prf_gone', x'00', 1, 1.0, 1.0, 'now')"
+            "INSERT INTO voiceprint VALUES ('vp_1', 'prf_gone', x'00', 1, 1.0, 1.0, 'now', 'm')"
         )
 
     monkeypatch.setattr(
@@ -218,7 +218,7 @@ def test_a_migration_holds_the_write_lock_and_reads_the_revision_inside_it(
         return real(self)  # type: ignore[arg-type]
 
     monkeypatch.setattr(database.MigrationContext, "get_current_revision", spy)
-    assert database.migrate(engine).applied == ("0001",)
+    assert database.migrate(engine).applied == ("0001", "0002")
     assert locked[0] is False and locked[1] is True  # a read first, then inside the lock
     engine.dispose()
 
@@ -255,4 +255,27 @@ def test_a_backup_that_cannot_be_deleted_is_reported(
     monkeypatch.setattr(Path, "unlink", held)
     migrated = database.migrate(engine)
     assert migrated.kept == tmp_path / "household.before-old.sqlite3"
+    engine.dispose()
+
+
+def test_voiceprints_from_before_m3_03_get_no_model(tmp_path: Path) -> None:
+    # A voiceprint stored at revision 0001 has no known model: "" is never compared.
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    engine.dispose()
+    with sqlite3.connect(path) as raw:
+        raw.execute("ALTER TABLE voiceprint DROP COLUMN model")
+        raw.execute("UPDATE alembic_version SET version_num = '0001'")
+        raw.execute("INSERT INTO household VALUES ('home', 'now')")
+        raw.execute(
+            "INSERT INTO profile VALUES ('prf_1', 'home', 'Camille', 'parent', 'fr', "
+            "'active', 'now')"
+        )
+        raw.execute("INSERT INTO voiceprint VALUES ('vp_1', 'prf_1', x'00', 1, 1.0, 1.0, 'now')")
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    assert database.migrate(engine).applied == ("0002",)
+    with engine.connect() as connection:
+        rows = connection.exec_driver_sql("SELECT id, model FROM voiceprint").all()
+    assert [tuple(row) for row in rows] == [("vp_1", "")]
     engine.dispose()

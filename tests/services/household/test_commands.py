@@ -8,11 +8,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import numpy as np
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from jarvis.backends.factory import speaker_model_id
 from jarvis.services.household import commands
-from jarvis.services.household.store import Household
+from jarvis.services.household.store import Household, NewVoiceprint
 from jarvis.services.policy.policy import Policy
 from jarvis.shared.config import (
     DatabaseSettings,
@@ -189,3 +191,22 @@ async def test_a_database_that_cannot_be_used_is_reported_without_a_traceback(
     assert (await run(config, "add", "Sigma", role="adult"))[0] == 1
     monkeypatch.setattr(Household, "open", locked)
     assert (await run(config, "list"))[0] == 1
+
+
+async def test_the_list_says_whose_voice_is_enrolled_and_who_must_enrol_again(
+    tmp_path: Path,
+) -> None:
+    config = configuration(tmp_path)
+    for name in ("Alpha", "Beta", "Gamma"):
+        await run(config, "add", name, role="adult")
+    home, _ = Household.open(config.database.url.get_secret_value())
+    sample = NewVoiceprint(np.ones(192, np.float32), 2.0, 30.0)
+    alpha, beta = home.find("Alpha"), home.find("Beta")
+    assert alpha is not None and beta is not None
+    home.enrol(alpha.id, [sample] * 5, model=speaker_model_id(config), keep=10)
+    home.enrol(beta.id, [sample] * 5, model="an-older-model", keep=10)
+    home.close()
+    listed = (await run(config, "list"))[1]
+    assert "Alpha  (voice: 5 samples)" in listed
+    assert "Beta  (voice: enrol again (another model))" in listed
+    assert "Gamma  (voice: not enrolled)" in listed

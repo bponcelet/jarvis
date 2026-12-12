@@ -228,6 +228,28 @@ class SpeakerIdSettings(_Section):
     threads: int = Field(default=4, ge=1, le=16)
     # Only the end of a long utterance is embedded: 30 s cost no more than 10 s.
     max_seconds: float = Field(default=10.0, gt=0.5, le=60.0)
+    # A profile whose score is within `margin` of another's is not told apart from it
+    # (M3-04); enrolment warns when a sample is that close to another member (M3-03).
+    # Provisional until M3-04 calibrates it.
+    margin: float = Field(default=0.1, ge=0.0, le=1.0)
+    # Enrolment (M3-03). A sample must score at least `enrol_threshold` against the
+    # person's other samples: loose on purpose, it catches someone else reading, not a
+    # voice that varies. On Kokoro voices (M3-03), at 0.5 no clean same-voice pair is
+    # refused and 1.0% of other-voice pairs pass; at 0.75 a third of same-voice pairs
+    # fail. A voice that passes is caught by the too-close warning (`margin`) only if the
+    # other person was enrolled before.
+    enrol_threshold: float = Field(default=0.5, ge=-1.0, le=1.0)
+    enrol_samples: int = Field(default=5, ge=2, le=20)  # sentences read per enrolment
+    max_voiceprints: int = Field(default=10, ge=2, le=50)  # the oldest beyond are dropped
+    min_speech_s: float = Field(default=1.5, gt=0.0, le=10.0)  # speech per sample
+    # Speech quieter than this (RMS of its frames, dB below full scale) is too quiet.
+    min_speech_dbfs: float = Field(default=-45.0, ge=-90.0, le=0.0)
+
+    @model_validator(mode="after")
+    def _enrolment_fits(self) -> SpeakerIdSettings:
+        if self.enrol_samples > self.max_voiceprints:
+            raise ValueError("speaker_id.enrol_samples cannot exceed speaker_id.max_voiceprints")
+        return self
 
 
 class AudioSettings(_Section):

@@ -24,6 +24,7 @@ from typing import TextIO
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from jarvis.backends.factory import speaker_model_id
 from jarvis.services.household import rights
 from jarvis.services.household.database import MigrationError, where
 from jarvis.services.household.store import Household, Profile, ProfileError
@@ -100,7 +101,7 @@ async def profile_command(
             added = home.add(" ".join(rest), role, lang or config.languages[0])
             print(f"Added {added.id} ({added.role}) to {_where(config)}", file=out)
         elif action == "list" and not rest:
-            _list(home, out)
+            _list(home, out, speaker_model_id(config))
         elif action == "rename" and len(rest) == 2:
             renamed = home.rename(rest[0], rest[1])
             print(f"Renamed {renamed.id}", file=out)
@@ -146,12 +147,24 @@ class _Stores:
         )
 
 
-def _list(home: Household, out: TextIO) -> None:
+def _list(home: Household, out: TextIO, model: str) -> None:
+    """Each profile, and its voice: samples of the current model, or enrol again."""
     profiles = home.profiles()
     if not profiles:
         print("No profile yet: `jarvis profile add <name> --role <role>`", file=out)
+    prints = home.voiceprints()
     for profile in profiles:
-        print(f"{profile.id}  {profile.role:<6}  {profile.lang}  {profile.name}", file=out)
+        mine = [p for p in prints if p.profile_id == profile.id]
+        current = sum(p.model == model for p in mine)
+        if current:
+            voice = f"voice: {current} samples"
+        elif mine:
+            voice = "voice: enrol again (another model)"
+        else:
+            voice = "voice: not enrolled"
+        print(
+            f"{profile.id}  {profile.role:<6}  {profile.lang}  {profile.name}  ({voice})", file=out
+        )
 
 
 async def _export(

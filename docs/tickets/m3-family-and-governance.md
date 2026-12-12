@@ -167,9 +167,39 @@ Decisions taken after the tickets' review (2026-12-11):
 - **Too close to someone else.** `speaker_id.margin` is introduced here; M3-04 uses it on every turn. If a new sample is nearer to another member than the margin allows, Jarvis warns. This happens with siblings, and the warning says which pair needs more samples.
 
 **Acceptance criteria**
-- [ ] Enrolment from generated audio stores 5 vectors and no audio. A test checks that no file other than the household database and its WAL files is written during enrolment.
-- [ ] Each quality check has a test, and its message comes from the locales.
-- [ ] Re-enrolment and reset have tests.
+- [x] Enrolment from generated audio stores 5 vectors and no audio. A test checks that no file other than the household database and its WAL files is written during enrolment.
+- [x] Each quality check has a test, and its message comes from the locales.
+- [x] Re-enrolment and reset have tests.
+
+**Done** (2026-12-12)
+- **The consistency bar is `speaker_id.enrol_threshold` (0.5), not `speaker_id.threshold`.**
+  - Why: the threshold is calibrated in M3-04 from enrolled voices, so enrolment cannot depend on it. At 0.75, a third of same-voice pairs fail on Kokoro voices (M3-02).
+  - The bar is loose on purpose: it catches someone else reading, not a voice that varies.
+  - Measured on Kokoro voices (`jarvis eval speakers` at 0.5): no clean same-voice pair is refused, and 1.0% of other-voice pairs pass. With noise at 10 dB, 40% of same-voice pairs are refused.
+  - So a voice that passes is caught by the too-close warning only if the other person was enrolled before.
+  - Three other voices before a sample is kept:
+    - in a re-enrolment (perhaps from another microphone or a noisier room), it stops; nothing is stored, and the message points to `--reset`;
+    - in a first enrolment or with `--reset`, the samples kept so far may be the odd ones, so it starts again from the first sentence.
+  - A sample is compared with the person's other samples (their 3 best similarities, as M3-04 will score). The first two are compared with each other; if they differ, both are dropped and the enrolment starts again.
+- **Nothing is stored until the end.** The samples are kept in memory, then stored in one transaction, so an interrupted enrolment (Ctrl+C) stores nothing and says so. In that transaction:
+  - the profile's voiceprints of another model are dropped (or all of them, with `--reset`);
+  - then the oldest beyond `speaker_id.max_voiceprints` (10).
+- **The model.** Each voiceprint records `SpeakerEncoder.model_id`: the ONNX file's sha256 and `FRONT_END_VERSION` (migration 0002). `jarvis profile list` shows each member's voice: the number of samples, "not enrolled", or "enrol again (another model)".
+- **Quality.**
+  - "Too short" is under `speaker_id.min_speech_s` (1.5 s) of speech, as heard by the voice activity detector.
+  - "Too quiet" is speech under `speaker_id.min_speech_dbfs` (-45 dBFS).
+  - The stored quality is the speech level over the quietest frames (the room), in dB, from 0 to 60.
+  - Sound is checked before embedding.
+- **Too close.** `speaker_id.margin` (0.1, provisional until M3-04) is introduced here. A new sample whose score against another member is within the margin of its score against the person's own samples gets a warning naming both people.
+- **Messages.** Every line the person reads comes from `locales/fr/messages.yaml` (`enrol.*`), and the sentences from `locales/fr/enrol.yaml`. They are shown, not spoken: no speech synthesis is loaded.
+- **Voice mode.** A sentence ends after at least 1.2 s of silence during enrolment, not the turn's 0.5 s: a pause at a comma would otherwise cut it.
+- **Jarvis running.** It is not detected: Windows lets two programs share a microphone. `jarvis enrol` says Jarvis must be stopped, and says the microphone is busy when it cannot be opened.
+- **The no-file test.**
+  - An audit hook records every file opened for writing, and every SQLite database opened, during a whole `jarvis enrol` through the fake microphone.
+  - Only the database and its `-wal`/`-shm` files may appear, and the folder is compared before and after.
+  - Bytecode writing is off for the test.
+  - No value in any table of the database is longer than one 192-float vector, so no audio hides there.
+  - The hook proves itself on every run: a canary file written while it watches must be caught.
 
 ## M3-04 — Who is speaking, on every turn
 

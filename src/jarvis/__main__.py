@@ -35,7 +35,18 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "check", "devices", "echo", "listen", "ask", "talk", "eval", "profile"],
+        choices=[
+            "run",
+            "check",
+            "devices",
+            "echo",
+            "listen",
+            "ask",
+            "talk",
+            "eval",
+            "profile",
+            "enrol",
+        ],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
         "list audio devices, "
         "test the microphone, push-to-talk key and speaker (echo), "
@@ -44,13 +55,14 @@ def main(argv: list[str] | None = None) -> int:
         "run the tool-calling suite (eval tools), the latency suite (eval latency), "
         "the speaker suite (eval speakers) or compare two runs (eval compare a b); "
         "manage the household's profiles (profile add, list, rename, role, export, erase); "
+        "record a member's voice (enrol <name>); "
         "talk is the same as run",
     )
     parser.add_argument(
         "question",
         nargs="*",
         help="ask: the question to send to the LLM; eval: tools, latency, selection, speakers, "
-        "or compare and two files; profile: the action and its arguments",
+        "or compare and two files; profile: the action and its arguments; enrol: the name",
     )
     parser.add_argument("--model", help="eval tools: the model to evaluate (default: llm.model)")
     parser.add_argument(
@@ -67,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--role", help="profile add: parent, adult, teen, child or guest")
     parser.add_argument("--lang", help="profile add: the person's language (default: the first)")
+    parser.add_argument(
+        "--reset", action="store_true", help="enrol: drop the person's voiceprints and start over"
+    )
     args = parser.parse_args(argv)
     try:
         config = load_config()
@@ -91,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
         from jarvis.services.household.commands import profile_command
 
         return asyncio.run(profile_command(config, args.question, role=args.role, lang=args.lang))
+    if args.command == "enrol":
+        return _enrol(config, args)
     return _talk(config)  # run, talk
 
 
@@ -426,6 +443,39 @@ def _listen(config: JarvisConfig) -> int:
         missing = (devices.AudioSupportMissingError, BackendMissingError)
         return 1 if isinstance(exc, missing) else 2
     return 0
+
+
+def _enrol(config: JarvisConfig, args: argparse.Namespace) -> int:
+    from jarvis.backends import BackendMissingError
+    from jarvis.backends.factory import (
+        make_speaker_encoder,
+        make_voice_activity_detector,
+        make_wake_word_detector,
+    )
+    from jarvis.satellite.enrol import enrol_command
+    from jarvis.satellite.keys import PynputKeyListener
+    from jarvis.shared.engines import EngineUnavailableError
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        return asyncio.run(
+            enrol_command(
+                config,
+                args.question,
+                reset=args.reset,
+                table=devices.query(),
+                keys=PynputKeyListener(config.audio.push_to_talk_key),
+                encoder=lambda: make_speaker_encoder(config),
+                vad=lambda: make_voice_activity_detector(config),
+                wake_word=lambda: make_wake_word_detector(config),
+            )
+        )
+    except KeyboardInterrupt:  # the enrolment said it stored nothing
+        return 1
+    except (EngineUnavailableError, ValueError) as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        missing = (devices.AudioSupportMissingError, BackendMissingError)
+        return 1 if isinstance(exc, missing) else 2
 
 
 def _ask(config: JarvisConfig, question: str) -> int:
