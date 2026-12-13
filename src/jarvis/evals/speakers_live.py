@@ -37,6 +37,7 @@ from jarvis.shared.i18n import t
 LIVE_RESULTS = RESULTS.with_name("speakers-live.md")
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80)
 UNIDENTIFIED = (Outcome.UNKNOWN, Outcome.UNAVAILABLE)  # a guest, as in production
+CLOSEST = 3  # profiles shown after each request, nearest first
 GUEST_NAMES = frozenset({"guest", "invité", "invite"})  # a voice that is not enrolled
 
 
@@ -65,7 +66,7 @@ class Point:
 
 
 def _score(value: float | None) -> str:
-    return f"{value:.2f}" if value is not None else "n/a"
+    return f"{value:.2f}" if value is not None and math.isfinite(value) else "n/a"
 
 
 def _pct(count: int, total: int, digits: int = 1) -> str:
@@ -204,6 +205,7 @@ async def run_session(
                     margin=settings.margin,
                 )
             _show(identity, names, say)
+            _closest(scores, names, say)
             collected.append(LiveTurn(profile, measured.speech_s, scores))
             index += 1
     return summarise(collected, roles, model=model, settings=settings)
@@ -224,6 +226,23 @@ def _show(identity: Identity, names: Mapping[str, str], say: Callable[..., None]
         say("speaker_session.too_short")
     else:
         say("speaker_session.unknown", score=shown)
+
+
+def _closest(
+    scores: Mapping[str, float], names: Mapping[str, str], say: Callable[..., None]
+) -> None:
+    """The profiles nearest to this voice, best first: whether the speaker's own comes
+    first, and how far the others are, before the session's sums (Ben, 2026-12-13)."""
+    ranked = sorted(scores.items(), key=lambda item: _rank(item[1]), reverse=True)
+    shown = ", ".join(
+        f"{names.get(profile, profile)} {_score(value)}" for profile, value in ranked[:CLOSEST]
+    )
+    if shown:
+        say("speaker_session.closest", scores=shown)
+
+
+def _rank(value: float) -> float:
+    return value if math.isfinite(value) else -math.inf
 
 
 def report(run: LiveRun, names: Mapping[str, str]) -> str:

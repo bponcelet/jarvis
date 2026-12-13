@@ -272,5 +272,7 @@ speaker_session.recognised: "  → reconnu : {name} ({score})"
 speaker_session.close: "  → voix trop proches pour choisir : sans profil, avec les droits les plus bas de ces voix ({score})"
 speaker_session.unknown: "  → personne de connu : invité ({score})"
 speaker_session.too_short: "  → trop court pour reconnaître la voix"
+# Each request's nearest profiles and their scores, best first (M3-04 calibration).
+speaker_session.closest: "    voix les plus proches : {scores}"
 speaker_session.guest: "un invité"
 speaker_session.interrupted: "Séance interrompue : aucun score n'a été gardé."
