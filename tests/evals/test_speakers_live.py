@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from jarvis.evals import speakers_live
-from jarvis.evals.speakers_live import LiveTurn
+from jarvis.evals.speakers_live import LiveTurn, _closest
 from jarvis.shared.config import SpeakerIdSettings
 
 SETTINGS = SpeakerIdSettings(backend="fake", threshold=0.65, margin=0.1)
@@ -79,3 +79,22 @@ def test_own_scores_leave_out_short_turns_and_nothing_measured_is_n_a() -> None:
     run = speakers_live.summarise(members_only, ROLES, model="m", settings=SETTINGS)
     text = speakers_live.report(run, {"prf_p": "Camille"})
     assert "lowest 0.80" in text and "guests taken for a member n/a" in text
+
+
+def test_the_closest_profiles_come_best_first_and_a_damaged_score_last() -> None:
+    said: list[tuple[str, dict[str, object]]] = []
+    scores = {"prf_a": 0.31, "prf_b": float("nan"), "prf_c": 0.59, "prf_d": 0.12}
+    _closest(
+        scores, {"prf_a": "Camille", "prf_c": "Alpha"}, lambda key, **kw: said.append((key, kw))
+    )
+    assert said == [("speaker_session.closest", {"scores": "Alpha 0.59, Camille 0.31, prf_d 0.12"})]
+
+
+def test_a_damaged_score_shown_reads_n_a_last() -> None:
+    said: list[tuple[str, dict[str, object]]] = []
+    _closest(
+        {"prf_a": float("nan"), "prf_c": 0.59},
+        {"prf_c": "Alpha"},
+        lambda k, **kw: said.append((k, kw)),
+    )
+    assert said == [("speaker_session.closest", {"scores": "Alpha 0.59, prf_a n/a"})]
