@@ -88,3 +88,13 @@ def test_the_closest_profiles_come_best_first_and_a_damaged_score_last() -> None
         scores, {"prf_a": "Camille", "prf_c": "Alpha"}, lambda key, **kw: said.append((key, kw))
     )
     assert said == [("speaker_session.closest", {"scores": "Alpha 0.59, Camille 0.31, prf_d 0.12"})]
+
+
+def test_a_damaged_score_shown_reads_n_a_last() -> None:
+    said: list[tuple[str, dict[str, object]]] = []
+    _closest(
+        {"prf_a": float("nan"), "prf_c": 0.59},
+        {"prf_c": "Alpha"},
+        lambda k, **kw: said.append((k, kw)),
+    )
+    assert said == [("speaker_session.closest", {"scores": "Alpha 0.59, prf_a n/a"})]

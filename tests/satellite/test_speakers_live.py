@@ -71,8 +71,8 @@ async def test_each_member_then_a_guest_speaks_and_only_scores_are_kept(tmp_path
     # After each request, the nearest profiles, best first (Ben, 2026-12-13).
     closest = [line for line in shown.splitlines() if "voix les plus proches" in line]
     assert len(closest) == 6
-    assert closest[0].split(": ", 1)[1].startswith("Camille 1.00, ")
-    assert closest[2].split(": ", 1)[1].startswith("Alpha 1.00, ")
+    nearest = [line.split(": ", 1)[1].split(",")[0] for line in closest]
+    assert nearest[:4] == ["Camille 1.00", "Camille 1.00", "Alpha 1.00", "Alpha 1.00"]
     assert "recognised 100.0%" in shown and "guests taken for a member 0.0%" in shown
     line = results.read_text("utf-8").splitlines()[-1]
     assert "Camille" not in line and "| 2 | 4 | 2 | 0 |" in line
