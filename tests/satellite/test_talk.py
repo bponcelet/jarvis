@@ -1731,3 +1731,59 @@ async def test_a_stranger_gets_no_history_and_leaves_none() -> None:
 async def test_before_anyone_enrols_the_household_shares_its_history() -> None:
     harness = Harness(settings=NO_WINDOW, identify=speakers(NOBODY, NOBODY))
     assert await turns_of(harness, 2) == [1, 2]
+
+
+async def test_in_voice_mode_the_next_voice_in_the_window_gets_the_exchange_heard() -> None:
+    # The window opens when the answer ends: a question heard in it is a follow-up,
+    # whatever silence ended it (review of PR #75: the silence was taken for speech).
+    llm = FakeLLM("Il est dix heures.")
+    voices = speakers(MEMBER_A, MEMBER_B)
+    detector = FakeVoiceActivityDetector()
+    harness = Harness(llm=llm, settings=VOICE, detector=detector, identify=voices)
+    await say(harness, tap=True)
+    await answered(harness, llm, 1)
+    harness.transcriber.text = "Et demain ?"
+    await say(harness, tap=False)  # in the window
+    await answered(harness, llm, 2)
+    await harness.quit()
+    assert [sum(m.role == "user" for m in request) for request in llm.requests] == [1, 2]
+
+
+async def test_after_a_pardon_the_next_voice_does_not_get_the_exchange_before_it() -> None:
+    # "Pardon ?" was heard to the end, but it is not an exchange to follow up.
+    voices = speakers(MEMBER_A, MEMBER_B, MEMBER_B)
+    harness = Harness(identify=voices, min_confidence=0.5)
+    await harness.ask()
+    await harness.play(100)
+    harness.transcriber.confidence = 0.2
+    await harness.ask()
+    await harness.play(100)
+    assert "(unsure: confidence 0.20)" in harness.printed
+    harness.transcriber.confidence = 1.0
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    requests = harness.llm.requests
+    assert [sum(m.role == "user" for m in request) for request in requests] == [1, 1]
+
+
+async def test_a_turn_cut_while_the_voice_is_worked_out_cancels_it() -> None:
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def identify(audio: AudioChunk) -> Identity:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return MEMBER_A
+
+    harness = Harness(identify=identify)
+    await harness.ask()
+    await asyncio.wait_for(started.wait(), 1)
+    harness.keys.press()  # barge-in: the turn is cut before anyone is known
+    await asyncio.wait_for(cancelled.wait(), 1)
+    harness.keys.release()
+    await harness.quit()
+    assert not harness.llm.requests  # nothing was asked without knowing who spoke

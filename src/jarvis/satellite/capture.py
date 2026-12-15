@@ -76,13 +76,15 @@ class Recording:
 
     `audio` starts up to `pre_roll_s` before the key press. `ended_monotonic` (the
     `PushToTalk` clock, `time.monotonic()` by default) is the end of speech, the start
-    of the latency budget.
+    of the latency budget; `started_monotonic`, on the same clock, is when listening
+    started (the key press, a tap, the name or the follow-up window opening).
     """
 
     audio: AudioChunk
     started_at: datetime
     ended_at: datetime
     ended_monotonic: float
+    started_monotonic: float
     truncated: bool = False
 
 
@@ -208,6 +210,7 @@ class PushToTalk:
             started_at=self._started_at,
             ended_at=datetime.now(UTC),
             ended_monotonic=self._clock(),
+            started_monotonic=self._started_monotonic,
             truncated=truncated,
         )
 

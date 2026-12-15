@@ -261,6 +261,7 @@ class Suite:
             started_at=started_at,
             ended_at=started_at + timedelta(seconds=ended - started),
             ended_monotonic=ended,
+            started_monotonic=started,
         )
 
 

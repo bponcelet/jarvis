@@ -497,7 +497,7 @@ class Turn:
         return None
 
     def _offerable(self) -> set[str]:
-        """The tools this person may be offered, whatever the request (model names)."""
+        """The tools offered, whoever speaks and whatever the request (model names, M3-04)."""
         if self._registry is None:
             return set()
         return {spec.name for spec in self._registry.specs(self._profile_id)}

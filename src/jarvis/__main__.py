@@ -583,8 +583,9 @@ def _talk(config: JarvisConfig) -> int:
             logging.getLogger("jarvis").setLevel(logging.INFO)
             table = devices.query()
             print(
-                f"Loading speech-to-text ({config.stt.model}) and speech synthesis "
-                f"({config.tts.backend}); the first run downloads the models.",
+                f"Loading speech-to-text ({config.stt.model}), speech synthesis "
+                f"({config.tts.backend}) and speaker identification "
+                f"({config.speaker_id.model}); the first run downloads the models.",
                 flush=True,
             )
             engines = Engines(

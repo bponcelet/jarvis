@@ -214,7 +214,10 @@ class Talk:
         self._llm = llm
         self._identify = identify
         self._follow_up_s = follow_up_s
-        self._heard_at = float("-inf")  # when the last answer was heard to the end
+        # When the last exchange was heard to the end, on the capture's clock; reset by
+        # any turn heard since (a stop, a "Pardon ?"), so none picks up a stale one.
+        self._heard_at = float("-inf")
+        self._exchanged = False  # the turn in progress reached the model
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
         self._min_confidence = min_confidence
         # The follow-up window now open came from a "Pardon": a second one will not reopen it.
@@ -350,6 +353,7 @@ class Talk:
         self._listening = False
         self.interrupt()
         self._played_all = False
+        self._exchanged = False
         # Taken now, not in the task: a failed or cancelled turn must not leave it set.
         after_pardon, self._pardon_opened = self._pardon_opened, False
         # Who spoke, alongside the transcription, on the same audio in memory (M3-04).
@@ -386,7 +390,8 @@ class Talk:
     def _finished(self, task: asyncio.Task[TurnTimings | None]) -> None:
         if task.cancelled() or task.exception() is not None or not self._played_all:
             return  # interrupted, failed, or nothing said
-        self._heard_at = time.perf_counter()  # the capture's clock
+        if self._exchanged:
+            self._heard_at = time.perf_counter()  # the capture's clock
         if self.on_finished is not None:
             self.on_finished()
 
@@ -422,6 +427,8 @@ class Talk:
             return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
+        # Whatever this turn turns out to be, the exchange before it is no longer the last.
+        heard_at, self._heard_at = self._heard_at, float("-inf")
         ended_at = self._clock() - timedelta(milliseconds=since_release())
         heard = TurnRecord(
             conversation_id=self._conversation_id,
@@ -486,9 +493,8 @@ class Talk:
                 }
             )
         self._last_turn = time.monotonic()
-        spoken_s = (recording.ended_at - recording.started_at).total_seconds()
-        started = recording.ended_monotonic - spoken_s
-        follow_up = 0 <= started - self._heard_at <= self._follow_up_s
+        follow_up = 0 <= recording.started_monotonic - heard_at <= self._follow_up_s
+        self._exchanged = True
         self._conversation.select(_thread(identity), follow_up=follow_up, now=self._last_turn)
         turn = Turn(
             self._llm,

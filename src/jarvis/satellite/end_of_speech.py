@@ -162,6 +162,7 @@ class EndOfSpeech:
         self._speech_frames = 0  # from the first speech frame to the last one
         self._silent_frames = 0  # since the last speech frame
         self._started_at = datetime.now(UTC)
+        self._started_monotonic = 0.0
 
     def key_down(self) -> None:
         was_held, self._held = self._held, True
@@ -241,6 +242,7 @@ class EndOfSpeech:
         self._blocks = pre_roll
         self._listened = 0
         self._started_at = datetime.now(UTC)
+        self._started_monotonic = self._clock()
         if barged:
             # Already in speech, already scored: the detector goes on where the watch was.
             self._pending, self._watch_pending = self._watch_pending, np.zeros(0, np.float32)
@@ -410,6 +412,7 @@ class EndOfSpeech:
             started_at=self._started_at,
             ended_at=datetime.now(UTC),
             ended_monotonic=self._clock() - late_s,
+            started_monotonic=self._started_monotonic,
             truncated=truncated,
         )
 
