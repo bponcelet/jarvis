@@ -65,8 +65,9 @@ class TurnRecord(BaseModel):
     first_sentence_ms: float | None = None
     first_audio_ms: float | None = None
     interrupted: bool = False
-    # The voice's score against the best profile, clamped to [0, 1]; None when not
-    # measured (M3-04). Never a name.
+    # The voice's score against the best profile, clamped to [0, 1]; None when it was
+    # not compared with profiles: too short, nobody enrolled, a failure (M3-04). Never
+    # a name.
     speaker_confidence: float | None = None
     speaker_wait_ms: float | None = None  # how long the turn waited for the speaker
     # What produced the answer, to compare configurations (improvement loop).

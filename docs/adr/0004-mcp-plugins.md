@@ -24,3 +24,7 @@ The budget is now 16 (`tools.max_per_turn`, at most 32). Up to it, every allowed
 ## Amendment (2026-12-11, M2-07): a budget of 20
 
 The reminders bring the tools for the model to 17, one beyond the budget of 16. Ben chose to raise the budget to 20 rather than select per turn (the cache, above) or merge tools. Every allowed tool is still offered and the prompt stays the same from turn to turn. The tool-calling suite is measured with the 17 tools in M2-07; latency with the GPU at 90 W or more in M2-08.
+
+## Amendment (2026-12-16, M3-04): the same tools whoever speaks
+
+Once Jarvis knows who speaks, a tool list per role would change the start of the prompt at each change of speaker and lose the cache (above). Ben chose to offer every tool some role may use, whoever speaks; `policy` still decides each call for the speaker's role, and again at execution. A guest asking for a denied tool so reaches the decision, which leads to "qui me parle ?" (M3-04, PR 6). "Allowed for the profile" above now reads "offered to everyone"; M3-05 formalises the rule.

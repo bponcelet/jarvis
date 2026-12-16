@@ -29,3 +29,4 @@ Ben's decision: what Jarvis knows it can do, and offers, must follow the plugins
 ## Follow-up
 
 - 2026-12-10 (M2-01): tools are chosen per turn by similarity. The prompt names every plugin with a tool `policy` allows, whether or not a turn offers it, and the claim guard calls a tool unavailable only when `policy` does not allow it.
+- 2026-12-16 (M3-04): the tools offered are the same whoever speaks (ADR 0004, amendment of that date), so the prompt names every plugin with a tool some role may use: the same phrases for everyone. Whether this speaker may use it is `policy`'s decision at the call.

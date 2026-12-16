@@ -234,7 +234,9 @@ Decisions taken after the tickets' review (2026-12-11):
 3. the live scorer (`jarvis eval speakers --live`);
 4. history and memory per speaker (the threads and the cut in steps are in `Conversation`, default 4 then 3, never more than the old 4 turns, until PR 5 measures; each thread expires on its own after `idle_reset_s`; `jarvis talk` passes the speaker from PR 5: until then every turn runs as a guest, so a fact about the speaker is refused, not stored for everyone; a follow-up from another voice gets only the exchange the room heard, and cannot accept an offer to note made to someone else; eval cases cover both memory scopes);
 5. the speaker on every turn, with latency measured. 5a: `jarvis talk` identifies each turn alongside the transcription (`TurnSpeaker`: the speech measured by a detector of its own, then the identifier); stop never waits; the wait is timed and logged with the profile id and confidence; every tool is offered whatever the role; a turn without a profile gets no history and leaves none, except a follow-up (Ben, 2026-12-12), and before anyone enrols the household shares one thread. Identification alone costs 24 ms (median) for 3 s of speech and 66 ms for 10 s on the dev laptop's CPU, against about 150 ms of transcription after the end of speech. 5b: the latency suite with speakers and history lengths;
-6. "qui me parle ?", and the spec's margin rule (sections 4 and 7).
+6. "qui me parle ?", and the spec's margin rule (sections 4 and 7). Until it lands (known since 5a, review of 2026-12-16):
+   - a member's short request (under `min_turn_speech_s`, "Ajoute du lait.") runs as a guest's and is refused what guests may not do (alarms, lists, memory), without asking;
+   - a member's own short "oui" to "Veux-tu que je le note ?" has no profile, so their exchange counts as another's and the offer cannot be accepted. PR 6 covers it, by "qui me parle ?" or by comparing the "oui" with the request's own embedding within the window.
 
 **Goal**: each turn carries the speaker's profile and confidence. Below the threshold, it runs as a guest. When identity matters, Jarvis asks who is speaking.
 

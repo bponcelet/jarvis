@@ -1787,3 +1787,14 @@ async def test_a_turn_cut_while_the_voice_is_worked_out_cancels_it() -> None:
     harness.keys.release()
     await harness.quit()
     assert not harness.llm.requests  # nothing was asked without knowing who spoke
+
+
+async def test_a_turn_too_short_to_identify_logs_no_score(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    short = Identity(Outcome.TOO_SHORT, None, "guest", 0.0)
+    harness = Harness(turn_log=turns, identify=speakers(short))
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    (answer,) = logged(turns.path)
+    assert answer["profile_id"] is None and answer["speaker_confidence"] is None

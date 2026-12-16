@@ -21,13 +21,14 @@ import asyncio
 import enum
 import logging
 import math
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
 import numpy as np
 import numpy.typing as npt
 
-from jarvis.services.household.enrolment import measure, score
+from jarvis.services.household.enrolment import Measured, measure, score
 from jarvis.services.household.store import Household, HouseholdVoices
 from jarvis.shared.config import SpeakerIdSettings
 from jarvis.shared.engines import AudioChunk, SpeakerEncoder, VoiceActivityDetector
@@ -58,6 +59,12 @@ class Identity:
     role: Role | None
     confidence: float  # the best profile's score, clamped to [0, 1]; 0 when not measured
     vector: npt.NDArray[np.float32] | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def scored(self) -> bool:
+        """Whether the voice was compared with profiles: not too short, nobody enrolled
+        or a failure, whose `confidence` is no score."""
+        return self.outcome in (Outcome.RECOGNISED, Outcome.CLOSE, Outcome.UNKNOWN)
 
 
 def clamp(value: float) -> float:
@@ -162,14 +169,19 @@ class TurnSpeaker:
         self._vad = vad
         self._threshold = vad_threshold
         self._lock = asyncio.Lock()
+        # A cancelled turn releases `_lock` while its thread may still be measuring: the
+        # detector keeps state, so the thread holds it too.
+        self._vad_lock = threading.Lock()
 
     async def __call__(self, audio: AudioChunk) -> Identity:
         try:
             async with self._lock:
-                measured = await asyncio.to_thread(
-                    measure, audio.samples, self._vad, self._threshold
-                )
+                measured = await asyncio.to_thread(self._measure, audio)
         except Exception as exc:  # the turn goes on, as a guest's
             log.warning("speech not measured (%s): a guest", type(exc).__name__)
             return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
         return await self._identifier.identify(audio, measured.speech_s)
+
+    def _measure(self, audio: AudioChunk) -> Measured:
+        with self._vad_lock:
+            return measure(audio.samples, self._vad, self._threshold)

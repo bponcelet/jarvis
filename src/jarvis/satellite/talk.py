@@ -488,7 +488,7 @@ class Talk:
             heard = heard.model_copy(
                 update={
                     "profile_id": identity.profile_id,
-                    "speaker_confidence": identity.confidence,
+                    "speaker_confidence": identity.confidence if identity.scored else None,
                     "speaker_wait_ms": timings.speaker_wait,
                 }
             )

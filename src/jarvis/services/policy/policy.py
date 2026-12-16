@@ -1,8 +1,8 @@
 """Decisions on tool calls (AGENTS rule 3; technical spec, section 7; ticket P-05).
 
-The model only sees the tools `allows` lets through for the profile, and every call is
-decided again here, then checked once more at execution: a model error or manipulation
-is never enough to trigger an action.
+The model is offered the tools `offers` lets through, the same whoever speaks (M3-04),
+and every call is decided here for the speaker's role, then checked once more at
+execution: a model error or manipulation is never enough to trigger an action.
 
 The role of a call: a member's comes fresh from their profile (`roles`, which may change
 at runtime), at decision and again at execution. A call with no profile uses the role
