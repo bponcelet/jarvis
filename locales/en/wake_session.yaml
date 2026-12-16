@@ -1,0 +1,14 @@
+# Phrases said in the wake-word session (`jarvis eval wake --live`, ticket M1-07): the
+# name alone, after "Hey", and in the same breath as a request, said in the ways the
+# family says it. Never a family member's name or words.
+sentences:
+  - Jarvis
+  - Hey Jarvis
+  - Jarvis, what time is it?
+  - Hey Jarvis, set a timer for five minutes.
+  - Jarvis (a little further from the microphone)
+  - Hey Jarvis, what will the weather be like tomorrow?
+  - Jarvis (more quietly)
+  - Jarvis (faster)
+  - Jarvis, add bread to the shopping list.
+  - Jarvis (with your head turned away)
