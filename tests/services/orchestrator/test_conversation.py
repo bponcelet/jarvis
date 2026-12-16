@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.orchestrator.conversation import SHARED, Conversation
 from jarvis.shared.config import ConversationSettings
 from jarvis.shared.engines import ChatMessage, ToolCallRequest
 
@@ -188,20 +188,55 @@ def test_a_long_silence_starts_a_new_conversation() -> None:
 def test_without_an_idle_limit_nothing_expires() -> None:
     conversation = Conversation(system="s", settings=ConversationSettings(idle_reset_s=0))
     conversation.add("Quel temps demain ?", "Il pleuvra.")
-    conversation.select(None, follow_up=False, now=1e6)
+    conversation.select(SHARED, follow_up=False, now=1e6)
     assert asked(conversation) == ["Quel temps demain ?"]
 
 
-def test_a_busy_house_does_not_keep_a_guest_s_thread_alive() -> None:
-    # Each thread expires on its own: members talking every few minutes do not keep
-    # the guests' thread for the next visitor.
+def test_a_busy_house_does_not_keep_a_member_s_thread_alive() -> None:
+    # Each thread expires on its own: one member talking every few minutes does not
+    # keep another's.
     conversation = Conversation(system="s", settings=ConversationSettings(idle_reset_s=600))
-    conversation.select(None, follow_up=False, now=0.0)
+    conversation.select("prf_b", follow_up=False, now=0.0)
     conversation.add("Quel temps demain ?", "Il pleuvra.")
     for minute in range(1, 15):
         conversation.select("prf_a", follow_up=False, now=minute * 60.0)
         conversation.add(f"question {minute}", f"answer {minute}")
-    conversation.select(None, follow_up=False, now=15 * 60.0)
+    conversation.select("prf_b", follow_up=False, now=15 * 60.0)
     assert asked(conversation) == []
     conversation.select("prf_a", follow_up=False, now=15 * 60.0 + 1)
     assert asked(conversation)  # the member's own thread is still alive
+
+
+def test_a_turn_without_a_profile_gets_no_history_and_leaves_none() -> None:
+    # Ben's decision (M3-04): a guest, a member not recognised or close voices. A
+    # member misheard in a noisy kitchen leaves nothing for the next guest.
+    conversation = Conversation(system="s")
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select(None, follow_up=False, now=60.0)
+    assert asked(conversation) == []
+    conversation.add("Mon rendez-vous chez le médecin ?", "Jeudi à 9 heures.")
+    conversation.select(None, follow_up=False, now=120.0)
+    assert asked(conversation) == []
+    conversation.select("prf_a", follow_up=False, now=180.0)
+    assert asked(conversation) == ["Quel temps demain ?"]
+
+
+def test_a_follow_up_without_a_profile_gets_what_the_room_heard() -> None:
+    conversation = Conversation(system="s")
+    conversation.select(None, follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select(None, follow_up=True, now=5.0)
+    assert asked(conversation) == ["Quel temps demain ?"]  # a guest can go on talking
+    conversation.add("Et après-demain ?", "Du soleil.")
+    conversation.select("prf_a", follow_up=True, now=10.0)
+    assert asked(conversation) == ["Et après-demain ?"]  # the last one only
+    conversation.select(None, follow_up=False, now=60.0)
+    assert asked(conversation) == []
+
+
+def test_before_anyone_enrols_every_turn_shares_the_household_thread() -> None:
+    conversation = Conversation(system="s")
+    conversation.add("Quel temps demain ?", "Il pleuvra.")  # no select: as before M3
+    conversation.select(SHARED, follow_up=False, now=60.0)
+    assert asked(conversation) == ["Quel temps demain ?"]

@@ -160,7 +160,9 @@ class ToolRegistry:
     def specs(
         self, profile_id: str | None, request: str | None = None, lang: str = "fr"
     ) -> list[ToolSpec]:
-        """Every tool `policy` allows for this profile, in load order: what Jarvis can do.
+        """Every tool `policy` offers this profile, in load order: what Jarvis can do.
+        Offered is not allowed: the offer is the same whoever speaks (a tool some role
+        may use), and `policy` decides each call, again at execution (M3-04).
 
         With `request`, a tool with `offered_when` is kept only if the request holds one
         of its phrases: the model cannot call it on its own initiative. What one turn
@@ -170,7 +172,7 @@ class ToolRegistry:
             ToolSpec(tool.manifest.model_name, tool.manifest.description, tool.manifest.parameters)
             for tool in self._all()
             if not tool.manifest.hidden  # stop, export, erase: Jarvis calls them itself
-            and self._policy.allows(tool.manifest, profile_id)
+            and self._policy.offers(tool.manifest)
             and (
                 request is None
                 or tool.manifest.offered_when is None
@@ -377,7 +379,7 @@ class ToolRegistry:
 
     def capabilities(self, profile_id: str | None, lang: str) -> list[str]:
         """What the loaded plugins let Jarvis do for this profile, for the system prompt
-        (M1-15): one phrase per plugin with a tool `policy` allows, in load order, whether
+        (M1-15): one phrase per plugin with a tool `policy` offers, in load order, whether
         or not a turn offers it (ADR 0017). A plugin without the language speaks English,
         or its first language.
         """

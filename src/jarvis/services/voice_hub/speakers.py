@@ -17,6 +17,7 @@ needs it ("qui me parle ?"); it is never stored.
 
 from __future__ import annotations
 
+import asyncio
 import enum
 import logging
 import math
@@ -26,10 +27,10 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import numpy.typing as npt
 
-from jarvis.services.household.enrolment import score
+from jarvis.services.household.enrolment import measure, score
 from jarvis.services.household.store import Household, HouseholdVoices
 from jarvis.shared.config import SpeakerIdSettings
-from jarvis.shared.engines import AudioChunk, SpeakerEncoder
+from jarvis.shared.engines import AudioChunk, SpeakerEncoder, VoiceActivityDetector
 from jarvis.shared.events import Role
 
 log = logging.getLogger(__name__)
@@ -143,3 +144,32 @@ class SpeakerIdentifier:
         }
         identity = decide(scores, threshold=self._settings.threshold, margin=self._settings.margin)
         return replace(identity, vector=vector)
+
+
+class TurnSpeaker:
+    """Who spoke a turn, from its audio alone: the speech the voice activity detector
+    hears in it, measured as enrolment does, then `SpeakerIdentifier`. Started with the
+    transcription, on the same in-memory audio (M3-04).
+
+    `vad` is its own: the capture's detector keeps the state of the live stream. One
+    turn is measured at a time. Never raises: whatever fails makes the turn a guest's.
+    """
+
+    def __init__(
+        self, identifier: SpeakerIdentifier, vad: VoiceActivityDetector, vad_threshold: float
+    ) -> None:
+        self._identifier = identifier
+        self._vad = vad
+        self._threshold = vad_threshold
+        self._lock = asyncio.Lock()
+
+    async def __call__(self, audio: AudioChunk) -> Identity:
+        try:
+            async with self._lock:
+                measured = await asyncio.to_thread(
+                    measure, audio.samples, self._vad, self._threshold
+                )
+        except Exception as exc:  # the turn goes on, as a guest's
+            log.warning("speech not measured (%s): a guest", type(exc).__name__)
+            return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
+        return await self._identifier.identify(audio, measured.speech_s)

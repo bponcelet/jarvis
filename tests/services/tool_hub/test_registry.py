@@ -152,10 +152,12 @@ def test_capabilities_are_those_of_the_loaded_plugins_in_the_language(
     assert tools.capabilities(None, "nl") == ["water the garden", "run the kitchen"]  # English
 
 
-def test_a_plugin_whose_tools_are_all_denied_is_not_a_capability(plugin_dir: Path) -> None:
+def test_the_capabilities_are_the_same_whoever_speaks(plugin_dir: Path) -> None:
+    # M3-04: the system prompt stays the same for every role, so the cache holds; a
+    # guest may not send messages, yet the garden stays: `policy` decides the call.
     tools = registry(with_garden(plugin_dir), roles={"visitor": "guest"})
-    # A guest may not send messages: the garden goes, the kitchen keeps its timer.
-    assert tools.capabilities("visitor", "fr") == ["gérer la cuisine"]
+    assert tools.capabilities("visitor", "fr") == tools.capabilities(None, "fr")
+    assert len(tools.capabilities(None, "fr")) == 2
 
 
 def test_a_plugin_left_out_is_neither_offered_nor_a_capability(plugin_dir: Path) -> None:
@@ -319,10 +321,11 @@ async def test_a_broken_embedder_falls_back_to_shared_words(
     assert sum("embedder" in r.getMessage() for r in caplog.records) == 1
 
 
-async def test_policy_filters_before_the_selection(plugin_dir: Path) -> None:
+async def test_a_tool_denied_to_the_speaker_is_still_offered(plugin_dir: Path) -> None:
+    # M3-04: a guest asking for it must reach `policy`, which leads to "qui me parle ?".
     tools = rooms_registry(plugin_dir, FakeEmbedder(), roles={"visitor": "guest"})
     chosen = [spec.name for spec in await tools.offered("visitor", "Send a secret message.", "en")]
-    assert "kitchen_secret" not in chosen
+    assert "kitchen_secret" in chosen
 
 
 async def test_a_tool_used_earlier_in_the_conversation_stays_offered(plugin_dir: Path) -> None:
@@ -385,9 +388,12 @@ def test_capabilities_name_every_allowed_plugin(plugin_dir: Path) -> None:
     assert tools.capabilities(None, "fr") == ["gérer la cuisine", "allumer les pièces"]
 
 
-def test_the_model_only_sees_tools_allowed_for_the_profile(plugin_dir: Path) -> None:
-    tools = registry(plugin_dir, roles={"visitor": "guest"})
-    assert "kitchen_secret" not in [spec.name for spec in tools.specs("visitor")]
+def test_the_model_sees_the_same_tools_whoever_speaks(plugin_dir: Path) -> None:
+    tools = registry(plugin_dir, roles={"visitor": "guest", "prf_kid": "child"})
+    names = [spec.name for spec in tools.specs(None)]
+    assert "kitchen_secret" in names
+    assert [spec.name for spec in tools.specs("visitor")] == names
+    assert [spec.name for spec in tools.specs("prf_kid")] == names
 
 
 def test_at_most_twenty_tools_are_offered() -> None:  # ADR 0004, amended in M2-07

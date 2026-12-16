@@ -31,11 +31,13 @@ from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.voice_hub.speakers import SpeakerIdentifier, TurnSpeaker
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
     EchoCanceller,
     Embedder,
     LLMClient,
+    SpeakerEncoder,
     Synthesizer,
     Transcriber,
     VoiceActivityDetector,
@@ -52,6 +54,10 @@ class Engines:
     wake_word: WakeWordDetector | None = None  # opens questions when enabled (M1-07)
     echo: EchoCanceller | None = None  # on loudspeakers (M1-13)
     embedder: Embedder | None = None  # chooses the tools of a turn (M2-01)
+    # Who speaks (M3-04): the voice encoder, and a voice activity detector of its own to
+    # measure each turn's speech (the capture's follows the live stream).
+    speaker_encoder: SpeakerEncoder | None = None
+    speech_detector: VoiceActivityDetector | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +152,13 @@ async def run_jarvis(
             max_per_turn=config.tools.max_per_turn,
         )
 
+    identify = None
+    if engines.speaker_encoder is not None and engines.speech_detector is not None:
+        identifier = SpeakerIdentifier.for_household(
+            engines.speaker_encoder, ready.household, config.speaker_id
+        )
+        identify = TurnSpeaker(identifier, engines.speech_detector, config.audio.vad_threshold)
+
     return await run_talk(
         config.audio,
         audio.table,
@@ -173,4 +186,5 @@ async def run_jarvis(
         echo=engines.echo,
         min_confidence=config.stt.min_confidence,
         conversation_settings=config.conversation,
+        identify=identify,
     )

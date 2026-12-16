@@ -35,6 +35,7 @@ from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.voice_hub.speakers import Identity, Outcome
 from jarvis.shared.config import (
     AudioSettings,
     JarvisConfig,
@@ -135,6 +136,7 @@ class Harness:
         timezone: str | None = None,
         confidence: float = 1.0,
         min_confidence: float = 0.0,
+        identify: Any = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -168,6 +170,7 @@ class Harness:
                 wake_settings=WakeWordSettings(enabled=True, pre_roll_s=0.5),
                 timezone=timezone,
                 min_confidence=min_confidence,
+                identify=identify,
             )
         )
         self.played: list[np.ndarray] = []
@@ -1648,3 +1651,139 @@ async def test_a_fast_intent_is_logged(tmp_path: Path) -> None:
     (record,) = logged(turns.path)
     assert record["fast_intent"] == "timer.start"
     assert record["answer"] == "C'est parti pour 10 minutes, minuteur pâtes."
+
+
+# Who speaks (M3-04)
+
+MEMBER_A = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.82)
+MEMBER_B = Identity(Outcome.RECOGNISED, "prf_b", "child", 0.79)
+STRANGER = Identity(Outcome.UNKNOWN, None, "guest", 0.31)
+NOBODY = Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
+NO_WINDOW = AudioSettings(host_api="wasapi", min_utterance_s=0.0, pre_roll_s=0.0, follow_up_s=0)
+
+
+def speakers(*voices: Identity, delay: float = 0.0) -> Any:
+    """The identities of the next turns, in order: fake voices."""
+    queue = list(voices)
+
+    async def identify(audio: AudioChunk) -> Identity:
+        assert audio.samples.size > 0  # the turn's own audio, in memory
+        await asyncio.sleep(delay)
+        return queue.pop(0)
+
+    return identify
+
+
+async def turns_of(harness: Harness, count: int) -> list[int]:
+    """Ask `count` questions; how many questions each request to the model held."""
+    for _ in range(count):
+        await harness.ask()
+        await harness.play(100)
+    await harness.quit()
+    requests = harness.llm.requests
+    return [sum(m.role == "user" for m in request) for request in requests]
+
+
+async def test_a_recognised_member_is_logged_by_id_and_confidence(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(turn_log=turns, identify=speakers(MEMBER_A, delay=0.05))
+    await harness.ask()
+    await harness.play(100, sleep=0.002)  # the answer waits for the voice
+    await harness.quit()
+    (answer,) = logged(turns.path)
+    assert (answer["profile_id"], answer["speaker_confidence"]) == ("prf_a", 0.82)
+    assert answer["speaker_wait_ms"] > 0  # measured on its own line
+    assert f"speaker wait {answer['speaker_wait_ms']:.0f} ms" in harness.printed
+
+
+async def test_stop_never_waits_for_the_speaker(tmp_path: Path) -> None:
+    never = asyncio.Event()
+
+    async def identify(audio: AudioChunk) -> Identity:
+        await never.wait()
+        return MEMBER_A
+
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(heard="Stop.", turn_log=turns, identify=identify)
+    await harness.ask()
+    await harness.play(30)
+    await harness.quit()
+    (stop,) = logged(turns.path)
+    assert stop["kind"] == "stop" and stop["speaker_wait_ms"] is None
+
+
+async def test_outside_the_follow_up_window_each_member_gets_their_own_history() -> None:
+    harness = Harness(settings=NO_WINDOW, identify=speakers(MEMBER_A, MEMBER_B, MEMBER_A))
+    assert await turns_of(harness, 3) == [1, 1, 2]
+
+
+async def test_inside_the_follow_up_window_the_next_voice_gets_the_exchange_heard() -> None:
+    harness = Harness(identify=speakers(MEMBER_A, MEMBER_B))  # follow_up_s: 8 s
+    assert await turns_of(harness, 2) == [1, 2]
+
+
+async def test_a_stranger_gets_no_history_and_leaves_none() -> None:
+    voices = speakers(MEMBER_A, STRANGER, STRANGER, MEMBER_A)
+    harness = Harness(settings=NO_WINDOW, identify=voices)
+    assert await turns_of(harness, 4) == [1, 1, 1, 2]
+
+
+async def test_before_anyone_enrols_the_household_shares_its_history() -> None:
+    harness = Harness(settings=NO_WINDOW, identify=speakers(NOBODY, NOBODY))
+    assert await turns_of(harness, 2) == [1, 2]
+
+
+async def test_in_voice_mode_the_next_voice_in_the_window_gets_the_exchange_heard() -> None:
+    # The window opens when the answer ends: a question heard in it is a follow-up,
+    # whatever silence ended it (review of PR #75: the silence was taken for speech).
+    llm = FakeLLM("Il est dix heures.")
+    voices = speakers(MEMBER_A, MEMBER_B)
+    detector = FakeVoiceActivityDetector()
+    harness = Harness(llm=llm, settings=VOICE, detector=detector, identify=voices)
+    await say(harness, tap=True)
+    await answered(harness, llm, 1)
+    harness.transcriber.text = "Et demain ?"
+    await say(harness, tap=False)  # in the window
+    await answered(harness, llm, 2)
+    await harness.quit()
+    assert [sum(m.role == "user" for m in request) for request in llm.requests] == [1, 2]
+
+
+async def test_after_a_pardon_the_next_voice_does_not_get_the_exchange_before_it() -> None:
+    # "Pardon ?" was heard to the end, but it is not an exchange to follow up.
+    voices = speakers(MEMBER_A, MEMBER_B, MEMBER_B)
+    harness = Harness(identify=voices, min_confidence=0.5)
+    await harness.ask()
+    await harness.play(100)
+    harness.transcriber.confidence = 0.2
+    await harness.ask()
+    await harness.play(100)
+    assert "(unsure: confidence 0.20)" in harness.printed
+    harness.transcriber.confidence = 1.0
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    requests = harness.llm.requests
+    assert [sum(m.role == "user" for m in request) for request in requests] == [1, 1]
+
+
+async def test_a_turn_cut_while_the_voice_is_worked_out_cancels_it() -> None:
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def identify(audio: AudioChunk) -> Identity:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return MEMBER_A
+
+    harness = Harness(identify=identify)
+    await harness.ask()
+    await asyncio.wait_for(started.wait(), 1)
+    harness.keys.press()  # barge-in: the turn is cut before anyone is known
+    await asyncio.wait_for(cancelled.wait(), 1)
+    harness.keys.release()
+    await harness.quit()
+    assert not harness.llm.requests  # nothing was asked without knowing who spoke

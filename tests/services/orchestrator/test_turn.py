@@ -1007,3 +1007,31 @@ async def test_an_offer_to_note_is_not_accepted_by_another_speaker(answer: str) 
     await said(offer_turn(llm, memory), answer)
     assert memory.all() == []
     assert all("memory_remember" not in offered for _, offered in llm.requests)
+
+
+async def test_the_role_of_a_turn_without_a_profile_goes_to_policy() -> None:
+    # M3-04: a stranger's turn runs as a guest; `policy` denies memory to a guest.
+    memory = FactStore(":memory:")
+    llm = ScriptedLLM(text("le chien a peur de l'orage"), text("D'accord."))
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
+    manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
+    tools = ToolRegistry(Policy(), [(manifest, memory_plugin.create(services))])
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        role="guest",
+        memory=memory,
+    )
+    await said(current, "Retiens que le chien a peur de l'orage.")
+    assert memory.all() == []
+    current = Turn(
+        ScriptedLLM(text("le chien a peur de l'orage")),
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        memory=memory,
+    )
+    await said(current, "Retiens que le chien a peur de l'orage.")  # the default: a parent
+    assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]

@@ -68,10 +68,13 @@ def test_forgetting_a_memory_needs_no_confirmation() -> None:
     assert decision.decision is Decision.ALLOWED
 
 
-def test_allows_tells_which_tools_the_model_may_see() -> None:
+def test_every_role_is_offered_the_same_tools() -> None:
+    # M3-04: whoever speaks, the model sees every tool some role may use; `decide`
+    # judges the call. A tool no role may use is never offered.
     policy = Policy(roles={"visitor": "guest"})
-    assert policy.allows(tool("timers"), "visitor")
-    assert not policy.allows(tool("messages"), "visitor")
+    assert policy.offers(tool("timers")) and policy.offers(tool("messages"))
+    assert not policy.offers(tool("no_such_category"))
+    assert policy.decide(call(profile_id="visitor"), tool("messages")).decision is Decision.DENIED
 
 
 def test_the_role_of_a_call_without_a_profile_is_the_one_the_orchestrator_set() -> None:
