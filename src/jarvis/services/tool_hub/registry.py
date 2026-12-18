@@ -2,8 +2,8 @@
 
 It loads the plugins of `plugins/*/manifest.yaml` (MCP servers over stdio, through a
 `PluginHost`, or in-process factories for tests), offers the model the tools `policy`
-allows for the profile (at most 20, the nearest to the request: M2-01, M2-05, M2-07),
-and runs a call only with an `allowed` decision for that very call, checked again at
+offers, the same whoever speaks (M3-04; at most 20, the nearest to the request: M2-01,
+M2-05, M2-07), and runs a call only with an `allowed` decision for that very call, checked again at
 execution (AGENTS rule 3). Every outcome uses the normalised envelope. Logs hold ids,
 tool names, decisions and statuses: never the arguments, which may be personal (a search,
 a timer label).

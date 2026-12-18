@@ -62,8 +62,8 @@ class Identity:
 
     @property
     def scored(self) -> bool:
-        """Whether the voice was compared with profiles: not too short, nobody enrolled
-        or a failure, whose `confidence` is no score."""
+        """Whether the voice was compared with profiles; when it was not (too short,
+        nobody enrolled, a failure), `confidence` is not a score."""
         return self.outcome in (Outcome.RECOGNISED, Outcome.CLOSE, Outcome.UNKNOWN)
 
 

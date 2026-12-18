@@ -27,4 +27,4 @@ The reminders bring the tools for the model to 17, one beyond the budget of 16. 
 
 ## Amendment (2026-12-16, M3-04): the same tools whoever speaks
 
-Once Jarvis knows who speaks, a tool list per role would change the start of the prompt at each change of speaker and lose the cache (above). Ben chose to offer every tool some role may use, whoever speaks; `policy` still decides each call for the speaker's role, and again at execution. A guest asking for a denied tool so reaches the decision, which leads to "qui me parle ?" (M3-04, PR 6). "Allowed for the profile" above now reads "offered to everyone"; M3-05 formalises the rule.
+Once Jarvis knows who speaks, a tool list per role would change the start of the prompt at each change of speaker and lose the cache (above). Ben chose to offer every tool some role may use, whoever speaks; `policy` still decides each call for the speaker's role, and again at execution. A guest asking for a denied tool therefore reaches the decision, which leads to "qui me parle ?" (M3-04, PR 6). "Allowed for the profile" above now reads "offered to everyone"; M3-05 formalises the rule.

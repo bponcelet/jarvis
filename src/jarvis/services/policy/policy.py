@@ -72,8 +72,8 @@ class Policy:
 
     def offers(self, tool: ToolManifest) -> bool:
         """Whether the model may be offered `tool`, whoever speaks: when some role may use
-        it. The offer is the same for every role (M3-04, Ben's decision; M3-05 amends
-        ADR 0004): a tool list per role would break the prompt cache at each change of
+        it. The offer is the same for every role (M3-04, Ben's decision; ADR 0004 amended
+        2026-12-16): a tool list per role would break the prompt cache at each change of
         speaker, and a guest asking for a denied tool must reach `decide`, which leads to
         "qui me parle ?". `decide` still judges every call, again at execution."""
         return any(self._decide(tool, role)[0] is not Decision.DENIED for role in get_args(Role))

@@ -1798,3 +1798,20 @@ async def test_a_turn_too_short_to_identify_logs_no_score(tmp_path: Path) -> Non
     await harness.quit()
     (answer,) = logged(turns.path)
     assert answer["profile_id"] is None and answer["speaker_confidence"] is None
+
+
+async def test_after_a_failed_answer_the_next_voice_gets_nothing_older() -> None:
+    # The apology was heard to the end, but the exchange before it (another member's,
+    # maybe minutes ago) is not what the room has just heard (review of PR #77).
+    llm = FakeLLM("Il est dix heures.")
+    harness = Harness(llm=llm, identify=speakers(MEMBER_A, MEMBER_B, MEMBER_B))
+    await harness.ask()
+    await harness.play(100)
+    llm.available = False
+    await harness.ask()
+    await harness.play(100)
+    llm.available = True
+    await harness.ask()  # within the follow-up window of the apology
+    await harness.play(100)
+    await harness.quit()
+    assert [sum(m.role == "user" for m in request) for request in llm.requests] == [1, 1]
