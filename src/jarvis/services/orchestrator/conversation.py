@@ -76,6 +76,9 @@ class Conversation:
         last = self._last
         mine = bool(own) and own[-1] is last
         self._heard = last if follow_up and last is not None and not mine else None
+        # The turn now starting is the room's last one: unless it is kept (`add`), a
+        # failed or empty answer, nothing is left to follow up, not the exchange before.
+        self._last = None
         self._speaker = speaker
         self._last_turn_at = now
         if speaker is not None:

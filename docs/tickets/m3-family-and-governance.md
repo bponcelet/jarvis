@@ -19,7 +19,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **Household facts are for everyone, guests included.** Facts remembered before M3 have no owner, so they stay household facts. A person's own facts are only ever used for that person.
 - **Profiles have no birth year in M3.** The role is given explicitly. The age band comes with M5's register, if it is needed then.
 - **The `jarvis` commands need no password until M6.** Anyone at the server's keyboard can manage profiles and permissions. The admin console of M6 brings authentication (technical spec, section 12).
-- **The model sees every tool, whatever the role; `policy` decides.** Short replies run as guests, so the role changes often between turns. A tool list per role would break the prompt cache at each change (+380 ms). It would also hide from a guest the tool that should make Jarvis ask "qui me parle ?". `policy` still decides every call and checks it again at execution (AGENTS rule 3). The spec's "the model only sees the tools allowed for the profile" changes, with an amendment to ADR 0004 (M3-05).
+- **The model sees every tool, whatever the role; `policy` decides.** Short replies run as guests, so the role changes often between turns. A tool list per role would break the prompt cache at each change (+380 ms). It would also hide from a guest the tool that should make Jarvis ask "qui me parle ?". `policy` still decides every call and checks it again at execution (AGENTS rule 3). The spec's "the model only sees the tools allowed for the profile" changes, with an amendment to ADR 0004 (done in M3-04, 2026-12-16).
 - **History follows the speaker.**
   - A reply inside the follow-up window (8 s) continues the conversation: the room has just heard the answer.
   - Outside the window, a different speaker starts without the other person's turns.
@@ -234,7 +234,9 @@ Decisions taken after the tickets' review (2026-12-11):
 3. the live scorer (`jarvis eval speakers --live`);
 4. history and memory per speaker (the threads and the cut in steps are in `Conversation`, default 4 then 3, never more than the old 4 turns, until PR 5 measures; each thread expires on its own after `idle_reset_s`; `jarvis talk` passes the speaker from PR 5: until then every turn runs as a guest, so a fact about the speaker is refused, not stored for everyone; a follow-up from another voice gets only the exchange the room heard, and cannot accept an offer to note made to someone else; eval cases cover both memory scopes);
 5. the speaker on every turn, with latency measured. 5a: `jarvis talk` identifies each turn alongside the transcription (`TurnSpeaker`: the speech measured by a detector of its own, then the identifier); stop never waits; the wait is timed and logged with the profile id and confidence; every tool is offered whatever the role; a turn without a profile gets no history and leaves none, except a follow-up (Ben, 2026-12-12), and before anyone enrols the household shares one thread. Identification alone costs 24 ms (median) for 3 s of speech and 66 ms for 10 s on the dev laptop's CPU, against about 150 ms of transcription after the end of speech. 5b: the latency suite with speakers and history lengths;
-6. "qui me parle ?", and the spec's margin rule (sections 4 and 7).
+6. "qui me parle ?", and the spec's margin rule (sections 4 and 7). Until it lands (known since 5a, review of 2026-12-16):
+   - a member's short request (under `min_turn_speech_s`, "Ajoute du lait.") runs as a guest's and is refused what guests may not do (alarms, lists, memory), without asking;
+   - a member's own short "oui" to "Veux-tu que je le note ?" has no profile, so their exchange counts as another's and the offer cannot be accepted. PR 6 covers it, by "qui me parle ?" or by comparing the "oui" with the request's own embedding within the window.
 
 **Goal**: each turn carries the speaker's profile and confidence. Below the threshold, it runs as a guest. When identity matters, Jarvis asks who is speaking.
 
@@ -295,10 +297,7 @@ Decisions taken after the tickets' review (2026-12-11):
 **Goal**: `policy` applies the spec's whole permission table, a parent can change it, and every decision and call is logged.
 
 **Scope**
-- **Every tool is offered to the model, whatever the role** (Ben's decision). `ToolRegistry.specs()` stops filtering by role, and the tool budget still applies. Hidden tools stay hidden. `policy` decides each call and again at execution, and a call denied to a guest leads to "qui me parle ?" (M3-04). Documents that change:
-  - ADR 0004 gets an amendment.
-  - ADR 0017 gets one too: the system prompt names every plugin, not those allowed "for the person". The claim guard's `_offerable` then follows the offered tools.
-  - In the spec: section 7's first sentence; section 10's capability paragraph and tool budget ("among those allowed for the profile"); section 5's step 6 ("allowed tools").
+- **Every tool is offered to the model, whatever the role** (Ben's decision). `ToolRegistry.specs()` stops filtering by role, and the tool budget still applies. Hidden tools stay hidden. `policy` decides each call and again at execution, and a call denied to a guest leads to "qui me parle ?" (M3-04). Done in M3-04 (#75, #77): the offer, the ADR 0004 amendment, the ADR 0017 follow-up, the claim guard's `_offerable`, and the spec (section 7's first sentence, section 10's capability paragraph and tool budget, section 5's step 6). M3-05 formalises the rule with the table below.
 - **The table, by category.** Each role takes its row of the section 7 table, under these category ids: `info`, `timers`, `alarms`, `reminders`, `lists`, `messages`, `memory`, `calendar_own`, `calendar_family`, `calendar_other`, `home`, `email`, `purchases`, `control`. Two of them are not in the spec's table, and the table gains them:
   - `memory` keeps today's row (guests denied);
   - `control` holds "stop everything" (allowed for every role) and "resume" (parents only), so M3-07 is decided by `policy` like any action. Every category is in the table now, so a new tool finds its row. Cells that are not plain allowed, approval or denied map as follows until their tools exist:

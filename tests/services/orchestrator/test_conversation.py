@@ -240,3 +240,28 @@ def test_before_anyone_enrols_every_turn_shares_the_household_thread() -> None:
     conversation.add("Quel temps demain ?", "Il pleuvra.")  # no select: as before M3
     conversation.select(SHARED, follow_up=False, now=60.0)
     assert asked(conversation) == ["Quel temps demain ?"]
+
+
+def test_after_a_turn_with_no_answer_a_follow_up_gets_nothing_older() -> None:
+    # A failed or empty answer was heard to the end (an apology): the exchange before
+    # it, maybe another member's, is not the one the room has just heard.
+    for answer in ("", None):
+        conversation = Conversation(system="s")
+        conversation.select("prf_a", follow_up=False, now=0.0)
+        conversation.add("Quel temps demain ?", "Il pleuvra.")
+        conversation.select("prf_c", follow_up=False, now=300.0)
+        if answer is not None:
+            conversation.add("Mets un minuteur.", answer)
+        conversation.select("prf_b", follow_up=True, now=305.0)
+        assert asked(conversation) == [] and not conversation.heard_from_another
+
+
+def test_after_their_own_failed_turn_a_member_follows_up_in_their_own_thread() -> None:
+    conversation = Conversation(system="s")
+    conversation.select("prf_a", follow_up=False, now=0.0)
+    conversation.add("Quel temps demain ?", "Il pleuvra.")
+    conversation.select("prf_a", follow_up=False, now=10.0)
+    conversation.add("Et après-demain ?", "")  # the model failed: nothing kept
+    conversation.select("prf_a", follow_up=True, now=15.0)
+    assert asked(conversation) == ["Quel temps demain ?"]
+    assert not conversation.heard_from_another

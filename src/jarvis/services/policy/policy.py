@@ -1,8 +1,8 @@
 """Decisions on tool calls (AGENTS rule 3; technical spec, section 7; ticket P-05).
 
-The model only sees the tools `allows` lets through for the profile, and every call is
-decided again here, then checked once more at execution: a model error or manipulation
-is never enough to trigger an action.
+The model is offered the tools `offers` lets through, the same whoever speaks (M3-04),
+and every call is decided here for the speaker's role, then checked once more at
+execution: a model error or manipulation is never enough to trigger an action.
 
 The role of a call: a member's comes fresh from their profile (`roles`, which may change
 at runtime), at decision and again at execution. A call with no profile uses the role
@@ -72,8 +72,8 @@ class Policy:
 
     def offers(self, tool: ToolManifest) -> bool:
         """Whether the model may be offered `tool`, whoever speaks: when some role may use
-        it. The offer is the same for every role (M3-04, Ben's decision; M3-05 amends
-        ADR 0004): a tool list per role would break the prompt cache at each change of
+        it. The offer is the same for every role (M3-04, Ben's decision; ADR 0004 amended
+        2026-12-16): a tool list per role would break the prompt cache at each change of
         speaker, and a guest asking for a denied tool must reach `decide`, which leads to
         "qui me parle ?". `decide` still judges every call, again at execution."""
         return any(self._decide(tool, role)[0] is not Decision.DENIED for role in get_args(Role))
