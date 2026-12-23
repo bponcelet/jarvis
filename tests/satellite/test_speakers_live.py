@@ -98,3 +98,9 @@ async def test_an_unknown_name_is_refused(tmp_path: Path) -> None:
     household(config)
     code = await start(config, ["Beta"], FakeInput(), FakeKeys(), io.StringIO(), tmp_path / "r.md")
     assert code == 1
+
+
+async def test_without_a_name_the_usage_is_printed_and_nothing_opened(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    code = await start(config, [], FakeInput(), FakeKeys(), io.StringIO(), tmp_path / "r.md")
+    assert code == 2 and not (tmp_path / "r.md").exists()

@@ -173,6 +173,13 @@ Part A (M1-01 to M1-05) chooses the model and makes it fast; part B (M1-06 to M1
 - [ ] At least 90% of synthesized "Jarvis" (unseen voices) detected; fewer than one false wake per hour on the negative set. Not met: see the training outcome above.
 - [ ] Ben wakes Jarvis by voice in a session; misses and false wakes go to the trial log.
 
+**The wake-word session (2026-12-15)**: Ben found that "Jarvis" was often missed in an evening's sessions. A miss leaves no trace (nothing is logged below the threshold), so nothing told how far below it his voice was. `jarvis eval wake --live` measures it on his voice and microphone, opened as `jarvis talk` opens it (device, resampling, echo canceller):
+- the phrases of `locales/<lang>/wake_session.yaml` (the name alone, after "Hé", "Hey" or "Dis", with a request, further away, quieter, faster, with the head turned), each said twice by default, each with 4 s to say it from when it is shown (the microphone is open half a second before the first);
+- then some minutes without the word (talk, television, radio), to count the wakes nobody asked for;
+- for a range of thresholds, with one frame and with two frames in a row at or above it (the lever left untried in training): the phrases heard and the false wakes per hour. Only scores are kept (`evals/results/wake-live.md`, the scores in a JSON file that is not committed).
+
+Its results choose `wake_word.threshold`, or show that the model must learn from real voices, which needs Ben's decision (audio is never kept, AGENTS rule 4).
+
 ---
 
 ## M1-08 — Barge-in by voice

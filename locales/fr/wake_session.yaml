@@ -1,0 +1,16 @@
+# Phrases said in the wake-word session (`jarvis eval wake --live`, ticket M1-07): the
+# name alone, after "Hé", "Hey" or "Dis", and in the same breath as a request, said in the ways
+# the family says it. Never a family member's name or words.
+sentences:
+  - Jarvis
+  - Hé Jarvis
+  - Hey Jarvis (à l'anglaise)
+  - Jarvis, quelle heure est-il ?
+  - Dis Jarvis, mets un minuteur de cinq minutes.
+  - Jarvis (un peu plus loin du micro)
+  - Hé Jarvis, quel temps fera-t-il demain ?
+  - Jarvis (plus bas)
+  - Jarvis (plus vite)
+  - Jarvis, ajoute du pain à la liste des courses.
+  - Jarvis (en tournant la tête)
+  - Hey Jarvis, quelle heure est-il ?
