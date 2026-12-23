@@ -654,7 +654,7 @@ def test_erasing_timers_waits_for_a_confirmation() -> None:
     assert erase is not None and erase.hidden
     request = ToolCallRequest(id="c1", name="timer_erase", arguments={"profile_id": "p_1"})
     _, decision = tools.submit(request, conversation_id="c", profile_id=None, lang="fr", role=None)
-    assert decision.decision is Decision.NEEDS_APPROVAL
+    assert decision.decision is Decision.NEEDS_CONFIRMATION
 
 
 async def test_the_model_cannot_call_erase() -> None:

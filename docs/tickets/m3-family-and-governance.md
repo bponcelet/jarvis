@@ -337,7 +337,7 @@ Decisions taken after the tickets' review (2026-12-11):
 **Goal**: before an irreversible action (delete, send, pay), Jarvis restates it and asks "je confirme ?". The yes comes from the person, never from the model.
 
 **Scope**
-- **A new decision, `needs_confirmation`.**
+- **A new decision, `needs_confirmation`.** (PR 1: the decision, the grants and the schemas; PR 2: the interface; PR 3: `list.clear` and the erase paths)
   - Today `NEEDS_APPROVAL` means "the interface asks for confirmation". From now on:
     - `NEEDS_CONFIRMATION` is the interface's yes or no (no code calls an erase tool yet; `jarvis profile erase` becomes the first);
     - `NEEDS_APPROVAL` is a parent's phone (M3-08).
