@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from jarvis.backends.fake import (
     FakeEchoCanceller,
@@ -23,8 +24,10 @@ from jarvis.backends.fake import (
     FakeVoiceActivityDetector,
 )
 from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
+from jarvis.services.household.action_log import ActionLog
 from jarvis.services.household.store import Household
 from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.audit import ActionLogError
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -189,7 +192,7 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
         ["Quelle heure est-il à Tokyo ?", "Retenez que mon chat s'appelle Moustache."],
         model,
     )
-    assert "Household: 0 profiles" in printed and "2 migrations applied" in printed
+    assert "Household: 0 profiles" in printed and "3 migrations applied" in printed
     assert "Il est l'heure du test." in " ".join(spoken)  # after the clock, through policy
     assert "C'est noté : votre chat s'appelle Moustache." in spoken
     assert "Memory: 0 facts" in printed
@@ -246,9 +249,20 @@ async def test_an_action_running_when_jarvis_stops_is_interrupted_never_replayed
         await asyncio.Event().wait()  # Jarvis stops before it ends
         raise AssertionError("unreachable")
 
+    class Killed:
+        """The process dies while the tool runs: nothing it would write after is written."""
+
+        def __init__(self, log: ActionLog) -> None:
+            self.decided, self.started = log.decided, log.started
+
+        def finished(self, *_: object, **__: object) -> None:
+            pass
+
     with prepared(config, out=io.StringIO()) as ready:
         tools = ToolRegistry(
-            Policy(), [(tool, {"kitchen.slow": slow})], action_log=ready.household.action_log()
+            Policy(),
+            [(tool, {"kitchen.slow": slow})],
+            action_log=Killed(ready.household.action_log()),
         )
         request = ToolCallRequest(id="c1", name="kitchen_slow", arguments={"label": "x"})
         task = asyncio.ensure_future(
@@ -258,11 +272,14 @@ async def test_an_action_running_when_jarvis_stops_is_interrupted_never_replayed
             await asyncio.sleep(0)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        assert [line.status for line in ready.household.action_log().lines()][-1] == "running"
     out = io.StringIO()
     with prepared(config, out=out) as ready:
-        statuses = [line.status for line in ready.household.action_log().lines()]
+        lines = ready.household.action_log().lines()
     assert "Action log: 2 lines (1 interrupted" in out.getvalue()
-    assert statuses == ["decided", "interrupted"] and len(calls) == 1  # never run again
+    assert [line.status for line in lines] == ["decided", "interrupted"]
+    assert lines[-1].summary == "interrupted: Jarvis stopped while it ran"
+    assert len(calls) == 1  # never run again
 
 
 async def test_in_voice_mode_a_tap_and_silence_make_a_question(tmp_path: Path) -> None:
@@ -291,3 +308,16 @@ async def test_with_echo_cancellation_the_speaker_and_the_microphone_go_through_
     assert spoken == ["Je l'ignore."]
     assert echo.references > 10  # every block the sound card asked for, silence included
     assert echo.heard >= 7_000  # the 0.5 s question, at 16 kHz
+
+
+def test_a_log_that_cannot_be_swept_at_start_is_told_not_fatal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def locked(self: ActionLog) -> int:
+        raise ActionLogError("the action log could not interrupt (OperationalError)")
+
+    monkeypatch.setattr(ActionLog, "interrupt", locked)
+    out = io.StringIO()
+    with prepared(configuration(tmp_path), out=out):
+        pass
+    assert "Action log: not swept (ActionLogError)" in out.getvalue()

@@ -15,22 +15,32 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy import Connection, Engine, delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
 from jarvis.services.household import schema
-from jarvis.services.tool_hub.audit import DECIDED, ActionLogError, cut
+from jarvis.services.tool_hub.audit import (
+    DECIDED,
+    INTERRUPTED,
+    RUNNING,
+    ActionLogError,
+    cut,
+    cut_all,
+)
 
 log = logging.getLogger(__name__)
 
-RUNNING = "running"
-INTERRUPTED = "interrupted"
+# Beyond it, a line waits no longer for another process's write lock (a `jarvis`
+# command): the event loop is not held, and the call is not run (review of M3-05).
+LOCK_WAIT_MS = 500
+DEFAULT_WAIT_MS = 5000  # pysqlite's own, restored on the pooled connection
 
 
 @dataclass(frozen=True)
@@ -96,16 +106,17 @@ class ActionLog:
 
     def write(self, line: ActionLine) -> None:
         """Add `line`; `ActionLogError` if it cannot be written."""
-        values = {**line.__dict__, "arguments": json.dumps(line.arguments, ensure_ascii=False)}
+        arguments = json.dumps(cut_all(line.arguments), ensure_ascii=False)
+        values = {**line.__dict__, "summary": cut(line.summary), "arguments": arguments}
         self._run(lambda c: c.execute(schema.action_log.insert().values(**values)), "write")
 
     def finish(
         self, line_id: str, *, status: str, summary: str, arguments: dict[str, Any] | None = None
     ) -> None:
         """Give a `running` line its status, its result and, for memory, the fact's id."""
-        values: dict[str, Any] = {"status": status, "summary": summary}
+        values: dict[str, Any] = {"status": status, "summary": cut(summary)}
         if arguments is not None:
-            values["arguments"] = json.dumps(arguments, ensure_ascii=False)
+            values["arguments"] = json.dumps(cut_all(arguments), ensure_ascii=False)
         table = schema.action_log
         change = update(table).where(table.c.id == line_id).values(**values)
         self._run(lambda c: c.execute(change), "finish")
@@ -122,18 +133,19 @@ class ActionLog:
         return int(self._run(lambda c: c.execute(change).rowcount, "interrupt"))
 
     def expire(self, days: int) -> int:
-        """At start: remove the lines older than `days` (their approvals with them, by
-        cascade); returns how many."""
+        """At start: remove the lines older than `days`, and their approvals; returns
+        how many lines."""
         oldest = (self._clock() - timedelta(days=days)).isoformat(timespec="milliseconds")
         table = schema.action_log
         old = select(table.c.id).where(table.c.at < oldest)
-        with self._engine.connect() as connection:
-            connection.execution_options(sqlite_begin="IMMEDIATE")
-            with connection.begin():
-                connection.execute(
-                    delete(schema.approval).where(schema.approval.c.action_log_id.in_(old))
-                )
-                return int(connection.execute(delete(table).where(table.c.at < oldest)).rowcount)
+
+        def remove(connection: Connection) -> int:
+            connection.execute(
+                delete(schema.approval).where(schema.approval.c.action_log_id.in_(old))
+            )
+            return int(connection.execute(delete(table).where(table.c.at < oldest)).rowcount)
+
+        return int(self._run(remove, "expire"))
 
     def lines(
         self, *, since: str | None = None, profile_id: str | None = None, limit: int = 500
@@ -156,13 +168,21 @@ class ActionLog:
             count = connection.execute(select(func.count()).select_from(schema.action_log))
             return int(count.scalar_one())
 
-    def _run(self, write: Callable[[Any], Any], what: str) -> Any:
+    def _run(self, write: Callable[[Connection], Any], what: str) -> Any:
         try:
             with self._engine.connect() as connection:
-                connection.execution_options(sqlite_begin="IMMEDIATE")
-                with connection.begin():
-                    return write(connection)
-        except SQLAlchemyError as exc:
+                raw: Any = None
+                if self._engine.dialect.name == "sqlite":
+                    raw = connection.connection.dbapi_connection
+                    raw.execute(f"PRAGMA busy_timeout={LOCK_WAIT_MS}")
+                try:
+                    connection.execution_options(sqlite_begin="IMMEDIATE")
+                    with connection.begin():
+                        return write(connection)
+                finally:
+                    if raw is not None:
+                        raw.execute(f"PRAGMA busy_timeout={DEFAULT_WAIT_MS}")
+        except (SQLAlchemyError, sqlite3.Error) as exc:
             log.warning("action log: %s failed (%s)", what, type(exc).__name__)
             raise ActionLogError(f"the action log could not {what} ({type(exc).__name__})") from exc
 

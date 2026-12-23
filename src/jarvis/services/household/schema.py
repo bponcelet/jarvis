@@ -92,6 +92,8 @@ action_log = Table(
     Column("summary", Text, nullable=False),
     Index("ix_action_log_profile", "profile_id"),
     Index("ix_action_log_at", "at"),
+    # `decided`, `running`, `done`, `unverified`, `failed`, `interrupted` (M3-05).
+    Index("ix_action_log_status", "status"),
 )
 
 approval = Table(

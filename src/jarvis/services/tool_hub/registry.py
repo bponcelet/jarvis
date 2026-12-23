@@ -31,6 +31,8 @@ from pydantic import ValidationError
 from jarvis.services.policy.policy import KEYBOARD, Policy
 from jarvis.services.tool_hub.audit import (
     IDS_ONLY,
+    INTERRUPTED,
+    LOG_UNAVAILABLE,
     ActionLogError,
     ActionRecorder,
     logged_arguments,
@@ -459,10 +461,7 @@ class ToolRegistry:
             except ActionLogError:
                 if not tool.manifest.hidden and decision.decision is not Decision.DENIED:
                     decision = ActionDecision(
-                        call_id=call.id,
-                        decision=Decision.DENIED,
-                        reason="action log unavailable",
-                        lang=lang,
+                        call_id=call.id, decision=Decision.DENIED, reason=LOG_UNAVAILABLE, lang=lang
                     )
         return call, decision
 
@@ -489,11 +488,16 @@ class ToolRegistry:
             return refused
         line = self._started(call, tool.manifest, current.decision)
         if line is None and self._log is not None and not tool.manifest.hidden:
-            return _failed("action log unavailable", t("tool.failed", lang))  # not run
+            return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run
         context = ToolContext(call.id, call.conversation_id, call.profile_id, lang)
         started = time.perf_counter()
         try:
             outcome = await tool.handler(dict(call.arguments), context)
+        except asyncio.CancelledError:
+            # A barge-in, a key press, or Jarvis stopping: the tool may have acted.
+            cancelled = ToolOutcome(ToolStatus.UNVERIFIED, "cancelled: its effect is unknown")
+            self._finished(line, call, tool.manifest, cancelled, status=INTERRUPTED)
+            raise
         except ValidationError as exc:
             outcome = _failed(f"invalid arguments: {_fields(exc)}")
         except Exception as exc:
@@ -531,7 +535,13 @@ class ToolRegistry:
             return None
 
     def _finished(
-        self, line: str | None, call: ToolCall, tool: ToolManifest, outcome: ToolOutcome
+        self,
+        line: str | None,
+        call: ToolCall,
+        tool: ToolManifest,
+        outcome: ToolOutcome,
+        *,
+        status: str | None = None,
     ) -> None:
         if self._log is None or line is None:
             return
@@ -544,7 +554,10 @@ class ToolRegistry:
         # A line not finished is warned by the log, and reads `interrupted` at next start.
         with contextlib.suppress(ActionLogError):
             self._log.finished(
-                line, status=outcome.status.value, summary=outcome.summary, arguments=ids
+                line,
+                status=status or outcome.status.value,
+                summary=outcome.summary,
+                arguments=ids,
             )
 
     async def run(
@@ -561,6 +574,7 @@ class ToolRegistry:
         found = self._tools.get(request.name)
         if found is not None and found.manifest.hidden:
             log.warning("the model called a hidden tool", extra={"tool": request.name[:64]})
+            self._attempted(found.manifest.name, profile_id, "a hidden tool")
             return None, _failed(f"unknown tool {request.name!r}")
         return await self._run(
             request,
@@ -582,8 +596,10 @@ class ToolRegistry:
         tool = self._tools.get(request.name)
         if tool is None:
             log.warning("the model called an unknown tool", extra={"tool": request.name[:64]})
+            self._attempted(request.name, profile_id, "unknown tool")
             return None, _failed(f"unknown tool {request.name!r}")
         if request.invalid_arguments is not None:
+            self._attempted(tool.manifest.name, profile_id, "the arguments are not a JSON object")
             return tool.manifest, _failed("the arguments are not a JSON object")
         call, decision = self.submit(
             request,
@@ -599,12 +615,29 @@ class ToolRegistry:
             decision.reason,
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
+        if decision.decision is Decision.DENIED and decision.reason == LOG_UNAVAILABLE:
+            # Not `policy`'s refusal: no "qui me parle ?", which would fail the same way.
+            return tool.manifest, _failed(LOG_UNAVAILABLE, t("tool.failed", lang))
         if decision.decision is Decision.DENIED:
             denied = _failed(decision.reason, t("tool.denied", lang))
             return tool.manifest, replace(denied, denied=True)
         if decision.decision is Decision.NEEDS_APPROVAL:
             return tool.manifest, _failed(decision.reason, t("tool.needs_approval", lang))
         return tool.manifest, await self.execute(call, decision, lang=lang)
+
+    def _attempted(self, tool: str, profile_id: str | None, reason: str) -> None:
+        """A call the model attempted that never reached `policy`: logged denied, without
+        its arguments (they are not a tool's)."""
+        if self._log is None:
+            return
+        with contextlib.suppress(ActionLogError):
+            self._log.decided(
+                profile_id=profile_id,
+                tool=tool[:64],
+                arguments={},
+                decision=Decision.DENIED.value,
+                reason=reason,
+            )
 
     def _all(self) -> list[_Tool]:
         return list(self._tools.values())

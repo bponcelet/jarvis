@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import TextIO
 
 from sqlalchemy import make_url
+from sqlalchemy.exc import SQLAlchemyError
 
 from jarvis.satellite import streams
 from jarvis.satellite.devices import DeviceTable
@@ -29,6 +30,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.audit import ActionLogError
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import SpeakerIdentifier, TurnSpeaker
@@ -102,16 +104,20 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
         flush=True,
     )
     try:
-        # An action still running when Jarvis stopped is marked so, never run again.
+        # An action still running when Jarvis stopped is marked so, never run again. A
+        # log that cannot be swept (locked by a command) is told, not fatal: a call whose
+        # line cannot be written is not run anyway.
         actions = household.action_log()
-        interrupted = actions.interrupt()
-        removed = actions.expire(config.database.action_log_days)
-        print(
-            f"Action log: {len(actions)} lines ({interrupted} interrupted, {removed} removed, "
-            f"older than {config.database.action_log_days} days)",
-            file=out,
-            flush=True,
-        )
+        try:
+            interrupted = actions.interrupt()
+            removed = actions.expire(config.database.action_log_days)
+            swept = (
+                f"{len(actions)} lines ({interrupted} interrupted, {removed} removed, "
+                f"older than {config.database.action_log_days} days)"
+            )
+        except (ActionLogError, SQLAlchemyError) as exc:
+            swept = f"not swept ({type(exc).__name__}): run Jarvis again once it is free"
+        print(f"Action log: {swept}", file=out, flush=True)
         memory = FactStore(config.memory.db_path)
     except BaseException:
         household.close()

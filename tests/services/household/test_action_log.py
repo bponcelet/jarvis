@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -128,5 +130,24 @@ def test_a_line_that_cannot_be_written_raises_without_its_content(tmp_path: Path
             profile_id="prf_one", tool="t.x", arguments={"label": "secret"}, decision="allowed",
             reason="r",
         )  # fmt: skip
-    assert "secret" not in str(raised.value)
+    assert "secret" not in str(raised.value) and "secret" not in repr(raised.value.__cause__)
+    home.close()
+
+
+def test_a_write_waits_briefly_for_another_process_s_lock(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    holder = sqlite3.connect(tmp_path / "h.sqlite3", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")  # a `jarvis` command writing
+    started = time.perf_counter()
+    with pytest.raises(ActionLogError):
+        home.action_log().decided(
+            profile_id=None, tool="t.x", arguments={}, decision="allowed", reason="r"
+        )
+    assert time.perf_counter() - started < 2  # not pysqlite's 5 s: the loop is not held
+    holder.execute("ROLLBACK")
+    holder.close()
+    home.action_log().decided(
+        profile_id=None, tool="t.x", arguments={}, decision="allowed", reason="r"
+    )
+    assert len(home.action_log()) == 1
     home.close()

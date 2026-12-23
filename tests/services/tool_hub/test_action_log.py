@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from sqlalchemy import select
 
 from jarvis.services.household import schema
@@ -14,39 +16,41 @@ from jarvis.services.household.store import Household
 from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, KEYBOARD, Policy
 from jarvis.services.tool_hub.audit import ActionLogError, logged_arguments
-from jarvis.services.tool_hub.manifest import ToolManifest
-from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.manifest import PluginManifest, ToolManifest
+from jarvis.services.tool_hub.plugin import PluginServices, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.events import ActionDecision, Decision, ToolStatus
+from jarvis.shared.i18n import t
 
 from . import plugins
 from .test_registry import FAST, MANIFEST, request, ring_of, services
 
 
 class Recorder:
-    """The action log, in memory; `failing` makes every write fail."""
+    """The action log, in memory; `failing` makes every write fail, `fail` some."""
 
-    def __init__(self, *, failing: bool = False) -> None:
+    def __init__(self, *, failing: bool = False, fail: frozenset[str] = frozenset()) -> None:
         self.lines: list[dict[str, Any]] = []
         self.failing = failing
+        self.fail = fail
 
     def decided(self, **line: Any) -> None:
-        self._check()
+        self._check("decided")
         self.lines.append({"kind": "decided", **line})
 
     def started(self, **line: Any) -> str:
-        self._check()
+        self._check("started")
         self.lines.append({"kind": "started", "status": "running", **line})
         return str(len(self.lines) - 1)
 
     def finished(self, line_id: str, **result: Any) -> None:
-        self._check()
+        self._check("finished")
         self.lines[int(line_id)].update(result)
 
-    def _check(self) -> None:
-        if self.failing:
+    def _check(self, what: str) -> None:
+        if self.failing or what in self.fail:
             raise ActionLogError("the action log could not write (OperationalError)")
 
 
@@ -135,6 +139,67 @@ async def test_an_unwritable_log_stops_the_call_before_it_runs(plugin_dir: Path)
     outcome = await run(logged(plugin_dir, Recorder(failing=True)), request(label="x"))
     assert outcome.status is ToolStatus.FAILED and plugins.CALLS == []
     assert "action log unavailable" in outcome.summary
+    # Not `policy`'s refusal: no "qui me parle ?" for it, and Jarvis says it failed.
+    assert not outcome.denied and outcome.speech == t("tool.failed", "fr")
+
+
+async def test_a_held_call_whose_line_fails_is_not_a_denial(plugin_dir: Path) -> None:
+    held = {**DEFAULT_PERMISSIONS, "timers": {"parent": Decision.NEEDS_APPROVAL}}
+    tools = logged(plugin_dir, Recorder(failing=True), permissions=held)
+    outcome = await run(tools, request(label="x"))
+    assert outcome.status is ToolStatus.FAILED and not outcome.denied
+    assert outcome.summary == "action log unavailable"
+
+
+async def test_a_decision_logged_but_an_execution_not_is_not_run(plugin_dir: Path) -> None:
+    recorder = Recorder(fail=frozenset({"started"}))
+    outcome = await run(logged(plugin_dir, recorder), request(label="x"))
+    assert outcome.status is ToolStatus.FAILED and plugins.CALLS == []
+    assert [line["kind"] for line in recorder.lines] == ["decided"]
+
+
+async def test_a_result_that_cannot_be_logged_is_still_returned(plugin_dir: Path) -> None:
+    recorder = Recorder(fail=frozenset({"finished"}))
+    outcome = await run(logged(plugin_dir, recorder), request(label="x"))
+    assert outcome.status is ToolStatus.DONE and len(plugins.CALLS) == 1
+    assert recorder.lines[-1]["status"] == "running"  # `interrupted` at the next start
+
+
+async def test_a_call_cancelled_while_it_runs_is_interrupted_at_once(tmp_path: Path) -> None:
+    started = asyncio.Event()
+
+    async def slow(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    manifest = PluginManifest.model_validate(yaml.safe_load(MANIFEST))
+    handlers = {"kitchen.timer": slow, "kitchen.broken": slow, "kitchen.secret": slow}
+    recorder = Recorder()
+    tools = ToolRegistry(Policy(), [(manifest, handlers)], action_log=recorder)
+    task = asyncio.ensure_future(run(tools, request(label="x")))  # a barge-in comes
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    executed = recorder.lines[-1]
+    assert (executed["status"], executed["summary"]) == (
+        "interrupted",
+        "cancelled: its effect is unknown",
+    )
+
+
+async def test_attempts_that_never_reach_policy_are_logged_denied(plugin_dir: Path) -> None:
+    recorder = Recorder()
+    tools = logged(plugin_dir, recorder)
+    await run(tools, ToolCallRequest(id="c1", name="kitchen_nothing", arguments={"a": "b"}))
+    invalid = ToolCallRequest(id="c2", name="kitchen_timer", invalid_arguments="{oops")
+    await run(tools, invalid)
+    assert [(line["tool"], line["decision"], line["arguments"]) for line in recorder.lines] == [
+        ("kitchen_nothing", "denied", {}),
+        ("kitchen.timer", "denied", {}),
+    ]
+    assert plugins.CALLS == []
 
 
 def test_memory_lines_keep_the_fact_s_id_never_its_text() -> None:
@@ -218,3 +283,23 @@ async def test_stop_is_logged_and_runs_even_when_the_log_cannot_be_written(faili
         await tools.aclose()
     stops = [line for line in recorder.lines if line["tool"] == "timer.stop"]
     assert [line["kind"] for line in stops] == ([] if failing else ["decided", "started"])
+
+
+async def test_the_model_calling_a_hidden_tool_is_logged_denied() -> None:
+    recorder = Recorder()
+    config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
+    tools = ToolRegistry.load(
+        PluginServices(config=config),
+        without=("memory", "weather", "web_search"),
+        in_process=True,
+        action_log=recorder,
+    )
+    try:
+        stop = ToolCallRequest(id="c1", name="timer_stop", arguments={"ring_ids": ["r"]})
+        outcome = await run(tools, stop)
+    finally:
+        await tools.aclose()
+    assert outcome.status is ToolStatus.FAILED
+    assert [(line["tool"], line["decision"]) for line in recorder.lines] == [
+        ("timer.stop", "denied")
+    ]

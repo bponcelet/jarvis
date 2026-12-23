@@ -26,6 +26,11 @@ class ActionLogError(RuntimeError):
 
 
 DECIDED = "decided"  # a decision line's status; an execution's is `running`, then its own
+RUNNING = "running"
+# Cancelled while it ran (a barge-in, "stop"), or found `running` at the next start.
+INTERRUPTED = "interrupted"
+# The reason of a decision denied because its line could not be written: not `policy`'s.
+LOG_UNAVAILABLE = "action log unavailable"
 
 
 class ActionRecorder(Protocol):
@@ -70,6 +75,11 @@ def logged_arguments(
 
 def cut(text: str) -> str:
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+def cut_all(value: Any) -> Any:
+    """Every text in `value` cut at `MAX_TEXT`; idempotent."""
+    return _cut(value)
 
 
 def _cut(value: Any) -> Any:
