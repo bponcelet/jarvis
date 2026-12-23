@@ -306,7 +306,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - "Own, if a parent enables it" (teen email): denied until V2.
   - "Approval on phone" (purchases): approval, through M3-08.
   - "Allowed, with approval on phone" (profiles, permissions, plugins): these are commands, not tools (below), so the row has no tool.
-- **Overrides.** The `permission` table overrides a cell for a role or a profile: `jarvis permission set <role|name> <category> allowed|approval|denied`.
+- **Overrides.** The `permission` table overrides a cell for a role or a profile: `jarvis permission set <role|name> <category> allowed|approval|denied` (done, PR 2, with `permission reset` and `permission list`: a profile's cell prevails over its role's, `offers()` counts a cell opened for one member, an override never skips an irreversible action's confirmation, and an unreadable table denies every call; the commands are logged under `prf_keyboard` with the action log, PR 3). Review of PR 2: hidden tools (stop, export, erase) are decided on the table alone; `control` cannot be changed; no profile is named like a role; a member's cell is ignored while the roles are unreadable; the cells are read once per tool list; the capability phrases follow a change at the next start (ADR 0017).
 - **The keyboard is a parent.** The `jarvis` commands decide as a fixed principal, `prf_keyboard`, with the parent role, and are logged under that id.
 - **One rule for an unidentified speaker:** `role(None)` is `parent` while no voiceprint exists, `guest` once one does. `jarvis talk`, the latency suite and tool-suite cases without `profile` keep running as a parent before enrolment.
 - **Profiles, permissions and plugins are changed by commands, never by tools.** The model cannot change a permission. The spec's last row changes accordingly.
@@ -380,6 +380,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - the speech and every ring being played;
   - pending confirmations and approvals, which become denied;
   - running tool calls, which are cancelled.
+
+  "Stop everything" must never be refused: a `control` tool is hidden, or `policy` skips its "permissions unreadable" denial (a non-hidden `control` tool is denied while the permission table cannot be read; review of M3-05 PR 2).
 
   A call cancelled mid-flight has an unknown effect. It is logged `interrupted`, its envelope status is `unverified` (AGENTS rule 8), and Jarvis does not say it was undone.
 - **What it pauses:** Jarvis's own initiatives (spontaneous messages, and routines from M4). None exists yet, so the pause is tested against a fake initiative. Alarms and reminders the family set keep ringing: someone asked for them (Ben's decision).

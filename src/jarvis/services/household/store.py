@@ -25,7 +25,14 @@ from ulid import ULID
 
 from jarvis.services.household import schema
 from jarvis.services.household.database import Migrated, migrate, open_engine
-from jarvis.services.policy.policy import Role
+from jarvis.services.policy.policy import (
+    DEFAULT_PERMISSIONS,
+    FIXED_CATEGORIES,
+    LEVELS,
+    Overrides,
+    Role,
+)
+from jarvis.shared.events import Decision
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +88,7 @@ class Household:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
         self._roles = LiveRoles(engine)
+        self._permissions = LivePermissions(engine)
         self._voices: dict[str, LiveVoiceprints] = {}
         self._voices_lock = threading.Lock()
 
@@ -92,6 +100,7 @@ class Household:
 
     def close(self) -> None:
         self._roles.close()
+        self._permissions.close()
         for voices in self._voice_views():
             voices.close()
         self.engine.dispose()
@@ -99,6 +108,7 @@ class Household:
     def _changed(self) -> None:
         """This process wrote: the live views read again at their next use."""
         self._roles.invalidate()
+        self._permissions.invalidate()
         for voices in self._voice_views():
             voices.invalidate()
 
@@ -173,6 +183,66 @@ class Household:
         """Profile id -> role, for `policy`; a change made by another process (the
         `jarvis profile` commands) is seen at the next decision, without a restart."""
         return self._roles
+
+    # Permissions (M3-05)
+
+    def permissions(self) -> LivePermissions:
+        """The cells a parent changed, for `policy`; a change made by another process
+        (`jarvis permission set`) applies to the next decision, without a restart."""
+        return self._permissions
+
+    def set_permission(self, target: str, category: str, level: str) -> str:
+        """Set the cell of `target` (a role, or a profile's name or id) for `category`;
+        returns the target as stored (the role, or the profile id)."""
+        if level not in LEVELS:
+            raise ProfileError(f"the level is one of {', '.join(LEVELS)}")
+        role, profile_id = self._target(target, category)
+        with self._writing() as connection:
+            connection.execute(_cell(role, profile_id, category, delete(schema.permission)))
+            connection.execute(
+                insert(schema.permission).values(
+                    role=role, profile_id=profile_id, category=category, level=level
+                )
+            )
+        self._changed()
+        return role or cast(str, profile_id)
+
+    def reset_permission(self, target: str, category: str) -> bool:
+        """Back to the table's cell; False when it was not changed."""
+        role, profile_id = self._target(target, category)
+        with self._writing() as connection:
+            removed = connection.execute(
+                _cell(role, profile_id, category, delete(schema.permission))
+            ).rowcount
+        if removed:
+            self._changed()
+        return bool(removed)
+
+    def changed_permissions(self) -> list[tuple[str, str, str]]:
+        """(role or profile name, category, level) of every cell a parent changed."""
+        names = {found.id: found.name or found.id for found in self.profiles()}
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(schema.permission).order_by(
+                    schema.permission.c.role,
+                    schema.permission.c.profile_id,
+                    schema.permission.c.category,
+                )
+            ).mappings()
+            return [
+                (row["role"] or names.get(row["profile_id"], row["profile_id"]),
+                 row["category"], row["level"])
+                for row in rows
+            ]  # fmt: skip
+
+    def _target(self, target: str, category: str) -> tuple[str | None, str | None]:
+        if category not in DEFAULT_PERMISSIONS:
+            raise ProfileError(f"the category is one of {', '.join(DEFAULT_PERMISSIONS)}")
+        if category in FIXED_CATEGORIES:
+            raise ProfileError(f"{category} cannot be changed: stopping is never refused")
+        if (role := target.strip().casefold()) in get_args(Role):  # no profile has its name
+            return role, None
+        return None, self._active(target).id
 
     def voices(self, model: str) -> LiveVoiceprints:
         """Active members' voiceprints of `model`, for speaker identification (M3-04);
@@ -414,6 +484,10 @@ class LiveRoles(_Live[dict[str, Role]], Mapping[str, Role]):
         ).all()
         return {row.id: cast(Role, row.role) for row in rows}
 
+    def current(self) -> dict[str, Role] | None:
+        """Every role, read at once (`policy.CurrentRoles`); None while unreadable."""
+        return self._fresh()
+
     def __getitem__(self, profile_id: str) -> Role:
         roles = self._fresh()
         if roles is None:
@@ -429,6 +503,35 @@ class LiveRoles(_Live[dict[str, Role]], Mapping[str, Role]):
 
     def __len__(self) -> int:
         return len(self._fresh() or {})
+
+
+class LivePermissions(_Live[Overrides]):
+    """The cells a parent changed, for `policy` (M3-05). Called, it gives None while
+    the database is unreadable: `policy` then denies every call."""
+
+    unreadable = "permissions unreadable: every call is denied"
+
+    def _load(self, connection: Connection) -> Overrides:
+        roles: dict[tuple[Role, str], Decision] = {}
+        profiles: dict[tuple[str, str], Decision] = {}
+        for row in connection.execute(select(schema.permission)).mappings():
+            level = LEVELS.get(row["level"], Decision.DENIED)  # a bad cell: denied
+            if row["role"] is not None:
+                roles[(cast(Role, row["role"]), row["category"])] = level
+            else:
+                profiles[(row["profile_id"], row["category"])] = level
+        return Overrides(MappingProxyType(roles), MappingProxyType(profiles))
+
+    def __call__(self) -> Overrides | None:
+        return self._fresh()
+
+
+def _cell(role: str | None, profile_id: str | None, category: str, statement: Any) -> Any:
+    """`statement` on one cell: NULLs are never equal in a UNIQUE constraint, so a
+    cell is replaced by delete then insert."""
+    table = schema.permission
+    target = table.c.role == role if role is not None else table.c.profile_id == profile_id
+    return statement.where(target, table.c.category == category)
 
 
 @dataclass(frozen=True)
@@ -507,6 +610,8 @@ def _name(name: str) -> str:
     name = " ".join(name.split())
     if not name or len(name) > NAME_MAX:
         raise ProfileError(f"a name has 1 to {NAME_MAX} characters")
+    if name.casefold() in get_args(Role):  # `jarvis permission set child …` is the role's
+        raise ProfileError("a name cannot be a role's")
     return name
 
 

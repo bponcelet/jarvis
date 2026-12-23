@@ -706,7 +706,9 @@ class Talk:
                     conversation_id=self._conversation_id,
                     profile_id=None,  # "stop" never waits for the speaker (M3-04)
                     lang=lang,
-                    role=None,  # the default role (parent); the timers row allows every role anyway
+                    # The default role (parent); a hidden tool, decided on the table alone
+                    # (M3-05): no cell a parent changed stops a ringing alarm's "stop".
+                    role=None,
                 )
                 for plugin_id, ring_ids in ringing.items()
             )

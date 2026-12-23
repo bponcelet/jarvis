@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Policy
+from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Overrides, Policy
 from jarvis.services.tool_hub.manifest import ToolManifest, load_manifests
-from jarvis.shared.events import Decision, ToolCall
+from jarvis.shared.events import Decision, Role, ToolCall
 
 PARAMETERS = {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]}
 
@@ -130,3 +130,109 @@ def test_the_role_of_a_call_without_a_profile_is_the_one_the_orchestrator_set() 
     assert policy.role(None, "guest") == "guest"
     assert policy.role("prf_kid", "parent") == "child"  # a member's own role wins
     assert policy.role("prf_unknown") == "guest"  # erased, or never a profile
+
+
+# --- Overrides (M3-05) -----------------------------------------------------------------
+
+
+def test_a_role_s_cell_changed_by_a_parent_applies_to_that_role_only() -> None:
+    overrides = Overrides(roles={("child", "lists"): Decision.DENIED})
+    policy = Policy(roles={"kid": "child", "teen": "teen"}, overrides=lambda: overrides)
+    assert policy.decide(call("kid"), tool("lists")).decision is Decision.DENIED
+    assert policy.decide(call("teen"), tool("lists")).decision is Decision.ALLOWED
+
+
+def test_a_profile_s_cell_prevails_over_its_role_s() -> None:
+    overrides = Overrides(
+        roles={("teen", "home"): Decision.ALLOWED},
+        profiles={("prf_one", "home"): Decision.DENIED},
+    )
+    policy = Policy(roles={"prf_one": "teen", "prf_two": "teen"}, overrides=lambda: overrides)
+    assert policy.decide(call("prf_one"), tool("home")).decision is Decision.DENIED
+    assert policy.decide(call("prf_two"), tool("home")).decision is Decision.ALLOWED
+    # A turn without a profile (a guest) never takes a member's cell.
+    guest = Overrides(profiles={("prf_one", "lists"): Decision.ALLOWED})
+    assert (
+        Policy(overrides=lambda: guest, default_role="guest").decide(call(), tool("lists")).decision
+        is Decision.DENIED
+    )
+
+
+def test_an_irreversible_action_still_needs_its_confirmation_once_allowed() -> None:
+    overrides = Overrides(roles={("teen", "calendar_family"): Decision.ALLOWED})
+    policy = Policy(roles={"t": "teen"}, overrides=lambda: overrides)
+    decision = policy.decide(call("t"), tool("calendar_family", side_effect="irreversible"))
+    assert decision.decision is Decision.NEEDS_APPROVAL
+
+
+def test_unreadable_overrides_deny_every_call_and_offer_nothing() -> None:
+    policy = Policy(overrides=lambda: None)
+    decision = policy.decide(call(), tool("timers"))
+    assert decision.decision is Decision.DENIED and "unreadable" in decision.reason
+    assert not policy.offers(tool("timers"))
+
+
+def test_a_cell_opened_for_one_member_makes_the_tool_offered() -> None:
+    overrides = Overrides(profiles={("prf_one", "calendar_other"): Decision.ALLOWED})
+    policy = Policy(roles={"prf_one": "parent"}, overrides=lambda: overrides)
+    assert policy.offers(tool("calendar_other"))
+    assert not Policy(roles={"prf_one": "parent"}).offers(tool("calendar_other"))
+
+
+def test_jarvis_s_own_calls_are_decided_on_the_table_alone() -> None:
+    # Stop, export, erase (hidden tools): no cell, and no unreadable table, refuses them.
+    hidden = ToolManifest.model_validate(
+        {"name": "kitchen.stop", "description": "x", "category": "timers", "hidden": True,
+         "side_effect": "reversible", "parameters": PARAMETERS}
+    )  # fmt: skip
+    closed = Overrides(roles={("parent", "timers"): Decision.DENIED})
+    for cells in (closed, None):
+        policy = Policy(overrides=lambda cells=cells: cells)
+        assert policy.decide(call(), hidden).decision is Decision.ALLOWED
+        assert policy.decide(call(), tool("timers")).decision is Decision.DENIED
+
+
+def test_a_member_s_cell_is_ignored_while_the_roles_are_unreadable() -> None:
+    # The roles fail closed (every profile a guest): a member's own cell must not reopen it.
+    cells = Overrides(profiles={("prf_one", "home"): Decision.ALLOWED})
+    policy = Policy(roles={}, overrides=lambda: cells)  # prf_one unknown: unreadable roles
+    assert policy.decide(call("prf_one"), tool("home")).decision is Decision.DENIED
+
+
+def test_a_cell_stored_for_a_fixed_category_is_ignored() -> None:
+    # Stopping is never refused: a `control` cell written before the refusal changes nothing.
+    cells = Overrides(
+        roles={("child", "control"): Decision.DENIED},
+        profiles={("prf_one", "control"): Decision.DENIED},
+    )
+    policy = Policy(roles={"prf_one": "parent", "kid": "child"}, overrides=lambda: cells)
+    for profile_id in ("prf_one", "kid"):
+        expected = DEFAULT_PERMISSIONS["control"][policy.role(profile_id)]
+        assert policy.decide(call(profile_id), tool("control")).decision is expected
+
+
+def test_a_fixed_category_stays_offered_whatever_the_cells() -> None:
+    roles = ("parent", "adult", "teen", "child", "guest")
+    cells = Overrides(roles={(role, "control"): Decision.DENIED for role in roles})
+    assert Policy(overrides=lambda: cells).offers(tool("control"))
+
+
+def test_a_cell_for_an_unknown_id_offers_nothing() -> None:
+    cells = Overrides(profiles={("prf_gone", "calendar_other"): Decision.ALLOWED})
+    assert not Policy(roles={"prf_one": "parent"}, overrides=lambda: cells).offers(
+        tool("calendar_other")
+    )
+
+
+class _Unreadable(dict[str, Role]):
+    """Roles that are unreadable when read whole, though a key still reads (a race)."""
+
+    def current(self) -> None:
+        return None
+
+
+def test_roles_unreadable_when_read_whole_give_no_member_its_cell() -> None:
+    cells = Overrides(profiles={("prf_one", "calendar_other"): Decision.ALLOWED})
+    policy = Policy(roles=_Unreadable(prf_one="parent"), overrides=lambda: cells)
+    assert policy.decide(call("prf_one"), tool("calendar_other")).decision is Decision.DENIED
+    assert not policy.offers(tool("calendar_other"))

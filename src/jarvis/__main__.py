@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
             "talk",
             "eval",
             "profile",
+            "permission",
             "enrol",
         ],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
@@ -57,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         "the wake word on your voice and microphone (eval wake --live) "
         "or compare two runs (eval compare a b); "
         "manage the household's profiles (profile add, list, rename, role, export, erase); "
+        "change the permission table (permission set, reset, list); "
         "record a member's voice (enrol <name>); "
         "talk is the same as run",
     )
@@ -128,6 +130,10 @@ def main(argv: list[str] | None = None) -> int:
         from jarvis.services.household.commands import profile_command
 
         return asyncio.run(profile_command(config, args.question, role=args.role, lang=args.lang))
+    if args.command == "permission":
+        from jarvis.services.household.commands import permission_command
+
+        return permission_command(config, args.question)
     if args.command == "enrol":
         return _enrol(config, args)
     return _talk(config)  # run, talk

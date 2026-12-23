@@ -161,18 +161,20 @@ class ToolRegistry:
         self, profile_id: str | None, request: str | None = None, lang: str = "fr"
     ) -> list[ToolSpec]:
         """Every tool `policy` offers this profile, in load order: what Jarvis can do.
-        Offered is not allowed: the offer is the same whoever speaks (a tool some role
-        may use), and `policy` decides each call, again at execution (M3-04).
+        Offered is not allowed: the offer is the same whoever speaks (a tool some role,
+        or a member a parent opened its cell for, may use), and `policy` decides each
+        call, again at execution (M3-04). The cells are read once for the whole list.
 
         With `request`, a tool with `offered_when` is kept only if the request holds one
         of its phrases: the model cannot call it on its own initiative. What one turn
         offers the model is `offered`, at most `max_per_turn` of these.
         """
+        cells = self._policy.snapshot()
         allowed = [
             ToolSpec(tool.manifest.model_name, tool.manifest.description, tool.manifest.parameters)
             for tool in self._all()
             if not tool.manifest.hidden  # stop, export, erase: Jarvis calls them itself
-            and self._policy.offers(tool.manifest)
+            and self._policy.offers_from(tool.manifest, cells)
             and (
                 request is None
                 or tool.manifest.offered_when is None

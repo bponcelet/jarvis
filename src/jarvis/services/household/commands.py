@@ -40,6 +40,11 @@ USAGE = (
     "`profile export <name>` or `profile erase <name>`"
 )
 
+PERMISSION_USAGE = (
+    "use `permission set <role|name> <category> allowed|approval|denied`, "
+    "`permission reset <role|name> <category>` or `permission list`"
+)
+
 Plugins = Callable[[JarvisConfig], AbstractAsyncContextManager[ToolRegistry | None]]
 
 
@@ -53,6 +58,9 @@ async def data_plugins(config: JarvisConfig) -> AsyncIterator[ToolRegistry | Non
     host = PluginHost(config, data_only=True)
     try:
         try:
+            # The table's `Policy`, without the cells a parent changed: export and erase
+            # are hidden tools, decided on the table, and no cell blocks a person's data
+            # rights (M3-05).
             registry = ToolRegistry.load(PluginServices(config=config), host=host)
         except Exception as exc:  # reported per store: the rest of the command goes on
             print(f"jarvis: the plugins did not load ({type(exc).__name__})", file=sys.stderr)
@@ -224,3 +232,55 @@ def _where(config: JarvisConfig) -> str:
     from sqlalchemy import make_url
 
     return where(make_url(config.database.url.get_secret_value()))
+
+
+def permission_command(
+    config: JarvisConfig, words: Sequence[str], *, out: TextIO = sys.stdout
+) -> int:
+    """Run one `jarvis permission` command (M3-05); returns the exit code. A running
+    Jarvis applies a change to its next decision."""
+    action, rest = (words[0], list(words[1:])) if words else ("", [])
+    if not (
+        (action == "set" and len(rest) >= 3)
+        or (action == "reset" and len(rest) >= 2)
+        or (action == "list" and not rest)
+    ):
+        print(f"jarvis: {PERMISSION_USAGE}", file=sys.stderr)
+        return 2
+    try:
+        home, _ = Household.open(config.database.url.get_secret_value())
+    except MigrationError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    try:
+        if action == "set":
+            target, category, level = " ".join(rest[:-2]), rest[-2], rest[-1]
+            stored = home.set_permission(target, category, level)
+            print(f"{stored}: {category} is now {level}", file=out)
+        elif action == "reset":
+            target, category = " ".join(rest[:-1]), rest[-1]
+            changed = home.reset_permission(target, category)
+            print(
+                f"{target}: {category} is back to the table's"
+                if changed
+                else f"{target}: {category} was not changed",
+                file=out,
+            )
+        else:
+            cells = home.changed_permissions()
+            for target, category, level in cells:
+                print(f"{target}  {category}  {level}", file=out)
+            if not cells:
+                print("No change to the permission table.", file=out)
+    except ProfileError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    except (SQLAlchemyError, sqlite3.Error) as exc:  # e.g. locked: run it again
+        print(f"jarvis: the database could not be used ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    finally:
+        home.close()
+    return 0
