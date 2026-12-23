@@ -466,7 +466,8 @@ class ToolRegistry:
         return call, decision
 
     async def execute(self, call: ToolCall, decision: ActionDecision, *, lang: str) -> ToolOutcome:
-        """Run `call` if `decision` allows that very call and `policy` still does."""
+        """Run `call` if `decision` allows that very call and `policy` still does. The
+        grants it rests on (a yes, an approval: M3-06) are used up as it runs, once."""
         tool = self._tools.get(call.tool.replace(".", "_"))
         if tool is None:
             return _failed(f"unknown tool {call.tool!r}")
@@ -486,9 +487,20 @@ class ToolRegistry:
             line = self._started(call, tool.manifest, Decision.DENIED)  # refused here
             self._finished(line, call, tool.manifest, refused)
             return refused
+        if current.grant_ids and not self._policy.usable(current.grant_ids):
+            # The yes (or the approval) was used by another run, or expired meanwhile.
+            refused = _failed("its confirmation was used or expired")
+            line = self._started(call, tool.manifest, Decision.DENIED)  # refused here
+            self._finished(line, call, tool.manifest, refused)
+            return refused
         line = self._started(call, tool.manifest, current.decision)
         if line is None and self._log is not None and not tool.manifest.hidden:
-            return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run
+            return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run: yes kept
+        # Nothing awaited since `usable`: the grants are still there, used up now, once.
+        if current.grant_ids and not self._policy.use(current.grant_ids):
+            refused = _failed("its confirmation was used or expired")
+            self._finished(line, call, tool.manifest, refused)
+            return refused
         context = ToolContext(call.id, call.conversation_id, call.profile_id, lang)
         started = time.perf_counter()
         try:
@@ -621,6 +633,8 @@ class ToolRegistry:
         if decision.decision is Decision.DENIED:
             denied = _failed(decision.reason, t("tool.denied", lang))
             return tool.manifest, replace(denied, denied=True)
+        if decision.decision is Decision.NEEDS_CONFIRMATION:
+            return tool.manifest, _failed(decision.reason, t("tool.needs_confirmation", lang))
         if decision.decision is Decision.NEEDS_APPROVAL:
             return tool.manifest, _failed(decision.reason, t("tool.needs_approval", lang))
         return tool.manifest, await self.execute(call, decision, lang=lang)

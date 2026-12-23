@@ -151,6 +151,9 @@ class ToolResult(Event):
 
 class Decision(StrEnum):
     ALLOWED = "allowed"
+    # The interface's yes or no, before an irreversible action (M3-06).
+    NEEDS_CONFIRMATION = "needs_confirmation"
+    # A parent's yes, on their phone (M3-08).
     NEEDS_APPROVAL = "needs_approval"
     DENIED = "denied"
 
@@ -164,6 +167,9 @@ class ActionDecision(Event):
     decision: Decision
     reason: str
     approver_profile_id: str | None = None
+    # The grants (a yes, an approval) an `allowed` decision rests on: used up, once, when
+    # the call runs (M3-06).
+    grant_ids: list[str] = Field(default_factory=list)
 
 
 class Priority(StrEnum):

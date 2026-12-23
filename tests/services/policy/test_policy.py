@@ -104,7 +104,7 @@ def test_an_unknown_category_is_denied() -> None:
 
 def test_an_irreversible_action_always_needs_a_confirmation() -> None:
     decision = Policy().decide(call(), tool(side_effect="irreversible"))
-    assert decision.decision is Decision.NEEDS_APPROVAL
+    assert decision.decision is Decision.NEEDS_CONFIRMATION and decision.grant_ids == []
 
 
 def test_forgetting_a_memory_needs_no_confirmation() -> None:
@@ -162,7 +162,7 @@ def test_an_irreversible_action_still_needs_its_confirmation_once_allowed() -> N
     overrides = Overrides(roles={("teen", "calendar_family"): Decision.ALLOWED})
     policy = Policy(roles={"t": "teen"}, overrides=lambda: overrides)
     decision = policy.decide(call("t"), tool("calendar_family", side_effect="irreversible"))
-    assert decision.decision is Decision.NEEDS_APPROVAL
+    assert decision.decision is Decision.NEEDS_CONFIRMATION
 
 
 def test_unreadable_overrides_deny_every_call_and_offer_nothing() -> None:
@@ -242,3 +242,110 @@ def test_the_keyboard_is_a_parent_whatever_the_default_role() -> None:
     policy = Policy(roles={"prf_kid": "child"}, default_role="guest")  # voiceprints exist
     assert policy.role(KEYBOARD) == "parent"
     assert policy.decide(call(KEYBOARD), tool("calendar_family")).decision is Decision.ALLOWED
+
+
+# --- Grants (M3-06) ----------------------------------------------------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def irreversible(category: str = "lists") -> ToolManifest:
+    return tool(category, side_effect="irreversible")
+
+
+def labelled(label: str = "courses", profile_id: str | None = None) -> ToolCall:
+    return ToolCall(
+        conversation_id="conv_1", profile_id=profile_id, tool="kitchen.timer",
+        arguments={"label": label}, lang="fr",
+    )  # fmt: skip
+
+
+def test_a_yes_is_a_grant_bound_to_that_very_call() -> None:
+    policy, asked = Policy(roles={"prf_other": "parent"}), labelled()
+    grant = policy.grant(asked, "confirmation")
+    decision = policy.decide(asked, irreversible())
+    assert decision.decision is Decision.ALLOWED and decision.grant_ids == [grant.id]
+    assert policy.decide(asked, irreversible()).decision is Decision.ALLOWED  # not used up
+    # Another call, other arguments or another person: the grant does not hold.
+    for other in (
+        labelled(),
+        asked.model_copy(update={"arguments": {"label": "autre"}}),
+        asked.model_copy(update={"profile_id": "prf_other"}),
+        asked.model_copy(update={"tool": "kitchen.other"}),
+    ):
+        assert policy.decide(other, irreversible()).decision is Decision.NEEDS_CONFIRMATION
+
+
+def test_a_grant_is_used_once_when_the_call_runs() -> None:
+    policy, asked = Policy(), labelled()
+    policy.grant(asked, "confirmation")
+    decision = policy.decide(asked, irreversible())
+    assert policy.use(decision.grant_ids)
+    assert not policy.use(decision.grant_ids)  # twice: refused
+    assert policy.decide(asked, irreversible()).decision is Decision.NEEDS_CONFIRMATION
+
+
+def test_a_grant_expires() -> None:
+    clock = Clock()
+    policy, asked = Policy(clock=clock), labelled()
+    policy.grant(asked, "confirmation", ttl_s=30)
+    clock.now += 31
+    assert policy.decide(asked, irreversible()).decision is Decision.NEEDS_CONFIRMATION
+    assert not policy.use([policy.grant(asked, "confirmation", ttl_s=0).id])
+
+
+def test_a_call_that_needs_both_steps_runs_only_with_both() -> None:
+    held = {**DEFAULT_PERMISSIONS, "purchases": dict.fromkeys(ROLES, Decision.NEEDS_APPROVAL)}
+    policy, asked = Policy(permissions=held), labelled()
+    purchase = irreversible("purchases")
+    assert policy.decide(asked, purchase).decision is Decision.NEEDS_CONFIRMATION  # first
+    confirmed = policy.grant(asked, "confirmation")
+    assert policy.decide(asked, purchase).decision is Decision.NEEDS_APPROVAL  # not alone
+    approved = policy.grant(asked, "approval")
+    decision = policy.decide(asked, purchase)
+    assert decision.decision is Decision.ALLOWED
+    assert sorted(decision.grant_ids) == sorted([confirmed.id, approved.id])
+
+
+def test_a_grant_never_opens_a_denied_call_nor_skips_none() -> None:
+    policy, asked = Policy(roles={"prf_kid": "child"}), labelled(profile_id="prf_kid")
+    policy.grant(asked, "confirmation")
+    assert policy.decide(asked, irreversible("email")).decision is Decision.DENIED
+    forget = policy.decide(labelled(), irreversible("memory"))  # forgetting: at once
+    assert forget.decision is Decision.ALLOWED and forget.grant_ids == []
+
+
+def test_a_grant_of_another_step_does_not_hold() -> None:
+    policy, asked = Policy(), labelled()
+    policy.grant(asked, "approval")  # an approval is not the person's yes
+    assert policy.decide(asked, irreversible()).decision is Decision.NEEDS_CONFIRMATION
+
+
+def test_use_needs_each_grant_once_and_at_least_one() -> None:
+    policy, asked = Policy(), labelled()
+    grant = policy.grant(asked, "confirmation", given_by="prf_one")
+    assert grant.given_by == "prf_one"
+    assert not policy.use([])
+    assert policy.use([grant.id, grant.id])  # the same grant named twice: used once
+    assert not policy.usable([grant.id])
+
+
+def test_any_argument_hashes_even_a_lone_surrogate() -> None:
+    policy = Policy()
+    odd = labelled(label="\ud800")  # valid JSON from the model, not encodable as UTF-8
+    policy.grant(odd, "confirmation")
+    assert policy.decide(odd, irreversible()).decision is Decision.ALLOWED
+
+
+def test_the_grant_lifetime_is_configurable() -> None:
+    clock = Clock()
+    policy, asked = Policy(clock=clock, grant_ttl_s=600), labelled()
+    policy.grant(asked, "confirmation")
+    clock.now += 300  # a parent's approval may take minutes (M3-08)
+    assert policy.decide(asked, irreversible()).decision is Decision.ALLOWED

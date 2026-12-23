@@ -337,7 +337,7 @@ Decisions taken after the tickets' review (2026-12-11):
 **Goal**: before an irreversible action (delete, send, pay), Jarvis restates it and asks "je confirme ?". The yes comes from the person, never from the model.
 
 **Scope**
-- **A new decision, `needs_confirmation`.**
+- **A new decision, `needs_confirmation`.** (PR 1: the decision, the grants and the schemas; PR 2: the interface; PR 3: `list.clear` and the erase paths)
   - Today `NEEDS_APPROVAL` means "the interface asks for confirmation". From now on:
     - `NEEDS_CONFIRMATION` is the interface's yes or no (no code calls an erase tool yet; `jarvis profile erase` becomes the first);
     - `NEEDS_APPROVAL` is a parent's phone (M3-08).
@@ -358,7 +358,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - `ActionDecision` gains `grant_ids`, and the schemas are regenerated.
   - The model cannot run a different call, or the same tool with other arguments, against a grant.
 - **The result is said from its envelope.** Right after the yes, Jarvis says the tool's result from its `status` (AGENTS rule 8): "c'est fait" only for `done`.
-- **First users:**
+- **First users:** (review of PR 1: decide whether an irreversible erase may run when its log line cannot be written; today hidden tools run anyway, as stop and export must)
   - deleting a whole list (`list.clear`, postponed from M2-05);
   - erasing a profile's plugin data with `jarvis profile erase`, completing M3-01: the command's own yes/no prompt is the confirmation, and it creates the grant.
 
@@ -369,6 +369,8 @@ Decisions taken after the tickets' review (2026-12-11):
 - [ ] `jarvis profile erase` erases each plugin's data through its hidden `erase` tool, behind the confirmation grant, with a test per plugin.
 
 ## M3-07 — "Stop everything"
+
+_From M3-06's review: pending confirmations and approvals become denied by revoking their grants, which `Policy` cannot do yet; add it here._
 
 **Label**: `policy`. F27.
 
@@ -397,6 +399,8 @@ Decisions taken after the tickets' review (2026-12-11):
 - [ ] The latency suite's `fast` kind includes "arrête tout".
 
 ## M3-08 — Approvals on a parent's phone (Telegram)
+
+_From M3-06's review: a confirmation that waits for this approval must last as long as the wait (10 minutes), with `Policy.grant(..., ttl_s=…)`; the approval grant names its parent (`given_by`)._
 
 **Label**: `channel`, `policy`. F08, F30. Technical spec, section 11.
 

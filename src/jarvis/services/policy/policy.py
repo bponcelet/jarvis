@@ -17,9 +17,14 @@ from the model.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import hashlib
+import json
+import threading
+import time
+import uuid
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Protocol, get_args, runtime_checkable
+from typing import Any, Literal, Protocol, get_args, runtime_checkable
 
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
@@ -27,9 +32,11 @@ from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 __all__ = [
     "DEFAULT_PERMISSIONS",
     "FIXED_CATEGORIES",
+    "GRANT_TTL_S",
     "KEYBOARD",
     "LEVELS",
     "NO_CONFIRMATION",
+    "Grant",
     "Overrides",
     "Policy",
     "Role",
@@ -94,6 +101,44 @@ NO_CONFIRMATION = frozenset({"memory"})
 # "stop" is a hidden tool, decided on the table alone.
 FIXED_CATEGORIES = frozenset({"control"})
 
+# A yes, or a parent's approval, holds this long for the call it was given for (M3-06).
+GRANT_TTL_S = 60.0
+
+Step = Literal["confirmation", "approval"]
+
+
+@dataclass(frozen=True)
+class Grant:
+    """A yes (`confirmation`, from the interface) or an approval (a parent's phone,
+    M3-08), bound to one call: its id, its tool, its full arguments (hashed) and its
+    person. Kept in memory only, used once."""
+
+    id: str
+    call_id: str
+    tool: str
+    arguments: str  # sha256 of the canonical JSON of every argument
+    profile_id: str | None
+    expires_at: float  # the policy's clock (monotonic)
+    step: Step
+    given_by: str | None = None  # who said yes or approved (a profile id), for the log
+
+    def holds_for(self, call: ToolCall, step: Step, now: float) -> bool:
+        return (
+            self.step == step
+            and self.call_id == call.id
+            and self.tool == call.tool
+            and self.arguments == _digest(call.arguments)
+            and self.profile_id == call.profile_id
+            and now < self.expires_at
+        )
+
+
+def _digest(arguments: Mapping[str, Any]) -> str:
+    # ASCII: a lone surrogate the model wrote still hashes (it has no UTF-8 encoding).
+    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 # The keyboard, a fixed principal with the parent role: the `jarvis` commands (export,
 # erase, permissions) decide and are logged as it (M3-05). Never a profile's id (ULIDs).
 KEYBOARD = "prf_keyboard"
@@ -140,8 +185,14 @@ class Policy:
         default_role: Role = "parent",
         permissions: Mapping[str, Mapping[Role, Decision]] = DEFAULT_PERMISSIONS,
         overrides: Callable[[], Overrides | None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        grant_ttl_s: float = GRANT_TTL_S,
     ) -> None:
         self._roles = roles if roles is not None else {}
+        self._clock = clock
+        self._grant_ttl_s = grant_ttl_s
+        self._grants: dict[str, Grant] = {}
+        self._granting = threading.Lock()  # `use` is check-and-remove, at once
         self._default_role = default_role
         self._permissions = permissions
         self._overrides = overrides
@@ -179,7 +230,96 @@ class Policy:
             decision, reason = Decision.DENIED, "permissions unreadable"
         else:
             decision, reason = self._decide(tool, role, overrides, call.profile_id)
-        return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
+        if decision is Decision.DENIED:
+            return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
+        # The steps the call needs, the yes first (M3-06): each one a grant for this call.
+        steps: list[Step] = []
+        if tool.side_effect == "irreversible" and tool.category not in NO_CONFIRMATION:
+            steps.append("confirmation")
+        if decision is Decision.NEEDS_APPROVAL:
+            steps.append("approval")
+        grant_ids = []
+        for step in steps:
+            grant = self._held(call, step)
+            if grant is None:
+                waiting = (
+                    Decision.NEEDS_CONFIRMATION
+                    if step == "confirmation"
+                    else Decision.NEEDS_APPROVAL
+                )
+                why = "irreversible: the interface asks for confirmation"
+                return ActionDecision(
+                    call_id=call.id,
+                    decision=waiting,
+                    reason=why if step == "confirmation" else reason,
+                    lang=call.lang,
+                )
+            grant_ids.append(grant.id)
+        return ActionDecision(
+            call_id=call.id,
+            decision=Decision.ALLOWED,
+            reason=f"{reason}, {' and '.join(steps)} given" if steps else reason,
+            lang=call.lang,
+            grant_ids=grant_ids,
+        )
+
+    def grant(
+        self,
+        call: ToolCall,
+        step: Step,
+        *,
+        ttl_s: float | None = None,
+        given_by: str | None = None,
+    ) -> Grant:
+        """A yes for `call` (the interface heard it from the right person), or a parent's
+        approval: `decide` allows that very call, with those arguments, until `ttl_s`
+        (the policy's `grant_ttl_s` by default). A yes that waits for a parent's
+        approval must last as long as that wait (M3-08 grants it so)."""
+        now = self._clock()
+        ttl_s = self._grant_ttl_s if ttl_s is None else ttl_s
+        grant = Grant(
+            id=f"gnt_{uuid.uuid4().hex[:16]}",
+            call_id=call.id,
+            tool=call.tool,
+            arguments=_digest(call.arguments),
+            profile_id=call.profile_id,
+            expires_at=now + ttl_s,
+            step=step,
+            given_by=given_by,
+        )
+        with self._granting:
+            self._grants = {k: g for k, g in self._grants.items() if now < g.expires_at}
+            self._grants[grant.id] = grant
+        return grant
+
+    def usable(self, grant_ids: Collection[str]) -> bool:
+        """Whether `use` would succeed now, without using anything."""
+        now = self._clock()
+        with self._granting:
+            return bool(grant_ids) and all(
+                (grant := self._grants.get(grant_id)) is not None and now < grant.expires_at
+                for grant_id in grant_ids
+            )
+
+    def use(self, grant_ids: Collection[str]) -> bool:
+        """Use the grants up as the call runs: True once, if each is still there and not
+        expired; then never again."""
+        now = self._clock()
+        wanted = set(grant_ids)
+        if not wanted:
+            return False  # nothing to use: never a yes by default
+        with self._granting:
+            found = [self._grants.get(grant_id) for grant_id in wanted]
+            if any(grant is None or now >= grant.expires_at for grant in found):
+                return False
+            for grant_id in wanted:
+                del self._grants[grant_id]
+        return True
+
+    def _held(self, call: ToolCall, step: Step) -> Grant | None:
+        now = self._clock()
+        with self._granting:
+            return next((g for g in self._grants.values() if g.holds_for(call, step, now)), None)
 
     def offers(self, tool: ToolManifest) -> bool:
         """Whether the model may be offered `tool`, whoever speaks: when some role, or a
@@ -220,10 +360,4 @@ class Policy:
             decision = overrides.roles.get((role, tool.category), decision)
             if profile_id is not None and profile_id in overrides.members:  # else no cell
                 decision = overrides.profiles.get((profile_id, tool.category), decision)
-        if (
-            decision is Decision.ALLOWED
-            and tool.side_effect == "irreversible"
-            and tool.category not in NO_CONFIRMATION
-        ):
-            return Decision.NEEDS_APPROVAL, "irreversible: the interface asks for confirmation"
         return decision, f"{tool.category} for {role}"

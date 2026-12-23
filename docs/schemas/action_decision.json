@@ -3,6 +3,7 @@
     "Decision": {
       "enum": [
         "allowed",
+        "needs_confirmation",
         "needs_approval",
         "denied"
       ],
@@ -38,6 +39,13 @@
     "decision": {
       "$ref": "#/$defs/Decision"
     },
+    "grant_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Grant Ids",
+      "type": "array"
+    },
     "id": {
       "pattern": "^dec_[0-9A-Za-z]+$",
       "title": "Id",
@@ -68,7 +76,8 @@
     "call_id",
     "decision",
     "reason",
-    "approver_profile_id"
+    "approver_profile_id",
+    "grant_ids"
   ],
   "title": "ActionDecision",
   "type": "object"
