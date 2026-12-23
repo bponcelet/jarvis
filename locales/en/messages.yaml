@@ -49,6 +49,8 @@ tool.confirm: "That can't be undone. Shall I go ahead?"
 confirm.yes_words: "yes|yeah|yep|yes yes|go ahead|go on|do it|yes do it|confirm|i confirm|confirmed|ok|okay|sure|of course|that's right|exactly|absolutely|please do|that's fine|you can go ahead|you can do it"
 confirm.no_words: "no|no no|no thanks|no thank you|cancel|cancel that|cancel it|never mind|forget it|don't|don't do it|do nothing|not at all|i don't confirm|actually no|no actually|stop that"
 confirm.cancelled: "All right, I won't do anything."
+# A bare yes or no after the window closed: nothing is done, and the model is not asked.
+confirm.expired: "I didn't get your answer in time, so I did nothing. Ask me again if you need to."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Only the person who asked can confirm, so I won't do anything."
 # A guest's "yes" too short to compare with the request's voice (M3-06).

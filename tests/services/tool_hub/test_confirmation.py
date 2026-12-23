@@ -264,3 +264,13 @@ def test_an_argument_that_is_not_text_gives_the_general_sentence() -> None:
             lang="fr",
         )  # fmt: skip
         assert tools.restatement(call, "fr") == t("tool.confirm", "fr")
+
+
+async def test_a_call_whose_time_is_up_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Its arguments are not kept in memory past its time, even without another call.
+    monkeypatch.setattr(registry_module, "HOLD_S", 0.0)
+    tools, _, _ = pantry()
+    await awaiting(tools)
+    await awaiting(tools, "cuisine")
+    await tools.confirm("call_made_up", lang="fr")
+    assert tools._awaiting == {}

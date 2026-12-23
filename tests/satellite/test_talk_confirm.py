@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import io
-from collections.abc import Sequence
+import time
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,13 +15,15 @@ from jarvis.satellite.talk import Talk
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
-from jarvis.services.tool_hub.plugin import ToolOutcome
+from jarvis.services.tool_hub.manifest import PluginManifest
+from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
+from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import Identity, Outcome
 from jarvis.shared.config import AudioSettings
-from jarvis.shared.engines import ToolCallRequest
+from jarvis.shared.engines import AudioChunk, EngineUnavailableError, ToolCallRequest
 from jarvis.shared.events import Decision, ToolStatus
 from jarvis.shared.i18n import t
-from tests.services.tool_hub.test_confirmation import CLEARED, pantry
+from tests.services.tool_hub.test_confirmation import CLEARED, MANIFEST, pantry
 
 from .test_talk import (
     NAMES,
@@ -122,9 +125,19 @@ async def test_no_cancels() -> None:
 
 
 async def test_silence_cancels() -> None:
-    # The window closed: "oui" is a remark of its own, for the model.
+    # The window closed: nothing runs, and the late "oui" is not the model's to take,
+    # which could say "c'est fait" with nothing done.
     short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
     harness, cleared = await confirming(CAMILLE, CAMILLE, settings=short_window, wait=0.2)
+    assert said(harness) == f"{RESTATED} {t('confirm.expired', 'fr')}" and cleared == []
+    assert len(harness.llm.requests) == 1
+
+
+async def test_a_late_remark_after_the_window_goes_to_the_model() -> None:
+    short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
+    harness, cleared = await confirming(
+        CAMILLE, CAMILLE, answers=["Quelle heure est-il ?"], settings=short_window, wait=0.2
+    )
     assert cleared == [] and len(harness.llm.requests) == 2
 
 
@@ -265,9 +278,10 @@ async def test_without_speaker_identification_any_voice_confirms() -> None:
     assert cleared == [{"list": "courses"}]
 
 
-async def test_a_guest_s_request_without_its_voice_cannot_be_confirmed() -> None:
+async def test_a_guest_s_request_without_its_voice_is_not_offered_a_yes() -> None:
+    # No voice to compare a yes with: asking "je confirme ?" would refuse every answer.
     harness, cleared = await confirming(GUEST_UNEMBEDDED, GUEST_AGAIN, policy=guests_allowed())
-    assert said(harness) == f"{RESTATED} {NOT_REQUESTER}" and cleared == []
+    assert said(harness).startswith(t("tool.needs_confirmation", "fr")) and cleared == []
 
 
 async def test_an_answer_to_who_too_short_is_asked_again_and_the_call_still_waits() -> None:
@@ -295,18 +309,124 @@ def talk(follow_up_s: float) -> Talk:
     )  # fmt: skip
 
 
-async def test_the_voice_kept_for_a_yes_is_dropped_when_the_window_closes() -> None:
-    current = talk(0.05)
-    current._pending = object()  # type: ignore[assignment]  # a call and its voice
+def waiting(follow_up_s: float) -> tuple[Talk, object]:
+    """A Talk whose last answer, just heard, restated a call (its voice included)."""
+    current = talk(follow_up_s)
+    current._heard_at = time.perf_counter()
+    current._pending = pending = object()  # type: ignore[assignment]
     current._expire_later()
+    return current, pending
+
+
+async def test_the_voice_kept_for_a_yes_is_dropped_when_the_window_closes() -> None:
+    current, _ = waiting(0.05)
     await asyncio.sleep(0.15)
     assert current._pending is None
 
 
 async def test_someone_speaking_in_the_window_keeps_the_call_for_their_turn() -> None:
-    current = talk(0.05)
-    current._pending = waiting = object()  # type: ignore[assignment]
-    current._expire_later()
+    current, pending = waiting(0.05)
     current.listening()  # their turn decides, by when they started
     await asyncio.sleep(0.15)
-    assert current._pending is waiting
+    assert current._pending is pending
+
+
+async def test_a_window_closed_unused_drops_it_at_its_end_not_a_window_later() -> None:
+    # The follow-up window opens (listening), then closes unused (not listening).
+    current, _ = waiting(0.2)
+    current.listening()
+    await asyncio.sleep(0.1)
+    current.not_listening()
+    await asyncio.sleep(0.15)  # past the window's end, before a second window would end
+    assert current._pending is None
+
+
+async def test_a_noise_in_the_window_keeps_the_call_waiting() -> None:
+    harness, cleared = await confirming(CAMILLE, CAMILLE, CAMILLE, answers=["", "Oui."])
+    assert said(harness) == f"{RESTATED} {DONE}" and cleared == [{"list": "courses"}]
+
+
+async def test_a_yes_whisper_was_unsure_of_can_be_said_again() -> None:
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, names=lambda: NAMES, min_confidence=0.5,
+        identify=speakers(CAMILLE, CAMILLE, CAMILLE),
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    harness.transcriber.text = "Oui."
+    for confidence in (0.2, 1.0):  # "Pardon ?", then the yes again
+        harness.transcriber.confidence = confidence
+        await harness.ask()
+        await harness.play(300)
+    await harness.quit()
+    assert said(harness) == f"{RESTATED} {t('stt.unsure', 'fr')} {DONE}"
+    assert cleared == [{"list": "courses"}]
+
+
+class FailingRestatement(RecordingSynthesizer):
+    """Cannot say the restatement; says everything else."""
+
+    async def synthesize(
+        self, text: str, lang: str, voice: str | None = None
+    ) -> AsyncIterator[AudioChunk]:
+        if "confirme" in text:
+            raise EngineUnavailableError("no voice")
+        async for chunk in super().synthesize(text, lang, voice):
+            yield chunk
+
+
+async def test_a_restatement_not_heard_waits_for_nothing() -> None:
+    # The apology was heard, not the question: an "ok" to it must not run the call.
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, synthesizer=FailingRestatement(),
+        identify=speakers(CAMILLE, CAMILLE), names=lambda: NAMES,
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    harness.transcriber.text = "OK."
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    assert cleared == [] and len(llm.requests) == 2
+
+
+async def test_a_confirmed_call_cut_while_it_runs_is_kept_as_unverified(tmp_path: Path) -> None:
+    started = asyncio.Event()
+
+    async def slow_clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        started.set()
+        await asyncio.Event().wait()
+        return CLEARED
+
+    policy = Policy(roles={"prf_a": "adult"})
+    tools = ToolRegistry(
+        policy, [(PluginManifest.model_validate(MANIFEST), {"pantry.clear": slow_clear})]
+    )
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, identify=speakers(CAMILLE, CAMILLE, CAMILLE),
+        names=lambda: NAMES, turn_log=turns,
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    harness.transcriber.text = "Oui."
+    await harness.ask()
+    await asyncio.wait_for(started.wait(), 1)
+    harness.transcriber.text = "Et la liste ?"
+    await harness.ask()  # the key, pressed while the list is being emptied
+    await harness.play(300)
+    await harness.quit()
+    yes = logged(turns.path)[1]
+    assert yes["kind"] == "confirm" and yes["interrupted"]
+    assert yes["tools"][0]["status"] == "unverified"
+    history = llm.requests[-1]
+    results = [m.content for m in history if m.role == "tool" and m.name == "pantry_clear"]
+    assert 'status="unverified"' in results[-1]

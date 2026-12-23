@@ -492,6 +492,7 @@ class ToolRegistry:
         meanwhile, does not run. Only a call held here can be confirmed, only once, and
         only for `HOLD_S`. `given_by`: who said yes, for the log (None: the requester, or
         a voice not identified)."""
+        self._drop_expired()
         held, until = self._awaiting.pop(call_id, (None, 0.0))
         call = held if held is not None and time.monotonic() < until else None
         tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
@@ -508,6 +509,12 @@ class ToolRegistry:
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
         return tool.manifest, await self._answer(call, decision, lang)
+
+    def _drop_expired(self) -> None:
+        """Forget the calls whose time for a yes is up: their arguments are not kept."""
+        now = time.monotonic()
+        for call_id in [key for key, (_, until) in self._awaiting.items() if until <= now]:
+            del self._awaiting[call_id]
 
     def restatement(self, call: ToolCall, lang: str) -> str:
         """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
@@ -687,6 +694,7 @@ class ToolRegistry:
         )
         outcome = await self._answer(call, decision, lang)
         if outcome.awaiting is not None:
+            self._drop_expired()
             self._awaiting[call.id] = (call, time.monotonic() + HOLD_S)
             while len(self._awaiting) > MAX_AWAITING:
                 del self._awaiting[next(iter(self._awaiting))]
