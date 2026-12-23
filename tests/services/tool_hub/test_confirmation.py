@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub import registry as registry_module
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -223,3 +226,41 @@ def test_a_long_argument_is_cut_in_the_restatement() -> None:
         lang="fr",
     )
     assert len(tools.restatement(call, "fr")) < 200
+
+
+async def test_a_call_held_too_long_is_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry_module, "HOLD_S", 0.0)  # its time is up at once
+    tools, _, cleared = pantry()
+    call = await awaiting(tools)
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == []
+
+
+async def test_who_said_yes_is_logged_with_the_decision() -> None:
+    from .test_action_log import Recorder
+
+    tools, _, _ = pantry(Policy(roles={"prf_a": "adult"}))
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools, profile_id="prf_a")
+    await tools.confirm(call.id, lang="fr", given_by="prf_a")
+    assert recorder.lines[1]["reason"].endswith("; yes from prf_a")
+
+
+def test_a_cut_argument_is_said_to_be_cut() -> None:
+    tools, _, _ = pantry()
+    call = ToolCall(
+        conversation_id="c", profile_id=None, tool="pantry.clear", arguments={"list": "x" * 500},
+        lang="fr",
+    )  # fmt: skip
+    assert "x…" in tools.restatement(call, "fr")
+
+
+def test_an_argument_that_is_not_text_gives_the_general_sentence() -> None:
+    tools, _, _ = pantry()
+    for value in (["courses", "cuisine"], True, None):
+        call = ToolCall(
+            conversation_id="c", profile_id=None, tool="pantry.clear", arguments={"list": value},
+            lang="fr",
+        )  # fmt: skip
+        assert tools.restatement(call, "fr") == t("tool.confirm", "fr")

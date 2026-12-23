@@ -46,13 +46,13 @@ tool.done: "Done."
 tool.confirm: "That can't be undone. Shall I go ahead?"
 # The answer to "shall I go ahead?": the whole utterance made of these phrases, one or more
 # ("yes, go ahead, I confirm"). Anything else cancels and is answered as a request.
-confirm.yes_words: "yes|yeah|yep|yes yes|go ahead|go on|do it|yes do it|confirm|i confirm|confirmed|ok|okay|sure|of course|that's right|exactly|absolutely|please do"
+confirm.yes_words: "yes|yeah|yep|yes yes|go ahead|go on|do it|yes do it|confirm|i confirm|confirmed|ok|okay|sure|of course|that's right|exactly|absolutely|please do|that's fine|you can go ahead|you can do it"
 confirm.no_words: "no|no no|no thanks|no thank you|cancel|cancel that|cancel it|never mind|forget it|don't|don't do it|do nothing|not at all|i don't confirm|actually no|no actually|stop that"
 confirm.cancelled: "All right, I won't do anything."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Only the person who asked can confirm, so I won't do anything."
 # A guest's "yes" too short to compare with the request's voice (M3-06).
-confirm.say_sentence: "To confirm, say it in a sentence, for example \"yes, go ahead, I confirm\"."
+confirm.say_sentence: "To confirm, say it in a sentence, for example \"yes, I confirm, that's fine, you can go ahead\"."
 
 timer.started: "Starting {duration}, {name} timer."
 timer.done: "The {name} timer is done."

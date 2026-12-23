@@ -363,7 +363,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - erasing a profile's plugin data with `jarvis profile erase`, completing M3-01: the command's own yes/no prompt is the confirmation, and it creates the grant.
 
 **Acceptance criteria**
-- [x] With a model that calls an irreversible tool, nothing runs before the yes. A test covers the model saying "c'est fait" without the yes. (PR 2: the model is not asked again once a call waits; a sentence it streamed before its call is already said, and is not checked.)
+- [ ] With a model that calls an irreversible tool, nothing runs before the yes. A test covers the model saying "c'est fait" without the yes. (PR 2: nothing runs, and the model is not asked again once a call waits. Open for PR 3: a sentence it streams before its call ("C'est fait, j'ai vidé la liste.") is already said; a claim check for `list.clear`, as for memory and timers.)
 - [x] Tests cover: no; silence; another voice; a new request instead of an answer; the model issuing another call after the yes; a grant used twice; and a confirmed call that also needs approval, which does not run without it.
 - [ ] `list.clear` exists, behind the confirmation.
 - [ ] `jarvis profile erase` erases each plugin's data through its hidden `erase` tool, behind the confirmation grant, with a test per plugin.

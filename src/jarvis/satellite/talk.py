@@ -233,6 +233,8 @@ class Talk:
         self._who: _Asked | None = None
         # A call restated, waiting for the requester's yes in the follow-up window (M3-06).
         self._pending: _Pending | None = None
+        # Drops both once the window closes unused: the voice is not kept past it.
+        self._expiry: asyncio.TimerHandle | None = None
         self._speaker_settings = speaker_settings or SpeakerIdSettings()
         self._names = names  # profile id -> name: the answer to "qui me parle ?" names one
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
@@ -341,6 +343,9 @@ class Talk:
     def listening(self) -> None:
         """The key is pressed: silence everything, answer or ring, while the person speaks."""
         self._listening = True
+        if self._expiry is not None:  # the answer may be this: its turn decides
+            self._expiry.cancel()
+            self._expiry = None
         self.interrupt()
         self._speaker.stop()
 
@@ -348,6 +353,7 @@ class Talk:
         """The press made no question (too short, or nothing said): timers may ring again."""
         self._listening = False
         self._pardon_opened = False  # the window closed unused: the next start is fresh
+        self._expire_later()
 
     def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
         """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
@@ -406,11 +412,29 @@ class Talk:
 
     def _finished(self, task: asyncio.Task[TurnTimings | None]) -> None:
         if task.cancelled() or task.exception() is not None or not self._played_all:
+            self._expire()  # nothing waits for an answer not heard
             return  # interrupted, failed, or nothing said
         if self._exchanged:
             self._heard_at = time.perf_counter()  # the capture's clock
+        self._expire_later()
         if self.on_finished is not None:
             self.on_finished()
+
+    def _expire_later(self) -> None:
+        """Drop what waits for an answer ("qui me parle ?", "je confirme ?") once the
+        follow-up window closes, unless someone starts speaking in it (M3-06)."""
+        if self._expiry is not None:
+            self._expiry.cancel()
+            self._expiry = None
+        if self._who is not None or self._pending is not None:
+            loop = asyncio.get_running_loop()
+            self._expiry = loop.call_later(self._follow_up_s, self._expire)
+
+    def _expire(self) -> None:
+        if self._expiry is not None:
+            self._expiry.cancel()
+        self._expiry = None
+        self._who = self._pending = None
 
     def _record(self, task: asyncio.Task[TurnTimings | None]) -> None:
         if not task.cancelled() and task.exception() is None and (timing := task.result()):
@@ -527,13 +551,14 @@ class Talk:
             asked = None  # no member named: not an answer, a request of its own
         if asked is not None and profile_id is not None:  # both, or neither
             confirming = asked.pending
-            if not self._answers(asked, identity, profile_id) or (
-                confirming is not None and profile_id != confirming.profile_id
-            ):
+            if confirming is not None and profile_id != confirming.profile_id:
+                await self._reply_alone(heard, t("confirm.not_requester", lang))
+                return None  # another member's name: not the requester's yes
+            if not self._answers(asked, identity, profile_id):
                 await self._said_who(asked, identity, heard)
                 return None
             if confirming is not None:  # the short yes was the requester's
-                await self._run_confirmed(confirming, heard)
+                await self._run_confirmed(confirming, heard, question=asked.question)
                 return None
             # The voice is the requester's: the request runs again, as theirs.
             self._log(heard.model_copy(update={"kind": "who", "answer": ""}))
@@ -919,9 +944,11 @@ class Talk:
 
     def _requester(self, pending: _Pending, identity: Identity | None) -> str:
         """Whether the yes is the requester's: "yes", "no", or what to ask first ("who",
-        "sentence"). Any voice before anyone enrols. A member's request needs that member
-        recognised; a short yes asks who is speaking. A guest's yes is compared with the
-        request's own voice, kept for the window only, and needs a sentence for that."""
+        "sentence"). Any voice before anyone enrols, or without speaker identification
+        (no voice is known then: the household's default role decides, as for every turn).
+        A member's request needs that member recognised; a short yes asks who is speaking.
+        A guest's yes is compared with the request's own voice, kept for the window only,
+        and needs a sentence for that; without the request's voice, nothing to compare."""
         if pending.anyone:
             return "yes"
         if identity is None:
@@ -931,26 +958,31 @@ class Talk:
             if identity.outcome is Outcome.RECOGNISED:
                 return "yes" if identity.profile_id == pending.profile_id else "no"
             return "who" if self._can_ask_who and _unidentified(identity) else "no"
-        if identity.speech_s < settings.min_speech_s:
+        if pending.vector is None:
+            return "no"  # nothing to compare the yes with: not taken as the requester's
+        if identity.speech_s < settings.min_speech_s or identity.vector is None:
             return "no" if pending.again else "sentence"
-        if pending.vector is None or identity.vector is None:
-            return "no"  # nothing to compare: not taken as the requester's
         return "yes" if identity.same_voice(pending.vector, settings.enrol_threshold) else "no"
 
-    async def _run_confirmed(self, pending: _Pending, heard: TurnRecord) -> None:
+    async def _run_confirmed(
+        self, pending: _Pending, heard: TurnRecord, *, question: str | None = None
+    ) -> None:
         """Run the call on its yes, through the registry (`policy` decides again), and say
         its result from the envelope: "c'est fait" only for `done` (AGENTS rule 8). The
-        model is not asked: the requester's history keeps the call and its result."""
+        model is not asked: the requester's history keeps the yes (`question`, when it came
+        before "qui me parle ?"), the call and its result."""
         lang = pending.call.lang
         self._last_turn = time.monotonic()
         self._exchanged = True
-        request = pending.request
+        # The call again, under an id of its own: its first id already has its refusal.
+        request = replace(pending.request, id=f"call_{uuid.uuid4().hex[:12]}")
         registry = self.registry
         if registry is None:  # the tools were unloaded meanwhile: nothing held any more
             outcome = ToolOutcome(ToolStatus.FAILED, "no tools", speech=t("tool.failed", lang))
             source = "unknown"
         else:
-            _, outcome = await registry.confirm(pending.call.id, lang=lang)
+            given_by = None if pending.anyone else pending.profile_id
+            _, outcome = await registry.confirm(pending.call.id, lang=lang, given_by=given_by)
             source = registry.source(request.name)
         reply = outcome.speech or t(f"tool.{outcome.status}", lang)
         self._conversation.select(pending.thread, follow_up=False, now=self._last_turn)
@@ -959,7 +991,7 @@ class Talk:
             ChatMessage(role="assistant", content="", tool_calls=(request,)),
             ChatMessage(role="tool", content=result, tool_call_id=request.id, name=request.name),
         )
-        self._conversation.add(heard.question, reply, trace)
+        self._conversation.add(question or heard.question, reply, trace)
         record = ToolCallRecord(
             name=request.name,
             arguments=dict(request.arguments),

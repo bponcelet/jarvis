@@ -28,7 +28,7 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import ValidationError
 
-from jarvis.services.policy.policy import KEYBOARD, Policy
+from jarvis.services.policy.policy import GRANT_TTL_S, KEYBOARD, Policy
 from jarvis.services.tool_hub.audit import (
     IDS_ONLY,
     INTERRUPTED,
@@ -69,8 +69,11 @@ log = logging.getLogger(__name__)
 MAX_TOOLS = 20
 # Calls refused until the person's yes (M3-06), the latest only: one is asked at a time.
 MAX_AWAITING = 8
-# An argument restated before an irreversible action is cut: the model wrote it.
+# An argument restated before an irreversible action is cut, and said to be: the model
+# wrote it.
 RESTATED_CHARS = 60
+# How long a call refused waits for its yes, then is dropped: as long as a grant lasts.
+HOLD_S = GRANT_TTL_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +106,8 @@ class ToolRegistry:
         self._embedding = asyncio.Lock()
         self._warned = False
         self._tools: dict[str, _Tool] = {}
-        self._awaiting: dict[str, ToolCall] = {}  # call id -> call, until its yes (M3-06)
+        # Call id -> the call and until when (monotonic), waiting for its yes (M3-06).
+        self._awaiting: dict[str, tuple[ToolCall, float]] = {}
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -455,8 +459,11 @@ class ToolRegistry:
         )
         return call, self._decided(call, tool, lang)
 
-    def _decided(self, call: ToolCall, tool: _Tool, lang: str) -> ActionDecision:
-        """`policy`'s decision on `call`, written to the action log; see `submit`."""
+    def _decided(
+        self, call: ToolCall, tool: _Tool, lang: str, *, yes: str | None = None
+    ) -> ActionDecision:
+        """`policy`'s decision on `call`, written to the action log; see `submit`. `yes`:
+        who said yes, written with the decision's reason (M3-06)."""
         decision = self._policy.decide(call, tool.manifest)
         if self._log is not None:
             try:
@@ -465,7 +472,7 @@ class ToolRegistry:
                     tool=call.tool,
                     arguments=logged_arguments(tool.manifest, dict(call.arguments)),
                     decision=decision.decision.value,
-                    reason=decision.reason,
+                    reason=decision.reason if yes is None else f"{decision.reason}; {yes}",
                 )
             except ActionLogError:
                 if not tool.manifest.hidden and decision.decision is not Decision.DENIED:
@@ -474,19 +481,25 @@ class ToolRegistry:
                     )
         return decision
 
-    async def confirm(self, call_id: str, *, lang: str) -> tuple[ToolManifest | None, ToolOutcome]:
+    async def confirm(
+        self, call_id: str, *, lang: str, given_by: str | None = None
+    ) -> tuple[ToolManifest | None, ToolOutcome]:
         """Run the call `run` held for the person's yes (M3-06), once.
 
         The interface heard the yes from the requester; it becomes a grant bound to that
         very call (its id, tool, arguments and profile), then `policy` decides again: a
         call that also needs a parent's approval, or whose permission was withdrawn
-        meanwhile, does not run. Only a call held here can be confirmed, and only once."""
-        call = self._awaiting.pop(call_id, None)
+        meanwhile, does not run. Only a call held here can be confirmed, only once, and
+        only for `HOLD_S`. `given_by`: who said yes, for the log (None: the requester, or
+        a voice not identified)."""
+        held, until = self._awaiting.pop(call_id, (None, 0.0))
+        call = held if held is not None and time.monotonic() < until else None
         tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
         if call is None or tool is None:
             return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
-        self._policy.grant(call, "confirmation")
-        decision = self._decided(call, tool, lang)
+        self._policy.grant(call, "confirmation", given_by=given_by)
+        yes = f"yes from {given_by}" if given_by else "yes heard"
+        decision = self._decided(call, tool, lang, yes=yes)
         log.info(
             "tool %s confirmed: %s (%s)",
             call.tool,
@@ -498,16 +511,16 @@ class ToolRegistry:
 
     def restatement(self, call: ToolCall, lang: str) -> str:
         """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
-        manifest's sentence (`confirm`) filled with the call's arguments, each cut; the
-        general one without it, or when the call lacks an argument it needs."""
+        manifest's sentence (`confirm`) filled with the call's arguments, a long one cut
+        with "…"; the general one without it, or when an argument it needs is missing or
+        not text nor a number (a list would be read as Python writes it)."""
         found = self._tools.get(call.tool.replace(".", "_"))
         key = found.manifest.confirm if found is not None else None
         if key is not None:
-            arguments = {
-                name: str(value)[:RESTATED_CHARS] for name, value in call.arguments.items()
-            }
-            if placeholders(load_catalog(lang).get(key, "")) <= arguments.keys():
-                return t(key, lang, **arguments)
+            needed = placeholders(load_catalog(lang).get(key, ""))
+            values = {name: call.arguments.get(name) for name in needed}
+            if all(_sayable(value) for value in values.values()):
+                return t(key, lang, **{name: _cut(str(v)) for name, v in values.items()})
         return t("tool.confirm", lang)
 
     async def execute(self, call: ToolCall, decision: ActionDecision, *, lang: str) -> ToolOutcome:
@@ -674,7 +687,7 @@ class ToolRegistry:
         )
         outcome = await self._answer(call, decision, lang)
         if outcome.awaiting is not None:
-            self._awaiting[call.id] = call
+            self._awaiting[call.id] = (call, time.monotonic() + HOLD_S)
             while len(self._awaiting) > MAX_AWAITING:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome
@@ -723,6 +736,15 @@ class _Publisher:
         for registry in self._sinks:
             if registry.on_event is not None:
                 await registry.on_event(self._plugin_id, event)
+
+
+def _sayable(value: object) -> bool:
+    """Whether an argument can be restated as it is: text, or a number."""
+    return isinstance(value, str | int | float) and not isinstance(value, bool)
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= RESTATED_CHARS else f"{text[:RESTATED_CHARS].rstrip()}…"
 
 
 def _failed(summary: str, speech: str | None = None) -> ToolOutcome:

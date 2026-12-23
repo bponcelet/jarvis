@@ -4,11 +4,14 @@ requester's yes, heard in the follow-up window; the result is said from its enve
 from __future__ import annotations
 
 import asyncio
+import io
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from jarvis.backends.fake import FakeLLM
+from jarvis.satellite.talk import Talk
+from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.plugin import ToolOutcome
@@ -19,7 +22,17 @@ from jarvis.shared.events import Decision, ToolStatus
 from jarvis.shared.i18n import t
 from tests.services.tool_hub.test_confirmation import CLEARED, pantry
 
-from .test_talk import NAMES, NO_WINDOW, SETTINGS, Harness, logged, said, speakers, voice
+from .test_talk import (
+    NAMES,
+    NO_WINDOW,
+    SETTINGS,
+    Harness,
+    RecordingSynthesizer,
+    logged,
+    said,
+    speakers,
+    voice,
+)
 
 REQUEST = "Vide la liste de courses."
 CLEAR = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
@@ -59,7 +72,7 @@ async def confirming(
         llm=llm,
         heard=REQUEST,
         tools=lambda: tools,
-        identify=speakers(*voices),
+        identify=speakers(*voices) if voices else None,
         names=lambda: NAMES,
         settings=settings,
         turn_log=turn_log,
@@ -153,10 +166,12 @@ async def test_a_short_yes_asks_who_is_speaking_then_runs_for_the_requester() ->
 
 
 async def test_a_short_yes_answered_by_another_member_does_not_run() -> None:
-    harness, cleared = await confirming(
-        CAMILLE, SHORT, ALPHA, answers=["Oui.", "C'est Alpha qui parle."]
-    )
-    assert said(harness).endswith(NOT_RECOGNISED) and cleared == []
+    for name in ("Alpha", "Camille"):  # their own name, or the requester's
+        harness, cleared = await confirming(
+            CAMILLE, SHORT, ALPHA, answers=["Oui.", f"C'est {name} qui parle."]
+        )
+        expected = NOT_REQUESTER if name == "Alpha" else NOT_RECOGNISED
+        assert said(harness).endswith(expected) and cleared == []
 
 
 async def test_a_short_yes_answered_with_another_name_does_not_run() -> None:
@@ -164,7 +179,7 @@ async def test_a_short_yes_answered_with_another_name_does_not_run() -> None:
     harness, cleared = await confirming(
         CAMILLE, SHORT, CAMILLE, answers=["Oui.", "C'est Alpha qui parle."]
     )
-    assert said(harness).endswith(NOT_RECOGNISED) and cleared == []
+    assert said(harness).endswith(NOT_REQUESTER) and cleared == []
 
 
 async def test_before_anyone_enrols_any_voice_confirms() -> None:
@@ -211,3 +226,87 @@ async def test_the_next_turn_knows_the_call_ran() -> None:
     history = harness.llm.requests[-1]
     results = [m.content for m in history if m.role == "tool" and m.name == "pantry_clear"]
     assert len(results) == 2 and 'status="done"' in results[-1]
+
+
+BRIEF = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.8, vector=voice(0), speech_s=1.2)
+GUEST_UNEMBEDDED = Identity(Outcome.UNKNOWN, None, "guest", 0.3, speech_s=2.5)
+WHO_AGAIN = t("speaker.who_again", "fr")
+ANSWER = "C'est Camille qui parle."
+
+
+async def test_a_restatement_cut_short_waits_for_nothing() -> None:
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, identify=speakers(CAMILLE, CAMILLE),
+        names=lambda: NAMES,
+    )  # fmt: skip
+    await harness.ask()
+    while not harness.synthesizer.spoken:
+        await asyncio.sleep(0.001)
+    llm.tool_calls = ()
+    harness.transcriber.text = "Oui."
+    await harness.ask()  # the key, pressed during the restatement, cuts it
+    await harness.play(300)
+    await harness.quit()
+    assert cleared == [] and len(llm.requests) == 2  # the "oui" went to the model
+
+
+async def test_a_yes_to_a_call_that_also_needs_approval_says_so() -> None:
+    approval = {"lists": dict.fromkeys(EVERYONE, Decision.NEEDS_APPROVAL)}
+    harness, cleared = await confirming(
+        CAMILLE, CAMILLE, policy=Policy(roles={"prf_a": "adult"}, permissions=approval)
+    )
+    assert said(harness) == f"{RESTATED} {t('tool.needs_approval', 'fr')}" and cleared == []
+
+
+async def test_without_speaker_identification_any_voice_confirms() -> None:
+    _harness, cleared = await confirming()  # no `identify`: no voice is known
+    assert cleared == [{"list": "courses"}]
+
+
+async def test_a_guest_s_request_without_its_voice_cannot_be_confirmed() -> None:
+    harness, cleared = await confirming(GUEST_UNEMBEDDED, GUEST_AGAIN, policy=guests_allowed())
+    assert said(harness) == f"{RESTATED} {NOT_REQUESTER}" and cleared == []
+
+
+async def test_an_answer_to_who_too_short_is_asked_again_and_the_call_still_waits() -> None:
+    harness, cleared = await confirming(
+        CAMILLE, SHORT, BRIEF, CAMILLE, answers=["Oui.", ANSWER, ANSWER]
+    )
+    assert said(harness) == f"{RESTATED} {WHO} {WHO_AGAIN} {DONE}"
+    assert cleared == [{"list": "courses"}]
+
+
+class SilentSpeaker:
+    async def play(self, chunks: Any) -> bool:
+        async for _ in chunks:
+            pass
+        return True
+
+    def stop(self) -> None:
+        pass
+
+
+def talk(follow_up_s: float) -> Talk:
+    return Talk(
+        llm=FakeLLM(), synthesizer=RecordingSynthesizer(), speaker=SilentSpeaker(),
+        conversation=Conversation(system="s"), out=io.StringIO(), follow_up_s=follow_up_s,
+    )  # fmt: skip
+
+
+async def test_the_voice_kept_for_a_yes_is_dropped_when_the_window_closes() -> None:
+    current = talk(0.05)
+    current._pending = object()  # type: ignore[assignment]  # a call and its voice
+    current._expire_later()
+    await asyncio.sleep(0.15)
+    assert current._pending is None
+
+
+async def test_someone_speaking_in_the_window_keeps_the_call_for_their_turn() -> None:
+    current = talk(0.05)
+    current._pending = waiting = object()  # type: ignore[assignment]
+    current._expire_later()
+    current.listening()  # their turn decides, by when they started
+    await asyncio.sleep(0.15)
+    assert current._pending is waiting

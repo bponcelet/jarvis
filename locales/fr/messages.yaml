@@ -46,13 +46,13 @@ tool.done: "C'est fait."
 tool.confirm: "C'est une action qu'on ne peut pas défaire : je confirme ?"
 # The answer to "je confirme ?": the whole utterance made of these phrases, one or more
 # ("oui, vas-y, je confirme"). Anything else cancels and is answered as a request.
-confirm.yes_words: "oui|ouais|oui oui|vas-y|vas y|allez-y|allez y|confirme|je confirme|c'est confirmé|confirmé|oui confirme|ok|okay|d'accord|bien sûr|c'est ça|exactement|tout à fait|absolument|fais-le|fais le|oui fais-le|oui fais le"
+confirm.yes_words: "oui|ouais|oui oui|vas-y|vas y|allez-y|allez y|confirme|je confirme|c'est confirmé|confirmé|oui confirme|ok|okay|d'accord|bien sûr|c'est ça|exactement|tout à fait|absolument|fais-le|fais le|oui fais-le|oui fais le|c'est d'accord|tu peux y aller|vous pouvez y aller|tu peux le faire"
 confirm.no_words: "non|non non|non merci|annule|annuler|annule ça|annule tout|laisse tomber|laisse|surtout pas|pas du tout|ne fais rien|n'en fais rien|ne le fais pas|je ne confirme pas|finalement non|non finalement|non c'est bon|oublie|oublie ça"
 confirm.cancelled: "D'accord, je ne fais rien."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Seule la personne qui l'a demandé peut confirmer : je ne fais rien."
 # A guest's "oui" too short to compare with the request's voice (M3-06).
-confirm.say_sentence: "Pour confirmer, dites-le en une phrase, par exemple « oui, vas-y, je confirme »."
+confirm.say_sentence: "Pour confirmer, dites-le en une phrase, par exemple « oui, je confirme, c'est d'accord, tu peux y aller »."
 
 timer.started: "C'est parti pour {duration}, minuteur {name}."
 timer.done: "Le minuteur {name} est terminé."

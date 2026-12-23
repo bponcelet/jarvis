@@ -42,3 +42,8 @@ def test_the_words_come_from_the_language_of_the_utterance() -> None:
 
 def test_the_assistant_name_is_the_household_choice() -> None:
     assert is_yes("Friday, oui.", "fr", "Friday") and not is_yes("Friday, oui.", "fr", "Jarvis")
+
+
+def test_the_sentence_a_guest_is_asked_for_is_a_yes() -> None:
+    assert is_yes("Oui, je confirme, c'est d'accord, tu peux y aller.", "fr", "Jarvis")
+    assert is_yes("Yes, I confirm, that's fine, you can go ahead.", "en", "Jarvis")
