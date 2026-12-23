@@ -89,6 +89,8 @@ A parent changes the permission table (technical spec, section 7) for a role or 
 uv run jarvis permission set child lists denied     # levels: allowed, approval, denied
 uv run jarvis permission set Camille home allowed   # one member: prevails over their role's cell
 uv run jarvis permission list                       # the cells changed
+uv run jarvis log --today                           # what Jarvis did or was asked today
+uv run jarvis log --name Camille                    # one member's lines (the latest 500)
 uv run jarvis permission reset child lists          # back to the table's cell
 ```
 

@@ -27,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
 from jarvis.services.household import schema
+from jarvis.services.policy.policy import KEYBOARD
 from jarvis.services.tool_hub.audit import (
     DECIDED,
     INTERRUPTED,
@@ -105,10 +106,23 @@ class ActionLog:
     ) -> None:
         self.finish(line_id, status=status, summary=cut(summary), arguments=arguments)
 
+    def command(
+        self, tool: str, arguments: dict[str, Any], *, connection: Connection | None = None
+    ) -> None:
+        """A `jarvis` command (profiles, permissions, enrolment, export): one line as the
+        keyboard, `command.<tool>`, with ids only. Given the change's `connection`, it
+        commits with the change, or not at all."""
+        line = ActionLine(
+            _new_id(), self.now(), KEYBOARD, f"command.{tool}", arguments, "allowed", "done", ""
+        )
+        if connection is None:
+            self.write(line)
+        else:
+            connection.execute(schema.action_log.insert().values(**_values(line)))
+
     def write(self, line: ActionLine) -> None:
         """Add `line`; `ActionLogError` if it cannot be written."""
-        arguments = json.dumps(cut_all(line.arguments), ensure_ascii=False)
-        values = {**line.__dict__, "summary": cut(line.summary), "arguments": arguments}
+        values = _values(line)
         self._run(lambda c: c.execute(schema.action_log.insert().values(**values)), "write")
 
     def finish(
@@ -187,6 +201,11 @@ class ActionLog:
         except (SQLAlchemyError, sqlite3.Error) as exc:
             log.warning("action log: %s failed (%s)", what, type(exc).__name__)
             raise ActionLogError(f"the action log could not {what} ({type(exc).__name__})") from exc
+
+
+def _values(line: ActionLine) -> dict[str, Any]:
+    arguments = json.dumps(cut_all(line.arguments), ensure_ascii=False)
+    return {**line.__dict__, "summary": cut(line.summary), "arguments": arguments}
 
 
 def _new_id() -> str:

@@ -6,6 +6,7 @@ import io
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,7 @@ from sqlalchemy.exc import OperationalError
 
 from jarvis.backends.factory import speaker_model_id
 from jarvis.services.household import commands
+from jarvis.services.household.action_log import ActionLog
 from jarvis.services.household.store import Household, NewVoiceprint
 from jarvis.services.policy.policy import Policy
 from jarvis.shared.config import (
@@ -41,12 +43,12 @@ def configuration(folder: Path) -> JarvisConfig:
 
 
 @asynccontextmanager
-async def no_plugins(config: JarvisConfig) -> AsyncIterator[None]:
+async def no_plugins(config: JarvisConfig, action_log: object = None) -> AsyncIterator[None]:
     yield None
 
 
 @asynccontextmanager
-async def empty_plugins(config: JarvisConfig) -> AsyncIterator[object]:
+async def empty_plugins(config: JarvisConfig, action_log: object = None) -> AsyncIterator[object]:
     class Empty:
         def export_tools(self) -> dict[str, str]:
             return {}
@@ -252,3 +254,76 @@ def test_permission_for_a_member_with_a_two_word_name(tmp_path: Path) -> None:
         "Camille Alpha  home  allowed",
         "child: home was not changed",
     ]
+
+
+def test_log_shows_who_did_what_from_the_keyboard_and_by_voice(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    member = home.add("Camille", "teen", "fr")
+    log = home.action_log()
+    log.decided(
+        profile_id=member.id, tool="timer.start", arguments={"label": "pâtes"},
+        decision="allowed", reason="allowed for teen",
+    )  # fmt: skip
+    log.decided(
+        profile_id=None,
+        tool="lists.add",
+        arguments={},
+        decision="denied",
+        reason="denied for guest",
+    )
+    home.close()
+    out = io.StringIO()
+    assert commands.log_command(config, out=out) == 0
+    shown = [line.split("  ", 1)[1].split() for line in out.getvalue().splitlines()]
+    assert shown[0][:5] == ["keyboard", "command.profile.add", "allowed", "done", '{"profile_id":']
+    assert shown[1][:4] == ["Camille", "timer.start", "allowed", "decided"]
+    assert "pâtes" in out.getvalue() and "allowed for teen" in out.getvalue()
+    assert shown[2][:4] == ["guest", "lists.add", "denied", "decided"]
+
+    out = io.StringIO()
+    assert commands.log_command(config, name="camille", out=out) == 0
+    assert [line.split()[2] for line in out.getvalue().splitlines()] == ["Camille"]
+
+
+def test_log_today_and_an_unknown_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = configuration(tmp_path)
+    out = io.StringIO()
+    assert commands.log_command(config, today=True, out=out) == 0
+    assert out.getvalue() == "No action logged.\n"
+    home, _ = Household.open(config.database.url.get_secret_value())
+    old = ActionLog(home.engine, clock=lambda: datetime.now(UTC) - timedelta(days=2))
+    old.decided(profile_id=None, tool="t.old", arguments={}, decision="allowed", reason="r")
+    home.action_log().decided(
+        profile_id=None, tool="t.new", arguments={}, decision="allowed", reason="r"
+    )
+    home.close()
+    out = io.StringIO()
+    assert commands.log_command(config, today=True, out=out) == 0
+    assert "t.new" in out.getvalue() and "t.old" not in out.getvalue()
+    assert commands.log_command(config, name="Nobody", out=io.StringIO()) == 2
+    assert "no such profile" in capsys.readouterr().err
+
+
+async def test_an_export_from_the_keyboard_is_logged(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    member = home.add("Camille", "teen", "fr")
+    home.close()
+    given: list[object] = []
+
+    @asynccontextmanager
+    async def plugins(config: JarvisConfig, action_log: object = None) -> AsyncIterator[None]:
+        given.append(action_log)
+        yield None
+
+    code, _ = await run(config, "export", "Camille", plugins=plugins)
+    assert code == 1  # the plugins did not load: incomplete
+    assert given and given[0] is not None  # their calls would be logged as the keyboard
+    home, _ = Household.open(config.database.url.get_secret_value())
+    (*_, exported) = home.action_log().lines()
+    home.close()
+    assert (exported.tool, exported.arguments) == (
+        "command.profile.export",
+        {"profile_id": member.id},
+    )
