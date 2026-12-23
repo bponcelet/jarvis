@@ -24,7 +24,7 @@ from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 
 __all__ = ["DEFAULT_PERMISSIONS", "NO_CONFIRMATION", "Policy", "Role"]
 
-_ALLOW, _ASK, _DENY = Decision.ALLOWED, Decision.NEEDS_APPROVAL, Decision.DENIED
+_ALLOW, _APPROVAL, _DENY = Decision.ALLOWED, Decision.NEEDS_APPROVAL, Decision.DENIED
 
 
 def _row(
@@ -33,35 +33,45 @@ def _row(
     return {"parent": parent, "adult": adult, "teen": teen, "child": child, "guest": guest}
 
 
-_ALL_ALLOWED: dict[Role, Decision] = _row(_ALLOW, _ALLOW, _ALLOW, _ALLOW, _ALLOW)
-_GUEST_DENIED: dict[Role, Decision] = _row(_ALLOW, _ALLOW, _ALLOW, _ALLOW, _DENY)
-_ADULTS_ONLY: dict[Role, Decision] = _row(_ALLOW, _ALLOW, _DENY, _DENY, _DENY)
+def _all_allowed() -> dict[Role, Decision]:
+    return _row(_ALLOW, _ALLOW, _ALLOW, _ALLOW, _ALLOW)
+
+
+def _guest_denied() -> dict[Role, Decision]:
+    return _row(_ALLOW, _ALLOW, _ALLOW, _ALLOW, _DENY)
+
+
+def _adults_only() -> dict[Role, Decision]:
+    return _row(_ALLOW, _ALLOW, _DENY, _DENY, _DENY)
+
+
+# Each row its own: an override changing one never changes another.
 
 # The permission table of the technical spec (section 7), by category id (M3-05).
 # Cells that are not plain allowed, approval or denied map as the ticket says, until
 # their tools exist.
 DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
     # Questions, web search, weather, time. A child's: allowed, with M3-09's filter.
-    "info": _ALL_ALLOWED,
-    "timers": _ALL_ALLOWED,  # timers, and "stop" for a ringing alarm: guests too
-    "alarms": _GUEST_DENIED,  # a family member's wake-up (M2-06): guests get timers only
-    "reminders": _GUEST_DENIED,  # personal too (M2-07)
-    "lists": _GUEST_DENIED,  # shared lists (M2-05)
-    "messages": _GUEST_DENIED,  # between members
-    "memory": _GUEST_DENIED,  # the family's memory (P-06): remember, forget
-    "calendar_own": _GUEST_DENIED,  # reading one's own calendar
-    "calendar_family": _row(_ALLOW, _ALLOW, _ASK, _ASK, _DENY),  # writing it
+    "info": _all_allowed(),
+    "timers": _all_allowed(),  # timers, and "stop" for a ringing alarm: guests too
+    "alarms": _guest_denied(),  # a family member's wake-up (M2-06): guests get timers only
+    "reminders": _guest_denied(),  # personal too (M2-07)
+    "lists": _guest_denied(),  # shared lists (M2-05)
+    "messages": _guest_denied(),  # between members
+    "memory": _guest_denied(),  # the family's memory (P-06): remember, forget
+    "calendar_own": _guest_denied(),  # reading one's own calendar
+    "calendar_family": _row(_ALLOW, _ALLOW, _APPROVAL, _APPROVAL, _DENY),  # writing it
     # Another member's calendar: "busy slots only" for parents and adults, denied until
     # M4 defines the tool that reads busy slots.
     "calendar_other": _row(_DENY, _DENY, _DENY, _DENY, _DENY),
     # Home automation (V2): "lights and music", "lights" for teens and children,
     # denied until V2's tools split the category.
-    "home": _ADULTS_ONLY,
-    "email": _ADULTS_ONLY,  # one's own (V2); a teen's, if a parent enables it: V2
-    "purchases": _row(_ASK, _ASK, _DENY, _DENY, _DENY),  # money, security: on the phone
+    "home": _adults_only(),
+    "email": _adults_only(),  # one's own (V2); a teen's, if a parent enables it: V2
+    "purchases": _row(_APPROVAL, _APPROVAL, _DENY, _DENY, _DENY),  # money, security: on the phone
     # "Stop everything", whoever speaks (M3-07). Lifting the pause is a parent's: M3-07
     # gives it its row.
-    "control": _ALL_ALLOWED,
+    "control": _all_allowed(),
 }
 
 # Irreversible actions of these categories need no confirmation. Forgetting a memory
