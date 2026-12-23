@@ -310,7 +310,7 @@ Decisions taken after the tickets' review (2026-12-11):
 - **The keyboard is a parent.** The `jarvis` commands decide as a fixed principal, `prf_keyboard`, with the parent role, and are logged under that id.
 - **One rule for an unidentified speaker:** `role(None)` is `parent` while no voiceprint exists, `guest` once one does. `jarvis talk`, the latency suite and tool-suite cases without `profile` keep running as a parent before enrolment.
 - **Profiles, permissions and plugins are changed by commands, never by tools.** The model cannot change a permission. The spec's last row changes accordingly.
-- **`action_log`:** (PR 3a: the registry's lines, `interrupted` at start, the retention, memory by id; PR 3b: the commands' lines and `jarvis log`)
+- **`action_log`:** (done: PR 3a #82, the registry's lines, `interrupted` at start, the retention, memory by id; PR 3b, the commands' lines and `jarvis log`)
   - What a line holds: every decision and every execution, with the profile id, the tool, the arguments (long text cut at 200 characters), the decision, the status, and a summary of the result.
   - Where it is written: in `submit` and `execute`, the path every call takes, including calls run after a yes or an approval, the erase calls of the commands, and "stop".
   - The `memory` category logs the fact's id, never its text: forgetting must not leave the fact in the log for a year. A `memory.remember` decision comes before the fact has an id, so its line leaves the text out; the execution line carries the new id.

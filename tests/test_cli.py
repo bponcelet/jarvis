@@ -363,3 +363,13 @@ def test_eval_wake_live_starts_the_session_with_each_phrase_twice(
     monkeypatch.setattr(devices, "query", device_table)
     assert main(["eval", "wake", "--live", "--minutes", "1"]) == 0
     assert seen["turns"] is None and seen["minutes"] == 1
+
+
+def test_log_shows_the_action_log(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _llm_config(isolated, monkeypatch)
+    assert main(["log", "--today"]) == 0
+    assert capsys.readouterr().out == "No action logged.\n"
+    assert main(["log", "everything"]) == 2
+    assert "log [--today] [--name <name>]" in capsys.readouterr().err

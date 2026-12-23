@@ -7,12 +7,14 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from jarvis.services.household import schema
 from jarvis.services.household.action_log import ActionLog
-from jarvis.services.household.store import Household
+from jarvis.services.household.store import Household, NewVoiceprint, ProfileError
 from jarvis.services.tool_hub.audit import ActionLogError
 
 NOW = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
@@ -116,7 +118,37 @@ def test_a_profile_s_lines_are_exported_and_erased_with_it() -> None:
     )
     assert [row["tool"] for row in home.export(found.id)["action_log"]] == ["t.x"]
     home.erase(found.id, tombstone=False)
-    assert [line.tool for line in home.action_log().lines()] == ["t.y"]
+    lines = home.action_log().lines()
+    assert [line.tool for line in lines] == ["command.profile.add", "t.y", "command.profile.erase"]
+    assert {line.profile_id for line in lines} == {"prf_keyboard"}  # the erase, by id only
+    assert lines[-1].arguments == {"profile_id": found.id, "tombstone": False}
+    assert lines[-1].status == "done"
+
+
+def test_an_erase_kept_as_a_tombstone_is_not_logged_done() -> None:
+    home = household()
+    found = home.add("Camille", "teen", "fr")
+    home.erase(found.id, tombstone=True)
+    erased = home.action_log().lines()[-1]
+    assert (erased.tool, erased.status) == ("command.profile.erase", "unverified")
+
+
+def test_an_erase_and_its_line_commit_together(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    found = home.add("Camille", "teen", "fr")
+    with home.engine.begin() as connection:  # the log refuses any new line
+        connection.exec_driver_sql(
+            "CREATE TRIGGER no_line BEFORE INSERT ON action_log BEGIN SELECT RAISE(ABORT, 'x'); END"
+        )
+    with pytest.raises(IntegrityError):
+        home.erase(found.id, tombstone=False)
+    assert [profile.id for profile in home.profiles()] == [found.id]  # nothing erased
+    home.close()
+
+
+def test_no_profile_is_named_like_the_keyboard() -> None:
+    with pytest.raises(ProfileError):
+        household().add("Keyboard", "adult", "fr")
 
 
 def test_a_line_that_cannot_be_written_raises_without_its_content(tmp_path: Path) -> None:
@@ -151,3 +183,47 @@ def test_a_write_waits_briefly_for_another_process_s_lock(tmp_path: Path) -> Non
     )
     assert len(home.action_log()) == 1
     home.close()
+
+
+def test_each_change_from_the_keyboard_is_one_line_with_ids_only() -> None:
+    home = household()
+    found = home.add("Camille", "teen", "fr")
+    home.rename("Camille", "Camila")
+    home.set_role(found.id, "adult")
+    home.set_permission("child", "lists", "denied")
+    home.set_permission("Camila", "home", "allowed")
+    home.reset_permission("child", "lists")
+    assert not home.reset_permission("child", "lists")  # nothing changed: no line
+    home.enrol(found.id, [NewVoiceprint(np.ones(4, np.float32), 5.0, 0.9)], model="m", keep=10)
+    lines = home.action_log().lines()
+    assert [(line.tool, line.arguments) for line in lines] == [
+        ("command.profile.add", {"profile_id": found.id, "role": "teen", "lang": "fr"}),
+        ("command.profile.rename", {"profile_id": found.id}),
+        ("command.profile.role", {"profile_id": found.id, "role": "adult"}),
+        ("command.permission.set", {"target": "child", "category": "lists", "level": "denied"}),
+        ("command.permission.set", {"target": found.id, "category": "home", "level": "allowed"}),
+        ("command.permission.reset", {"target": "child", "category": "lists"}),
+        ("command.voice.enrol", {"profile_id": found.id, "samples": 1, "reset": False}),
+    ]
+    assert {(line.profile_id, line.decision, line.status) for line in lines} == {
+        ("prf_keyboard", "allowed", "done")
+    }
+    assert "Cam" not in repr(lines)  # no name, old or new
+
+
+def test_a_change_and_its_line_commit_together(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    with home.engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE approval")
+        connection.exec_driver_sql("DROP TABLE action_log")
+    with pytest.raises(OperationalError):
+        home.add("Camille", "teen", "fr")
+    assert home.profiles() == []
+    home.close()
+
+
+def test_a_wildcard_name_matches_no_other_line() -> None:
+    home = household()
+    found = home.add("Camille", "teen", "fr")
+    assert home.action_log().lines(profile_id="prf_%", about=True) == []
+    assert len(home.action_log().lines(profile_id=found.id, about=True)) == 1

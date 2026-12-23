@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
             "eval",
             "profile",
             "permission",
+            "log",
             "enrol",
         ],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
@@ -59,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         "or compare two runs (eval compare a b); "
         "manage the household's profiles (profile add, list, rename, role, export, erase); "
         "change the permission table (permission set, reset, list); "
+        "show what Jarvis did or was asked (log [--today] [--name <name>]); "
         "record a member's voice (enrol <name>); "
         "talk is the same as run",
     )
@@ -82,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
     )
     parser.add_argument("--role", help="profile add: parent, adult, teen, child or guest")
+    parser.add_argument("--today", action="store_true", help="log: today's lines only")
+    parser.add_argument("--name", help="log: one member's lines only")
     parser.add_argument("--lang", help="profile add: the person's language (default: the first)")
     parser.add_argument(
         "--reset", action="store_true", help="enrol: drop the person's voiceprints and start over"
@@ -134,6 +138,13 @@ def main(argv: list[str] | None = None) -> int:
         from jarvis.services.household.commands import permission_command
 
         return permission_command(config, args.question)
+    if args.command == "log":
+        from jarvis.services.household.commands import log_command
+
+        if args.question:
+            print("jarvis: use `log [--today] [--name <name>]`", file=sys.stderr)
+            return 2
+        return log_command(config, today=args.today, name=args.name)
     if args.command == "enrol":
         return _enrol(config, args)
     return _talk(config)  # run, talk

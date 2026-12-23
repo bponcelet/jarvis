@@ -92,6 +92,14 @@ uv run jarvis permission list                       # the cells changed
 uv run jarvis permission reset child lists          # back to the table's cell
 ```
 
+A parent reads the action log: every decision and tool call, and every change made from the keyboard (M3-05):
+
+```powershell
+uv run jarvis log --today                           # what Jarvis did or was asked today
+uv run jarvis log --name Camille                    # a member's lines, and the keyboard's about them
+uv run jarvis log --name guest                      # the calls of voices no profile matched
+```
+
 "Stop everything" (`control`) cannot be changed, and a ringing alarm's "stop" is never refused. Restart Jarvis after closing a category for everyone, or opening one for a member: what Jarvis says it can do is written at start-up.
 
 Each member then records their voice once (M3-03), with Jarvis stopped: they read five sentences, and only their voiceprints are kept, never the audio. `profile list` shows whose voice is enrolled, and who must enrol again after a model change:

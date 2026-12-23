@@ -6,6 +6,7 @@
     jarvis profile role <name> <role>
     jarvis profile export <name or id>
     jarvis profile erase <name or id>
+    jarvis log [--today] [--name <name>]
 
 Messages are for the operator (English), not the family. Names are printed here, on the
 operator's console, and never logged.
@@ -21,16 +22,20 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from jarvis.backends.factory import speaker_model_id
 from jarvis.services.household import rights
+from jarvis.services.household.action_log import GUEST
 from jarvis.services.household.database import MigrationError, where
 from jarvis.services.household.store import Household, Profile, ProfileError
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
+from jarvis.services.policy.policy import KEYBOARD
+from jarvis.services.tool_hub.audit import ActionLogError, ActionRecorder
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
 
@@ -45,11 +50,15 @@ PERMISSION_USAGE = (
     "`permission reset <role|name> <category>` or `permission list`"
 )
 
-Plugins = Callable[[JarvisConfig], AbstractAsyncContextManager[ToolRegistry | None]]
+Plugins = Callable[
+    [JarvisConfig, ActionRecorder | None], AbstractAsyncContextManager[ToolRegistry | None]
+]
 
 
 @asynccontextmanager
-async def data_plugins(config: JarvisConfig) -> AsyncIterator[ToolRegistry | None]:
+async def data_plugins(
+    config: JarvisConfig, action_log: ActionRecorder | None = None
+) -> AsyncIterator[ToolRegistry | None]:
     """The plugins, started for their data only: maybe beside a running Jarvis, they
     restore, ring and report nothing (`data_only`). None if they cannot load."""
     from jarvis.services.tool_hub.plugin import PluginServices
@@ -61,7 +70,10 @@ async def data_plugins(config: JarvisConfig) -> AsyncIterator[ToolRegistry | Non
             # The table's `Policy`, without the cells a parent changed: export and erase
             # are hidden tools, decided on the table, and no cell blocks a person's data
             # rights (M3-05).
-            registry = ToolRegistry.load(PluginServices(config=config), host=host)
+            # Their calls are logged as the keyboard's (M3-05).
+            registry = ToolRegistry.load(
+                PluginServices(config=config), host=host, action_log=action_log
+            )
         except Exception as exc:  # reported per store: the rest of the command goes on
             print(f"jarvis: the plugins did not load ({type(exc).__name__})", file=sys.stderr)
             yield None
@@ -178,15 +190,30 @@ def _list(home: Household, out: TextIO, model: str) -> None:
 async def _export(
     profile: Profile, stores: _Stores, config: JarvisConfig, plugins: Plugins, out: TextIO
 ) -> int:
-    async with plugins(config) as registry:
+    async with plugins(config, stores.household.action_log()) as registry:
         data, report = await rights.export(
             profile, stores.with_plugins(registry), lang=profile.lang
         )
     _report(report, out)
+    # Logged before the file exists: an export the log cannot record is not written.
+    try:
+        stores.household.action_log().command(
+            "profile.export",
+            {"profile_id": profile.id},
+            status="done" if report.complete else "failed",
+            summary="" if report.complete else "incomplete: some stores could not export",
+        )
+    except ActionLogError as exc:
+        print(f"jarvis: {exc}; nothing exported, run it again", file=sys.stderr)
+        return 1
     stores.exports.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = stores.exports / f"{profile.id}-{stamp}.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as exc:
+        print(f"jarvis: the export could not be written ({type(exc).__name__})", file=sys.stderr)
+        return 1
     print(f"Exported to {path}", file=out)
     return 0 if report.complete else 1
 
@@ -208,7 +235,7 @@ async def _erase(
     if answer.replace("\ufeff", "").strip().casefold() not in ("y", "yes", "o", "oui"):
         print("Nothing erased.", file=out)
         return 1
-    async with plugins(config) as registry:
+    async with plugins(config, stores.household.action_log()) as registry:
         report = await rights.erase(profile, stores.with_plugins(registry), lang=profile.lang)
     _report(report, out)
     if not report.complete:
@@ -283,4 +310,69 @@ def permission_command(
         return 1
     finally:
         home.close()
+    return 0
+
+
+def log_command(
+    config: JarvisConfig,
+    *,
+    today: bool = False,
+    name: str | None = None,
+    out: TextIO | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    """`jarvis log`: the action log, for a parent at the keyboard (M3-05); the latest
+    500 lines, oldest first, in the household's time. `--name` takes a member (their
+    lines, and the keyboard's about them: kept after an erase, under their id),
+    `keyboard` or `guest`. Returns the exit code."""
+    out = out or sys.stdout  # the console now, not when this module was imported
+    try:
+        home, _ = Household.open(config.database.url.get_secret_value())
+    except MigrationError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    zone = ZoneInfo(config.household.timezone)
+    try:
+        profile_id = None
+        if name is not None:
+            wanted = name.strip().casefold()
+            found = home.find(name)
+            if wanted in ("keyboard", GUEST):
+                profile_id = KEYBOARD if wanted == "keyboard" else GUEST
+            elif found is not None:
+                profile_id = found.id
+            elif name.strip().startswith("prf_"):  # erased without a tombstone: its id
+                profile_id = name.strip()
+            else:
+                print("jarvis: no such profile", file=sys.stderr)
+                return 2
+        since = None
+        if today:
+            midnight = now().astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+            since = midnight.astimezone(UTC).isoformat(timespec="milliseconds")
+        about = profile_id not in (None, KEYBOARD, GUEST)
+        lines = home.action_log().lines(since=since, profile_id=profile_id, about=about)
+        names = {found.id: found.name or found.id for found in home.profiles(erased=True)}
+    except (SQLAlchemyError, sqlite3.Error) as exc:
+        print(f"jarvis: the database could not be used ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    finally:
+        home.close()
+    for line in lines:
+        when = datetime.fromisoformat(line.at).astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")
+        who = (
+            "keyboard"
+            if line.profile_id == KEYBOARD
+            else GUEST
+            if line.profile_id is None
+            else names.get(line.profile_id, line.profile_id)
+        )
+        arguments = json.dumps(line.arguments, ensure_ascii=False) if line.arguments else "-"
+        fields = (when, who, line.tool, line.decision, line.status, line.summary or "-", arguments)
+        print("  ".join(fields), file=out)
+    if not lines:
+        print("No action logged.", file=out)
     return 0

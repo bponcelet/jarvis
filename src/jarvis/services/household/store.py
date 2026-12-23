@@ -162,6 +162,9 @@ class Household:
                     created_at=created.created_at,
                 )
             )
+            self._log(
+                "profile.add", {"profile_id": created.id, "role": role, "lang": lang}, connection
+            )
         self._changed()
         return created
 
@@ -171,13 +174,13 @@ class Household:
         other = self.find(new_name)
         if other is not None and other.id != found.id:
             raise ProfileError("a profile already has this name")
-        self._set(found.id, name=new_name)
+        self._set(found.id, ("profile.rename", {"profile_id": found.id}), name=new_name)
         return self._active(found.id)
 
     def set_role(self, name_or_id: str, role: str) -> Profile:
         found = self._active(name_or_id)
         _role(role)
-        self._set(found.id, role=role)
+        self._set(found.id, ("profile.role", {"profile_id": found.id, "role": role}), role=role)
         self._changed()
         return self._active(found.id)
 
@@ -211,6 +214,8 @@ class Household:
                     role=role, profile_id=profile_id, category=category, level=level
                 )
             )
+            cell = {"target": role or profile_id, "category": category, "level": level}
+            self._log("permission.set", cell, connection)
         self._changed()
         return role or cast(str, profile_id)
 
@@ -221,6 +226,9 @@ class Household:
             removed = connection.execute(
                 _cell(role, profile_id, category, delete(schema.permission))
             ).rowcount
+            if removed:
+                cell = {"target": role or profile_id, "category": category}
+                self._log("permission.reset", cell, connection)
         if removed:
             self._changed()
         return bool(removed)
@@ -324,6 +332,8 @@ class Household:
             ]
             if len(ids) > keep:
                 connection.execute(delete(table).where(table.c.id.in_(ids[: len(ids) - keep])))
+            enrolled = {"profile_id": found.id, "samples": len(samples), "reset": reset}
+            self._log("voice.enrol", enrolled, connection)
         self._changed()
         return min(len(ids), keep)
 
@@ -381,6 +391,15 @@ class Household:
                 .where(schema.approval.c.answered_by == profile_id)
                 .values(answered_by="erased")
             )
+            # Under the keyboard's id: the erased profile's own lines are gone above. As a
+            # tombstone, some of its data is still to erase: not a whole erase yet.
+            self._action_log.command(
+                "profile.erase",
+                {"profile_id": profile_id, "tombstone": tombstone},
+                status="unverified" if tombstone else "done",
+                summary="some stores are still to erase" if tombstone else "",
+                connection=connection,
+            )
             row = schema.profile.c.id == profile_id
             if tombstone:
                 change = update(schema.profile).where(row).values(name=None, status="erased")
@@ -407,11 +426,18 @@ class Household:
             raise ProfileError("no such profile")
         return found
 
-    def _set(self, profile_id: str, **values: str) -> None:
+    def _set(self, profile_id: str, logged: tuple[str, dict[str, Any]], **values: str) -> None:
         with self._writing() as connection:
             connection.execute(
                 update(schema.profile).where(schema.profile.c.id == profile_id).values(**values)
             )
+            self._log(*logged, connection)
+
+    def _log(self, tool: str, arguments: dict[str, Any], connection: Connection) -> None:
+        """A change made from the keyboard, in its own transaction (M3-05): ids only.
+        Every method that changes the household is the `jarvis` commands' only; a change
+        from elsewhere (a voice, M3-07's resume) must log its own principal."""
+        self._action_log.command(tool, arguments, connection=connection)
 
     @staticmethod
     def _ensure_household(connection: Any) -> None:
@@ -619,6 +645,8 @@ def _name(name: str) -> str:
         raise ProfileError(f"a name has 1 to {NAME_MAX} characters")
     if name.casefold() in get_args(Role):  # `jarvis permission set child …` is the role's
         raise ProfileError("a name cannot be a role's")
+    if name.casefold() == "keyboard":  # `jarvis log` names the keyboard so
+        raise ProfileError("a name cannot be the keyboard's")
     return name
 
 
