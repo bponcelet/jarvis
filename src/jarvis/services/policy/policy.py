@@ -8,9 +8,10 @@ The role of a call: a member's comes fresh from their profile (`roles`, which ma
 at runtime), at decision and again at execution. A call with no profile uses the role
 the orchestrator set (`ToolCall.role`: a guest, or the less privileged of two close
 voices, M3-04), else the default role: the keyboard's, a parent. An id that is not a
-known profile (erased, or never one) is a guest. The table below holds only the
-categories the tools use so far. An irreversible action always needs a confirmation
-that comes from the interface, never from the model.
+known profile (erased, or never one) is a guest. The table below is the spec's, one row
+per category id (M3-05); a tool of a category it does not hold is denied. An
+irreversible action always needs a confirmation that comes from the interface, never
+from the model.
 """
 
 from __future__ import annotations
@@ -23,20 +24,44 @@ from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 
 __all__ = ["DEFAULT_PERMISSIONS", "NO_CONFIRMATION", "Policy", "Role"]
 
-_ALL_ALLOWED: dict[Role, Decision] = dict.fromkeys(
-    ("parent", "adult", "teen", "child", "guest"), Decision.ALLOWED
-)
-_GUEST_DENIED: dict[Role, Decision] = {**_ALL_ALLOWED, "guest": Decision.DENIED}
+_ALLOW, _ASK, _DENY = Decision.ALLOWED, Decision.NEEDS_APPROVAL, Decision.DENIED
 
-# Rows of the permission table of the technical spec (section 7) used so far.
+
+def _row(
+    parent: Decision, adult: Decision, teen: Decision, child: Decision, guest: Decision
+) -> dict[Role, Decision]:
+    return {"parent": parent, "adult": adult, "teen": teen, "child": child, "guest": guest}
+
+
+_ALL_ALLOWED: dict[Role, Decision] = _row(_ALLOW, _ALLOW, _ALLOW, _ALLOW, _ALLOW)
+_GUEST_DENIED: dict[Role, Decision] = _row(_ALLOW, _ALLOW, _ALLOW, _ALLOW, _DENY)
+_ADULTS_ONLY: dict[Role, Decision] = _row(_ALLOW, _ALLOW, _DENY, _DENY, _DENY)
+
+# The permission table of the technical spec (section 7), by category id (M3-05).
+# Cells that are not plain allowed, approval or denied map as the ticket says, until
+# their tools exist.
 DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
-    "info": _ALL_ALLOWED,  # questions, web search, weather, time (child filtering: M3)
-    "timers": _ALL_ALLOWED,  # timers, and "stop" for a ringing alarm
-    "reminders": _GUEST_DENIED,  # personal too (M2-07)
+    # Questions, web search, weather, time. A child's: allowed, with M3-09's filter.
+    "info": _ALL_ALLOWED,
+    "timers": _ALL_ALLOWED,  # timers, and "stop" for a ringing alarm: guests too
     "alarms": _GUEST_DENIED,  # a family member's wake-up (M2-06): guests get timers only
-    "lists": _GUEST_DENIED,  # shared lists (M2-05): guests get timers only
-    "messages": _GUEST_DENIED,
+    "reminders": _GUEST_DENIED,  # personal too (M2-07)
+    "lists": _GUEST_DENIED,  # shared lists (M2-05)
+    "messages": _GUEST_DENIED,  # between members
     "memory": _GUEST_DENIED,  # the family's memory (P-06): remember, forget
+    "calendar_own": _GUEST_DENIED,  # reading one's own calendar
+    "calendar_family": _row(_ALLOW, _ALLOW, _ASK, _ASK, _DENY),  # writing it
+    # Another member's calendar: "busy slots only" for parents and adults, denied until
+    # M4 defines the tool that reads busy slots.
+    "calendar_other": _row(_DENY, _DENY, _DENY, _DENY, _DENY),
+    # Home automation (V2): "lights and music", "lights" for teens and children,
+    # denied until V2's tools split the category.
+    "home": _ADULTS_ONLY,
+    "email": _ADULTS_ONLY,  # one's own (V2); a teen's, if a parent enables it: V2
+    "purchases": _row(_ASK, _ASK, _DENY, _DENY, _DENY),  # money, security: on the phone
+    # "Stop everything", whoever speaks (M3-07). Lifting the pause is a parent's: M3-07
+    # gives it its row.
+    "control": _ALL_ALLOWED,
 }
 
 # Irreversible actions of these categories need no confirmation. Forgetting a memory
