@@ -13,6 +13,7 @@ content.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -180,8 +181,9 @@ class ActionLog:
                     with connection.begin():
                         return write(connection)
                 finally:
-                    if raw is not None:
-                        raw.execute(f"PRAGMA busy_timeout={DEFAULT_WAIT_MS}")
+                    if raw is not None:  # never makes a written line read as not written
+                        with contextlib.suppress(sqlite3.Error):
+                            raw.execute(f"PRAGMA busy_timeout={DEFAULT_WAIT_MS}")
         except (SQLAlchemyError, sqlite3.Error) as exc:
             log.warning("action log: %s failed (%s)", what, type(exc).__name__)
             raise ActionLogError(f"the action log could not {what} ({type(exc).__name__})") from exc
