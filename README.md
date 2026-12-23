@@ -83,6 +83,15 @@ uv run jarvis profile export Camille               # everything about the person
 uv run jarvis profile erase Camille                # asks first; reports each store; also deletes the exports
 ```
 
+A parent changes the permission table (technical spec, section 7) for a role or for one member, by category; a running Jarvis applies it to its next decision (M3-05):
+
+```powershell
+uv run jarvis permission set child lists denied     # levels: allowed, approval, denied
+uv run jarvis permission set Camille home allowed   # one member: prevails over their role's cell
+uv run jarvis permission list                       # the cells changed
+uv run jarvis permission reset child lists          # back to the table's cell
+```
+
 Each member then records their voice once (M3-03), with Jarvis stopped: they read five sentences, and only their voiceprints are kept, never the audio. `profile list` shows whose voice is enrolled, and who must enrol again after a model change:
 
 ```powershell

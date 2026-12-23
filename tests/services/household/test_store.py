@@ -13,6 +13,8 @@ from sqlalchemy.exc import OperationalError
 from jarvis.services.household import schema
 from jarvis.services.household.store import Household, ProfileError
 from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.manifest import ToolManifest
+from jarvis.shared.events import Decision, ToolCall
 
 
 def household() -> Household:
@@ -187,3 +189,64 @@ def test_a_write_holds_the_write_lock_from_its_start(
     finally:
         home.close()
     assert locked == [True]
+
+
+# --- Permissions (M3-05) ---------------------------------------------------------------
+
+
+def test_a_cell_is_set_replaced_listed_and_reset() -> None:
+    home = household()
+    camille = home.add("Camille", "teen", "fr")
+    assert home.set_permission("child", "lists", "denied") == "child"
+    assert home.set_permission("Camille", "home", "allowed") == camille.id
+    home.set_permission("child", "lists", "approval")  # replaced, not added
+    assert home.changed_permissions() == [
+        ("Camille", "home", "allowed"),
+        ("child", "lists", "approval"),
+    ]
+    assert home.reset_permission("child", "lists") and not home.reset_permission("child", "lists")
+    assert home.changed_permissions() == [("Camille", "home", "allowed")]
+
+
+@pytest.mark.parametrize(
+    ("target", "category", "level", "message"),
+    [
+        ("child", "teleportation", "denied", "the category is one of"),
+        ("child", "lists", "maybe", "the level is one of"),
+        ("Nobody", "lists", "denied", "no such profile"),
+    ],
+)
+def test_a_bad_cell_is_refused(target: str, category: str, level: str, message: str) -> None:
+    with pytest.raises(ProfileError, match=message):
+        household().set_permission(target, category, level)
+
+
+def test_a_cell_changed_by_another_process_applies_to_the_next_decision(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    running, _ = Household.open(url)  # Jarvis
+    command, _ = Household.open(url)  # `jarvis permission set`, another connection
+    try:
+        kid = command.add("Eta", "child", "fr")
+        policy = Policy(roles=running.roles(), overrides=running.permissions())
+        lists = ToolManifest.model_validate(
+            {"name": "list.add", "description": "x", "category": "lists",
+             "side_effect": "reversible", "parameters": {"type": "object",
+             "properties": {"item": {"type": "string"}}, "required": ["item"]}}
+        )  # fmt: skip
+        request = ToolCall(conversation_id="c", profile_id=kid.id, tool="list.add", lang="fr")
+        assert policy.decide(request, lists).decision is Decision.ALLOWED
+        command.set_permission("child", "lists", "denied")
+        assert policy.decide(request, lists).decision is Decision.DENIED
+        command.reset_permission("child", "lists")
+        assert policy.decide(request, lists).decision is Decision.ALLOWED
+    finally:
+        running.close()
+        command.close()
+
+
+def test_erasing_a_profile_removes_its_cells() -> None:
+    home = household()
+    camille = home.add("Camille", "teen", "fr")
+    home.set_permission(camille.id, "home", "allowed")
+    home.erase(camille.id, tombstone=False)
+    assert home.changed_permissions() == []

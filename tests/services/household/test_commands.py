@@ -210,3 +210,26 @@ async def test_the_list_says_whose_voice_is_enrolled_and_who_must_enrol_again(
     assert "Alpha  (voice: 5 samples)" in listed
     assert "Beta  (voice: enrol again (another model))" in listed
     assert "Gamma  (voice: not enrolled)" in listed
+
+
+# --- jarvis permission (M3-05) -------------------------------------------------------
+
+
+def test_permission_set_list_and_reset(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = configuration(tmp_path)
+    out = io.StringIO()
+    assert commands.permission_command(config, ["set", "child", "lists", "denied"], out=out) == 0
+    assert commands.permission_command(config, ["list"], out=out) == 0
+    assert commands.permission_command(config, ["reset", "child", "lists"], out=out) == 0
+    assert commands.permission_command(config, ["list"], out=out) == 0
+    lines = out.getvalue().splitlines()
+    assert lines == [
+        "child: lists is now denied",
+        "child  lists  denied",
+        "child: lists is back to the table's",
+        "No change to the permission table.",
+    ]
+    assert commands.permission_command(config, ["set", "child", "lists"], out=out) == 2
+    assert "permission set <role|name>" in capsys.readouterr().err
+    assert commands.permission_command(config, ["set", "child", "magic", "denied"], out=out) == 2
+    assert "the category is one of" in capsys.readouterr().err

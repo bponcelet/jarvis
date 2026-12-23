@@ -147,7 +147,7 @@ async def run_jarvis(
         # is used at the next decision (M3-01).
         return ToolRegistry.load(
             services,
-            policy=Policy(roles=ready.household.roles()),
+            policy=Policy(roles=ready.household.roles(), overrides=ready.household.permissions()),
             embedder=engines.embedder,
             max_per_turn=config.tools.max_per_turn,
         )

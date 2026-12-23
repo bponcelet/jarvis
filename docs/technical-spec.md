@@ -233,7 +233,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 
 Every tool call goes through the `policy` service, which answers allowed, needs approval, or denied. The model is offered the same tools whoever speaks, those some role may use (M3-04): a list per role would break the prompt cache at each change of speaker, and a guest asking for a denied tool must reach the decision, which asks "qui me parle ?". Each call is decided for the speaker's role, and the decision is checked again at execution time: a model error or manipulation is never enough to trigger an action.
 
-**Default permissions** (editable by a parent)
+**Default permissions** (a parent changes a cell for a role or for one member with `jarvis permission set <role|name> <category> allowed|approval|denied`; a member's cell prevails over their role's, and a running Jarvis applies the change to its next decision; an unreadable table denies every call)
 
 | Tool category (id) | Parent | Adult | Teen | Child | Guest |
 | --- | --- | --- | --- | --- | --- |

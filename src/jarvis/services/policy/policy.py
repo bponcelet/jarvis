@@ -16,13 +16,14 @@ from the model.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import get_args
 
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 
-__all__ = ["DEFAULT_PERMISSIONS", "NO_CONFIRMATION", "Policy", "Role"]
+__all__ = ["DEFAULT_PERMISSIONS", "LEVELS", "NO_CONFIRMATION", "Overrides", "Policy", "Role"]
 
 _ALLOW, _APPROVAL, _DENY = Decision.ALLOWED, Decision.NEEDS_APPROVAL, Decision.DENIED
 
@@ -79,9 +80,29 @@ DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
 # (technical spec, section 7; ticket P-06).
 NO_CONFIRMATION = frozenset({"memory"})
 
+# The levels a parent sets a cell to (`jarvis permission set`, M3-05).
+LEVELS: Mapping[str, Decision] = {
+    "allowed": Decision.ALLOWED,
+    "approval": Decision.NEEDS_APPROVAL,
+    "denied": Decision.DENIED,
+}
+
+
+@dataclass(frozen=True)
+class Overrides:
+    """Cells a parent changed (`jarvis permission set`, M3-05), by (role, category) and
+    by (profile id, category). A profile's prevails over its role's, which prevails
+    over the table."""
+
+    roles: Mapping[tuple[Role, str], Decision] = field(default_factory=dict)
+    profiles: Mapping[tuple[str, str], Decision] = field(default_factory=dict)
+
 
 class Policy:
-    """`roles`: profile id -> role, read at each decision (it may change at runtime)."""
+    """`roles`: profile id -> role, read at each decision (it may change at runtime).
+    `overrides`: the cells a parent changed, read at each decision too, so that a
+    change applies to the next one without a restart; None from it (the database is
+    unreadable) denies every call."""
 
     def __init__(
         self,
@@ -89,10 +110,12 @@ class Policy:
         roles: Mapping[str, Role] | None = None,
         default_role: Role = "parent",
         permissions: Mapping[str, Mapping[Role, Decision]] = DEFAULT_PERMISSIONS,
+        overrides: Callable[[], Overrides | None] | None = None,
     ) -> None:
         self._roles = roles if roles is not None else {}
         self._default_role = default_role
         self._permissions = permissions
+        self._overrides = overrides
 
     def role(self, profile_id: str | None, fallback: Role | None = None) -> Role:
         """The role of a call: the profile's if there is one (an unknown id is a guest),
@@ -102,7 +125,12 @@ class Policy:
         return self._roles.get(profile_id, "guest")
 
     def decide(self, call: ToolCall, tool: ToolManifest) -> ActionDecision:
-        decision, reason = self._decide(tool, self.role(call.profile_id, call.role))
+        overrides = self._overrides() if self._overrides is not None else Overrides()
+        role = self.role(call.profile_id, call.role)
+        if overrides is None:
+            decision, reason = Decision.DENIED, "permissions unreadable"
+        else:
+            decision, reason = self._decide(tool, role, overrides, call.profile_id)
         return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
 
     def offers(self, tool: ToolManifest) -> bool:
@@ -110,14 +138,36 @@ class Policy:
         it. The offer is the same for every role (M3-04, Ben's decision; ADR 0004 amended
         2026-12-16): a tool list per role would break the prompt cache at each change of
         speaker, and a guest asking for a denied tool must reach `decide`, which leads to
-        "qui me parle ?". `decide` still judges every call, again at execution."""
-        return any(self._decide(tool, role)[0] is not Decision.DENIED for role in get_args(Role))
+        "qui me parle ?". `decide` still judges every call, again at execution. A cell a
+        parent opened for one member counts too."""
+        overrides = self._overrides() if self._overrides is not None else Overrides()
+        if overrides is None:
+            return False
+        if any(
+            self._decide(tool, role, overrides)[0] is not Decision.DENIED for role in get_args(Role)
+        ):
+            return True
+        return any(
+            self._decide(tool, self.role(profile_id), overrides, profile_id)[0]
+            is not Decision.DENIED
+            for profile_id, category in overrides.profiles
+            if category == tool.category
+        )
 
-    def _decide(self, tool: ToolManifest, role: Role) -> tuple[Decision, str]:
+    def _decide(
+        self,
+        tool: ToolManifest,
+        role: Role,
+        overrides: Overrides,
+        profile_id: str | None = None,
+    ) -> tuple[Decision, str]:
         row = self._permissions.get(tool.category)
         if row is None:
             return Decision.DENIED, f"unknown category {tool.category!r}"
         decision = row.get(role, Decision.DENIED)
+        decision = overrides.roles.get((role, tool.category), decision)
+        if profile_id is not None:
+            decision = overrides.profiles.get((profile_id, tool.category), decision)
         if (
             decision is Decision.ALLOWED
             and tool.side_effect == "irreversible"
