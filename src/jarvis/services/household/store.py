@@ -484,6 +484,10 @@ class LiveRoles(_Live[dict[str, Role]], Mapping[str, Role]):
         ).all()
         return {row.id: cast(Role, row.role) for row in rows}
 
+    def current(self) -> dict[str, Role] | None:
+        """Every role, read at once (`policy.CurrentRoles`); None while unreadable."""
+        return self._fresh()
+
     def __getitem__(self, profile_id: str) -> Role:
         roles = self._fresh()
         if roles is None:

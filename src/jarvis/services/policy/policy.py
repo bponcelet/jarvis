@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import get_args
+from typing import Protocol, get_args, runtime_checkable
 
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
@@ -100,6 +100,14 @@ LEVELS: Mapping[str, Decision] = {
 }
 
 
+@runtime_checkable
+class CurrentRoles(Protocol):
+    """Live roles that can be read whole, at once (`household.store.LiveRoles`): None
+    while unreadable. Reading them key by key could see two states of the database."""
+
+    def current(self) -> Mapping[str, Role] | None: ...
+
+
 @dataclass(frozen=True)
 class Overrides:
     """Cells a parent changed (`jarvis permission set`, M3-05), by (role, category) and
@@ -143,10 +151,13 @@ class Policy:
         """The cells a parent changed, read once for a whole tool list (`offers`), with
         the roles of the members who have one. None: unreadable."""
         cells = self._overrides() if self._overrides is not None else Overrides()
-        if not cells or not cells.profiles:
+        if cells is None or not cells.profiles:
+            return cells
+        roles = self._roles.current() if isinstance(self._roles, CurrentRoles) else self._roles
+        if not roles:  # unreadable (or nobody): no member's own cell applies
             return cells
         ids = {profile_id for profile_id, _ in cells.profiles}
-        return replace(cells, members={i: self._roles[i] for i in ids if i in self._roles})
+        return replace(cells, members={i: roles[i] for i in ids if i in roles})
 
     def decide(self, call: ToolCall, tool: ToolManifest) -> ActionDecision:
         # Jarvis's own calls (stop, export, erase: hidden tools) are decided on the table
@@ -154,6 +165,8 @@ class Policy:
         # data rights.
         overrides = Overrides() if tool.hidden else self.snapshot()
         role = self.role(call.profile_id, call.role)
+        if overrides is not None and call.profile_id is not None:
+            role = overrides.members.get(call.profile_id, role)  # as its cell was read
         if overrides is None:
             decision, reason = Decision.DENIED, "permissions unreadable"
         else:

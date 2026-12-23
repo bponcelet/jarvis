@@ -9,7 +9,7 @@ import pytest
 
 from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Overrides, Policy
 from jarvis.services.tool_hub.manifest import ToolManifest, load_manifests
-from jarvis.shared.events import Decision, ToolCall
+from jarvis.shared.events import Decision, Role, ToolCall
 
 PARAMETERS = {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]}
 
@@ -209,3 +209,30 @@ def test_a_cell_stored_for_a_fixed_category_is_ignored() -> None:
     for profile_id in ("prf_one", "kid"):
         expected = DEFAULT_PERMISSIONS["control"][policy.role(profile_id)]
         assert policy.decide(call(profile_id), tool("control")).decision is expected
+
+
+def test_a_fixed_category_stays_offered_whatever_the_cells() -> None:
+    roles = ("parent", "adult", "teen", "child", "guest")
+    cells = Overrides(roles={(role, "control"): Decision.DENIED for role in roles})
+    assert Policy(overrides=lambda: cells).offers(tool("control"))
+
+
+def test_a_cell_for_an_unknown_id_offers_nothing() -> None:
+    cells = Overrides(profiles={("prf_gone", "calendar_other"): Decision.ALLOWED})
+    assert not Policy(roles={"prf_one": "parent"}, overrides=lambda: cells).offers(
+        tool("calendar_other")
+    )
+
+
+class _Unreadable(dict[str, Role]):
+    """Roles that are unreadable when read whole, though a key still reads (a race)."""
+
+    def current(self) -> None:
+        return None
+
+
+def test_roles_unreadable_when_read_whole_give_no_member_its_cell() -> None:
+    cells = Overrides(profiles={("prf_one", "calendar_other"): Decision.ALLOWED})
+    policy = Policy(roles=_Unreadable(prf_one="parent"), overrides=lambda: cells)
+    assert policy.decide(call("prf_one"), tool("calendar_other")).decision is Decision.DENIED
+    assert not policy.offers(tool("calendar_other"))

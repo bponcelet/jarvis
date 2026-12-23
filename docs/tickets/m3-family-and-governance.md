@@ -381,6 +381,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - pending confirmations and approvals, which become denied;
   - running tool calls, which are cancelled.
 
+  "Stop everything" must never be refused: a `control` tool is hidden, or `policy` skips its "permissions unreadable" denial (a non-hidden `control` tool is denied while the permission table cannot be read; review of M3-05 PR 2).
+
   A call cancelled mid-flight has an unknown effect. It is logged `interrupted`, its envelope status is `unverified` (AGENTS rule 8), and Jarvis does not say it was undone.
 - **What it pauses:** Jarvis's own initiatives (spontaneous messages, and routines from M4). None exists yet, so the pause is tested against a fake initiative. Alarms and reminders the family set keep ringing: someone asked for them (Ben's decision).
 - **Lifting the pause:** a parent says "Jarvis, reprends". The voice must be identified as a parent's. A short "reprends" goes through "qui me parle ?" (M3-04), and is refused unless the answer is a parent's voice. `jarvis resume` on the keyboard also works.
