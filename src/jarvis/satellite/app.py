@@ -187,5 +187,6 @@ async def run_jarvis(
         min_confidence=config.stt.min_confidence,
         conversation_settings=config.conversation,
         speaker_settings=config.speaker_id,
+        names=lambda: {p.id: p.name for p in ready.household.profiles() if p.name},
         identify=identify,
     )

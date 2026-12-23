@@ -141,6 +141,7 @@ class Harness:
         confidence: float = 1.0,
         min_confidence: float = 0.0,
         identify: Any = None,
+        names: Any = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -175,6 +176,7 @@ class Harness:
                 timezone=timezone,
                 min_confidence=min_confidence,
                 identify=identify,
+                names=names,
             )
         )
         self.played: list[np.ndarray] = []
@@ -1837,12 +1839,26 @@ OTHER = Identity(Outcome.RECOGNISED, "prf_b", "adult", 0.8, vector=voice(1), spe
 CLOSE_TWO = Identity(Outcome.CLOSE, None, "adult", 0.8, vector=voice(0), speech_s=2.0)
 BRIEF = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.8, vector=voice(0), speech_s=1.2)
 TOO_SHORT_ASK = Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=0.6)
+# A request close to two members (a "guest" member: denied, so asked), then a third
+# member whose voice passes against the request's, but who is not one of the two.
+CLOSE_ASK = Identity(
+    Outcome.CLOSE, None, "guest", 0.8, vector=voice(0), speech_s=2.0, close=("prf_a", "prf_c")
+)
+SIBLING = Identity(Outcome.RECOGNISED, "prf_b", "adult", 0.8, vector=voice(0), speech_s=2.0)
+NAMES = {"prf_a": "Camille", "prf_b": "Alpha", "prf_c": "Beta"}
 REMEMBER = "Retiens que le chien a peur de l'orage."
 ANSWER = "C'est Camille qui parle."
+NOTED = "C'est noté : le chien a peur de l'orage."
 
 
-async def asked_then_answered(*voices: Identity, answers: int = 1) -> tuple[Harness, FactStore]:
-    """A request denied to a voice not identified, then `answers` replies to the question."""
+async def asked_then_answered(
+    *voices: Identity,
+    answers: Sequence[str] = (ANSWER,),
+    settings: AudioSettings = SETTINGS,
+    wait: float = 0.0,
+    turn_log: TurnLog | None = None,
+) -> tuple[Harness, FactStore]:
+    """A request denied to a voice not identified, then `answers`, one turn each."""
     memory = FactStore(":memory:")
     harness = Harness(
         llm=FakeLLM("le chien a peur de l'orage"),
@@ -1850,11 +1866,15 @@ async def asked_then_answered(*voices: Identity, answers: int = 1) -> tuple[Harn
         tools=True,
         memory=memory,
         identify=speakers(*voices),
+        names=lambda: NAMES,
+        settings=settings,
+        turn_log=turn_log,
     )
     await harness.ask()
-    await harness.play(100)
-    harness.transcriber.text = ANSWER
-    for _ in range(answers):
+    await harness.play(300)
+    for answer in answers:
+        await asyncio.sleep(wait)
+        harness.transcriber.text = answer
         await harness.ask()
         await harness.play(300)
     await harness.quit()
@@ -1872,70 +1892,72 @@ NOT_RECOGNISED = t("speaker.not_recognised", "fr")
 
 async def test_the_requester_s_voice_answering_who_is_speaking_runs_the_request() -> None:
     harness, memory = await asked_then_answered(REQUESTER, SAME)
-    assert said(harness).startswith(WHO)
+    assert said(harness).startswith(WHO) and said(harness).endswith(NOTED)
     assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
-    assert said(harness).endswith("C'est noté : le chien a peur de l'orage.")
 
 
-async def test_another_member_answering_for_the_requester_is_refused() -> None:
-    harness, memory = await asked_then_answered(REQUESTER, OTHER)
-    assert said(harness) == f"{WHO} {NOT_RECOGNISED}"
-    assert memory.all() == []
+async def test_another_member_giving_the_requester_s_name_is_refused(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness, memory = await asked_then_answered(REQUESTER, OTHER, turn_log=turns)
+    assert said(harness) == f"{WHO} {NOT_RECOGNISED}" and memory.all() == []
+    # The answer says a name: it is the speaker's turn, which their erasure reaches.
+    assert [turn.kind for turn in turns.of_person("prf_b")] == ["who"]
 
 
-async def test_a_close_voice_answering_is_refused() -> None:
+async def test_another_member_giving_their_own_name_is_refused() -> None:
+    harness, memory = await asked_then_answered(
+        REQUESTER, OTHER, answers=["C'est Alpha qui parle."]
+    )
+    assert said(harness) == f"{WHO} {NOT_RECOGNISED}" and memory.all() == []
+
+
+async def test_close_voices_answering_are_refused() -> None:
     harness, memory = await asked_then_answered(REQUESTER, CLOSE_TWO)
     assert said(harness).endswith(NOT_RECOGNISED) and memory.all() == []
 
 
+async def test_a_request_close_to_two_members_is_answered_by_one_of_them_only() -> None:
+    harness, memory = await asked_then_answered(
+        CLOSE_ASK, SIBLING, answers=["C'est Alpha qui parle."]
+    )
+    assert said(harness).endswith(NOT_RECOGNISED) and memory.all() == []
+    harness, memory = await asked_then_answered(CLOSE_ASK, SAME)
+    assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
+
+
 async def test_a_short_answer_is_asked_again_once() -> None:
-    harness, memory = await asked_then_answered(REQUESTER, BRIEF, SAME, answers=2)
+    harness, memory = await asked_then_answered(REQUESTER, BRIEF, SAME, answers=[ANSWER] * 2)
     assert said(harness).startswith(f"{WHO} {WHO_AGAIN}")
     assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
 
 
 async def test_two_short_answers_are_refused() -> None:
-    harness, memory = await asked_then_answered(REQUESTER, BRIEF, BRIEF, answers=2)
+    harness, memory = await asked_then_answered(REQUESTER, BRIEF, BRIEF, answers=[ANSWER] * 2)
     assert said(harness).endswith(NOT_RECOGNISED) and memory.all() == []
 
 
-async def test_after_a_request_too_short_to_embed_the_voice_alone_decides() -> None:
-    # Nothing to compare the answer with: a recognised member is taken at their word.
+async def test_after_a_request_too_short_to_embed_the_named_voice_decides() -> None:
+    # Nothing to compare the answer with: the member named, recognised, is taken.
     _harness, memory = await asked_then_answered(TOO_SHORT_ASK, SAME)
     assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
 
 
-async def test_without_an_answer_in_the_window_the_next_turn_is_a_request() -> None:
-    memory = FactStore(":memory:")
-    harness = Harness(
-        llm=FakeLLM("le chien a peur de l'orage"),
-        heard=REMEMBER,
-        tools=True,
-        memory=memory,
-        identify=speakers(REQUESTER, SAME),
-        settings=NO_WINDOW,
+async def test_an_answer_naming_nobody_is_a_request_of_its_own() -> None:
+    # "Quel temps demain ?" from someone else is not taken as the answer: the request
+    # waiting is dropped, not run as theirs.
+    harness, memory = await asked_then_answered(
+        REQUESTER, SAME, answers=["Raconte-moi une blague."]
     )
-    await harness.ask()
-    await harness.play(100)
-    harness.transcriber.text = ANSWER
-    await harness.ask()
-    await harness.play(100)
-    await harness.quit()
-    assert memory.all() == []  # not the answer: the request was not run again
-    assert NOT_RECOGNISED not in said(harness)
+    assert memory.all() == [] and NOT_RECOGNISED not in said(harness)
+    assert harness.llm.requests[-1][-1].content.endswith("Raconte-moi une blague.")
 
 
-async def test_a_request_after_the_window_closed_is_asked_about_again() -> None:
-    harness = Harness(
-        llm=FakeLLM("le chien a peur de l'orage"),
-        heard=REMEMBER,
-        tools=True,
-        memory=FactStore(":memory:"),
-        identify=speakers(REQUESTER, REQUESTER),
-        settings=NO_WINDOW,
-    )
-    for _ in range(2):
-        await harness.ask()
-        await harness.play(300)
-    await harness.quit()
-    assert said(harness) == f"{WHO} {WHO}"
+async def test_without_a_window_to_answer_in_nothing_is_asked() -> None:
+    harness, _memory = await asked_then_answered(REQUESTER, answers=[], settings=NO_WINDOW)
+    assert WHO not in said(harness) and t("tool.denied", "fr") in said(harness)
+
+
+async def test_an_answer_after_the_window_closed_is_a_request_of_its_own() -> None:
+    short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
+    harness, memory = await asked_then_answered(REQUESTER, SAME, settings=short_window, wait=0.2)
+    assert said(harness).startswith(WHO) and memory.all() == []

@@ -21,7 +21,9 @@ import asyncio
 import enum
 import logging
 import math
+import re
 import threading
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
@@ -60,6 +62,7 @@ class Identity:
     confidence: float  # the best profile's score, clamped to [0, 1]; 0 when not measured
     vector: npt.NDArray[np.float32] | None = field(default=None, repr=False, compare=False)
     speech_s: float = 0.0  # the speech the voice activity detector heard in the turn
+    close: tuple[str, ...] = ()  # CLOSE: the profiles within the margin, the best first
 
     def same_voice(self, other: npt.NDArray[np.float32] | None, threshold: float) -> bool:
         """Whether this turn's voice passes `threshold` against `other`, another turn's
@@ -96,12 +99,32 @@ def decide(
     if best < threshold:
         return Identity(Outcome.UNKNOWN, None, "guest", clamp(best))
     close = [
-        role for profile, role, value in valid if profile != best_id and best - value <= margin
+        (profile, role)
+        for profile, role, value in valid
+        if profile != best_id and best - value <= margin
     ]
     if close:
-        role = min([best_role, *close], key=ROLES_BY_PRIVILEGE.index)
-        return Identity(Outcome.CLOSE, None, role, clamp(best))
+        role = min([best_role, *(role for _, role in close)], key=ROLES_BY_PRIVILEGE.index)
+        ids = (best_id, *sorted(profile for profile, _ in close))
+        return Identity(Outcome.CLOSE, None, role, clamp(best), close=ids)
     return Identity(Outcome.RECOGNISED, best_id, best_role, clamp(best))
+
+
+def named(text: str, names: Mapping[str, str]) -> str | None:
+    """The profile whose name `text` says, as a whole word, case and accents aside;
+    None when it says none, or more than one (M3-04: the answer to "qui me parle ?")."""
+    said = _plain(text)
+    found = {
+        profile_id
+        for profile_id, name in names.items()
+        if (plain := _plain(name).strip()) and re.search(rf"(?<!\w){re.escape(plain)}(?!\w)", said)
+    }
+    return found.pop() if len(found) == 1 else None
+
+
+def _plain(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 Voices = Callable[[], HouseholdVoices | None]  # None: unreadable

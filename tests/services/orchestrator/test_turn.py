@@ -29,7 +29,7 @@ from jarvis.services.tool_hub.plugin import (
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import ChatMessage, LLMDelta, ToolCallRequest, ToolSpec
-from jarvis.shared.events import ToolStatus
+from jarvis.shared.events import Decision, ToolStatus
 from jarvis.shared.i18n import mentions, t
 
 ARGS = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
@@ -1069,3 +1069,33 @@ async def test_a_guest_identified_as_such_is_refused_without_the_question() -> N
     spoken = "".join(await said(current, "Retiens que le chien a peur de l'orage."))
     assert spoken.strip() == t("tool.denied", "fr")
     assert not current.asked_who
+
+
+async def test_a_round_that_did_something_does_not_ask_who_is_speaking() -> None:
+    # Asked, the request would run again once answered and set the timer twice: the
+    # denied call is refused instead, and the timer said.
+    roles = ("parent", "adult", "teen", "child", "guest")
+    guest_denied = {
+        "timers": dict.fromkeys(roles, Decision.ALLOWED),
+        "info": {**dict.fromkeys(roles, Decision.ALLOWED), "guest": Decision.DENIED},
+    }
+    tools = ToolRegistry(Policy(permissions=guest_denied), [(PLUGIN, handlers())])
+    both = [
+        ToolCallRequest(id="c0", name="timer_start", arguments={"q": "5 min"}),
+        ToolCallRequest(id="c1", name="time_now", arguments={"q": "now"}),
+    ]
+    llm = ScriptedLLM(
+        [*(LLMDelta(tool_call=r) for r in both), LLMDelta(finish_reason="tool_calls")],
+        text("Voilà."),
+    )
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        role="guest",
+        ask_who=True,
+    )
+    spoken = " ".join(await said(current, "Un minuteur de 5 minutes et l'heure"))
+    assert not current.asked_who and t("speaker.who", "fr") not in spoken
+    assert "Minuteur lancé." in spoken and t("tool.denied", "fr") in spoken
