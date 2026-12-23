@@ -25,7 +25,13 @@ from ulid import ULID
 
 from jarvis.services.household import schema
 from jarvis.services.household.database import Migrated, migrate, open_engine
-from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, LEVELS, Overrides, Role
+from jarvis.services.policy.policy import (
+    DEFAULT_PERMISSIONS,
+    FIXED_CATEGORIES,
+    LEVELS,
+    Overrides,
+    Role,
+)
 from jarvis.shared.events import Decision
 
 log = logging.getLogger(__name__)
@@ -208,7 +214,8 @@ class Household:
             removed = connection.execute(
                 _cell(role, profile_id, category, delete(schema.permission))
             ).rowcount
-        self._changed()
+        if removed:
+            self._changed()
         return bool(removed)
 
     def changed_permissions(self) -> list[tuple[str, str, str]]:
@@ -231,8 +238,10 @@ class Household:
     def _target(self, target: str, category: str) -> tuple[str | None, str | None]:
         if category not in DEFAULT_PERMISSIONS:
             raise ProfileError(f"the category is one of {', '.join(DEFAULT_PERMISSIONS)}")
-        if target in get_args(Role):  # a role's name before a profile's
-            return target, None
+        if category in FIXED_CATEGORIES:
+            raise ProfileError(f"{category} cannot be changed: stopping is never refused")
+        if (role := target.strip().casefold()) in get_args(Role):  # no profile has its name
+            return role, None
         return None, self._active(target).id
 
     def voices(self, model: str) -> LiveVoiceprints:
@@ -502,7 +511,7 @@ class LivePermissions(_Live[Overrides]):
         roles: dict[tuple[Role, str], Decision] = {}
         profiles: dict[tuple[str, str], Decision] = {}
         for row in connection.execute(select(schema.permission)).mappings():
-            level = LEVELS[row["level"]]
+            level = LEVELS.get(row["level"], Decision.DENIED)  # a bad cell: denied
             if row["role"] is not None:
                 roles[(cast(Role, row["role"]), row["category"])] = level
             else:
@@ -597,6 +606,8 @@ def _name(name: str) -> str:
     name = " ".join(name.split())
     if not name or len(name) > NAME_MAX:
         raise ProfileError(f"a name has 1 to {NAME_MAX} characters")
+    if name.casefold() in get_args(Role):  # `jarvis permission set child …` is the role's
+        raise ProfileError("a name cannot be a role's")
     return name
 
 

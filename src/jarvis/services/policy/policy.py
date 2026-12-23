@@ -23,7 +23,15 @@ from typing import get_args
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 
-__all__ = ["DEFAULT_PERMISSIONS", "LEVELS", "NO_CONFIRMATION", "Overrides", "Policy", "Role"]
+__all__ = [
+    "DEFAULT_PERMISSIONS",
+    "FIXED_CATEGORIES",
+    "LEVELS",
+    "NO_CONFIRMATION",
+    "Overrides",
+    "Policy",
+    "Role",
+]
 
 _ALLOW, _APPROVAL, _DENY = Decision.ALLOWED, Decision.NEEDS_APPROVAL, Decision.DENIED
 
@@ -80,6 +88,10 @@ DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
 # (technical spec, section 7; ticket P-06).
 NO_CONFIRMATION = frozenset({"memory"})
 
+# Rows no parent changes: "stop everything" is never refused (M3-07). The rings' own
+# "stop" is a hidden tool, decided on the table alone.
+FIXED_CATEGORIES = frozenset({"control"})
+
 # The levels a parent sets a cell to (`jarvis permission set`, M3-05).
 LEVELS: Mapping[str, Decision] = {
     "allowed": Decision.ALLOWED,
@@ -124,8 +136,16 @@ class Policy:
             return fallback if fallback is not None else self._default_role
         return self._roles.get(profile_id, "guest")
 
+    def snapshot(self) -> Overrides | None:
+        """The cells a parent changed, read once: for a whole tool list (`offers`). None:
+        unreadable."""
+        return self._overrides() if self._overrides is not None else Overrides()
+
     def decide(self, call: ToolCall, tool: ToolManifest) -> ActionDecision:
-        overrides = self._overrides() if self._overrides is not None else Overrides()
+        # Jarvis's own calls (stop, export, erase: hidden tools) are decided on the table
+        # alone: no cell, and no unreadable table, stops a ringing alarm or a person's
+        # data rights.
+        overrides = Overrides() if tool.hidden else self.snapshot()
         role = self.role(call.profile_id, call.role)
         if overrides is None:
             decision, reason = Decision.DENIED, "permissions unreadable"
@@ -134,13 +154,16 @@ class Policy:
         return ActionDecision(call_id=call.id, decision=decision, reason=reason, lang=call.lang)
 
     def offers(self, tool: ToolManifest) -> bool:
-        """Whether the model may be offered `tool`, whoever speaks: when some role may use
-        it. The offer is the same for every role (M3-04, Ben's decision; ADR 0004 amended
-        2026-12-16): a tool list per role would break the prompt cache at each change of
-        speaker, and a guest asking for a denied tool must reach `decide`, which leads to
-        "qui me parle ?". `decide` still judges every call, again at execution. A cell a
-        parent opened for one member counts too."""
-        overrides = self._overrides() if self._overrides is not None else Overrides()
+        """Whether the model may be offered `tool`, whoever speaks: when some role, or a
+        member a parent opened its cell for, may use it. The offer is the same for every
+        role (M3-04, Ben's decision; ADR 0004 amended 2026-12-16): a tool list per role
+        would break the prompt cache at each change of speaker, and a guest asking for a
+        denied tool must reach `decide`, which leads to "qui me parle ?". `decide` still
+        judges every call, again at execution."""
+        return self.offers_from(tool, self.snapshot())
+
+    def offers_from(self, tool: ToolManifest, overrides: Overrides | None) -> bool:
+        """`offers`, with the cells read once for a whole tool list (`snapshot()`)."""
         if overrides is None:
             return False
         if any(
@@ -166,7 +189,7 @@ class Policy:
             return Decision.DENIED, f"unknown category {tool.category!r}"
         decision = row.get(role, Decision.DENIED)
         decision = overrides.roles.get((role, tool.category), decision)
-        if profile_id is not None:
+        if profile_id is not None and profile_id in self._roles:  # roles unreadable: none
             decision = overrides.profiles.get((profile_id, tool.category), decision)
         if (
             decision is Decision.ALLOWED

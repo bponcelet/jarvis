@@ -250,3 +250,53 @@ def test_erasing_a_profile_removes_its_cells() -> None:
     home.set_permission(camille.id, "home", "allowed")
     home.erase(camille.id, tombstone=False)
     assert home.changed_permissions() == []
+
+
+def test_a_name_cannot_be_a_role_s_and_a_role_is_matched_whatever_its_case() -> None:
+    home = household()
+    with pytest.raises(ProfileError, match="cannot be a role"):
+        home.add("Child", "teen", "fr")
+    assert home.set_permission("Child", "lists", "denied") == "child"
+
+
+def test_stopping_everything_cannot_be_changed() -> None:
+    with pytest.raises(ProfileError, match="stopping is never refused"):
+        household().set_permission("guest", "control", "denied")
+
+
+def test_unreadable_cells_deny_every_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    running, _ = Household.open(url)
+    command, _ = Household.open(url)
+    try:
+        cells = running.permissions()
+        policy = Policy(roles=running.roles(), overrides=cells)
+        timers = ToolManifest.model_validate(
+            {"name": "kitchen.timer", "description": "x", "category": "timers",
+             "side_effect": "reversible", "parameters": {"type": "object",
+             "properties": {"item": {"type": "string"}}, "required": ["item"]}}
+        )  # fmt: skip
+        request = ToolCall(conversation_id="c", profile_id=None, tool="kitchen.timer", lang="fr")
+        assert policy.decide(request, timers).decision is Decision.ALLOWED
+        command.set_permission("child", "lists", "denied")  # a write, then a failed reload
+
+        def locked(*args: object, **kwargs: object) -> object:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+        monkeypatch.setattr(cells._connection, "execute", locked)
+        decision = policy.decide(request, timers)
+        assert decision.decision is Decision.DENIED and "unreadable" in decision.reason
+    finally:
+        running.close()
+        command.close()
+
+
+def test_a_cell_with_an_unknown_level_is_denied() -> None:
+    home = household()
+    with home.engine.begin() as connection:
+        connection.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
+        connection.execute(
+            insert(schema.permission).values(role="parent", category="timers", level="maybe")
+        )
+    cells = home.permissions()()
+    assert cells is not None and cells.roles[("parent", "timers")] is Decision.DENIED

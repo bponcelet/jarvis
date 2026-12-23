@@ -177,3 +177,23 @@ def test_a_cell_opened_for_one_member_makes_the_tool_offered() -> None:
     policy = Policy(roles={"prf_one": "parent"}, overrides=lambda: overrides)
     assert policy.offers(tool("calendar_other"))
     assert not Policy(roles={"prf_one": "parent"}).offers(tool("calendar_other"))
+
+
+def test_jarvis_s_own_calls_are_decided_on_the_table_alone() -> None:
+    # Stop, export, erase (hidden tools): no cell, and no unreadable table, refuses them.
+    hidden = ToolManifest.model_validate(
+        {"name": "kitchen.stop", "description": "x", "category": "timers", "hidden": True,
+         "side_effect": "reversible", "parameters": PARAMETERS}
+    )  # fmt: skip
+    closed = Overrides(roles={("parent", "timers"): Decision.DENIED})
+    for cells in (closed, None):
+        policy = Policy(overrides=lambda cells=cells: cells)
+        assert policy.decide(call(), hidden).decision is Decision.ALLOWED
+        assert policy.decide(call(), tool("timers")).decision is Decision.DENIED
+
+
+def test_a_member_s_cell_is_ignored_while_the_roles_are_unreadable() -> None:
+    # The roles fail closed (every profile a guest): a member's own cell must not reopen it.
+    cells = Overrides(profiles={("prf_one", "home"): Decision.ALLOWED})
+    policy = Policy(roles={}, overrides=lambda: cells)  # prf_one unknown: unreadable roles
+    assert policy.decide(call("prf_one"), tool("home")).decision is Decision.DENIED

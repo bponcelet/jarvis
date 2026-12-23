@@ -58,6 +58,9 @@ async def data_plugins(config: JarvisConfig) -> AsyncIterator[ToolRegistry | Non
     host = PluginHost(config, data_only=True)
     try:
         try:
+            # The table's `Policy`, without the cells a parent changed: export and erase
+            # are hidden tools, decided on the table, and no cell blocks a person's data
+            # rights (M3-05).
             registry = ToolRegistry.load(PluginServices(config=config), host=host)
         except Exception as exc:  # reported per store: the rest of the command goes on
             print(f"jarvis: the plugins did not load ({type(exc).__name__})", file=sys.stderr)
@@ -255,8 +258,8 @@ def permission_command(
     try:
         if action == "set":
             target, category, level = " ".join(rest[:-2]), rest[-2], rest[-1]
-            home.set_permission(target, category, level)
-            print(f"{target}: {category} is now {level}", file=out)
+            stored = home.set_permission(target, category, level)
+            print(f"{stored}: {category} is now {level}", file=out)
         elif action == "reset":
             target, category = " ".join(rest[:-1]), rest[-1]
             changed = home.reset_permission(target, category)

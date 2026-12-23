@@ -233,3 +233,22 @@ def test_permission_set_list_and_reset(tmp_path: Path, capsys: pytest.CaptureFix
     assert "permission set <role|name>" in capsys.readouterr().err
     assert commands.permission_command(config, ["set", "child", "magic", "denied"], out=out) == 2
     assert "the category is one of" in capsys.readouterr().err
+
+
+def test_permission_for_a_member_with_a_two_word_name(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    member = home.add("Camille Alpha", "teen", "fr")
+    home.close()
+    out = io.StringIO()
+    assert (
+        commands.permission_command(config, ["set", "Camille", "Alpha", "home", "allowed"], out=out)
+        == 0
+    )
+    assert commands.permission_command(config, ["list"], out=out) == 0
+    assert commands.permission_command(config, ["reset", "child", "home"], out=out) == 0
+    assert out.getvalue().splitlines() == [
+        f"{member.id}: home is now allowed",
+        "Camille Alpha  home  allowed",
+        "child: home was not changed",
+    ]

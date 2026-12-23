@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -14,7 +14,7 @@ import pytest
 
 from jarvis.backends.fake import FakeEmbedder
 from jarvis.services.memory.store import FactStore
-from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Policy
+from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Overrides, Policy, Role
 from jarvis.services.scheduler.timers import Timer, Timers
 from jarvis.services.tool_hub.manifest import ManifestError
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices
@@ -436,13 +436,17 @@ async def test_execution_needs_the_allowed_decision_of_that_very_call(plugin_dir
 
 
 async def test_the_decision_is_checked_again_at_execution(plugin_dir: Path) -> None:
-    roles: dict[str, str] = {"ben": "parent"}
+    roles: dict[str, str] = {"prf_camille": "parent"}
     tools = registry(plugin_dir, roles=roles)
     call, decision = tools.submit(
-        request("kitchen_secret"), conversation_id="conv_1", profile_id="ben", lang="fr", role=None
+        request("kitchen_secret"),
+        conversation_id="conv_1",
+        profile_id="prf_camille",
+        lang="fr",
+        role=None,
     )
     assert decision.decision is Decision.ALLOWED
-    roles["ben"] = "guest"  # permissions changed between the decision and the execution
+    roles["prf_camille"] = "guest"  # permissions changed between the decision and the execution
     assert (await tools.execute(call, decision, lang="fr")).status is ToolStatus.FAILED
 
 
@@ -717,3 +721,51 @@ async def test_a_call_policy_denies_is_marked_denied_not_only_failed() -> None:
         assert not allowed.denied
     finally:
         await tools.aclose()
+
+
+async def test_a_cell_changed_between_decision_and_execution_stops_the_call(
+    plugin_dir: Path,
+) -> None:
+    # M3-05: `jarvis permission set` while a call waits; AGENTS rule 3.
+    cells = [Overrides()]
+    tools = registry(plugin_dir, roles={"prf_m": "parent"}, overrides=lambda: cells[0])
+    call, decision = tools.submit(
+        request(label="x"), conversation_id="c", profile_id="prf_m", lang="fr", role=None
+    )
+    assert decision.decision is Decision.ALLOWED
+    cells[0] = Overrides(profiles={("prf_m", "timers"): Decision.DENIED})
+    assert (await tools.execute(call, decision, lang="fr")).status is ToolStatus.FAILED
+    assert plugins.CALLS == []
+
+
+def test_the_tools_offered_follow_a_changed_cell(plugin_dir: Path) -> None:
+    cells = [Overrides()]
+    tools = registry(plugin_dir, overrides=lambda: cells[0])
+    assert "kitchen_timer" in {spec.name for spec in tools.specs(None)}
+    closed = dict.fromkeys(((role, "timers") for role in get_args(Role)), Decision.DENIED)
+    cells[0] = Overrides(roles=closed)
+    assert "kitchen_timer" not in {spec.name for spec in tools.specs(None)}
+
+
+async def test_stop_is_never_refused_by_a_changed_cell_nor_an_unreadable_table() -> None:
+    # "Stop" is a hidden tool, decided on the table alone (M3-05).
+    closed = Overrides(
+        roles=dict.fromkeys(((r, "timers") for r in get_args(Role)), Decision.DENIED)
+    )
+    for after in (closed, None):
+        cells: list[Overrides | None] = [Overrides()]
+        tools = timers_registry(overrides=lambda cells=cells: cells[0])
+        try:
+            ((plugin_id, ring), *_) = await ring_of(tools)
+            cells[0] = after  # closed for everyone, or unreadable, while it rings
+            outcome = await tools.stop(
+                plugin_id,
+                [ring.ring_id],
+                conversation_id="c",
+                profile_id=None,
+                lang="fr",
+                role=None,
+            )
+            assert outcome is not None and outcome.status is ToolStatus.DONE
+        finally:
+            await tools.aclose()
