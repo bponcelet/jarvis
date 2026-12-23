@@ -17,7 +17,7 @@ from the model.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import get_args
 
 from jarvis.services.tool_hub.manifest import ToolManifest
@@ -108,6 +108,9 @@ class Overrides:
 
     roles: Mapping[tuple[Role, str], Decision] = field(default_factory=dict)
     profiles: Mapping[tuple[str, str], Decision] = field(default_factory=dict)
+    # The roles of the members with a cell, read with the cells (`Policy.snapshot`):
+    # a member whose role cannot be read (unknown, or the roles unreadable) is absent.
+    members: Mapping[str, Role] = field(default_factory=dict)
 
 
 class Policy:
@@ -137,9 +140,13 @@ class Policy:
         return self._roles.get(profile_id, "guest")
 
     def snapshot(self) -> Overrides | None:
-        """The cells a parent changed, read once: for a whole tool list (`offers`). None:
-        unreadable."""
-        return self._overrides() if self._overrides is not None else Overrides()
+        """The cells a parent changed, read once for a whole tool list (`offers`), with
+        the roles of the members who have one. None: unreadable."""
+        cells = self._overrides() if self._overrides is not None else Overrides()
+        if not cells or not cells.profiles:
+            return cells
+        ids = {profile_id for profile_id, _ in cells.profiles}
+        return replace(cells, members={i: self._roles[i] for i in ids if i in self._roles})
 
     def decide(self, call: ToolCall, tool: ToolManifest) -> ActionDecision:
         # Jarvis's own calls (stop, export, erase: hidden tools) are decided on the table
@@ -171,10 +178,10 @@ class Policy:
         ):
             return True
         return any(
-            self._decide(tool, self.role(profile_id), overrides, profile_id)[0]
+            self._decide(tool, overrides.members[profile_id], overrides, profile_id)[0]
             is not Decision.DENIED
             for profile_id, category in overrides.profiles
-            if category == tool.category
+            if category == tool.category and profile_id in overrides.members
         )
 
     def _decide(
@@ -188,9 +195,10 @@ class Policy:
         if row is None:
             return Decision.DENIED, f"unknown category {tool.category!r}"
         decision = row.get(role, Decision.DENIED)
-        decision = overrides.roles.get((role, tool.category), decision)
-        if profile_id is not None and profile_id in self._roles:  # roles unreadable: none
-            decision = overrides.profiles.get((profile_id, tool.category), decision)
+        if tool.category not in FIXED_CATEGORIES:  # a cell left from before is ignored
+            decision = overrides.roles.get((role, tool.category), decision)
+            if profile_id is not None and profile_id in overrides.members:  # else no cell
+                decision = overrides.profiles.get((profile_id, tool.category), decision)
         if (
             decision is Decision.ALLOWED
             and tool.side_effect == "irreversible"

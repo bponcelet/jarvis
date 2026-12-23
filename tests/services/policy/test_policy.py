@@ -197,3 +197,15 @@ def test_a_member_s_cell_is_ignored_while_the_roles_are_unreadable() -> None:
     cells = Overrides(profiles={("prf_one", "home"): Decision.ALLOWED})
     policy = Policy(roles={}, overrides=lambda: cells)  # prf_one unknown: unreadable roles
     assert policy.decide(call("prf_one"), tool("home")).decision is Decision.DENIED
+
+
+def test_a_cell_stored_for_a_fixed_category_is_ignored() -> None:
+    # Stopping is never refused: a `control` cell written before the refusal changes nothing.
+    cells = Overrides(
+        roles={("child", "control"): Decision.DENIED},
+        profiles={("prf_one", "control"): Decision.DENIED},
+    )
+    policy = Policy(roles={"prf_one": "parent", "kid": "child"}, overrides=lambda: cells)
+    for profile_id in ("prf_one", "kid"):
+        expected = DEFAULT_PERMISSIONS["control"][policy.role(profile_id)]
+        assert policy.decide(call(profile_id), tool("control")).decision is expected
