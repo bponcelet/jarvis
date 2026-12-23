@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import re
 import time
 import uuid
@@ -1961,3 +1962,15 @@ async def test_an_answer_after_the_window_closed_is_a_request_of_its_own() -> No
     short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
     harness, memory = await asked_then_answered(REQUESTER, SAME, settings=short_window, wait=0.2)
     assert said(harness).startswith(WHO) and memory.all() == []
+
+
+@pytest.mark.parametrize(("cosine", "runs"), [(0.6, True), (0.4, False)])
+async def test_the_answer_is_compared_with_the_request_at_the_enrolment_threshold(
+    cosine: float, runs: bool
+) -> None:
+    # One turn against another, as enrolment compares samples: 0.5, not the 0.65 a turn
+    # needs against a profile's voiceprints.
+    vector = (cosine * voice(0) + math.sqrt(1 - cosine**2) * voice(1)).astype(np.float32)
+    answer = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.8, vector=vector, speech_s=2.0)
+    _harness, memory = await asked_then_answered(REQUESTER, answer)
+    assert bool(memory.all()) is runs
