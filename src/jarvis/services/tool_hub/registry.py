@@ -4,7 +4,8 @@ It loads the plugins of `plugins/*/manifest.yaml` (MCP servers over stdio, throu
 `PluginHost`, or in-process factories for tests), offers the model the tools `policy`
 offers, the same whoever speaks (M3-04; at most 20, the nearest to the request: M2-01,
 M2-05, M2-07), and runs a call only with an `allowed` decision for that very call, checked again at
-execution (AGENTS rule 3). Every outcome uses the normalised envelope. Logs hold ids,
+execution (AGENTS rule 3), and writes every decision and execution to the action log
+(M3-05, `audit`). Every outcome uses the normalised envelope. Logs hold ids,
 tool names, decisions and statuses: never the arguments, which may be personal (a search,
 a timer label).
 """
@@ -12,6 +13,7 @@ a timer label).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import importlib
 import logging
@@ -26,7 +28,13 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import ValidationError
 
-from jarvis.services.policy.policy import Policy
+from jarvis.services.policy.policy import KEYBOARD, Policy
+from jarvis.services.tool_hub.audit import (
+    IDS_ONLY,
+    ActionLogError,
+    ActionRecorder,
+    logged_arguments,
+)
 from jarvis.services.tool_hub.manifest import (
     PLUGINS_DIR,
     ManifestError,
@@ -75,8 +83,10 @@ class ToolRegistry:
         embedder: Embedder | None = None,
         max_per_turn: int = MAX_TOOLS,
         host: PluginHost | None = None,
+        action_log: ActionRecorder | None = None,
     ) -> None:
         self._policy = policy
+        self._log = action_log  # every decision and execution (M3-05); None in evals
         self.host = host  # the stdio plugins' processes (M2-02)
         self._owns_host = False  # `aclose` stops only a host this registry made
         self._services: PluginServices | None = None  # in-process plugins' start/stop hooks
@@ -110,6 +120,7 @@ class ToolRegistry:
         max_per_turn: int = MAX_TOOLS,
         host: PluginHost | None = None,
         in_process: bool | Collection[str] = False,
+        action_log: ActionRecorder | None = None,
     ) -> ToolRegistry:
         """The plugins of `directory`, except the ids in `without`.
 
@@ -149,7 +160,12 @@ class ToolRegistry:
                 own = dataclasses.replace(services, publish=_Publisher(sinks, manifest.id))
             plugins.append((manifest, factory(own)))
         registry = cls(
-            policy or Policy(), plugins, embedder=embedder, max_per_turn=max_per_turn, host=host
+            policy or Policy(),
+            plugins,
+            embedder=embedder,
+            max_per_turn=max_per_turn,
+            host=host,
+            action_log=action_log,
         )
         sinks.append(registry)
         registry._owns_host = owned
@@ -306,7 +322,7 @@ class ToolRegistry:
 
     async def export(self, plugin_id: str, profile_id: str, *, lang: str) -> ToolOutcome | None:
         """A person's data in one plugin, for the right to their data (M3-01). Called as
-        the keyboard (no profile: the default role, a parent), through `policy` like any
+        the keyboard (`KEYBOARD`, a parent), through `policy` and the action log like any
         call; the person is only the tool's argument, so a guest's export is not denied."""
         name = self.export_tools().get(plugin_id)
         if name is None:
@@ -315,7 +331,7 @@ class ToolRegistry:
             id=f"export_{uuid.uuid4().hex[:12]}", name=name, arguments={"profile_id": profile_id}
         )
         _, outcome = await self._run(
-            request, conversation_id="c_keyboard", profile_id=None, lang=lang, role=None
+            request, conversation_id="c_keyboard", profile_id=KEYBOARD, lang=lang, role="parent"
         )
         return outcome
 
@@ -418,7 +434,9 @@ class ToolRegistry:
         lang: str,
         role: Role | None,
     ) -> tuple[ToolCall, ActionDecision]:
-        """The `ToolCall` built from the model's request and `policy`'s decision on it."""
+        """The `ToolCall` built from the model's request and `policy`'s decision on it,
+        written to the action log. A decision that cannot be written denies the call,
+        except Jarvis's own (stop, export: hidden tools)."""
         tool = self._tools[request.name]
         call = ToolCall(
             conversation_id=conversation_id,
@@ -428,7 +446,25 @@ class ToolRegistry:
             arguments=request.arguments,
             lang=lang,
         )
-        return call, self._policy.decide(call, tool.manifest)
+        decision = self._policy.decide(call, tool.manifest)
+        if self._log is not None:
+            try:
+                self._log.decided(
+                    profile_id=call.profile_id,
+                    tool=call.tool,
+                    arguments=logged_arguments(tool.manifest, dict(call.arguments)),
+                    decision=decision.decision.value,
+                    reason=decision.reason,
+                )
+            except ActionLogError:
+                if not tool.manifest.hidden and decision.decision is not Decision.DENIED:
+                    decision = ActionDecision(
+                        call_id=call.id,
+                        decision=Decision.DENIED,
+                        reason="action log unavailable",
+                        lang=lang,
+                    )
+        return call, decision
 
     async def execute(self, call: ToolCall, decision: ActionDecision, *, lang: str) -> ToolOutcome:
         """Run `call` if `decision` allows that very call and `policy` still does."""
@@ -447,7 +483,13 @@ class ToolRegistry:
                 call.id,
                 extra={"tool": call.tool, "call_id": call.id, "decision": current.decision},
             )
-            return _failed("not allowed")
+            refused = _failed("not allowed")
+            line = self._started(call, tool.manifest, Decision.DENIED)  # refused here
+            self._finished(line, call, tool.manifest, refused)
+            return refused
+        line = self._started(call, tool.manifest, current.decision)
+        if line is None and self._log is not None and not tool.manifest.hidden:
+            return _failed("action log unavailable", t("tool.failed", lang))  # not run
         context = ToolContext(call.id, call.conversation_id, call.profile_id, lang)
         started = time.perf_counter()
         try:
@@ -470,7 +512,40 @@ class ToolRegistry:
                 "tool_ms": round(elapsed_ms, 1),
             },
         )
+        self._finished(line, call, tool.manifest, outcome)
         return outcome
+
+    def _started(self, call: ToolCall, tool: ToolManifest, decision: Decision) -> str | None:
+        """The execution's line, written `running`; None without a log, or if it
+        cannot be written."""
+        if self._log is None:
+            return None
+        try:
+            return self._log.started(
+                profile_id=call.profile_id,
+                tool=call.tool,
+                arguments=logged_arguments(tool, dict(call.arguments)),
+                decision=decision.value,
+            )
+        except ActionLogError:
+            return None
+
+    def _finished(
+        self, line: str | None, call: ToolCall, tool: ToolManifest, outcome: ToolOutcome
+    ) -> None:
+        if self._log is None or line is None:
+            return
+        # A fact's id is known once the plugin stored it: its line carries the id only.
+        ids = (
+            logged_arguments(tool, dict(call.arguments), outcome.data)
+            if tool.category in IDS_ONLY
+            else None
+        )
+        # A line not finished is warned by the log, and reads `interrupted` at next start.
+        with contextlib.suppress(ActionLogError):
+            self._log.finished(
+                line, status=outcome.status.value, summary=outcome.summary, arguments=ids
+            )
 
     async def run(
         self,

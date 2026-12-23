@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Overrides, Policy
+from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, KEYBOARD, Overrides, Policy
 from jarvis.services.tool_hub.manifest import ToolManifest, load_manifests
 from jarvis.shared.events import Decision, Role, ToolCall
 
@@ -236,3 +236,9 @@ def test_roles_unreadable_when_read_whole_give_no_member_its_cell() -> None:
     policy = Policy(roles=_Unreadable(prf_one="parent"), overrides=lambda: cells)
     assert policy.decide(call("prf_one"), tool("calendar_other")).decision is Decision.DENIED
     assert not policy.offers(tool("calendar_other"))
+
+
+def test_the_keyboard_is_a_parent_whatever_the_default_role() -> None:
+    policy = Policy(roles={"prf_kid": "child"}, default_role="guest")  # voiceprints exist
+    assert policy.role(KEYBOARD) == "parent"
+    assert policy.decide(call(KEYBOARD), tool("calendar_family")).decision is Decision.ALLOWED

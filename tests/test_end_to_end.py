@@ -12,6 +12,7 @@ import io
 import json
 from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -22,6 +23,11 @@ from jarvis.backends.fake import (
     FakeVoiceActivityDetector,
 )
 from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
+from jarvis.services.household.store import Household
+from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.manifest import PluginManifest
+from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
+from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.config import (
     AudioSettings,
@@ -208,6 +214,55 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
         ["memory_remember"],
         [],
     ]
+    # Every decision and execution is in the action log; the fact's text is not (M3-05).
+    assert "Action log: 4 lines (0 interrupted" in printed
+    home, _ = Household.open(config.database.url.get_secret_value())
+    lines = home.action_log().lines()
+    home.close()
+    assert [(line.tool, line.status) for line in lines] == [
+        ("time.now", "decided"),
+        ("time.now", "done"),
+        ("memory.remember", "decided"),
+        ("memory.remember", "done"),
+    ]
+    assert "Moustache" not in repr(lines)
+
+
+async def test_an_action_running_when_jarvis_stops_is_interrupted_never_replayed(
+    tmp_path: Path,
+) -> None:
+    config, calls = configuration(tmp_path), []
+    tool = PluginManifest.model_validate(
+        {"id": "kitchen", "version": "0.1.0", "scope": "household", "transport": "in-process",
+         "entry": "x:y", "capability": {"fr": "cuisiner", "en": "cook"},
+         "tools": [{"name": "kitchen.slow", "description": "x", "category": "timers",
+                    "side_effect": "reversible",
+                    "parameters": {"type": "object", "properties": {"label": {"type": "string"}},
+                                   "required": ["label"]}}]}
+    )  # fmt: skip
+
+    async def slow(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        calls.append(arguments)
+        await asyncio.Event().wait()  # Jarvis stops before it ends
+        raise AssertionError("unreachable")
+
+    with prepared(config, out=io.StringIO()) as ready:
+        tools = ToolRegistry(
+            Policy(), [(tool, {"kitchen.slow": slow})], action_log=ready.household.action_log()
+        )
+        request = ToolCallRequest(id="c1", name="kitchen_slow", arguments={"label": "x"})
+        task = asyncio.ensure_future(
+            tools.run(request, conversation_id="c", profile_id=None, lang="fr", role=None)
+        )
+        while not calls:
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    out = io.StringIO()
+    with prepared(config, out=out) as ready:
+        statuses = [line.status for line in ready.household.action_log().lines()]
+    assert "Action log: 2 lines (1 interrupted" in out.getvalue()
+    assert statuses == ["decided", "interrupted"] and len(calls) == 1  # never run again
 
 
 async def test_in_voice_mode_a_tap_and_silence_make_a_question(tmp_path: Path) -> None:

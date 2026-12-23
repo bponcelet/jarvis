@@ -102,6 +102,16 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
         flush=True,
     )
     try:
+        # An action still running when Jarvis stopped is marked so, never run again.
+        actions = household.action_log()
+        interrupted = actions.interrupt()
+        removed = actions.expire(config.database.action_log_days)
+        print(
+            f"Action log: {len(actions)} lines ({interrupted} interrupted, {removed} removed, "
+            f"older than {config.database.action_log_days} days)",
+            file=out,
+            flush=True,
+        )
         memory = FactStore(config.memory.db_path)
     except BaseException:
         household.close()
@@ -150,6 +160,7 @@ async def run_jarvis(
             policy=Policy(roles=ready.household.roles(), overrides=ready.household.permissions()),
             embedder=engines.embedder,
             max_per_turn=config.tools.max_per_turn,
+            action_log=ready.household.action_log(),
         )
 
     identify = None

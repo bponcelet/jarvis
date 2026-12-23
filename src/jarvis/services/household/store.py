@@ -24,6 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
 from jarvis.services.household import schema
+from jarvis.services.household.action_log import ActionLog
 from jarvis.services.household.database import Migrated, migrate, open_engine
 from jarvis.services.policy.policy import (
     DEFAULT_PERMISSIONS,
@@ -89,6 +90,7 @@ class Household:
         self.engine = engine
         self._roles = LiveRoles(engine)
         self._permissions = LivePermissions(engine)
+        self._action_log = ActionLog(engine)
         self._voices: dict[str, LiveVoiceprints] = {}
         self._voices_lock = threading.Lock()
 
@@ -185,6 +187,11 @@ class Household:
         return self._roles
 
     # Permissions (M3-05)
+
+    def action_log(self) -> ActionLog:
+        """Every decision and tool call (M3-05), for the registry; exported and erased
+        with a profile."""
+        return self._action_log
 
     def permissions(self) -> LivePermissions:
         """The cells a parent changed, for `policy`; a change made by another process
