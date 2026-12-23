@@ -7,8 +7,9 @@ execution: a model error or manipulation is never enough to trigger an action.
 The role of a call: a member's comes fresh from their profile (`roles`, which may change
 at runtime), at decision and again at execution. A call with no profile uses the role
 the orchestrator set (`ToolCall.role`: a guest, or the less privileged of two close
-voices, M3-04), else the default role: the keyboard's, a parent. An id that is not a
-known profile (erased, or never one) is a guest. The table below is the spec's, one row
+voices, M3-04), else the default role. The `jarvis` commands decide as `KEYBOARD`, a
+parent, and are logged under that id (M3-05). An id that is not a known profile
+(erased, or never one) is a guest. The table below is the spec's, one row
 per category id (M3-05); a tool of a category it does not hold is denied. An
 irreversible action always needs a confirmation that comes from the interface, never
 from the model.
@@ -26,6 +27,7 @@ from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall
 __all__ = [
     "DEFAULT_PERMISSIONS",
     "FIXED_CATEGORIES",
+    "KEYBOARD",
     "LEVELS",
     "NO_CONFIRMATION",
     "Overrides",
@@ -92,6 +94,10 @@ NO_CONFIRMATION = frozenset({"memory"})
 # "stop" is a hidden tool, decided on the table alone.
 FIXED_CATEGORIES = frozenset({"control"})
 
+# The keyboard, a fixed principal with the parent role: the `jarvis` commands (export,
+# erase, permissions) decide and are logged as it (M3-05). Never a profile's id (ULIDs).
+KEYBOARD = "prf_keyboard"
+
 # The levels a parent sets a cell to (`jarvis permission set`, M3-05).
 LEVELS: Mapping[str, Decision] = {
     "allowed": Decision.ALLOWED,
@@ -145,6 +151,8 @@ class Policy:
         else `fallback`, else the default role."""
         if profile_id is None:
             return fallback if fallback is not None else self._default_role
+        if profile_id == KEYBOARD:
+            return "parent"
         return self._roles.get(profile_id, "guest")
 
     def snapshot(self) -> Overrides | None:

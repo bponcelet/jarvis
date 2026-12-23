@@ -1,0 +1,153 @@
+"""The action log in the household database (ticket M3-05)."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import insert
+
+from jarvis.services.household import schema
+from jarvis.services.household.action_log import ActionLog
+from jarvis.services.household.store import Household
+from jarvis.services.tool_hub.audit import ActionLogError
+
+NOW = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+
+
+def household(tmp_path: Path | None = None) -> Household:
+    url = f"sqlite:///{tmp_path / 'h.sqlite3'}" if tmp_path else "sqlite:///:memory:"
+    opened, _ = Household.open(url)
+    return opened
+
+
+def at(moment: datetime, home: Household) -> ActionLog:
+    return ActionLog(home.engine, clock=lambda: moment)
+
+
+def test_a_decision_is_one_line_with_its_reason() -> None:
+    home = household()
+    log = home.action_log()
+    log.decided(
+        profile_id="prf_one",
+        tool="kitchen.timer",
+        arguments={"label": "pâtes"},
+        decision="allowed",
+        reason="allowed for parent",
+    )
+    (line,) = log.lines()
+    assert (line.profile_id, line.tool, line.arguments) == (
+        "prf_one",
+        "kitchen.timer",
+        {"label": "pâtes"},
+    )
+    assert (line.decision, line.status, line.summary) == (
+        "allowed",
+        "decided",
+        "allowed for parent",
+    )
+
+
+def test_an_execution_runs_then_takes_its_result() -> None:
+    home = household()
+    log = home.action_log()
+    line_id = log.started(profile_id=None, tool="memory.remember", arguments={}, decision="allowed")
+    assert log.lines()[0].status == "running"
+    log.finished(line_id, status="done", summary="x" * 500, arguments={"fact_id": "fct_1"})
+    (line,) = log.lines()
+    assert line.status == "done" and line.arguments == {"fact_id": "fct_1"}
+    assert len(line.summary) == 200 and line.summary.endswith("…")
+
+
+def test_an_action_running_at_a_stop_is_marked_interrupted_once() -> None:
+    home = household()
+    log = home.action_log()
+    log.started(profile_id=None, tool="kitchen.timer", arguments={}, decision="allowed")
+    done = log.started(profile_id=None, tool="kitchen.timer", arguments={}, decision="allowed")
+    log.finished(done, status="done", summary="ok", arguments=None)
+    assert log.interrupt() == 1
+    assert [line.status for line in log.lines()] == ["interrupted", "done"]
+    assert log.interrupt() == 0
+
+
+def test_lines_older_than_the_retention_go_with_their_approvals() -> None:
+    home = household()
+    at(NOW - timedelta(days=400), home).decided(
+        profile_id="prf_one", tool="t.old", arguments={}, decision="needs_approval", reason="r"
+    )
+    at(NOW - timedelta(days=10), home).decided(
+        profile_id="prf_one", tool="t.new", arguments={}, decision="allowed", reason="r"
+    )
+    old = home.action_log().lines()[0]
+    with home.engine.begin() as connection:
+        connection.execute(
+            insert(schema.approval).values(
+                id="apv_1", action_log_id=old.id, status="pending", created_at=old.at
+            )
+        )
+    assert at(NOW, home).expire(365) == 1
+    assert [line.tool for line in home.action_log().lines()] == ["t.new"]
+    with home.engine.connect() as connection:
+        assert connection.execute(schema.approval.select()).first() is None
+
+
+def test_lines_are_shown_from_a_moment_and_for_a_profile() -> None:
+    home = household()
+    for days, profile in ((2, "prf_one"), (1, "prf_two"), (0, "prf_one")):
+        at(NOW - timedelta(days=days), home).decided(
+            profile_id=profile, tool=f"t.{days}", arguments={}, decision="allowed", reason="r"
+        )
+    today = (NOW - timedelta(hours=1)).isoformat()
+    assert [line.tool for line in home.action_log().lines(since=today)] == ["t.0"]
+    assert [line.tool for line in home.action_log().lines(profile_id="prf_one")] == ["t.2", "t.0"]
+
+
+def test_a_profile_s_lines_are_exported_and_erased_with_it() -> None:
+    home = household()
+    found = home.add("Camille", "teen", "fr")
+    home.action_log().decided(
+        profile_id=found.id, tool="t.x", arguments={}, decision="denied", reason="r"
+    )
+    home.action_log().decided(
+        profile_id="prf_keyboard", tool="t.y", arguments={}, decision="allowed", reason="r"
+    )
+    assert [row["tool"] for row in home.export(found.id)["action_log"]] == ["t.x"]
+    home.erase(found.id, tombstone=False)
+    assert [line.tool for line in home.action_log().lines()] == ["t.y"]
+
+
+def test_a_line_that_cannot_be_written_raises_without_its_content(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    home.engine.dispose()
+    with home.engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE approval")
+        connection.exec_driver_sql("DROP TABLE action_log")
+    with pytest.raises(ActionLogError) as raised:
+        home.action_log().decided(
+            profile_id="prf_one", tool="t.x", arguments={"label": "secret"}, decision="allowed",
+            reason="r",
+        )  # fmt: skip
+    assert "secret" not in str(raised.value) and "secret" not in repr(raised.value.__cause__)
+    home.close()
+
+
+def test_a_write_waits_briefly_for_another_process_s_lock(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    holder = sqlite3.connect(tmp_path / "h.sqlite3", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")  # a `jarvis` command writing
+    started = time.perf_counter()
+    with pytest.raises(ActionLogError):
+        home.action_log().decided(
+            profile_id=None, tool="t.x", arguments={}, decision="allowed", reason="r"
+        )
+    assert time.perf_counter() - started < 2  # not pysqlite's 5 s: the loop is not held
+    holder.execute("ROLLBACK")
+    holder.close()
+    home.action_log().decided(
+        profile_id=None, tool="t.x", arguments={}, decision="allowed", reason="r"
+    )
+    assert len(home.action_log()) == 1
+    home.close()

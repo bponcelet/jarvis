@@ -445,6 +445,8 @@ class DatabaseSettings(_Section):
     url: SecretStr = SecretStr("sqlite:///data/household.sqlite3")
     # Where `jarvis profile export` writes; `erase` deletes the person's files there.
     exports_dir: str = Field(default="data/exports", min_length=1)
+    # The action log's lines are kept this long, then removed at startup (M3-05).
+    action_log_days: int = Field(default=365, ge=1, le=3650)
 
 
 class JarvisConfig(BaseSettings):

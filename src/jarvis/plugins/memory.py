@@ -81,7 +81,8 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         fact = known or store.add(text, context.lang, scope=new.scope, profile_id=owner)
         log.info("memory: fact %s %s", fact.id, "known" if known else "stored")
         speech = t("memory.saved", context.lang, fact=fact.text)
-        return ToolOutcome(ToolStatus.DONE, "fact stored", speech=speech)
+        # Its id, not its text, is what the action log keeps (M3-05).
+        return ToolOutcome(ToolStatus.DONE, "fact stored", {"fact_id": fact.id}, speech)
 
     async def forget(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         text = _clean(_Fact.model_validate(arguments).fact)
@@ -97,7 +98,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         store.delete(fact.id)
         log.info("memory: fact %s deleted", fact.id)
         speech = t("memory.forgotten", context.lang, fact=fact.text)
-        return ToolOutcome(ToolStatus.DONE, "fact deleted", speech=speech)
+        return ToolOutcome(ToolStatus.DONE, "fact deleted", {"fact_id": fact.id}, speech)
 
     return {"memory.remember": remember, "memory.forget": forget}
 
