@@ -53,7 +53,7 @@ class TurnRecord(BaseModel):
     profile_id: str | None = None
     lang: str
     # unsure: Whisper was too unsure, Jarvis asked again (M1-14).
-    kind: Literal["answer", "stop", "trial", "unsure"] = "answer"
+    kind: Literal["answer", "stop", "trial", "unsure", "who"] = "answer"
     question: str
     answer: str = ""
     tools: tuple[ToolCallRecord, ...] = ()

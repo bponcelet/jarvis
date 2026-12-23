@@ -699,3 +699,21 @@ async def test_an_unknown_profile_id_is_a_guest(plugin_dir: Path) -> None:
         request("kitchen_secret"), conversation_id="c", profile_id="prf_gone", lang="fr", role=None
     )
     assert outcome.status is ToolStatus.FAILED
+
+
+async def test_a_call_policy_denies_is_marked_denied_not_only_failed() -> None:
+    # M3-04: the turn tells a denial from a failure, to ask "qui me parle ?".
+    denied = {"timers": {**DEFAULT_PERMISSIONS["timers"], "guest": Decision.DENIED}}
+    tools = timers_registry(permissions={**DEFAULT_PERMISSIONS, **denied})
+    try:
+        request = ToolCallRequest(id="c1", name="timer_start", arguments={"minutes": 5})
+        _, outcome = await tools.run(
+            request, conversation_id="c", profile_id=None, lang="fr", role="guest"
+        )
+        assert outcome.status is ToolStatus.FAILED and outcome.denied
+        _, allowed = await tools.run(
+            request, conversation_id="c", profile_id=None, lang="fr", role="adult"
+        )
+        assert not allowed.denied
+    finally:
+        await tools.aclose()

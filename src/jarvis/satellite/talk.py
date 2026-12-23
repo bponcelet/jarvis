@@ -31,13 +31,17 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Mapping,
     Sequence,
 )
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Protocol, TextIO
 from zoneinfo import ZoneInfo
+
+import numpy as np
+import numpy.typing as npt
 
 from jarvis.satellite import streams
 from jarvis.satellite.aec import EchoReference
@@ -63,10 +67,11 @@ from jarvis.services.orchestrator.turn_log import (
 )
 from jarvis.services.tool_hub.plugin import PluginEvent
 from jarvis.services.tool_hub.registry import ToolRegistry
-from jarvis.services.voice_hub.speakers import Identity, Outcome
+from jarvis.services.voice_hub.speakers import Identity, Outcome, named
 from jarvis.shared.config import (
     AudioSettings,
     ConversationSettings,
+    SpeakerIdSettings,
     TimerSettings,
     WakeWordSettings,
 )
@@ -207,6 +212,8 @@ class Talk:
         min_confidence: float = 0.0,
         identify: Callable[[AudioChunk], Awaitable[Identity]] | None = None,
         follow_up_s: float = 0.0,
+        speaker_settings: SpeakerIdSettings | None = None,
+        names: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
         """`identify`: who spoke a turn, from its audio (M3-04); without it, every turn is
         the household's, as before M3. `follow_up_s`: a turn started that soon after an
@@ -218,6 +225,11 @@ class Talk:
         # any turn heard since (a stop, a "Pardon ?"), so none picks up a stale one.
         self._heard_at = float("-inf")
         self._exchanged = False  # the turn in progress reached the model
+        # "Qui me parle ?" was asked (M3-04): the request waits for the answer, in the
+        # follow-up window. `speaker_settings`: the threshold and the speech it needs.
+        self._who: _Asked | None = None
+        self._speaker_settings = speaker_settings or SpeakerIdSettings()
+        self._names = names  # profile id -> name: the answer to "qui me parle ?" names one
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
         self._min_confidence = min_confidence
         # The follow-up window now open came from a "Pardon": a second one will not reopen it.
@@ -429,6 +441,11 @@ class Talk:
         self._print(f"you: {question}")
         # Whatever this turn turns out to be, the exchange before it is no longer the last.
         heard_at, self._heard_at = self._heard_at, float("-inf")
+        # Asked once per request: any turn after the question ends it, answer or not.
+        asked, self._who = self._who, None
+        within = 0 <= recording.started_monotonic - heard_at <= self._follow_up_s
+        if not within:
+            asked = None  # "qui me parle ?" went unanswered: this turn is a request
         ended_at = self._clock() - timedelta(milliseconds=since_release())
         heard = TurnRecord(
             conversation_id=self._conversation_id,
@@ -492,8 +509,19 @@ class Talk:
                     "speaker_wait_ms": timings.speaker_wait,
                 }
             )
+        profile_id = self._named(question) if asked is not None else None
+        if profile_id is None:
+            asked = None  # no member named: not an answer, a request of its own
+        if asked is not None and profile_id is not None:  # both, or neither
+            if not self._answers(asked, identity, profile_id):
+                await self._said_who(asked, identity, heard)
+                return None
+            # The voice is the requester's: the request runs again, as theirs.
+            self._log(heard.model_copy(update={"kind": "who", "answer": ""}))
+            question, lang = asked.question, asked.lang
+            heard = heard.model_copy(update={"question": question, "lang": lang})
         self._last_turn = time.monotonic()
-        follow_up = 0 <= recording.started_monotonic - heard_at <= self._follow_up_s
+        follow_up = within and asked is None
         self._exchanged = True
         self._conversation.select(_thread(identity), follow_up=follow_up, now=self._last_turn)
         turn = Turn(
@@ -507,6 +535,7 @@ class Talk:
             temperature=self._temperature,
             now=self._local_now if self._zone is not None else None,
             assistant_name=self._name,
+            ask_who=asked is None and self._can_ask_who and _unidentified(identity),
         )
 
         async def text() -> AsyncIterator[str]:
@@ -558,6 +587,9 @@ class Talk:
             self._played_all = await self._apologize(lang)
         finally:
             self._conversation.add(question, turn.answer, turn.trace)
+            if turn.asked_who and self._played_all and identity is not None:
+                # The request waits for who is speaking (M3-04), once the question is heard.
+                self._who = _Asked(question, lang, identity.vector, identity.close)
             tools = tuple(
                 ToolCallRecord(
                     name=request.name,
@@ -794,6 +826,46 @@ class Talk:
         (the prompt "Bonjour Jarvis." makes a leading name likely, M1-14)."""
         return is_phrase(self._leading_name.sub("", text), "stt.made_up", lang)
 
+    @property
+    def _can_ask_who(self) -> bool:
+        """Whether "qui me parle ?" can be answered: a window to answer in, and the
+        members' names to answer with."""
+        return self._follow_up_s > 0 and self._names is not None
+
+    def _named(self, text: str) -> str | None:
+        """The member `text` names, if exactly one."""
+        return named(text, self._names()) if self._names is not None else None
+
+    def _answers(self, asked: _Asked, identity: Identity | None, profile_id: str) -> bool:
+        """Whether the answer to "qui me parle ?" is the named member's voice and the
+        requester's (M3-04). The name picks the profile; the voice must be recognised as
+        that profile's (past the threshold, the best of all, ahead by the margin), with
+        enough speech; when the request was embedded, pass `enrol_threshold` against it;
+        and, when the request's voice was close to several members, be one of them."""
+        settings = self._speaker_settings
+        return (
+            identity is not None
+            and identity.outcome is Outcome.RECOGNISED
+            and identity.profile_id == profile_id
+            and identity.speech_s >= settings.min_speech_s
+            # One turn against another, as enrolment compares samples: its threshold.
+            and identity.same_voice(asked.vector, settings.enrol_threshold)
+            and (not asked.close or profile_id in asked.close)
+        )
+
+    async def _said_who(self, asked: _Asked, identity: Identity | None, heard: TurnRecord) -> None:
+        """The answer did not pass: too short, asked again once; else not recognised."""
+        short = identity is None or identity.speech_s < self._speaker_settings.min_speech_s
+        again = short and not asked.again
+        key = "speaker.who_again" if again else "speaker.not_recognised"
+        reply = t(key, asked.lang)
+        if again:
+            self._who = replace(asked, again=True)
+            self._exchanged = True  # the window opens again once it is heard
+        self._log(heard.model_copy(update={"kind": "who", "answer": reply}))
+        self._print(f"jarvis: {reply}")
+        self._played_all = await self._say(reply, asked.lang)
+
     async def _say(self, text: str, lang: str) -> bool:
         """Say `text`; True when it was heard to the end."""
         with contextlib.suppress(EngineUnavailableError):
@@ -807,6 +879,27 @@ class Talk:
 
     def _print(self, line: str) -> None:
         print(line, file=self._out, flush=True)
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """A request waiting for "qui me parle ?": its words, and its voice when embedded."""
+
+    question: str
+    lang: str
+    vector: npt.NDArray[np.float32] | None
+    close: tuple[str, ...] = ()  # the request's voice was close to these members
+    again: bool = False  # asked a second time, after an answer too short
+
+
+def _unidentified(identity: Identity | None) -> bool:
+    """A voice that might be a member's, not identified: not recognised, too short, or
+    close to another. Not one with nobody enrolled, nor one identification failed for."""
+    return identity is not None and identity.outcome in (
+        Outcome.UNKNOWN,
+        Outcome.TOO_SHORT,
+        Outcome.CLOSE,
+    )
 
 
 def _thread(identity: Identity | None) -> str | None:
@@ -851,6 +944,8 @@ async def run_talk(
     echo: EchoCanceller | None = None,
     min_confidence: float = 0.0,
     conversation_settings: ConversationSettings | None = None,
+    speaker_settings: SpeakerIdSettings | None = None,
+    names: Callable[[], Mapping[str, str]] | None = None,
     identify: Callable[[AudioChunk], Awaitable[Identity]] | None = None,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
@@ -913,6 +1008,8 @@ async def run_talk(
             min_confidence=min_confidence,
             identify=identify,
             follow_up_s=settings.follow_up_s,
+            speaker_settings=speaker_settings,
+            names=names,
         )
         if tools is not None:
             talk.registry = tools()

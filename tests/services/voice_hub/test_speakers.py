@@ -25,6 +25,7 @@ from jarvis.services.voice_hub.speakers import (
     SpeakerIdentifier,
     TurnSpeaker,
     decide,
+    named,
 )
 from jarvis.shared.config import SpeakerIdSettings
 from jarvis.shared.engines import AudioChunk
@@ -83,7 +84,7 @@ def test_two_close_members_take_the_less_privileged_role_and_no_profile() -> Non
         identity = decide(
             {"prf_a": (best, 0.80), "prf_b": (second, 0.75)}, threshold=0.6, margin=0.1
         )
-        assert identity == Identity(Outcome.CLOSE, None, "child", 0.80)
+        assert identity == Identity(Outcome.CLOSE, None, "child", 0.80, close=("prf_a", "prf_b"))
 
 
 def test_every_close_profile_counts_not_only_the_second() -> None:
@@ -93,7 +94,9 @@ def test_every_close_profile_counts_not_only_the_second() -> None:
         threshold=0.65,
         margin=0.1,
     )
-    assert identity == Identity(Outcome.CLOSE, None, "child", 0.80)
+    assert identity == Identity(
+        Outcome.CLOSE, None, "child", 0.80, close=("prf_p", "prf_a", "prf_c")
+    )
 
 
 def test_a_score_that_is_not_a_number_makes_the_turn_a_guest_s() -> None:
@@ -359,6 +362,7 @@ async def test_a_turn_s_speech_is_measured_before_identifying() -> None:
     speaker = TurnSpeaker(identifier(home), FakeVoiceActivityDetector(), 0.5)
     recognised = await speaker(silence_then(200, 1.5))  # 3.5 s of audio, 1.5 s of speech
     assert (recognised.outcome, recognised.profile_id) == (Outcome.RECOGNISED, camille.id)
+    assert recognised.speech_s == pytest.approx(1.5, abs=0.1)  # what "qui me parle ?" needs
     short = await speaker(silence_then(200, 0.6))  # "oui": too short, whatever its length
     assert (short.outcome, short.role) == (Outcome.TOO_SHORT, "guest")
 
@@ -373,3 +377,24 @@ async def test_a_detector_that_fails_makes_the_turn_a_guest_s() -> None:
     home.enrol(camille.id, prints(voice_vector(200)), model=MODEL, keep=10)
     identity = await TurnSpeaker(identifier(home), Broken(), 0.5)(voice(200))
     assert (identity.outcome, identity.role) == (Outcome.UNAVAILABLE, "guest")
+
+
+# --- "qui me parle ?" (M3-04, PR 6) ----------------------------------------------------
+
+
+def test_same_voice_compares_two_turns_and_passes_when_one_was_not_embedded() -> None:
+    a, b = unit(voice_vector(200)), unit(voice_vector(320))
+    turn = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.9, vector=a)
+    assert turn.same_voice(a, 0.65) and not turn.same_voice(b, 0.65)
+    assert turn.same_voice(None, 0.65)  # the request was too short to embed
+    assert Identity(Outcome.TOO_SHORT, None, "guest", 0.0).same_voice(a, 0.65)
+
+
+def test_the_name_said_picks_one_profile() -> None:
+    names = {"prf_a": "Camille", "prf_b": "Éta", "prf_c": "Alph", "prf_d": "Beta-Gamma"}
+    assert named("C'est Camille qui parle.", names) == "prf_a"
+    assert named("c'est eta", names) == "prf_b"  # case and accents aside
+    assert named("C'est Alpha qui parle.", names) is None  # a whole word only
+    assert named("Ici Beta Gamma.", names) == "prf_d"  # however the words are joined
+    assert named("Camille ou Éta", names) is None  # two names: neither
+    assert named("Quel temps fera-t-il ?", names) is None

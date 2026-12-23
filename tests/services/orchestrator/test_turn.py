@@ -29,7 +29,7 @@ from jarvis.services.tool_hub.plugin import (
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import ChatMessage, LLMDelta, ToolCallRequest, ToolSpec
-from jarvis.shared.events import ToolStatus
+from jarvis.shared.events import Decision, ToolStatus
 from jarvis.shared.i18n import mentions, t
 
 ARGS = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
@@ -1035,3 +1035,73 @@ async def test_the_role_of_a_turn_without_a_profile_goes_to_policy() -> None:
     )
     await said(current, "Retiens que le chien a peur de l'orage.")  # the default: a parent
     assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
+
+
+def guest_turn(llm: ScriptedLLM, memory: FactStore, *, ask_who: bool) -> Turn:
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
+    manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
+    tools = ToolRegistry(Policy(), [(manifest, memory_plugin.create(services))])
+    return Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        role="guest",
+        memory=memory,
+        ask_who=ask_who,
+    )
+
+
+async def test_a_call_denied_to_a_voice_not_identified_asks_who_is_speaking() -> None:
+    # M3-04, PR 6: "qui me parle ?" is how the turn answers a DENIED decision for a
+    # speaker it could not identify; it is not a new decision.
+    memory = FactStore(":memory:")
+    current = guest_turn(ScriptedLLM(text("le chien a peur de l'orage")), memory, ask_who=True)
+    spoken = "".join(await said(current, "Retiens que le chien a peur de l'orage."))
+    assert spoken.strip() == t("speaker.who", "fr")
+    assert current.asked_who and memory.all() == []
+
+
+async def test_a_guest_identified_as_such_is_refused_without_the_question() -> None:
+    # Nobody to ask about (a turn decided by role, nothing to identify): refused, as before.
+    memory = FactStore(":memory:")
+    current = guest_turn(ScriptedLLM(text("le chien a peur de l'orage")), memory, ask_who=False)
+    spoken = "".join(await said(current, "Retiens que le chien a peur de l'orage."))
+    assert spoken.strip() == t("tool.denied", "fr")
+    assert not current.asked_who
+
+
+@pytest.mark.parametrize(
+    ("tool", "heard"), [("timer_start", "Minuteur lancé."), ("lamp_on", "tool.unverified")]
+)
+async def test_a_round_that_may_have_done_something_does_not_ask_who_is_speaking(
+    tool: str, heard: str
+) -> None:
+    # Asked, the request would run again once answered and set the timer twice (or
+    # light the lamp that may already be on): the denied call is refused instead.
+    roles = ("parent", "adult", "teen", "child", "guest")
+    guest_denied = {
+        "timers": dict.fromkeys(roles, Decision.ALLOWED),
+        "info": {**dict.fromkeys(roles, Decision.ALLOWED), "guest": Decision.DENIED},
+    }
+    tools = ToolRegistry(Policy(permissions=guest_denied), [(PLUGIN, handlers())])
+    both = [
+        ToolCallRequest(id="c0", name=tool, arguments={"q": "5 min"}),
+        ToolCallRequest(id="c1", name="time_now", arguments={"q": "now"}),
+    ]
+    llm = ScriptedLLM(
+        [*(LLMDelta(tool_call=r) for r in both), LLMDelta(finish_reason="tool_calls")],
+        text("Voilà."),
+    )
+    current = Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        role="guest",
+        ask_who=True,
+    )
+    spoken = " ".join(await said(current, "Un minuteur de 5 minutes et l'heure"))
+    assert not current.asked_who and t("speaker.who", "fr") not in spoken
+    expected = t(heard, "fr") if heard.startswith("tool.") else heard
+    assert expected in spoken and t("tool.denied", "fr") in spoken

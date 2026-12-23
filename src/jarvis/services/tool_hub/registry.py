@@ -19,7 +19,7 @@ import re
 import time
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -523,7 +523,8 @@ class ToolRegistry:
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
         if decision.decision is Decision.DENIED:
-            return tool.manifest, _failed(decision.reason, t("tool.denied", lang))
+            denied = _failed(decision.reason, t("tool.denied", lang))
+            return tool.manifest, replace(denied, denied=True)
         if decision.decision is Decision.NEEDS_APPROVAL:
             return tool.manifest, _failed(decision.reason, t("tool.needs_approval", lang))
         return tool.manifest, await self.execute(call, decision, lang=lang)
