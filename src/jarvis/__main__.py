@@ -94,8 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--turns",
         type=int,
-        default=20,
-        help="eval speakers --live: requests per person; eval wake --live: phrases",
+        default=None,
+        help="eval speakers --live: requests per person (20); "
+        "eval wake --live: phrases (each phrase twice)",
     )
     parser.add_argument(
         "--minutes",
@@ -489,7 +490,7 @@ def _eval_speakers_live(config: JarvisConfig, args: argparse.Namespace) -> int:
             live_command(
                 config,
                 args.live,
-                turns=args.turns,
+                turns=20 if args.turns is None else args.turns,
                 table=devices.query(),
                 keys=PynputKeyListener(config.audio.push_to_talk_key),
                 encoder=lambda: make_speaker_encoder(config),
@@ -507,6 +508,9 @@ def _eval_speakers_live(config: JarvisConfig, args: argparse.Namespace) -> int:
 
 def _eval_wake_live(config: JarvisConfig, args: argparse.Namespace) -> int:
     """The wake word on the household's voice and microphone (M1-07)."""
+    if args.live:
+        print("jarvis: `eval wake --live` takes no name", file=sys.stderr)
+        return 2
     from jarvis.backends import BackendMissingError
     from jarvis.backends.factory import make_echo_canceller, make_wake_word_detector
     from jarvis.satellite.wake_live import wake_command

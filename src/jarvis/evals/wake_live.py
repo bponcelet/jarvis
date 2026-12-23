@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import math
+import statistics
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -36,8 +37,11 @@ from jarvis.shared.i18n import t
 
 LIVE_RESULTS = RESULTS.with_name("wake-live.md")
 WINDOW_S = 4.0  # to say each phrase, from when it is shown
+WARM_UP_S = 0.5  # the microphone is open and the detector hears the room before phrase 1
 PAUSE_S = 1.5  # after each window: a late word is not counted for the next phrase
-REFRACTORY_S = 2.0  # after a wake, `jarvis talk` listens: the next wake comes later
+# After a wake, `jarvis talk` listens: the next wake comes later. The detector is never
+# reset, so this must stay at least its context (1.975 s): a wake is not counted twice.
+REFRACTORY_S = 2.0
 SWEEP = (0.5, 0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.998, 0.999, 0.9995, 0.9998, 0.9999)
 RUNS = (1, 2)  # frames in a row at or above the threshold for a wake
 
@@ -157,6 +161,9 @@ async def run_session(
     frame_s = detector.frame_samples / CAPTURE_SAMPLE_RATE
     scorer = _Scorer(detector, blocks)
     result = WakeRun(model=model, threshold=threshold, frame_s=frame_s)
+    # Opens the microphone, so that a busy one is told before anything is shown, and
+    # phrase 1 has its whole window from when it is shown.
+    await scorer.scores(round(WARM_UP_S / frame_s))
     say(
         "wake_session.start",
         count=turns,
@@ -218,14 +225,15 @@ def report(run: WakeRun) -> str:
     lines = [
         f"{at.phrases} phrases, {run.background_s / 60:.1f} min without the word",
         f"at {_score(run.threshold)} (one frame): heard {at.heard} of {at.phrases} "
-        f"({_pct(at.heard, at.phrases)}), {at.false_wakes} false wakes "
+        f"({_pct(at.heard, at.phrases)}), {at.false_wakes} false "
+        f"{'wake' if at.false_wakes == 1 else 'wakes'} "
         f"({_rate(at.per_hour)} per hour)",
     ]
     peaks = sorted(best for scores in run.windows if (best := peak(scores)) is not None)
     if peaks:
         lines.append(
             f"the phrases' best scores: lowest {_score(peaks[0])}, "
-            f"median {_score(peaks[len(peaks) // 2])}, highest {_score(peaks[-1])}"
+            f"median {_score(statistics.median(peaks))}, highest {_score(peaks[-1])}"
         )
     lines.append(
         f"the highest score without the word: {_score(peak(run.background))} (one frame), "
@@ -254,13 +262,19 @@ def save(run: WakeRun, path: Path = LIVE_RESULTS) -> Path:
             "`jarvis eval wake --live`: the phrases of `locales/<lang>/wake_session.yaml`, "
             "then some minutes without the word, on the microphone `jarvis talk` uses. "
             "Only scores are kept. *Heard*: phrases with a wake in their window; *false "
-            "wakes*: per hour without the word, one frame at or above the threshold.\n\n"
+            "wakes*: per hour without the word, one frame at or above the threshold. "
+            "*Scores*: the JSON file beside this one, not committed.\n\n"
             "| Date (UTC) | Model | Phrases | Minutes without | Threshold | Heard "
-            "| False wakes / h | Lowest phrase peak | Highest peak without |\n"
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+            "| False wakes / h | Lowest phrase peak | Highest peak without | Scores |\n"
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
             encoding="utf-8",
         )
     now = datetime.now(UTC)
+    # The scores first: a line in the results always has its scores.
+    details = path.with_name(f"wake-live-{now:%Y%m%dT%H%M%S}.json")
+    data = asdict(run)
+    data["sweep"] = [asdict(p) for p in run.sweep()]
+    details.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     at = run.point(run.threshold, 1)
     lowest = min(
         (best for scores in run.windows if (best := peak(scores)) is not None), default=None
@@ -270,10 +284,6 @@ def save(run: WakeRun, path: Path = LIVE_RESULTS) -> Path:
             f"| {now:%Y-%m-%dT%H:%M} | {run.model} | {at.phrases} "
             f"| {run.background_s / 60:.1f} | {_score(run.threshold)} "
             f"| {_pct(at.heard, at.phrases)} | {_rate(at.per_hour)} "
-            f"| {_score(lowest)} | {_score(peak(run.background))} |\n"
+            f"| {_score(lowest)} | {_score(peak(run.background))} | {details.name} |\n"
         )
-    details = path.with_name(f"wake-live-{now:%Y%m%dT%H%M%S}.json")
-    data = asdict(run)
-    data["sweep"] = [asdict(p) for p in run.sweep()]
-    details.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     return path

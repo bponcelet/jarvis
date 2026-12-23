@@ -336,3 +336,30 @@ def test_eval_names_a_bad_case(  # type: ignore[no-untyped-def]
     cases.write_text('{"input": "x"}\n', encoding="utf-8")
     assert main(["eval", "tools", "--cases", str(cases)]) == 2
     assert "cases.jsonl:1" in capsys.readouterr().err
+
+
+# --- eval wake --live (M1-07) -------------------------------------------------------
+
+
+def test_eval_wake_live_takes_no_name(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _eval_config(isolated, monkeypatch)
+    assert main(["eval", "wake", "--live", "Camille"]) == 2
+    assert "takes no name" in capsys.readouterr().err
+
+
+def test_eval_wake_live_starts_the_session_with_each_phrase_twice(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _eval_config(isolated, monkeypatch)
+    seen: dict[str, object] = {}
+
+    async def session(config: object, **kwargs: object) -> int:
+        seen.update(kwargs)
+        return 0
+
+    monkeypatch.setattr("jarvis.satellite.wake_live.wake_command", session)
+    monkeypatch.setattr(devices, "query", device_table)
+    assert main(["eval", "wake", "--live", "--minutes", "1"]) == 0
+    assert seen["turns"] is None and seen["minutes"] == 1

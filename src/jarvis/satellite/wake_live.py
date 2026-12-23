@@ -34,7 +34,7 @@ USAGE = "use `jarvis eval wake --live [--turns N] [--minutes M]`"
 async def wake_command(
     config: JarvisConfig,
     *,
-    turns: int,
+    turns: int | None,
     minutes: float,
     table: DeviceTable,
     wake_word: Callable[[], WakeWordDetector | None],
@@ -43,8 +43,9 @@ async def wake_command(
     out: TextIO = sys.stdout,
     results: Path = wake_live.LIVE_RESULTS,
 ) -> int:
-    """Run the wake-word session; returns the exit code."""
-    if turns < 1 or minutes < 0:
+    """Run the wake-word session; returns the exit code. `turns`: None says each phrase
+    twice, so that every phrase weighs the same in the rate heard."""
+    if (turns is not None and turns < 1) or minutes < 0:
         print(f"jarvis: {USAGE}", file=sys.stderr)
         return 2
     detector = wake_word()
@@ -53,6 +54,7 @@ async def wake_command(
         return 2
     lang = config.languages[0]
     phrases = load_sentences(lang, file="wake_session.yaml")
+    turns = 2 * len(phrases) if turns is None else turns
     threshold = (
         config.wake_word.threshold if config.wake_word.threshold is not None else detector.threshold
     )
@@ -79,9 +81,6 @@ async def wake_command(
     except AudioDeviceError:
         print(t("enrol.microphone_busy", lang, name=config.assistant_name), file=out, flush=True)
         return 1
-    except StopAsyncIteration:  # the microphone stopped
-        print(t("wake_session.interrupted", lang), file=out, flush=True)
-        return 1
     except asyncio.CancelledError:  # Ctrl+C: nothing is kept
         print(t("wake_session.interrupted", lang), file=out, flush=True)
         raise
@@ -90,7 +89,7 @@ async def wake_command(
     print(wake_live.report(run), file=out, flush=True)
     try:
         print(f"Saved to {wake_live.save(run, results)}", file=out, flush=True)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: a score that is not a number
         print(f"jarvis: results not saved: {exc}", file=sys.stderr)
         return 1
     return 0
