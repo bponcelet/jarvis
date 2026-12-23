@@ -1,5 +1,5 @@
 # Phrases said in the wake-word session (`jarvis eval wake --live`, ticket M1-07): the
-# name alone, after "Hé" or "Dis", and in the same breath as a request, said in the ways
+# name alone, after "Hé", "Hey" or "Dis", and in the same breath as a request, said in the ways
 # the family says it. Never a family member's name or words.
 sentences:
   - Jarvis

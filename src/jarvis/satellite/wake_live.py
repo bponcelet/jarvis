@@ -98,8 +98,8 @@ async def wake_command(
 async def _blocks(microphone: Microphone) -> AsyncGenerator[AudioArray, None]:
     """The microphone's blocks, mono at `CAPTURE_SAMPLE_RATE`, as they come."""
     ready: asyncio.Queue[AudioArray] = asyncio.Queue()
-    microphone.start(ready.put_nowait)
     try:
+        microphone.start(ready.put_nowait)  # closed even when starting fails
         while True:
             yield await ready.get()
     finally:

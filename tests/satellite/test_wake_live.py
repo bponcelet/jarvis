@@ -48,9 +48,12 @@ async def test_phrases_heard_or_missed_then_a_false_wake_and_only_scores_kept(
         )
     )
     await settle()
-    feed(fake_input, False, WARM_UP)
+    feed(fake_input, False, WARM_UP - BLOCKS_PER_FRAME)
     await settle()
     assert "Phrase 1" not in out.getvalue()  # shown once the microphone hears the room
+    feed(fake_input, False, BLOCKS_PER_FRAME + 1)
+    await settle()
+    assert "Phrase 1 sur" in out.getvalue()
     feed(fake_input, True, 20)  # the first phrase: the name, heard
     feed(fake_input, False, WINDOW - 20 + PAUSE)
     feed(fake_input, False, WINDOW + PAUSE)  # the second: nothing said

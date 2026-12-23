@@ -12,6 +12,9 @@ Two parts, timed by the audio itself (80 ms frames):
 2. Some minutes without the word (talk, television, radio): every frame's score is
    kept, to count the wakes no one asked for.
 
+Half a second of room sound is scored first: the microphone is open, and a busy one is
+told, before phrase 1 is shown.
+
 From the scores, for a range of thresholds, and with one or two frames in a row above
 it: the phrases heard, and the false wakes per hour. Only scores are kept: the audio is
 scored frame by frame and dropped (AGENTS rule 4). The results line has rates only; the
@@ -256,6 +259,12 @@ def report(run: WakeRun) -> str:
 def save(run: WakeRun, path: Path = LIVE_RESULTS) -> Path:
     """One line of rates; the scores in a JSON file beside it that is not committed
     (`evals/results/*.json`)."""
+    now = datetime.now(UTC)
+    # The scores first: a line in the results always has its scores.
+    details = path.with_name(f"wake-live-{now:%Y%m%dT%H%M%S}.json")
+    data = asdict(run)
+    data["sweep"] = [asdict(p) for p in run.sweep()]
+    details.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     if not path.exists():
         path.write_text(
             "# The wake word, live (M1-07)\n\n"
@@ -269,12 +278,6 @@ def save(run: WakeRun, path: Path = LIVE_RESULTS) -> Path:
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
             encoding="utf-8",
         )
-    now = datetime.now(UTC)
-    # The scores first: a line in the results always has its scores.
-    details = path.with_name(f"wake-live-{now:%Y%m%dT%H%M%S}.json")
-    data = asdict(run)
-    data["sweep"] = [asdict(p) for p in run.sweep()]
-    details.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     at = run.point(run.threshold, 1)
     lowest = min(
         (best for scores in run.windows if (best := peak(scores)) is not None), default=None

@@ -97,7 +97,7 @@ uv run jarvis eval speakers --live Camille Alpha invité
 uv run jarvis eval speakers --live Camille --turns 10
 ```
 
-The wake-word session (M1-07) measures the wake word on your voice and microphone, with Jarvis stopped. You say each phrase twice (24 in French), each as it is shown, then stay a few minutes without saying the name (talk, TV) to count false wakes. Only scores are kept. Use the report to choose `wake_word.threshold`:
+The wake-word session (M1-07) measures the wake word on your voice and microphone, with Jarvis stopped. You say each phrase twice, each as it is shown, then stay a few minutes without saying the name (talk, TV) to count false wakes. Only scores are kept. Use the report to choose `wake_word.threshold`:
 
 ```powershell
 uv run jarvis eval wake --live

@@ -56,3 +56,9 @@ def test_saved_results_hold_rates_and_scores_only(tmp_path: Path) -> None:
     data = json.loads(details.read_text("utf-8"))
     assert len(data["windows"]) == 3 and len(data["background"]) == 3750
     assert {p["run"] for p in data["sweep"]} == {1, 2}
+
+
+def test_the_median_of_an_even_count_is_between_the_middle_two() -> None:
+    session = run()
+    session.windows.append([0.5])
+    assert "lowest 0.50000, median 0.99480, highest 0.99990" in report(session)
