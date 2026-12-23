@@ -41,7 +41,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -231,12 +231,15 @@ class Turn:
         temperature: float = TEMPERATURE,
         now: Callable[[], datetime] | None = None,
         assistant_name: str = "",
+        ask_who: bool = False,
     ) -> None:
         """`now`: the household's local time, sent with the question (M1-12).
         `assistant_name`: left out when the fast path reads a request (M2-04).
         `profile_id` and `role`: the speaker (M3-04). `policy` reads the role from the
         profile when there is one; `role` counts only without it (a guest, close voices),
-        and None keeps `policy`'s default (nobody enrolled)."""
+        and None keeps `policy`'s default (nobody enrolled). `ask_who`: the speaker could
+        not be identified (a voice not recognised, too short, close to another): a call
+        `policy` denies then asks "qui me parle ?" instead of refusing (M3-04)."""
         self._now = now
         self._assistant_name = assistant_name
         self._fast: str | None = None
@@ -252,6 +255,13 @@ class Turn:
         self._said: list[str] = []
         self._trace: list[ChatMessage] = []
         self._calls: list[tuple[ToolCallRequest, ToolOutcome]] = []
+        self._ask_who = ask_who
+        self._asked_who = False
+
+    @property
+    def asked_who(self) -> bool:
+        """Whether the turn asked who is speaking: the request waits for the answer."""
+        return self._asked_who
 
     @property
     def answer(self) -> str:
@@ -400,6 +410,9 @@ class Turn:
             # Kept before speaking: an interruption now must not hide a timer that runs.
             self._trace += trace
             needs_model = False
+            if (who := self._who([outcome for _, outcome in ran], lang)) is not None:
+                yield who
+                return
             for tool, outcome in ran:
                 if outcome.speech:
                     yield self._say(self._apart(outcome.speech))
@@ -535,10 +548,20 @@ class Turn:
                 name=request.name,
             ),
         ]
+        if (who := self._who([outcome], lang)) is not None:
+            yield who
+            return
         if speech is None and outcome.status is not ToolStatus.DONE:
             speech = t(f"tool.{outcome.status}", lang)
         if speech:
             yield self._say(self._apart(speech))
+
+    def _who(self, outcomes: Iterable[ToolOutcome], lang: str) -> str | None:
+        """ "Qui me parle ?" when `policy` denied a call to a speaker not identified."""
+        if not self._ask_who or not any(outcome.denied for outcome in outcomes):
+            return None
+        self._asked_who = True
+        return self._say(self._apart(t("speaker.who", lang)))
 
     def _context(self, question: str, lang: str) -> str:
         """The remembered facts most related to the question, then the date and time, as

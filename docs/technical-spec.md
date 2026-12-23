@@ -150,7 +150,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
 
 Every event carries `type`, `id` (prefixed per type), `lang` (ISO 639-1) and `created_at`; timestamps are UTC. The JSON Schemas of all events are generated into [`docs/schemas/`](schemas/).
 
-Below a speaker confidence of `speaker_id.threshold` (provisional 0.65, calibrated on the family's voices, M3-04), the request runs with "guest" permissions, and Jarvis may ask "who is this?" if the action requires it.
+Below a speaker confidence of `speaker_id.threshold` (provisional 0.65, calibrated on the family's voices, M3-04), or on a turn too short to identify, the request runs with "guest" permissions. When the best profile leads the second by less than `speaker_id.margin`, the turn takes the less privileged of the two roles, without a profile. When such a turn asks for something its role is denied, Jarvis asks "qui me parle ?" (see section 7).
 
 ## 5. Voice pipeline and latency budget
 
@@ -250,7 +250,7 @@ Every tool call goes through the `policy` service, which answers allowed, needs 
 
 **Rules**
 
-- **Uncertain identity**: below a voice confidence of `speaker_id.threshold` (M3-04), guest permissions apply.
+- **Uncertain identity**: below a voice confidence of `speaker_id.threshold`, on a turn too short to identify, or with two profiles within `speaker_id.margin`, the turn runs without a profile: guest permissions, or the less privileged of the two close roles (M3-04). When `policy` denies such a turn a tool, Jarvis asks "qui me parle ?" instead of refusing. It is how the turn answers the denial, not a new `policy` decision. The answer must come within the follow-up window, have at least `speaker_id.min_speech_s` of speech (a shorter one is asked again once), be recognised as a member's, and, when the request was long enough to embed, pass the threshold against the request's own voice. The voice decides: a name said only gives it the speech, so another member cannot answer for the requester. Then the request runs again as that member's; otherwise Jarvis says it did not recognise the voice.
 - **Parental approval**: sent on Telegram with two buttons, "Allow" and "Deny". With no answer within 10 minutes, the action is denied. Voice approval is never accepted for these actions, because a voice can be imitated or recorded.
 - **Irreversible actions** (delete, send, pay): Jarvis restates the action and asks "shall I confirm?", even when the action is allowed. This prompt comes from the interface, never from the model alone. One exception: forgetting a memory ("forget that…") happens at once and Jarvis says which fact it forgot, because forgetting protects privacy and a mistake is repaired by telling the fact again.
 - **"Jarvis, stop"** cuts the current speech. **"Jarvis, stop everything"** cancels running actions and suspends proactive actions until a parent re-enables them.

@@ -52,6 +52,9 @@ class ToolOutcome:
     summary: str
     data: dict[str, Any] = field(default_factory=dict)
     speech: str | None = None
+    # `policy` denied the call (M3-04): a turn whose speaker it could not identify asks
+    # who is speaking instead of saying the refusal. Not part of the envelope sent on.
+    denied: bool = False
 
     def result(self, *, call_id: str, source: str, lang: str) -> ToolResult:
         return ToolResult(

@@ -59,6 +59,14 @@ class Identity:
     role: Role | None
     confidence: float  # the best profile's score, clamped to [0, 1]; 0 when not measured
     vector: npt.NDArray[np.float32] | None = field(default=None, repr=False, compare=False)
+    speech_s: float = 0.0  # the speech the voice activity detector heard in the turn
+
+    def same_voice(self, other: npt.NDArray[np.float32] | None, threshold: float) -> bool:
+        """Whether this turn's voice passes `threshold` against `other`, another turn's
+        embedding; True when either was not embedded: nothing to compare (M3-04)."""
+        if self.vector is None or other is None:
+            return True
+        return score(self.vector, [other]) >= threshold
 
     @property
     def scored(self) -> bool:
@@ -180,7 +188,8 @@ class TurnSpeaker:
         except Exception as exc:  # the turn goes on, as a guest's
             log.warning("speech not measured (%s): a guest", type(exc).__name__)
             return Identity(Outcome.UNAVAILABLE, None, "guest", 0.0)
-        return await self._identifier.identify(audio, measured.speech_s)
+        identity = await self._identifier.identify(audio, measured.speech_s)
+        return replace(identity, speech_s=measured.speech_s)
 
     def _measure(self, audio: AudioChunk) -> Measured:
         with self._vad_lock:

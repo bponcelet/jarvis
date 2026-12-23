@@ -1035,3 +1035,37 @@ async def test_the_role_of_a_turn_without_a_profile_goes_to_policy() -> None:
     )
     await said(current, "Retiens que le chien a peur de l'orage.")  # the default: a parent
     assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
+
+
+def guest_turn(llm: ScriptedLLM, memory: FactStore, *, ask_who: bool) -> Turn:
+    services = PluginServices(config=JarvisConfig(llm=LLMSettings(model="m")), memory=memory)
+    manifest = load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml")
+    tools = ToolRegistry(Policy(), [(manifest, memory_plugin.create(services))])
+    return Turn(
+        llm,
+        Conversation(system="s"),
+        registry=tools,
+        conversation_id="c",
+        role="guest",
+        memory=memory,
+        ask_who=ask_who,
+    )
+
+
+async def test_a_call_denied_to_a_voice_not_identified_asks_who_is_speaking() -> None:
+    # M3-04, PR 6: "qui me parle ?" is how the turn answers a DENIED decision for a
+    # speaker it could not identify; it is not a new decision.
+    memory = FactStore(":memory:")
+    current = guest_turn(ScriptedLLM(text("le chien a peur de l'orage")), memory, ask_who=True)
+    spoken = "".join(await said(current, "Retiens que le chien a peur de l'orage."))
+    assert spoken.strip() == t("speaker.who", "fr")
+    assert current.asked_who and memory.all() == []
+
+
+async def test_a_guest_identified_as_such_is_refused_without_the_question() -> None:
+    # Nobody to ask about (a turn decided by role, nothing to identify): refused, as before.
+    memory = FactStore(":memory:")
+    current = guest_turn(ScriptedLLM(text("le chien a peur de l'orage")), memory, ask_who=False)
+    spoken = "".join(await said(current, "Retiens que le chien a peur de l'orage."))
+    assert spoken.strip() == t("tool.denied", "fr")
+    assert not current.asked_who

@@ -186,5 +186,6 @@ async def run_jarvis(
         echo=engines.echo,
         min_confidence=config.stt.min_confidence,
         conversation_settings=config.conversation,
+        speaker_settings=config.speaker_id,
         identify=identify,
     )
