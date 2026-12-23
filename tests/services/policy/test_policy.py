@@ -55,9 +55,11 @@ def spec_table() -> dict[str, dict[str, Decision]]:
     """The rows of the spec's permission table (section 7) that name category ids."""
     section = SPEC.read_text("utf-8").split("## 7. ")[1].split("\n## ")[0]
     table: dict[str, dict[str, Decision]] = {}
-    for line in section.splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        ids = re.findall(r"`(\w+)`", cells[0]) if len(cells) == 6 else []
+    rows = [line.strip() for line in section.splitlines() if line.strip().startswith("|")]
+    for line in rows[2:]:  # after the header and its separator
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        ids = re.findall(r"`(\w+)`", cells[0])
+        assert len(cells) == 6 and ids, f"a row without its category ids, or cells: {line}"
         for category in ids:
             assert category not in table, category
             table[category] = {
