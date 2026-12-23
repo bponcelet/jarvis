@@ -16,7 +16,7 @@ APOSTROPHE = chr(0x2019)  # Whisper may write a typographic apostrophe
 _NOT_A_WORD = re.compile(rf"[^\w'{APOSTROPHE}-]+")
 
 
-def _normalised(text: str) -> str:
+def normalised(text: str) -> str:
     return " ".join(_NOT_A_WORD.sub(" ", text.casefold().replace(APOSTROPHE, "'")).split())
 
 
@@ -26,7 +26,7 @@ def is_stop(text: str, lang: str, assistant_name: str) -> bool:
 
 def is_command(text: str, key: str, lang: str, assistant_name: str) -> bool:
     """Whether the whole utterance, without the assistant's name, is a phrase of `key`."""
-    phrases = {_normalised(phrase) for phrase in t(key, lang).split("|")}
-    name = _normalised(assistant_name)
-    spoken = [word for word in _normalised(text).split() if word != name]
+    phrases = {normalised(phrase) for phrase in t(key, lang).split("|")}
+    name = normalised(assistant_name)
+    spoken = [word for word in normalised(text).split() if word != name]
     return bool(spoken) and " ".join(spoken) in phrases

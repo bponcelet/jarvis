@@ -1,0 +1,213 @@
+""" "Je confirme ?" by voice (ticket M3-06, PR 2): an irreversible call runs only on the
+requester's yes, heard in the follow-up window; the result is said from its envelope."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from jarvis.backends.fake import FakeLLM
+from jarvis.services.orchestrator.turn_log import TurnLog
+from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.plugin import ToolOutcome
+from jarvis.services.voice_hub.speakers import Identity, Outcome
+from jarvis.shared.config import AudioSettings
+from jarvis.shared.engines import ToolCallRequest
+from jarvis.shared.events import Decision, ToolStatus
+from jarvis.shared.i18n import t
+from tests.services.tool_hub.test_confirmation import CLEARED, pantry
+
+from .test_talk import NAMES, NO_WINDOW, SETTINGS, Harness, logged, said, speakers, voice
+
+REQUEST = "Vide la liste de courses."
+CLEAR = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
+RESTATED = t("list.confirm_clear", "fr", list="courses")
+DONE, CANCELLED = t("tool.done", "fr"), t("confirm.cancelled", "fr")
+NOT_REQUESTER, SAY_SENTENCE = t("confirm.not_requester", "fr"), t("confirm.say_sentence", "fr")
+WHO, NOT_RECOGNISED = t("speaker.who", "fr"), t("speaker.not_recognised", "fr")
+
+CAMILLE = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.8, vector=voice(0), speech_s=2.0)
+ALPHA = Identity(Outcome.RECOGNISED, "prf_b", "adult", 0.8, vector=voice(1), speech_s=2.0)
+SHORT = Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=0.4)
+NOBODY = Identity(Outcome.NOBODY_ENROLLED, None, None, 0.0)
+GUEST = Identity(Outcome.UNKNOWN, None, "guest", 0.3, vector=voice(2), speech_s=2.5)
+GUEST_SHORT = Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=0.5)
+GUEST_AGAIN = Identity(Outcome.UNKNOWN, None, "guest", 0.3, vector=voice(2), speech_s=2.0)
+OTHER_GUEST = Identity(Outcome.UNKNOWN, None, "guest", 0.3, vector=voice(3), speech_s=2.0)
+EVERYONE = ("parent", "adult", "teen", "child", "guest")
+
+
+async def confirming(
+    *voices: Identity,
+    answers: Sequence[str] = ("Oui.",),
+    settings: AudioSettings = SETTINGS,
+    wait: float = 0.0,
+    turn_log: TurnLog | None = None,
+    policy: Policy | None = None,
+    outcome: ToolOutcome = CLEARED,
+    keep_calling: bool = False,
+) -> tuple[Harness, list[dict[str, Any]]]:
+    """The model asks to empty the list, then each of `answers` is a turn of its own.
+    Unless `keep_calling`, the model answers the next turns in words."""
+    tools, _, cleared = pantry(
+        policy or Policy(roles={"prf_a": "adult", "prf_b": "adult"}), outcome=outcome
+    )
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm,
+        heard=REQUEST,
+        tools=lambda: tools,
+        identify=speakers(*voices),
+        names=lambda: NAMES,
+        settings=settings,
+        turn_log=turn_log,
+    )
+    await harness.ask()
+    await harness.play(300)
+    if not keep_calling:
+        llm.tool_calls = ()
+    for answer in answers:
+        await asyncio.sleep(wait)
+        harness.transcriber.text = answer
+        await harness.ask()
+        await harness.play(300)
+    await harness.quit()
+    return harness, cleared
+
+
+async def test_nothing_runs_before_the_yes() -> None:
+    harness, cleared = await confirming(CAMILLE, answers=[])
+    assert said(harness) == RESTATED and cleared == []
+
+
+async def test_the_requester_s_yes_runs_the_call_and_says_its_result() -> None:
+    harness, cleared = await confirming(CAMILLE, CAMILLE)
+    assert said(harness) == f"{RESTATED} {DONE}" and cleared == [{"list": "courses"}]
+    assert len(harness.llm.requests) == 1  # the yes never reaches the model
+
+
+async def test_a_yes_in_a_sentence_runs_it_too() -> None:
+    _harness, cleared = await confirming(CAMILLE, CAMILLE, answers=["Oui, vas-y, je confirme."])
+    assert cleared == [{"list": "courses"}]
+
+
+async def test_the_result_is_said_from_its_envelope() -> None:
+    # "C'est fait" only for `done` (AGENTS rule 8).
+    for status in (ToolStatus.FAILED, ToolStatus.UNVERIFIED):
+        harness, cleared = await confirming(
+            CAMILLE, CAMILLE, outcome=ToolOutcome(status, "the store did not answer")
+        )
+        assert said(harness) == f"{RESTATED} {t(f'tool.{status}', 'fr')}" and cleared
+
+
+async def test_no_cancels() -> None:
+    harness, cleared = await confirming(CAMILLE, CAMILLE, answers=["Non, laisse tomber."])
+    assert said(harness) == f"{RESTATED} {CANCELLED}" and cleared == []
+    assert len(harness.llm.requests) == 1
+
+
+async def test_silence_cancels() -> None:
+    # The window closed: "oui" is a remark of its own, for the model.
+    short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
+    harness, cleared = await confirming(CAMILLE, CAMILLE, settings=short_window, wait=0.2)
+    assert cleared == [] and len(harness.llm.requests) == 2
+
+
+async def test_without_a_window_nothing_is_asked() -> None:
+    harness, cleared = await confirming(CAMILLE, answers=[], settings=NO_WINDOW)
+    assert said(harness) == t("tool.needs_confirmation", "fr") and cleared == []
+
+
+async def test_another_voice_s_yes_does_not_run_it() -> None:
+    harness, cleared = await confirming(CAMILLE, ALPHA)
+    assert said(harness) == f"{RESTATED} {NOT_REQUESTER}" and cleared == []
+
+
+async def test_a_new_request_instead_of_an_answer_cancels() -> None:
+    harness, cleared = await confirming(
+        CAMILLE, CAMILLE, CAMILLE, answers=["Quelle heure est-il ?", "Oui."]
+    )
+    assert cleared == [] and len(harness.llm.requests) == 3  # both went to the model
+
+
+async def test_a_yes_runs_the_call_once() -> None:
+    harness, cleared = await confirming(CAMILLE, CAMILLE, CAMILLE, answers=["Oui.", "Oui."])
+    assert cleared == [{"list": "courses"}] and len(harness.llm.requests) == 2
+
+
+async def test_the_model_s_next_call_needs_its_own_yes() -> None:
+    harness, cleared = await confirming(
+        CAMILLE, CAMILLE, CAMILLE, answers=["Oui.", REQUEST], keep_calling=True
+    )
+    assert cleared == [{"list": "courses"}]
+    assert said(harness) == f"{RESTATED} {DONE} {RESTATED}"
+
+
+async def test_a_short_yes_asks_who_is_speaking_then_runs_for_the_requester() -> None:
+    harness, cleared = await confirming(
+        CAMILLE, SHORT, CAMILLE, answers=["Oui.", "C'est Camille qui parle."]
+    )
+    assert said(harness) == f"{RESTATED} {WHO} {DONE}" and cleared == [{"list": "courses"}]
+
+
+async def test_a_short_yes_answered_by_another_member_does_not_run() -> None:
+    harness, cleared = await confirming(
+        CAMILLE, SHORT, ALPHA, answers=["Oui.", "C'est Alpha qui parle."]
+    )
+    assert said(harness).endswith(NOT_RECOGNISED) and cleared == []
+
+
+async def test_a_short_yes_answered_with_another_name_does_not_run() -> None:
+    # The voice is the requester's, but the name another member's: not the requester.
+    harness, cleared = await confirming(
+        CAMILLE, SHORT, CAMILLE, answers=["Oui.", "C'est Alpha qui parle."]
+    )
+    assert said(harness).endswith(NOT_RECOGNISED) and cleared == []
+
+
+async def test_before_anyone_enrols_any_voice_confirms() -> None:
+    _harness, cleared = await confirming(NOBODY, NOBODY)
+    assert cleared == [{"list": "courses"}]
+
+
+def guests_allowed() -> Policy:
+    return Policy(
+        roles={"prf_a": "adult"}, permissions={"lists": dict.fromkeys(EVERYONE, Decision.ALLOWED)}
+    )
+
+
+async def test_a_guest_confirms_with_a_sentence_in_the_same_voice() -> None:
+    harness, cleared = await confirming(
+        GUEST, GUEST_SHORT, GUEST_AGAIN, answers=["Oui.", "Oui, vas-y, je confirme."],
+        policy=guests_allowed(),
+    )  # fmt: skip
+    assert said(harness) == f"{RESTATED} {SAY_SENTENCE} {DONE}"
+    assert cleared == [{"list": "courses"}]
+
+
+async def test_another_guest_s_yes_does_not_run_it() -> None:
+    harness, cleared = await confirming(GUEST, OTHER_GUEST, policy=guests_allowed())
+    assert said(harness).endswith(NOT_REQUESTER) and cleared == []
+
+
+async def test_a_member_s_yes_to_a_guest_s_request_does_not_run_it() -> None:
+    _harness, cleared = await confirming(GUEST, CAMILLE, policy=guests_allowed())
+    assert cleared == []
+
+
+async def test_the_yes_and_its_result_are_in_the_turn_log(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    await confirming(CAMILLE, CAMILLE, turn_log=turns)
+    request, yes = logged(turns.path)
+    assert request["answer"] == RESTATED and request["tools"][0]["status"] == "failed"
+    assert (yes["kind"], yes["question"], yes["answer"]) == ("confirm", "Oui.", DONE)
+    assert yes["tools"][0]["name"] == "pantry_clear" and yes["tools"][0]["status"] == "done"
+
+
+async def test_the_next_turn_knows_the_call_ran() -> None:
+    harness, _ = await confirming(CAMILLE, CAMILLE, CAMILLE, answers=["Oui.", "Et la liste ?"])
+    history = harness.llm.requests[-1]
+    results = [m.content for m in history if m.role == "tool" and m.name == "pantry_clear"]
+    assert len(results) == 2 and 'status="done"' in results[-1]

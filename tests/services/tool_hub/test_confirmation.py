@@ -9,28 +9,36 @@ from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.engines import ToolCallRequest
-from jarvis.shared.events import Decision, ToolStatus
+from jarvis.shared.events import Decision, Role, ToolCall, ToolStatus
 from jarvis.shared.i18n import t
 
 MANIFEST = {
     "id": "pantry", "version": "0.1.0", "scope": "household", "transport": "in-process",
     "entry": "x:y", "capability": {"fr": "gérer le garde-manger", "en": "run the pantry"},
     "tools": [{"name": "pantry.clear", "description": "Empty a list.", "category": "lists",
-               "side_effect": "irreversible",
+               "side_effect": "irreversible", "confirm": "list.confirm_clear",
                "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
                               "required": ["list"]}}],
 }  # fmt: skip
 
 
-def pantry() -> tuple[ToolRegistry, Policy, list[dict[str, Any]]]:
+CLEARED = ToolOutcome(ToolStatus.DONE, "list cleared")
+
+
+def pantry(
+    policy: Policy | None = None,
+    manifest: dict[str, Any] = MANIFEST,
+    outcome: ToolOutcome = CLEARED,
+) -> tuple[ToolRegistry, Policy, list[dict[str, Any]]]:
+    """A registry with `pantry.clear`, irreversible; the calls it ran go in the list."""
     cleared: list[dict[str, Any]] = []
 
     async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         cleared.append(arguments)
-        return ToolOutcome(ToolStatus.DONE, "list cleared")
+        return outcome
 
-    policy = Policy()
-    manifest = PluginManifest.model_validate(MANIFEST)
+    policy = policy or Policy()
+    manifest = PluginManifest.model_validate(manifest)
     return ToolRegistry(policy, [(manifest, {"pantry.clear": clear})]), policy, cleared
 
 
@@ -45,6 +53,7 @@ async def test_nothing_irreversible_runs_before_the_yes() -> None:
     )
     assert outcome.status is ToolStatus.FAILED and cleared == []
     assert outcome.speech == t("tool.needs_confirmation", "fr") and not outcome.denied
+    assert outcome.awaiting is not None and outcome.awaiting.arguments == {"list": "courses"}
 
 
 async def test_a_yes_runs_that_call_once() -> None:
@@ -87,3 +96,130 @@ async def test_a_spent_yes_is_logged_as_a_refusal() -> None:
     assert outcome.status is ToolStatus.FAILED and cleared == []
     refused = recorder.lines[-1]
     assert (refused["decision"], refused["status"]) == ("denied", "failed")
+
+
+# The interface's yes (PR 2): the registry holds the call it refused, and runs that one.
+
+
+async def awaiting(
+    tools: ToolRegistry, name: str = "courses", profile_id: str | None = None
+) -> ToolCall:
+    _, outcome = await tools.run(
+        request(name), conversation_id="c", profile_id=profile_id, lang="fr", role=None
+    )
+    assert outcome.awaiting is not None
+    return outcome.awaiting
+
+
+async def test_the_yes_runs_the_call_that_waits_for_it() -> None:
+    tools, _, cleared = pantry()
+    call = await awaiting(tools)
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.DONE and cleared == [{"list": "courses"}]
+
+
+async def test_a_yes_runs_its_call_once() -> None:
+    tools, _, cleared = pantry()
+    call = await awaiting(tools)
+    await tools.confirm(call.id, lang="fr")
+    _, again = await tools.confirm(call.id, lang="fr")  # a second "oui"
+    assert again.status is ToolStatus.FAILED and cleared == [{"list": "courses"}]
+
+
+async def test_a_yes_runs_only_a_call_the_registry_refused() -> None:
+    # Not a call built elsewhere with other arguments: the yes is for the call held.
+    tools, _, cleared = pantry()
+    await awaiting(tools)
+    _, outcome = await tools.confirm("call_made_up", lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == []
+
+
+async def test_each_call_waits_for_its_own_yes() -> None:
+    tools, _, cleared = pantry()
+    first, second = await awaiting(tools), await awaiting(tools, "cuisine")
+    await tools.confirm(second.id, lang="fr")
+    assert cleared == [{"list": "cuisine"}]
+    await tools.confirm(first.id, lang="fr")
+    assert cleared == [{"list": "cuisine"}, {"list": "courses"}]
+
+
+async def test_a_confirmed_call_that_also_needs_approval_does_not_run() -> None:
+    # A parent's purchase: the yes comes first, then the parent's approval (M3-08).
+    approval = {
+        "lists": dict.fromkeys(("parent", "adult", "teen", "child"), Decision.NEEDS_APPROVAL)
+    }
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}, permissions=approval))
+    call = await awaiting(tools, profile_id="prf_a")
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == []
+    assert outcome.speech == t("tool.needs_approval", "fr")
+
+
+async def test_a_yes_after_the_permission_was_withdrawn_does_not_run() -> None:
+    roles: dict[str, Role] = {"prf_a": "adult"}
+    tools, _, cleared = pantry(Policy(roles=roles))
+    call = await awaiting(tools, profile_id="prf_a")
+    roles["prf_a"] = "guest"  # a parent changed it before the yes
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == []
+
+
+async def test_the_yes_is_decided_again_and_logged() -> None:
+    from .test_action_log import Recorder
+
+    tools, _, _ = pantry()
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools)
+    await tools.confirm(call.id, lang="fr")
+    decisions = [line["decision"] for line in recorder.lines]
+    assert decisions[:2] == ["needs_confirmation", "allowed"]
+    assert recorder.lines[-1]["status"] == "done"
+
+
+def test_the_restatement_is_the_manifest_s_sentence_filled_with_the_call() -> None:
+    tools, _, _ = pantry()
+    call = ToolCall(
+        conversation_id="c",
+        profile_id=None,
+        tool="pantry.clear",
+        arguments={"list": "courses"},
+        lang="fr",
+    )
+    assert tools.restatement(call, "fr") == t("list.confirm_clear", "fr", list="courses")
+
+
+def test_without_a_sentence_of_its_own_the_restatement_is_the_general_one() -> None:
+    plain = {
+        **MANIFEST,
+        "tools": [{k: v for k, v in MANIFEST["tools"][0].items() if k != "confirm"}],
+    }
+    tools, _, _ = pantry(manifest=plain)
+    call = ToolCall(
+        conversation_id="c",
+        profile_id=None,
+        tool="pantry.clear",
+        arguments={"list": "x"},
+        lang="fr",
+    )
+    assert tools.restatement(call, "fr") == t("tool.confirm", "fr")
+
+
+def test_an_argument_the_sentence_needs_but_the_call_lacks_gives_the_general_one() -> None:
+    tools, _, _ = pantry()
+    call = ToolCall(
+        conversation_id="c", profile_id=None, tool="pantry.clear", arguments={}, lang="fr"
+    )
+    assert tools.restatement(call, "fr") == t("tool.confirm", "fr")
+
+
+def test_a_long_argument_is_cut_in_the_restatement() -> None:
+    tools, _, _ = pantry()
+    call = ToolCall(
+        conversation_id="c",
+        profile_id=None,
+        tool="pantry.clear",
+        arguments={"list": "x" * 500},
+        lang="fr",
+    )
+    assert len(tools.restatement(call, "fr")) < 200

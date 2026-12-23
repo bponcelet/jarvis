@@ -77,6 +77,10 @@ class ToolManifest(_Strict):
     # Requests the tool answers, per language: embedded with the description to choose
     # the tools of a turn (M2-01), never shown to the model.
     examples: dict[Language, tuple[Example, ...]] = Field(default_factory=dict)
+    # The message key of the sentence that restates the call before an irreversible
+    # action, filled with its arguments: "Je vide toute la liste {list} : je confirme ?"
+    # (M3-06). Never the model's words; without it, `tool.confirm`.
+    confirm: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
     # Never offered to the model: "stop", export, erase (ADR 0018). Jarvis calls them itself,
     # through `policy`.
     hidden: bool = False

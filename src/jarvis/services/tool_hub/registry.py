@@ -60,13 +60,17 @@ from jarvis.shared.engines import (
     ToolSpec,
 )
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall, ToolStatus
-from jarvis.shared.i18n import mentions, t
+from jarvis.shared.i18n import load_catalog, mentions, placeholders, t
 
 log = logging.getLogger(__name__)
 
 # Beyond it, each turn chooses its tools; until then all are offered, the prompt stays the
 # same and the model's cache holds (ADR 0004, amended in M2-05: choosing cost ~380 ms).
 MAX_TOOLS = 20
+# Calls refused until the person's yes (M3-06), the latest only: one is asked at a time.
+MAX_AWAITING = 8
+# An argument restated before an irreversible action is cut: the model wrote it.
+RESTATED_CHARS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +103,7 @@ class ToolRegistry:
         self._embedding = asyncio.Lock()
         self._warned = False
         self._tools: dict[str, _Tool] = {}
+        self._awaiting: dict[str, ToolCall] = {}  # call id -> call, until its yes (M3-06)
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -448,6 +453,10 @@ class ToolRegistry:
             arguments=request.arguments,
             lang=lang,
         )
+        return call, self._decided(call, tool, lang)
+
+    def _decided(self, call: ToolCall, tool: _Tool, lang: str) -> ActionDecision:
+        """`policy`'s decision on `call`, written to the action log; see `submit`."""
         decision = self._policy.decide(call, tool.manifest)
         if self._log is not None:
             try:
@@ -463,7 +472,43 @@ class ToolRegistry:
                     decision = ActionDecision(
                         call_id=call.id, decision=Decision.DENIED, reason=LOG_UNAVAILABLE, lang=lang
                     )
-        return call, decision
+        return decision
+
+    async def confirm(self, call_id: str, *, lang: str) -> tuple[ToolManifest | None, ToolOutcome]:
+        """Run the call `run` held for the person's yes (M3-06), once.
+
+        The interface heard the yes from the requester; it becomes a grant bound to that
+        very call (its id, tool, arguments and profile), then `policy` decides again: a
+        call that also needs a parent's approval, or whose permission was withdrawn
+        meanwhile, does not run. Only a call held here can be confirmed, and only once."""
+        call = self._awaiting.pop(call_id, None)
+        tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
+        if call is None or tool is None:
+            return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
+        self._policy.grant(call, "confirmation")
+        decision = self._decided(call, tool, lang)
+        log.info(
+            "tool %s confirmed: %s (%s)",
+            call.tool,
+            decision.decision,
+            decision.reason,
+            extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
+        )
+        return tool.manifest, await self._answer(call, decision, lang)
+
+    def restatement(self, call: ToolCall, lang: str) -> str:
+        """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
+        manifest's sentence (`confirm`) filled with the call's arguments, each cut; the
+        general one without it, or when the call lacks an argument it needs."""
+        found = self._tools.get(call.tool.replace(".", "_"))
+        key = found.manifest.confirm if found is not None else None
+        if key is not None:
+            arguments = {
+                name: str(value)[:RESTATED_CHARS] for name, value in call.arguments.items()
+            }
+            if placeholders(load_catalog(lang).get(key, "")) <= arguments.keys():
+                return t(key, lang, **arguments)
+        return t("tool.confirm", lang)
 
     async def execute(self, call: ToolCall, decision: ActionDecision, *, lang: str) -> ToolOutcome:
         """Run `call` if `decision` allows that very call and `policy` still does. The
@@ -627,17 +672,27 @@ class ToolRegistry:
             decision.reason,
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
+        outcome = await self._answer(call, decision, lang)
+        if outcome.awaiting is not None:
+            self._awaiting[call.id] = call
+            while len(self._awaiting) > MAX_AWAITING:
+                del self._awaiting[next(iter(self._awaiting))]
+        return tool.manifest, outcome
+
+    async def _answer(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
+        """The outcome of `call` given `decision`: run when allowed, else why not."""
         if decision.decision is Decision.DENIED and decision.reason == LOG_UNAVAILABLE:
             # Not `policy`'s refusal: no "qui me parle ?", which would fail the same way.
-            return tool.manifest, _failed(LOG_UNAVAILABLE, t("tool.failed", lang))
+            return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))
         if decision.decision is Decision.DENIED:
-            denied = _failed(decision.reason, t("tool.denied", lang))
-            return tool.manifest, replace(denied, denied=True)
+            return replace(_failed(decision.reason, t("tool.denied", lang)), denied=True)
         if decision.decision is Decision.NEEDS_CONFIRMATION:
-            return tool.manifest, _failed(decision.reason, t("tool.needs_confirmation", lang))
+            # Said as is without a way to answer; else the turn restates the call (M3-06).
+            waits = _failed(decision.reason, t("tool.needs_confirmation", lang))
+            return replace(waits, awaiting=call)
         if decision.decision is Decision.NEEDS_APPROVAL:
-            return tool.manifest, _failed(decision.reason, t("tool.needs_approval", lang))
-        return tool.manifest, await self.execute(call, decision, lang=lang)
+            return _failed(decision.reason, t("tool.needs_approval", lang))
+        return await self.execute(call, decision, lang=lang)
 
     def _attempted(self, tool: str, profile_id: str | None, reason: str) -> None:
         """A call the model attempted that never reached `policy`: logged denied, without

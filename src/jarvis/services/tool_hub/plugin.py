@@ -22,7 +22,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from jarvis.shared.config import JarvisConfig
-from jarvis.shared.events import ToolResult, ToolStatus
+from jarvis.shared.events import ToolCall, ToolResult, ToolStatus
 from jarvis.shared.i18n import t
 
 if TYPE_CHECKING:
@@ -55,6 +55,9 @@ class ToolOutcome:
     # `policy` denied the call (M3-04): a turn whose speaker it could not identify asks
     # who is speaking instead of saying the refusal. Not part of the envelope sent on.
     denied: bool = False
+    # `policy` wants the person's yes first (M3-06): the call held by the registry, which
+    # runs it on that yes (`ToolRegistry.confirm`). Not part of the envelope either.
+    awaiting: ToolCall | None = None
 
     def result(self, *, call_id: str, source: str, lang: str) -> ToolResult:
         return ToolResult(

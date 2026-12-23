@@ -52,20 +52,21 @@ from jarvis.satellite.end_of_speech import EndOfSpeech, how_to_speak, make_captu
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.listen import LiveTranscription, _line_width
 from jarvis.satellite.playback import Speaker
+from jarvis.services.fast_intents.confirm import is_no, is_yes
 from jarvis.services.fast_intents.stop import is_command, is_stop
 from jarvis.services.fast_intents.trial import is_trial
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import SHARED, Conversation
 from jarvis.services.orchestrator.trial_log import TrialLog
-from jarvis.services.orchestrator.turn import Turn
+from jarvis.services.orchestrator.turn import Turn, data_block
 from jarvis.services.orchestrator.turn_log import (
     ToolCallRecord,
     TurnLog,
     TurnRecord,
     utc_now,
 )
-from jarvis.services.tool_hub.plugin import PluginEvent
+from jarvis.services.tool_hub.plugin import PluginEvent, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import Identity, Outcome, named
 from jarvis.shared.config import (
@@ -77,16 +78,18 @@ from jarvis.shared.config import (
 )
 from jarvis.shared.engines import (
     AudioChunk,
+    ChatMessage,
     EchoCanceller,
     EngineUnavailableError,
     LLMClient,
     Synthesizer,
+    ToolCallRequest,
     Transcriber,
     TranscriptionSession,
     VoiceActivityDetector,
     WakeWordDetector,
 )
-from jarvis.shared.events import ToolStatus
+from jarvis.shared.events import ToolCall, ToolStatus
 from jarvis.shared.i18n import is_phrase, t
 from jarvis.shared.sentences import sentences
 from jarvis.shared.spoken import spoken_form
@@ -228,6 +231,8 @@ class Talk:
         # "Qui me parle ?" was asked (M3-04): the request waits for the answer, in the
         # follow-up window. `speaker_settings`: the threshold and the speech it needs.
         self._who: _Asked | None = None
+        # A call restated, waiting for the requester's yes in the follow-up window (M3-06).
+        self._pending: _Pending | None = None
         self._speaker_settings = speaker_settings or SpeakerIdSettings()
         self._names = names  # profile id -> name: the answer to "qui me parle ?" names one
         # Below it, Jarvis asks again instead of answering (M1-14); 0: off.
@@ -443,9 +448,11 @@ class Talk:
         heard_at, self._heard_at = self._heard_at, float("-inf")
         # Asked once per request: any turn after the question ends it, answer or not.
         asked, self._who = self._who, None
+        pending, self._pending = self._pending, None  # so is "je confirme ?" (M3-06)
         within = 0 <= recording.started_monotonic - heard_at <= self._follow_up_s
         if not within:
             asked = None  # "qui me parle ?" went unanswered: this turn is a request
+            pending = None  # silence: the call restated is dropped, never run
         ended_at = self._clock() - timedelta(milliseconds=since_release())
         heard = TurnRecord(
             conversation_id=self._conversation_id,
@@ -509,12 +516,24 @@ class Talk:
                     "speaker_wait_ms": timings.speaker_wait,
                 }
             )
+        if pending is not None and is_yes(question, lang, self._name):
+            await self._yes(pending, identity, heard)
+            return None
+        if pending is not None and is_no(question, lang, self._name):
+            await self._reply_alone(heard, t("confirm.cancelled", lang))
+            return None  # anything else drops the call too, and is a request of its own
         profile_id = self._named(question) if asked is not None else None
         if profile_id is None:
             asked = None  # no member named: not an answer, a request of its own
         if asked is not None and profile_id is not None:  # both, or neither
-            if not self._answers(asked, identity, profile_id):
+            confirming = asked.pending
+            if not self._answers(asked, identity, profile_id) or (
+                confirming is not None and profile_id != confirming.profile_id
+            ):
                 await self._said_who(asked, identity, heard)
+                return None
+            if confirming is not None:  # the short yes was the requester's
+                await self._run_confirmed(confirming, heard)
                 return None
             # The voice is the requester's: the request runs again, as theirs.
             self._log(heard.model_copy(update={"kind": "who", "answer": ""}))
@@ -536,6 +555,7 @@ class Talk:
             now=self._local_now if self._zone is not None else None,
             assistant_name=self._name,
             ask_who=asked is None and self._can_ask_who and _unidentified(identity),
+            confirm=self._follow_up_s > 0,
         )
 
         async def text() -> AsyncIterator[str]:
@@ -590,6 +610,17 @@ class Talk:
             if turn.asked_who and self._played_all and identity is not None:
                 # The request waits for who is speaking (M3-04), once the question is heard.
                 self._who = _Asked(question, lang, identity.vector, identity.close)
+            if turn.awaiting is not None and self._played_all:
+                # The call waits for the yes, once its restatement is heard (M3-06).
+                request, call = turn.awaiting
+                self._pending = _Pending(
+                    request,
+                    call,
+                    _thread(identity),
+                    identity.profile_id if identity is not None else None,
+                    identity.vector if identity is not None else None,
+                    anyone=identity is None or identity.outcome is Outcome.NOBODY_ENROLLED,
+                )
             tools = tuple(
                 ToolCallRecord(
                     name=request.name,
@@ -868,6 +899,85 @@ class Talk:
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, asked.lang)
 
+    async def _yes(self, pending: _Pending, identity: Identity | None, heard: TurnRecord) -> None:
+        """A yes to the call restated (M3-06): it runs only when it is the requester's."""
+        lang = heard.lang
+        verdict = self._requester(pending, identity)
+        if verdict == "yes":
+            await self._run_confirmed(pending, heard)
+            return
+        if verdict == "who":  # a short "oui": who is speaking, then the yes counts
+            self._who = _Asked(heard.question, lang, pending.vector, pending=pending)
+            reply = t("speaker.who", lang)
+        elif verdict == "sentence":  # a guest's short "oui": too short to compare
+            self._pending = replace(pending, again=True)
+            reply = t("confirm.say_sentence", lang)
+        else:
+            reply = t("confirm.not_requester", lang)
+        self._exchanged = verdict != "no"  # the window opens again once it is heard
+        await self._reply_alone(heard, reply)
+
+    def _requester(self, pending: _Pending, identity: Identity | None) -> str:
+        """Whether the yes is the requester's: "yes", "no", or what to ask first ("who",
+        "sentence"). Any voice before anyone enrols. A member's request needs that member
+        recognised; a short yes asks who is speaking. A guest's yes is compared with the
+        request's own voice, kept for the window only, and needs a sentence for that."""
+        if pending.anyone:
+            return "yes"
+        if identity is None:
+            return "no"
+        settings = self._speaker_settings
+        if pending.profile_id is not None:
+            if identity.outcome is Outcome.RECOGNISED:
+                return "yes" if identity.profile_id == pending.profile_id else "no"
+            return "who" if self._can_ask_who and _unidentified(identity) else "no"
+        if identity.speech_s < settings.min_speech_s:
+            return "no" if pending.again else "sentence"
+        if pending.vector is None or identity.vector is None:
+            return "no"  # nothing to compare: not taken as the requester's
+        return "yes" if identity.same_voice(pending.vector, settings.enrol_threshold) else "no"
+
+    async def _run_confirmed(self, pending: _Pending, heard: TurnRecord) -> None:
+        """Run the call on its yes, through the registry (`policy` decides again), and say
+        its result from the envelope: "c'est fait" only for `done` (AGENTS rule 8). The
+        model is not asked: the requester's history keeps the call and its result."""
+        lang = pending.call.lang
+        self._last_turn = time.monotonic()
+        self._exchanged = True
+        request = pending.request
+        registry = self.registry
+        if registry is None:  # the tools were unloaded meanwhile: nothing held any more
+            outcome = ToolOutcome(ToolStatus.FAILED, "no tools", speech=t("tool.failed", lang))
+            source = "unknown"
+        else:
+            _, outcome = await registry.confirm(pending.call.id, lang=lang)
+            source = registry.source(request.name)
+        reply = outcome.speech or t(f"tool.{outcome.status}", lang)
+        self._conversation.select(pending.thread, follow_up=False, now=self._last_turn)
+        result = data_block(source, outcome, with_data=False)
+        trace = (
+            ChatMessage(role="assistant", content="", tool_calls=(request,)),
+            ChatMessage(role="tool", content=result, tool_call_id=request.id, name=request.name),
+        )
+        self._conversation.add(heard.question, reply, trace)
+        record = ToolCallRecord(
+            name=request.name,
+            arguments=dict(request.arguments),
+            status=str(outcome.status),
+            summary=outcome.summary,
+            data=dict(outcome.data),
+        )
+        update = {"kind": "confirm", "answer": reply, "tools": (record,)}
+        self._last_answer = self._log(heard.model_copy(update=update))
+        self._print(f"jarvis: {reply}")
+        self._played_all = await self._say(reply, lang)
+
+    async def _reply_alone(self, heard: TurnRecord, reply: str) -> None:
+        """Say a fixed reply to an answer to "je confirme ?", logged as such."""
+        self._log(heard.model_copy(update={"kind": "confirm", "answer": reply}))
+        self._print(f"jarvis: {reply}")
+        self._played_all = await self._say(reply, heard.lang)
+
     async def _say(self, text: str, lang: str) -> bool:
         """Say `text`; True when it was heard to the end."""
         with contextlib.suppress(EngineUnavailableError):
@@ -892,6 +1002,21 @@ class _Asked:
     vector: npt.NDArray[np.float32] | None
     close: tuple[str, ...] = ()  # the request's voice was close to these members
     again: bool = False  # asked a second time, after an answer too short
+    pending: _Pending | None = None  # asked after a short yes: the call to run (M3-06)
+
+
+@dataclass(frozen=True)
+class _Pending:
+    """A call restated for the requester's yes (M3-06): as the model asked it, as the
+    registry holds it, and who asked; the voice is kept in memory for the window only."""
+
+    request: ToolCallRequest
+    call: ToolCall
+    thread: str | None  # the requester's history, which keeps the call and its result
+    profile_id: str | None  # the requester, when recognised
+    vector: npt.NDArray[np.float32] | None
+    anyone: bool  # nobody enrolled, or no identification: any voice may answer
+    again: bool = False  # a guest's short yes was asked for a sentence
 
 
 def _unidentified(identity: Identity | None) -> bool:
