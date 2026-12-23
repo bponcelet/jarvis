@@ -391,8 +391,15 @@ class Household:
                 .where(schema.approval.c.answered_by == profile_id)
                 .values(answered_by="erased")
             )
-            # Under the keyboard's id: the erased profile's own lines are gone above.
-            self._log("profile.erase", {"profile_id": profile_id}, connection)
+            # Under the keyboard's id: the erased profile's own lines are gone above. As a
+            # tombstone, its plugins' data is still to erase: not a whole erase yet.
+            self._action_log.command(
+                "profile.erase",
+                {"profile_id": profile_id, "tombstone": tombstone},
+                status="unverified" if tombstone else "done",
+                summary="its plugins' data is still to erase" if tombstone else "",
+                connection=connection,
+            )
             row = schema.profile.c.id == profile_id
             if tombstone:
                 change = update(schema.profile).where(row).values(name=None, status="erased")
@@ -427,7 +434,9 @@ class Household:
             self._log(*logged, connection)
 
     def _log(self, tool: str, arguments: dict[str, Any], connection: Connection) -> None:
-        """A change made from the keyboard, in its own transaction (M3-05): ids only."""
+        """A change made from the keyboard, in its own transaction (M3-05): ids only.
+        Every method that changes the household is the `jarvis` commands' only; a change
+        from elsewhere (a voice, M3-07's resume) must log its own principal."""
         self._action_log.command(tool, arguments, connection=connection)
 
     @staticmethod
@@ -636,6 +645,8 @@ def _name(name: str) -> str:
         raise ProfileError(f"a name has 1 to {NAME_MAX} characters")
     if name.casefold() in get_args(Role):  # `jarvis permission set child …` is the role's
         raise ProfileError("a name cannot be a role's")
+    if name.casefold() == "keyboard":  # `jarvis log` names the keyboard so
+        raise ProfileError("a name cannot be the keyboard's")
     return name
 
 

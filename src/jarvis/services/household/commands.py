@@ -28,13 +28,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from jarvis.backends.factory import speaker_model_id
 from jarvis.services.household import rights
+from jarvis.services.household.action_log import GUEST
 from jarvis.services.household.database import MigrationError, where
 from jarvis.services.household.store import Household, Profile, ProfileError
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import KEYBOARD
-from jarvis.services.tool_hub.audit import ActionRecorder
+from jarvis.services.tool_hub.audit import ActionLogError, ActionRecorder
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
 
@@ -194,11 +195,21 @@ async def _export(
             profile, stores.with_plugins(registry), lang=profile.lang
         )
     _report(report, out)
+    # Logged before the file exists: an export the log cannot record is not written.
+    try:
+        stores.household.action_log().command(
+            "profile.export",
+            {"profile_id": profile.id},
+            status="done" if report.complete else "failed",
+            summary="" if report.complete else "incomplete: some stores could not export",
+        )
+    except ActionLogError as exc:
+        print(f"jarvis: {exc}; nothing exported, run it again", file=sys.stderr)
+        return 1
     stores.exports.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = stores.exports / f"{profile.id}-{stamp}.json"
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    stores.household.action_log().command("profile.export", {"profile_id": profile.id})
     print(f"Exported to {path}", file=out)
     return 0 if report.complete else 1
 
@@ -304,9 +315,12 @@ def log_command(
     today: bool = False,
     name: str | None = None,
     out: TextIO | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     """`jarvis log`: the action log, for a parent at the keyboard (M3-05); the latest
-    500 lines, oldest first, in the household's time. Returns the exit code."""
+    500 lines, oldest first, in the household's time. `--name` takes a member (their
+    lines, and the keyboard's about them: kept after an erase, under their id),
+    `keyboard` or `guest`. Returns the exit code."""
     out = out or sys.stdout  # the console now, not when this module was imported
     try:
         home, _ = Household.open(config.database.url.get_secret_value())
@@ -320,16 +334,23 @@ def log_command(
     try:
         profile_id = None
         if name is not None:
+            wanted = name.strip().casefold()
             found = home.find(name)
-            if found is None:
+            if wanted in ("keyboard", GUEST):
+                profile_id = KEYBOARD if wanted == "keyboard" else GUEST
+            elif found is not None:
+                profile_id = found.id
+            elif name.strip().startswith("prf_"):  # erased without a tombstone: its id
+                profile_id = name.strip()
+            else:
                 print("jarvis: no such profile", file=sys.stderr)
                 return 2
-            profile_id = found.id
         since = None
         if today:
-            midnight = datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+            midnight = now().astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
             since = midnight.astimezone(UTC).isoformat(timespec="milliseconds")
-        lines = home.action_log().lines(since=since, profile_id=profile_id)
+        about = profile_id not in (None, KEYBOARD, GUEST)
+        lines = home.action_log().lines(since=since, profile_id=profile_id, about=about)
         names = {found.id: found.name or found.id for found in home.profiles(erased=True)}
     except (SQLAlchemyError, sqlite3.Error) as exc:
         print(f"jarvis: the database could not be used ({type(exc).__name__})", file=sys.stderr)
@@ -341,13 +362,13 @@ def log_command(
         who = (
             "keyboard"
             if line.profile_id == KEYBOARD
-            else "guest"
+            else GUEST
             if line.profile_id is None
             else names.get(line.profile_id, line.profile_id)
         )
-        arguments = json.dumps(line.arguments, ensure_ascii=False) if line.arguments else ""
-        fields = (when, who, line.tool, line.decision, line.status, line.summary, arguments)
-        print("  ".join(field for field in fields if field), file=out)
+        arguments = json.dumps(line.arguments, ensure_ascii=False) if line.arguments else "-"
+        fields = (when, who, line.tool, line.decision, line.status, line.summary or "-", arguments)
+        print("  ".join(fields), file=out)
     if not lines:
         print("No action logged.", file=out)
     return 0

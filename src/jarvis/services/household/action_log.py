@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, delete, func, select, update
+from sqlalchemy import Connection, Engine, delete, func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 # Beyond it, a line waits no longer for another process's write lock (a `jarvis`
 # command): the event loop is not held, and the call is not run (review of M3-05).
 LOCK_WAIT_MS = 500
+GUEST = "guest"  # `lines(profile_id=GUEST)`: the calls of a voice no profile matched
 DEFAULT_WAIT_MS = 5000  # pysqlite's own, restored on the pooled connection
 
 
@@ -107,16 +108,29 @@ class ActionLog:
         self.finish(line_id, status=status, summary=cut(summary), arguments=arguments)
 
     def command(
-        self, tool: str, arguments: dict[str, Any], *, connection: Connection | None = None
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        status: str = "done",
+        summary: str = "",
+        connection: Connection | None = None,
     ) -> None:
         """A `jarvis` command (profiles, permissions, enrolment, export): one line as the
-        keyboard, `command.<tool>`, with ids only. Given the change's `connection`, it
-        commits with the change, or not at all."""
+        keyboard, `command.<tool>`, with ids only; `done` only for a whole change (AGENTS
+        rule 8). Given the change's `connection`, it commits with the change, or not at
+        all; alone, it waits for the write lock as long as a command does."""
         line = ActionLine(
-            _new_id(), self.now(), KEYBOARD, f"command.{tool}", arguments, "allowed", "done", ""
-        )
+            _new_id(), self.now(), KEYBOARD, f"command.{tool}", arguments, "allowed", status,
+            summary,
+        )  # fmt: skip
         if connection is None:
-            self.write(line)
+            values = _values(line)
+            self._run(
+                lambda c: c.execute(schema.action_log.insert().values(**values)),
+                "write",
+                wait_ms=DEFAULT_WAIT_MS,
+            )
         else:
             connection.execute(schema.action_log.insert().values(**_values(line)))
 
@@ -163,15 +177,27 @@ class ActionLog:
         return int(self._run(remove, "expire"))
 
     def lines(
-        self, *, since: str | None = None, profile_id: str | None = None, limit: int = 500
+        self,
+        *,
+        since: str | None = None,
+        profile_id: str | None = None,
+        about: bool = False,
+        limit: int = 500,
     ) -> list[ActionLine]:
-        """The latest lines, oldest first: from `since`, of `profile_id`."""
+        """The latest lines, oldest first: from `since`, of `profile_id` (`GUEST`: the
+        lines without one). With `about`, also the lines that name it as an argument:
+        what the keyboard did to that person, kept after an erase."""
         table = schema.action_log
         query = select(table).order_by(table.c.at.desc(), table.c.id.desc()).limit(limit)
         if since is not None:
             query = query.where(table.c.at >= since)
-        if profile_id is not None:
-            query = query.where(table.c.profile_id == profile_id)
+        if profile_id == GUEST:
+            query = query.where(table.c.profile_id.is_(None))
+        elif profile_id is not None:
+            mine = table.c.profile_id == profile_id
+            if about:  # an id is a prefix and a ULID: no LIKE wildcard in it
+                mine = or_(mine, table.c.arguments.like(f'%"{profile_id}"%'))
+            query = query.where(mine)
         with self._engine.connect() as connection:
             rows = connection.execute(query).mappings().all()
         return [
@@ -183,13 +209,15 @@ class ActionLog:
             count = connection.execute(select(func.count()).select_from(schema.action_log))
             return int(count.scalar_one())
 
-    def _run(self, write: Callable[[Connection], Any], what: str) -> Any:
+    def _run(
+        self, write: Callable[[Connection], Any], what: str, *, wait_ms: int = LOCK_WAIT_MS
+    ) -> Any:
         try:
             with self._engine.connect() as connection:
                 raw: Any = None
                 if self._engine.dialect.name == "sqlite":
                     raw = connection.connection.dbapi_connection
-                    raw.execute(f"PRAGMA busy_timeout={LOCK_WAIT_MS}")
+                    raw.execute(f"PRAGMA busy_timeout={wait_ms}")
                 try:
                     connection.execution_options(sqlite_begin="IMMEDIATE")
                     with connection.begin():

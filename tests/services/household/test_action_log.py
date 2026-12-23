@@ -10,11 +10,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 from sqlalchemy import insert
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from jarvis.services.household import schema
 from jarvis.services.household.action_log import ActionLog
-from jarvis.services.household.store import Household, NewVoiceprint
+from jarvis.services.household.store import Household, NewVoiceprint, ProfileError
 from jarvis.services.tool_hub.audit import ActionLogError
 
 NOW = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
@@ -121,6 +121,34 @@ def test_a_profile_s_lines_are_exported_and_erased_with_it() -> None:
     lines = home.action_log().lines()
     assert [line.tool for line in lines] == ["command.profile.add", "t.y", "command.profile.erase"]
     assert {line.profile_id for line in lines} == {"prf_keyboard"}  # the erase, by id only
+    assert lines[-1].arguments == {"profile_id": found.id, "tombstone": False}
+    assert lines[-1].status == "done"
+
+
+def test_an_erase_kept_as_a_tombstone_is_not_logged_done() -> None:
+    home = household()
+    found = home.add("Camille", "teen", "fr")
+    home.erase(found.id, tombstone=True)
+    erased = home.action_log().lines()[-1]
+    assert (erased.tool, erased.status) == ("command.profile.erase", "unverified")
+
+
+def test_an_erase_and_its_line_commit_together(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    found = home.add("Camille", "teen", "fr")
+    with home.engine.begin() as connection:  # the log refuses any new line
+        connection.exec_driver_sql(
+            "CREATE TRIGGER no_line BEFORE INSERT ON action_log BEGIN SELECT RAISE(ABORT, 'x'); END"
+        )
+    with pytest.raises(IntegrityError):
+        home.erase(found.id, tombstone=False)
+    assert [profile.id for profile in home.profiles()] == [found.id]  # nothing erased
+    home.close()
+
+
+def test_no_profile_is_named_like_the_keyboard() -> None:
+    with pytest.raises(ProfileError):
+        household().add("Keyboard", "adult", "fr")
 
 
 def test_a_line_that_cannot_be_written_raises_without_its_content(tmp_path: Path) -> None:
