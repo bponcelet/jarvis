@@ -319,3 +319,33 @@ def test_a_grant_never_opens_a_denied_call_nor_skips_none() -> None:
     assert policy.decide(asked, irreversible("email")).decision is Decision.DENIED
     forget = policy.decide(labelled(), irreversible("memory"))  # forgetting: at once
     assert forget.decision is Decision.ALLOWED and forget.grant_ids == []
+
+
+def test_a_grant_of_another_step_does_not_hold() -> None:
+    policy, asked = Policy(), labelled()
+    policy.grant(asked, "approval")  # an approval is not the person's yes
+    assert policy.decide(asked, irreversible()).decision is Decision.NEEDS_CONFIRMATION
+
+
+def test_use_needs_each_grant_once_and_at_least_one() -> None:
+    policy, asked = Policy(), labelled()
+    grant = policy.grant(asked, "confirmation", given_by="prf_one")
+    assert grant.given_by == "prf_one"
+    assert not policy.use([])
+    assert policy.use([grant.id, grant.id])  # the same grant named twice: used once
+    assert not policy.usable([grant.id])
+
+
+def test_any_argument_hashes_even_a_lone_surrogate() -> None:
+    policy = Policy()
+    odd = labelled(label="\ud800")  # valid JSON from the model, not encodable as UTF-8
+    policy.grant(odd, "confirmation")
+    assert policy.decide(odd, irreversible()).decision is Decision.ALLOWED
+
+
+def test_the_grant_lifetime_is_configurable() -> None:
+    clock = Clock()
+    policy, asked = Policy(clock=clock, grant_ttl_s=600), labelled()
+    policy.grant(asked, "confirmation")
+    clock.now += 300  # a parent's approval may take minutes (M3-08)
+    assert policy.decide(asked, irreversible()).decision is Decision.ALLOWED

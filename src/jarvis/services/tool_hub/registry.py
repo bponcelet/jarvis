@@ -487,11 +487,17 @@ class ToolRegistry:
             line = self._started(call, tool.manifest, Decision.DENIED)  # refused here
             self._finished(line, call, tool.manifest, refused)
             return refused
+        if current.grant_ids and not self._policy.usable(current.grant_ids):
+            # The yes (or the approval) was used by another run, or expired meanwhile.
+            refused = _failed("its confirmation was used or expired")
+            line = self._started(call, tool.manifest, Decision.DENIED)  # refused here
+            self._finished(line, call, tool.manifest, refused)
+            return refused
         line = self._started(call, tool.manifest, current.decision)
         if line is None and self._log is not None and not tool.manifest.hidden:
-            return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run
+            return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run: yes kept
+        # Nothing awaited since `usable`: the grants are still there, used up now, once.
         if current.grant_ids and not self._policy.use(current.grant_ids):
-            # The yes (or the approval) was used by another run, or expired meanwhile.
             refused = _failed("its confirmation was used or expired")
             self._finished(line, call, tool.manifest, refused)
             return refused

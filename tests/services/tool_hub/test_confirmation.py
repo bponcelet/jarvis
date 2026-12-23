@@ -71,3 +71,19 @@ async def test_the_model_cannot_ride_a_yes_with_another_call() -> None:
         )
         assert outcome.status is ToolStatus.FAILED
     assert cleared == []
+
+
+async def test_a_spent_yes_is_logged_as_a_refusal() -> None:
+    from .test_action_log import Recorder
+
+    tools, policy, cleared = pantry()
+    recorder = Recorder()
+    tools._log = recorder  # the registry's action log
+    call, _ = tools.submit(request(), conversation_id="c", profile_id=None, lang="fr", role=None)
+    grant = policy.grant(call, "confirmation")
+    allowed = policy.decide(call, tools.tool("pantry_clear"))  # type: ignore[arg-type]
+    assert policy.use([grant.id])  # used by another run meanwhile
+    outcome = await tools.execute(call, allowed, lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == []
+    refused = recorder.lines[-1]
+    assert (refused["decision"], refused["status"]) == ("denied", "failed")

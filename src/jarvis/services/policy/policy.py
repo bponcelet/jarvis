@@ -120,6 +120,7 @@ class Grant:
     profile_id: str | None
     expires_at: float  # the policy's clock (monotonic)
     step: Step
+    given_by: str | None = None  # who said yes or approved (a profile id), for the log
 
     def holds_for(self, call: ToolCall, step: Step, now: float) -> bool:
         return (
@@ -133,7 +134,8 @@ class Grant:
 
 
 def _digest(arguments: Mapping[str, Any]) -> str:
-    canonical = json.dumps(arguments, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    # ASCII: a lone surrogate the model wrote still hashes (it has no UTF-8 encoding).
+    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -184,9 +186,11 @@ class Policy:
         permissions: Mapping[str, Mapping[Role, Decision]] = DEFAULT_PERMISSIONS,
         overrides: Callable[[], Overrides | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        grant_ttl_s: float = GRANT_TTL_S,
     ) -> None:
         self._roles = roles if roles is not None else {}
         self._clock = clock
+        self._grant_ttl_s = grant_ttl_s
         self._grants: dict[str, Grant] = {}
         self._granting = threading.Lock()  # `use` is check-and-remove, at once
         self._default_role = default_role
@@ -259,10 +263,20 @@ class Policy:
             grant_ids=grant_ids,
         )
 
-    def grant(self, call: ToolCall, step: Step, *, ttl_s: float = GRANT_TTL_S) -> Grant:
+    def grant(
+        self,
+        call: ToolCall,
+        step: Step,
+        *,
+        ttl_s: float | None = None,
+        given_by: str | None = None,
+    ) -> Grant:
         """A yes for `call` (the interface heard it from the right person), or a parent's
-        approval: `decide` allows that very call, with those arguments, until `ttl_s`."""
+        approval: `decide` allows that very call, with those arguments, until `ttl_s`
+        (the policy's `grant_ttl_s` by default). A yes that waits for a parent's
+        approval must last as long as that wait (M3-08 grants it so)."""
         now = self._clock()
+        ttl_s = self._grant_ttl_s if ttl_s is None else ttl_s
         grant = Grant(
             id=f"gnt_{uuid.uuid4().hex[:16]}",
             call_id=call.id,
@@ -271,21 +285,34 @@ class Policy:
             profile_id=call.profile_id,
             expires_at=now + ttl_s,
             step=step,
+            given_by=given_by,
         )
         with self._granting:
             self._grants = {k: g for k, g in self._grants.items() if now < g.expires_at}
             self._grants[grant.id] = grant
         return grant
 
+    def usable(self, grant_ids: Collection[str]) -> bool:
+        """Whether `use` would succeed now, without using anything."""
+        now = self._clock()
+        with self._granting:
+            return bool(grant_ids) and all(
+                (grant := self._grants.get(grant_id)) is not None and now < grant.expires_at
+                for grant_id in grant_ids
+            )
+
     def use(self, grant_ids: Collection[str]) -> bool:
         """Use the grants up as the call runs: True once, if each is still there and not
         expired; then never again."""
         now = self._clock()
+        wanted = set(grant_ids)
+        if not wanted:
+            return False  # nothing to use: never a yes by default
         with self._granting:
-            found = [self._grants.get(grant_id) for grant_id in grant_ids]
+            found = [self._grants.get(grant_id) for grant_id in wanted]
             if any(grant is None or now >= grant.expires_at for grant in found):
                 return False
-            for grant_id in grant_ids:
+            for grant_id in wanted:
                 del self._grants[grant_id]
         return True
 
