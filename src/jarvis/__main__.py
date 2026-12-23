@@ -92,6 +92,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--turns", type=int, default=20, help="eval speakers --live: requests per person"
     )
+    parser.add_argument(
+        "--speakers",
+        action="store_true",
+        help="eval latency: four synthetic voices of different roles take the requests in "
+        "turn, each identified as at home (M3-04)",
+    )
+    parser.add_argument(
+        "--history",
+        type=int,
+        metavar="TURNS",
+        help="eval latency: the conversation goes on across requests, this many turns kept "
+        "per speaker (M3-04)",
+    )
     args = parser.parse_args(argv)
     try:
         config = load_config()
@@ -246,10 +259,12 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
     from jarvis.backends.factory import (
         make_embedder,
         make_llm,
+        make_speaker_encoder,
         make_synthesizer,
         make_transcriber,
+        make_voice_activity_detector,
     )
-    from jarvis.evals import latency
+    from jarvis.evals import latency, speakers
     from jarvis.services.memory.personality import load_core
     from jarvis.shared.engines import EngineUnavailableError
 
@@ -266,6 +281,9 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         return 2
     if args.only:
         requests = [r for r in requests if r.kind in ("warm_up", args.only)]
+    if args.history is not None and args.history < 2:
+        print("jarvis: --history needs at least 2 turns", file=sys.stderr)
+        return 2
     # Engine loads and warnings; the per-request lines of the voice loop are not printed.
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     scheme = power.power_scheme()
@@ -280,13 +298,30 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         flush=True,
     )
     try:
+        synthesizer = make_synthesizer(config)
+        found = None
+        if args.speakers:
+            print(
+                f"Enrolling {len(latency.SPEAKER_VOICES)} voices for speaker identification "
+                f"({config.speaker_id.model}).",
+                flush=True,
+            )
+            found = await latency.enrol_speakers(
+                synthesizer,
+                make_speaker_encoder(config),
+                make_voice_activity_detector(config),
+                config,
+                speakers.load_sentences(),
+            )
         suite = latency.Suite(
             config,
             make_llm(config),
             make_transcriber(config),
-            make_synthesizer(config),
+            synthesizer,
             core,
             embedder=make_embedder(config),
+            speakers=found,
+            history=args.history,
         )
 
         def progress(measure: latency.Measure) -> None:

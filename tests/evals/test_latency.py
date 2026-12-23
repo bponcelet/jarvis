@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jarvis.backends.fake import FakeLLM
+from jarvis.backends.fake import FakeLLM, FakeSpeakerEncoder, FakeVoiceActivityDetector
 from jarvis.backends.power import GpuState
 from jarvis.evals import latency, world
 from jarvis.evals.latency import LatencyRun, Measure, Request, Suite
@@ -378,3 +378,94 @@ def test_save_writes_the_results_and_one_summary_line(tmp_path: Path) -> None:
     assert "\r" not in summary and summary.count("| 2026-12-08T09:30 | gemma4:26b |") == 2
     assert "| 1500 / 1500 |" in summary  # question first audio: median / p90
     assert "| 104 W P0, limit 95 W |" in summary
+
+
+# Who speaks (M3-04, PR 5b): synthetic voices of different roles take turns.
+
+
+PITCHES = {"v_a": 200, "v_b": 300, "v_c": 400, "v_d": 500}
+
+
+class PitchSynthesizer(ToneSynthesizer):
+    """Each voice a tone of its own pitch, 0.3 s per word: the fake encoder's voices."""
+
+    async def synthesize(
+        self, text: str, lang: str, voice: str | None = None
+    ) -> AsyncIterator[AudioChunk]:
+        self.spoken.append(text)
+        rate = self.sample_rate
+        hz = PITCHES.get(voice or "", 600)
+        tone = (0.1 * np.sin(2 * np.pi * hz * np.arange(rate * 3 // 10) / rate)).astype(np.float32)
+        for _word in text.split():
+            yield AudioChunk(tone, rate)
+
+
+VOICES = (("v_a", "parent"), ("v_b", "adult"), ("v_c", "teen"), ("v_d", "child"))
+# Long enough to identify (1.5 s at 0.3 s a word): "Bonjour Jarvis." alone is too short.
+QUESTIONS = [Request(kind="warm_up", input="Bonjour Jarvis, comment vas-tu ?")] + [
+    Request(kind="question", input=f"Question numéro {n} pour toi ?") for n in range(1, 7)
+]
+
+
+async def speaking_suite(
+    sleeps: Sleeps, llm: FakeLLM, *, speakers: bool = True, history: int | None = None
+) -> Suite:
+    synthesizer = PitchSynthesizer()
+    found = (
+        await latency.enrol_speakers(
+            synthesizer,
+            FakeSpeakerEncoder(),
+            FakeVoiceActivityDetector(),
+            CONFIG,
+            ["Une phrase pour apprendre ma voix.", "Une autre phrase pour apprendre ma voix."],
+            voices=VOICES,
+        )
+        if speakers
+        else None
+    )
+    texts = [r.input for r in QUESTIONS]
+    return Suite(
+        CONFIG,
+        llm,
+        ScriptedTranscriber(texts),
+        synthesizer,
+        CORE,
+        sleep=sleeps,
+        in_process=True,
+        speakers=found,
+        history=history,
+    )
+
+
+def users(llm: FakeLLM) -> list[int]:
+    return [sum(m.role == "user" for m in request) for request in llm.requests]
+
+
+async def test_with_speakers_the_voices_take_turns_and_each_is_identified() -> None:
+    llm = FakeLLM("D'accord.")
+    run = await latency.run_suite(await speaking_suite(Sleeps(), llm), QUESTIONS, requests_text="x")
+    # The warm-up was v_a's: the measured requests go on from v_b.
+    assert [m.speaker for m in run.measures] == ["v_b", "v_c", "v_d", "v_a", "v_b", "v_c"]
+    assert all(m.identified == "recognised" for m in run.measures)
+    assert all(m.speaker_wait_ms is not None and m.speaker_wait_ms >= 0 for m in run.measures)
+    assert run.speakers == ["v_a parent", "v_b adult", "v_c teen", "v_d child"]
+    assert users(llm)[1:] == [1] * 6  # no history kept between requests: each starts afresh
+    report = latency.report(run)
+    assert "speaker wait" in report and "recognised 6 of 6, wrong 0" in report
+
+
+async def test_with_history_each_speaker_s_conversation_goes_on() -> None:
+    llm = FakeLLM("D'accord.")
+    suite = await speaking_suite(Sleeps(), llm, history=8)
+    run = await latency.run_suite(suite, QUESTIONS, requests_text="x")
+    # v_a (warm-up), v_b, v_c, v_d, v_a, v_b, v_c: each sees their own earlier turns.
+    assert users(llm) == [1, 1, 1, 1, 2, 2, 2]
+    assert run.history == 8 and "history 8" in latency.report(run)
+
+
+async def test_with_history_and_one_voice_the_household_s_thread_grows_and_is_cut() -> None:
+    llm = FakeLLM("D'accord.")
+    suite = await speaking_suite(Sleeps(), llm, speakers=False, history=4)
+    await latency.run_suite(suite, QUESTIONS, requests_text="x")
+    # Up to 4 kept turns, then back to 3 at once (4 * 3 // 4), as `jarvis talk` cuts.
+    assert users(llm) == [1, 2, 3, 4, 5, 4, 5]
