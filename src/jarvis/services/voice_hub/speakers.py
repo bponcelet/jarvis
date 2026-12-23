@@ -113,18 +113,20 @@ def decide(
 def named(text: str, names: Mapping[str, str]) -> str | None:
     """The profile whose name `text` says, as a whole word, case and accents aside;
     None when it says none, or more than one (M3-04: the answer to "qui me parle ?")."""
-    said = _plain(text)
+    said = f" {_plain(text)} "
     found = {
         profile_id
         for profile_id, name in names.items()
-        if (plain := _plain(name).strip()) and re.search(rf"(?<!\w){re.escape(plain)}(?!\w)", said)
+        if (plain := _plain(name)) and f" {plain} " in said
     }
     return found.pop() if len(found) == 1 else None
 
 
 def _plain(text: str) -> str:
+    """Words only, lower case, without accents: "Jean-Marc" and "jean marc" match."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
+    bare = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return " ".join(re.findall(r"\w+", bare))
 
 
 Voices = Callable[[], HouseholdVoices | None]  # None: unreadable

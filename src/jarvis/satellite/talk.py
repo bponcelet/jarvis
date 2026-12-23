@@ -512,7 +512,7 @@ class Talk:
         profile_id = self._named(question) if asked is not None else None
         if profile_id is None:
             asked = None  # no member named: not an answer, a request of its own
-        if asked is not None and profile_id is not None:
+        if asked is not None and profile_id is not None:  # both, or neither
             if not self._answers(asked, identity, profile_id):
                 await self._said_who(asked, identity, heard)
                 return None
@@ -840,7 +840,7 @@ class Talk:
         """Whether the answer to "qui me parle ?" is the named member's voice and the
         requester's (M3-04). The name picks the profile; the voice must be recognised as
         that profile's (past the threshold, the best of all, ahead by the margin), with
-        enough speech; when the request was embedded, pass the threshold against it;
+        enough speech; when the request was embedded, pass `enrol_threshold` against it;
         and, when the request's voice was close to several members, be one of them."""
         settings = self._speaker_settings
         return (
@@ -848,7 +848,8 @@ class Talk:
             and identity.outcome is Outcome.RECOGNISED
             and identity.profile_id == profile_id
             and identity.speech_s >= settings.min_speech_s
-            and identity.same_voice(asked.vector, settings.threshold)
+            # One turn against another, as enrolment compares samples: its threshold.
+            and identity.same_voice(asked.vector, settings.enrol_threshold)
             and (not asked.close or profile_id in asked.close)
         )
 

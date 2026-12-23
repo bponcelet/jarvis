@@ -391,9 +391,10 @@ def test_same_voice_compares_two_turns_and_passes_when_one_was_not_embedded() ->
 
 
 def test_the_name_said_picks_one_profile() -> None:
-    names = {"prf_a": "Camille", "prf_b": "Hélène", "prf_c": "Al"}
+    names = {"prf_a": "Camille", "prf_b": "Éta", "prf_c": "Alph", "prf_d": "Beta-Gamma"}
     assert named("C'est Camille qui parle.", names) == "prf_a"
-    assert named("c'est helene", names) == "prf_b"  # case and accents aside
+    assert named("c'est eta", names) == "prf_b"  # case and accents aside
     assert named("C'est Alpha qui parle.", names) is None  # a whole word only
-    assert named("Camille ou Hélène", names) is None  # two names: neither
+    assert named("Ici Beta Gamma.", names) == "prf_d"  # however the words are joined
+    assert named("Camille ou Éta", names) is None  # two names: neither
     assert named("Quel temps fera-t-il ?", names) is None

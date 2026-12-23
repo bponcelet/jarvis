@@ -558,11 +558,12 @@ class Turn:
 
     def _who(self, outcomes: Iterable[ToolOutcome], lang: str) -> str | None:
         """ "Qui me parle ?" when `policy` denied a call to a speaker not identified, and
-        nothing was done yet: the request runs again once answered, and must not do twice
-        what it already did (a timer set beside a denied list)."""
+        every call of the turn was refused before it ran: the request runs again once
+        answered, and must not do twice what may have been done (a timer set beside a
+        denied list; a call unverified, or timed out, may have acted)."""
         if not self._ask_who or not any(outcome.denied for outcome in outcomes):
             return None
-        if any(outcome.status is ToolStatus.DONE for _, outcome in self._calls):
+        if not all(outcome.denied for _, outcome in self._calls):
             return None
         self._asked_who = True
         return self._say(self._apart(t("speaker.who", lang)))
