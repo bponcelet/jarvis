@@ -209,7 +209,11 @@ async def _export(
     stores.exports.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = stores.exports / f"{profile.id}-{stamp}.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as exc:
+        print(f"jarvis: the export could not be written ({type(exc).__name__})", file=sys.stderr)
+        return 1
     print(f"Exported to {path}", file=out)
     return 0 if report.complete else 1
 

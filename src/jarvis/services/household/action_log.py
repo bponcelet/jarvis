@@ -195,8 +195,9 @@ class ActionLog:
             query = query.where(table.c.profile_id.is_(None))
         elif profile_id is not None:
             mine = table.c.profile_id == profile_id
-            if about:  # an id is a prefix and a ULID: no LIKE wildcard in it
-                mine = or_(mine, table.c.arguments.like(f'%"{profile_id}"%'))
+            if about:  # `_` and `%` match literally: `prf_%` is no wildcard
+                literal = profile_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                mine = or_(mine, table.c.arguments.like(f'%"{literal}"%', escape="\\"))
             query = query.where(mine)
         with self._engine.connect() as connection:
             rows = connection.execute(query).mappings().all()

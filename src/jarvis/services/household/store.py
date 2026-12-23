@@ -392,12 +392,12 @@ class Household:
                 .values(answered_by="erased")
             )
             # Under the keyboard's id: the erased profile's own lines are gone above. As a
-            # tombstone, its plugins' data is still to erase: not a whole erase yet.
+            # tombstone, some of its data is still to erase: not a whole erase yet.
             self._action_log.command(
                 "profile.erase",
                 {"profile_id": profile_id, "tombstone": tombstone},
                 status="unverified" if tombstone else "done",
-                summary="its plugins' data is still to erase" if tombstone else "",
+                summary="some stores are still to erase" if tombstone else "",
                 connection=connection,
             )
             row = schema.profile.c.id == profile_id

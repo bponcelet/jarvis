@@ -220,3 +220,10 @@ def test_a_change_and_its_line_commit_together(tmp_path: Path) -> None:
         home.add("Camille", "teen", "fr")
     assert home.profiles() == []
     home.close()
+
+
+def test_a_wildcard_name_matches_no_other_line() -> None:
+    home = household()
+    found = home.add("Camille", "teen", "fr")
+    assert home.action_log().lines(profile_id="prf_%", about=True) == []
+    assert len(home.action_log().lines(profile_id=found.id, about=True)) == 1
