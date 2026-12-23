@@ -235,18 +235,22 @@ Every tool call goes through the `policy` service, which answers allowed, needs 
 
 **Default permissions** (editable by a parent)
 
-| Tool category | Parent | Adult | Teen | Child | Guest |
+| Tool category (id) | Parent | Adult | Teen | Child | Guest |
 | --- | --- | --- | --- | --- | --- |
-| Questions, web search, Wikipedia | Allowed | Allowed | Allowed | Allowed, filtered content | Allowed |
-| Timers, alarms, reminders, shared lists | Allowed | Allowed | Allowed | Allowed | Timers only |
-| Messages between members | Allowed | Allowed | Allowed | Allowed | Denied |
-| Own calendar (read) | Allowed | Allowed | Allowed | Allowed | Denied |
-| Family calendar (write) | Allowed | Allowed | Needs parent approval | Needs parent approval | Denied |
-| Another member's calendar | Busy slots only | Busy slots only | Denied | Denied | Denied |
-| Home automation (V2) | Allowed | Allowed | Lights and music | Lights | Denied |
-| Email (V2) | Own | Own | Own, if a parent enables it | Denied | Denied |
-| Purchases, money, security | Approval on phone | Approval on phone | Denied | Denied | Denied |
-| Profiles, permissions, plugins | Allowed, with approval on phone | Denied | Denied | Denied | Denied |
+| Questions, web search, Wikipedia (`info`) | Allowed | Allowed | Allowed | Allowed, filtered content | Allowed |
+| Timers (`timers`) | Allowed | Allowed | Allowed | Allowed | Allowed |
+| Alarms, reminders, shared lists (`alarms`, `reminders`, `lists`) | Allowed | Allowed | Allowed | Allowed | Denied |
+| Messages between members (`messages`) | Allowed | Allowed | Allowed | Allowed | Denied |
+| The family's memory: remember, forget (`memory`) | Allowed | Allowed | Allowed | Allowed | Denied |
+| Own calendar (read) (`calendar_own`) | Allowed | Allowed | Allowed | Allowed | Denied |
+| Family calendar (write) (`calendar_family`) | Allowed | Allowed | Needs parent approval | Needs parent approval | Denied |
+| Another member's calendar (`calendar_other`) | Busy slots only | Busy slots only | Denied | Denied | Denied |
+| Home automation (V2) (`home`) | Allowed | Allowed | Lights and music | Lights | Denied |
+| Email (V2) (`email`) | Own | Own | Own, if a parent enables it | Denied | Denied |
+| Purchases, money, security (`purchases`) | Approval on phone | Approval on phone | Denied | Denied | Denied |
+| "Stop everything" (`control`) | Allowed | Allowed | Allowed | Allowed | Allowed |
+
+`policy` holds one row per category id (M3-05); a tool of any other category is denied. Until their tools exist, the cells that are not plain allowed, approval or denied are decided as follows: "filtered content" is allowed, with the children's filter (M3-09); "busy slots only" is denied until M4 defines the tool that reads them; "lights and music", "lights" and a teen's email are denied until V2's tools split the category; approvals are `needs_approval`, asked on a parent's phone (M3-08); a purchase, irreversible, is confirmed first, then approved (M3-06). Lifting a "stop everything" pause is a parent's (M3-07). Profiles, permissions and plugins have no tool and no row: they change through the `jarvis` commands, which decide as a parent (`prf_keyboard`, M3-05), since typing at the server's keyboard already takes holding the server; from M6, the admin console decides as the parent who signed in (section 12); writing one's own calendar has no row yet either (M4).
 
 **Rules**
 
@@ -344,11 +348,11 @@ capability:                # what Jarvis may say it can do, per language
   en: read and create appointments
 tools:
   - name: calendar.list_events
-    category: calendar_read
+    category: calendar_own     # a row of the permission table (section 7)
     side_effect: none      # none | reversible | irreversible
     egress: [www.googleapis.com]
   - name: calendar.create_event
-    category: calendar_write
+    category: calendar_family
     side_effect: reversible
     egress: [www.googleapis.com]
 ```

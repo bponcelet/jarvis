@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
-from jarvis.services.policy.policy import Policy
-from jarvis.services.tool_hub.manifest import ToolManifest
+from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, Policy
+from jarvis.services.tool_hub.manifest import ToolManifest, load_manifests
 from jarvis.shared.events import Decision, ToolCall
 
 PARAMETERS = {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]}
@@ -30,26 +33,68 @@ def test_the_prototype_household_member_is_a_parent() -> None:
     assert decision.decision is Decision.ALLOWED and decision.call_id == request.id
 
 
+SPEC = Path(__file__).resolve().parents[3] / "docs" / "technical-spec.md"
+ROLES = ("parent", "adult", "teen", "child", "guest")
+# How each cell of the spec's table is decided until its tool exists (M3-05). A cell
+# the spec gains must be added here: a spec edit forces a decision in the code.
+CELLS = {
+    "Allowed": Decision.ALLOWED,
+    "Allowed, filtered content": Decision.ALLOWED,  # with M3-09's filter
+    "Own": Decision.ALLOWED,
+    "Needs parent approval": Decision.NEEDS_APPROVAL,
+    "Approval on phone": Decision.NEEDS_APPROVAL,
+    "Denied": Decision.DENIED,
+    "Busy slots only": Decision.DENIED,  # until M4's tool
+    "Lights and music": Decision.DENIED,  # until V2 splits the category
+    "Lights": Decision.DENIED,
+    "Own, if a parent enables it": Decision.DENIED,  # V2
+}
+
+
+def spec_table() -> dict[str, dict[str, Decision]]:
+    """The rows of the spec's permission table (section 7) that name category ids."""
+    section = SPEC.read_text("utf-8").split("## 7. ")[1].split("\n## ")[0]
+    table: dict[str, dict[str, Decision]] = {}
+    rows = [line.strip() for line in section.splitlines() if line.strip().startswith("|")]
+    for line in rows[2:]:  # after the header and its separator
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        ids = re.findall(r"`(\w+)`", cells[0])
+        assert len(cells) == 6 and ids, f"a row without its category ids, or cells: {line}"
+        for category in ids:
+            assert category not in table, category
+            table[category] = {
+                role: CELLS[cell] for role, cell in zip(ROLES, cells[1:], strict=True)
+            }
+    return table
+
+
+SPEC_TABLE = spec_table()
+
+
 @pytest.mark.parametrize(
     ("role", "category", "expected"),
-    [
-        ("guest", "timers", Decision.ALLOWED),  # guests may set timers
-        ("guest", "info", Decision.ALLOWED),
-        ("child", "timers", Decision.ALLOWED),
-        ("guest", "messages", Decision.DENIED),
-        ("child", "memory", Decision.ALLOWED),
-        ("guest", "memory", Decision.DENIED),  # the family's memory is not for visitors
-        ("child", "lists", Decision.ALLOWED),  # shared lists: the whole family (M2-05)
-        ("guest", "lists", Decision.DENIED),  # guests: timers only (spec, section 7)
-        ("child", "alarms", Decision.ALLOWED),
-        ("guest", "alarms", Decision.DENIED),  # nor someone's wake-up (M2-06)
-        ("child", "reminders", Decision.ALLOWED),
-        ("guest", "reminders", Decision.DENIED),  # nor someone's reminders (M2-07)
-    ],
+    [(role, category, cells[role]) for category, cells in SPEC_TABLE.items() for role in ROLES],
 )
 def test_the_permission_table(role: str, category: str, expected: Decision) -> None:
-    policy = Policy(roles={"visitor": role})  # type: ignore[dict-item]
-    assert policy.decide(call("visitor"), tool(category)).decision is expected
+    policy = Policy(roles={"member": role})  # type: ignore[dict-item]
+    assert policy.decide(call("member"), tool(category)).decision is expected
+
+
+def test_the_table_has_a_row_for_every_category_and_no_other() -> None:
+    assert set(DEFAULT_PERMISSIONS) == set(SPEC_TABLE)
+
+
+def test_the_spec_s_table_is_read_whole() -> None:
+    assert len(SPEC_TABLE) == 14 and "control" in SPEC_TABLE and "memory" in SPEC_TABLE
+
+
+def test_every_bundled_tool_finds_its_row_and_is_offered() -> None:
+    # A new tool's category must be a row some role may use, or the tool is never
+    # offered, never named among Jarvis's abilities (ADR 0017), and never runs.
+    for manifest in load_manifests():
+        for spec in manifest.tools:
+            assert spec.category in DEFAULT_PERMISSIONS, (manifest.id, spec.name)
+            assert spec.hidden or Policy().offers(spec), (manifest.id, spec.name)
 
 
 def test_an_unknown_category_is_denied() -> None:
@@ -74,6 +119,8 @@ def test_every_role_is_offered_the_same_tools() -> None:
     policy = Policy(roles={"visitor": "guest"})
     assert policy.offers(tool("timers")) and policy.offers(tool("messages"))
     assert not policy.offers(tool("no_such_category"))
+    assert not policy.offers(tool("calendar_other"))  # no role may: busy slots come in M4
+    assert policy.offers(tool("purchases")) and policy.offers(tool("calendar_family"))
     assert policy.decide(call(profile_id="visitor"), tool("messages")).decision is Decision.DENIED
 
 
