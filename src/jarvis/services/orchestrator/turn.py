@@ -58,6 +58,7 @@ from jarvis.services.memory.extract import fact_to_remember
 from jarvis.services.memory.recall import facts_block, recall
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.clock import local_time
@@ -214,6 +215,10 @@ _CLAIMS = (
         after_naming=("memory.done_words", "memory.forget_done_words"),
     ),
 )
+
+
+# The summary of a call not run because a call before it in the round waits for its yes.
+WAITS_FOR_A_YES = "not run: a call before it waits for its confirmation"
 
 
 class Turn:
@@ -392,12 +397,17 @@ class Turn:
                 )
             )
             trace = [ChatMessage(role="assistant", content="", tool_calls=tuple(requests))]
-            ran = []
+            ran: list[tuple[ToolManifest | None, ToolOutcome]] = []
             offered_names = {spec.name for spec in offered}
             for request in requests:
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
                     tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                elif self._confirm and any(o.awaiting is not None for _, o in ran):
+                    # After a call that waits for its yes: never run before it, as the
+                    # yes would then undo it ("vide la liste et ajoute du lait", M3-06).
+                    tool = registry.tool(request.name)
+                    outcome = ToolOutcome(ToolStatus.FAILED, WAITS_FOR_A_YES)
                 else:
                     tool, outcome = await registry.run(
                         request,
@@ -424,9 +434,13 @@ class Turn:
             if (who := self._who([outcome for _, outcome in ran], lang)) is not None:
                 yield who
                 return
+            restated: list[str] = []  # said last: the question that waits for the answer
+            later = False
             for (tool, outcome), request in zip(ran, requests, strict=True):
                 if outcome.awaiting is not None:
-                    yield self._say(self._apart(self._restated(request, outcome)))
+                    restated.append(self._restated(request, outcome))
+                elif outcome.summary == WAITS_FOR_A_YES:
+                    later = True
                 elif outcome.speech:
                     yield self._say(self._apart(outcome.speech))
                 elif tool is None or tool.side_effect == "none":
@@ -435,6 +449,10 @@ class Turn:
                     needs_model = True  # done without a fixed message: the model may say so
                 else:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
+            if later:
+                yield self._say(self._apart(t("confirm.rest_later", lang)))
+            for sentence in restated:
+                yield self._say(self._apart(sentence))
             if not needs_model or self._awaiting is not None:
                 return  # waiting for the yes: the model would say "c'est fait" (M3-06)
 

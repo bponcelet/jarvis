@@ -28,7 +28,7 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import ValidationError
 
-from jarvis.services.policy.policy import GRANT_TTL_S, KEYBOARD, Policy
+from jarvis.services.policy.policy import KEYBOARD, Policy
 from jarvis.services.tool_hub.audit import (
     IDS_ONLY,
     INTERRUPTED,
@@ -60,7 +60,7 @@ from jarvis.shared.engines import (
     ToolSpec,
 )
 from jarvis.shared.events import ActionDecision, Decision, Role, ToolCall, ToolStatus
-from jarvis.shared.i18n import load_catalog, mentions, placeholders, t
+from jarvis.shared.i18n import mentions, placeholders, t, template
 
 log = logging.getLogger(__name__)
 
@@ -72,8 +72,9 @@ MAX_AWAITING = 8
 # An argument restated before an irreversible action is cut, and said to be: the model
 # wrote it.
 RESTATED_CHARS = 60
-# How long a call refused waits for its yes, then is dropped: as long as a grant lasts.
-HOLD_S = GRANT_TTL_S
+# How long a call refused waits for its yes, then is dropped; None: as long as a grant
+# of the registry's `policy` lasts.
+HOLD_S: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -524,7 +525,7 @@ class ToolRegistry:
         found = self._tools.get(call.tool.replace(".", "_"))
         key = found.manifest.confirm if found is not None else None
         if key is not None:
-            needed = placeholders(load_catalog(lang).get(key, ""))
+            needed = placeholders(template(key, lang) or "")
             values = {name: call.arguments.get(name) for name in needed}
             if all(_sayable(value) for value in values.values()):
                 return t(key, lang, **{name: _cut(str(v)) for name, v in values.items()})
@@ -695,7 +696,8 @@ class ToolRegistry:
         outcome = await self._answer(call, decision, lang)
         if outcome.awaiting is not None:
             self._drop_expired()
-            self._awaiting[call.id] = (call, time.monotonic() + HOLD_S)
+            hold = HOLD_S if HOLD_S is not None else self._policy.grant_ttl_s
+            self._awaiting[call.id] = (call, time.monotonic() + hold)
             while len(self._awaiting) > MAX_AWAITING:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome

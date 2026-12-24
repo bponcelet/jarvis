@@ -133,6 +133,15 @@ def is_phrase(text: str, key: str, lang: str) -> bool:
     return bool(said) and said in {_words(phrase) for phrase in t(key, lang).split("|")}
 
 
+def template(key: str, lang: str) -> str | None:
+    """The message `t` would format for `key`: in `lang`, else in the fallback language."""
+    for candidate in dict.fromkeys((lang, _settings.fallback)):
+        found = load_catalog(candidate).get(key)
+        if found is not None:
+            return found
+    return None
+
+
 def t(key: str, lang: str, /, **params: Any) -> str:
     """Return message `key` in `lang` (else in the fallback language), formatted with `params`."""
     for candidate in dict.fromkeys((lang, _settings.fallback)):

@@ -48,7 +48,11 @@ tool.confirm: "That can't be undone. Shall I go ahead?"
 # ("yes, go ahead, I confirm"). Anything else cancels and is answered as a request.
 confirm.yes_words: "yes|yeah|yep|yes yes|go ahead|go on|do it|yes do it|confirm|i confirm|confirmed|ok|okay|sure|of course|that's right|exactly|absolutely|please do|that's fine|you can go ahead|you can do it"
 confirm.no_words: "no|no no|no thanks|no thank you|cancel|cancel that|cancel it|never mind|forget it|don't|don't do it|do nothing|not at all|i don't confirm|actually no|no actually|stop that"
+# Politeness that may come with a yes or a no, never make one alone ("oui, merci").
+confirm.filler_words: "please|thanks|thank you|thanks a lot|um|uh|well|then"
 confirm.cancelled: "All right, I won't do anything."
+# The other requests of a turn whose irreversible call waits for its yes: not done.
+confirm.rest_later: "I'll do the rest after your answer: ask me again."
 # A bare yes or no after the window closed: nothing is done, and the model is not asked.
 confirm.expired: "I didn't get your answer in time, so I did nothing. Ask me again if you need to."
 # The yes came from another voice than the requester's: nothing is done.

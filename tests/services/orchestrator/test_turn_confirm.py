@@ -7,10 +7,15 @@ from typing import Any
 
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
+from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub.manifest import PluginManifest
+from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
+from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.engines import LLMDelta, ToolCallRequest
+from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
-from ..tool_hub.test_confirmation import pantry
+from ..tool_hub.test_confirmation import MANIFEST, pantry
 from .test_turn import ScriptedLLM, said, text
 
 RESTATED = t("list.confirm_clear", "fr", list="courses")
@@ -63,9 +68,53 @@ async def test_one_confirmation_is_asked_at_a_time() -> None:
     llm = ScriptedLLM(clear("courses", "cuisine"))
     current, cleared = confirming(llm)
     spoken = "".join(await said(current, "Vide les listes."))
-    assert RESTATED in spoken and t("tool.needs_confirmation", "fr") in spoken
+    assert spoken.split() == f"{t('confirm.rest_later', 'fr')} {RESTATED}".split()
     assert current.awaiting is not None and current.awaiting[1].arguments == {"list": "courses"}
     assert cleared == []
+
+
+def with_add() -> tuple[ToolRegistry, list[dict[str, Any]]]:
+    added: list[dict[str, Any]] = []
+
+    async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        added.append(arguments)
+        return ToolOutcome(ToolStatus.DONE, "added", speech="Ajouté.")
+
+    async def clear_list(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "cleared")
+
+    parameters = MANIFEST["tools"][0]["parameters"]
+    tool = {"name": "pantry.add", "description": "Add.", "category": "lists",
+            "side_effect": "reversible", "parameters": parameters}  # fmt: skip
+    manifest = PluginManifest.model_validate({**MANIFEST, "tools": [*MANIFEST["tools"], tool]})
+    handlers = {"pantry.clear": clear_list, "pantry.add": add}
+    return ToolRegistry(Policy(), [(manifest, handlers)]), added
+
+
+def round_of(*calls: tuple[str, str]) -> list[LLMDelta]:
+    requests = [
+        ToolCallRequest(id=f"c{i}", name=name, arguments={"list": value})
+        for i, (name, value) in enumerate(calls)
+    ]
+    return [*(LLMDelta(tool_call=r) for r in requests), LLMDelta(finish_reason="tool_calls")]
+
+
+async def test_a_call_after_the_one_that_waits_is_not_run_before_its_yes() -> None:
+    # "Vide la liste et ajoute du lait": run now, the milk would go with the yes.
+    tools, added = with_add()
+    llm = ScriptedLLM(round_of(("pantry_clear", "courses"), ("pantry_add", "lait")))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Vide la liste de courses et ajoute du lait."))
+    assert added == [] and spoken.strip().endswith(RESTATED)
+    assert t("confirm.rest_later", "fr") in spoken
+
+
+async def test_a_call_before_the_one_that_waits_runs_and_the_question_comes_last() -> None:
+    tools, added = with_add()
+    llm = ScriptedLLM(round_of(("pantry_add", "lait"), ("pantry_clear", "courses")))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Ajoute du lait puis vide la liste de courses."))
+    assert added == [{"list": "lait"}] and spoken.split() == f"Ajouté. {RESTATED}".split()
 
 
 async def test_the_call_waiting_is_kept_in_the_trace_as_not_done() -> None:

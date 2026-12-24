@@ -99,6 +99,8 @@ log = logging.getLogger(__name__)
 QUIET_POLL_S = 0.05  # how often a waiting reminder looks again (M2-07)
 MAX_NOTES = 8  # plugin messages waiting for the next answer
 MAX_STOPPED = 256  # ring ids remembered as stopped
+# After "je confirme ?", a bare "oui" or "non" this soon is not the model's (M3-06).
+LAPSED_S = 60.0
 
 TARGET_FIRST_AUDIO_MS = 1800
 
@@ -233,7 +235,9 @@ class Talk:
         self._who: _Asked | None = None
         # A call restated, waiting for the requester's yes in the follow-up window (M3-06).
         self._pending: _Pending | None = None
-        self._lapsed = False  # the last thing said asked "je confirme ?"
+        # The last thing said asked "je confirme ?", in this language, until then
+        # (monotonic): a late "oui" is answered without the model.
+        self._lapsed: tuple[str, float] | None = None
         # Drops both once the window closes unused: the voice is not kept past it.
         self._expiry: asyncio.TimerHandle | None = None
         self._speaker_settings = speaker_settings or SpeakerIdSettings()
@@ -413,6 +417,8 @@ class Talk:
         return identity
 
     def _finished(self, task: asyncio.Task[TurnTimings | None]) -> None:
+        if task is not self._reply:
+            return  # a turn a newer one replaced: that one decides
         if task.cancelled() or task.exception() is not None or not self._played_all:
             # Interrupted, failed, or nothing said (a cough, a phrase Whisper makes up):
             # what waits for an answer keeps the time its window has left, no more.
@@ -482,7 +488,9 @@ class Talk:
         # Asked once per request: any turn after the question ends it, answer or not.
         asked, self._who = self._who, None
         pending, self._pending = self._pending, None  # so is "je confirme ?" (M3-06)
-        lapsed, self._lapsed = self._lapsed, False  # a restatement was the last thing said
+        lapsed, self._lapsed = self._lapsed, None  # a restatement was the last thing said
+        if lapsed is not None and time.monotonic() >= lapsed[1]:
+            lapsed = None  # long ago: a bare "oui" is a remark of its own
         within = 0 <= recording.started_monotonic - heard_at <= self._follow_up_s
         if not within:
             asked = None  # "qui me parle ?" went unanswered: this turn is a request
@@ -562,16 +570,27 @@ class Talk:
         if pending is not None and any(is_no(question, x, self._name) for x in langs):
             await self._reply_alone(heard, t("confirm.cancelled", lang))
             return None  # anything else drops the call too, and is a request of its own
-        if lapsed and (is_yes(question, lang, self._name) or is_no(question, lang, self._name)):
+        confirming = asked.pending if asked is not None else None
+        profile_id = self._named(question) if asked is not None else None
+        if confirming is not None and profile_id is None:
+            # "Qui me parle ?" after a short yes, answered with a bare yes or no.
+            if any(is_no(question, x, self._name) for x in (*langs, confirming.call.lang)):
+                await self._reply_alone(heard, t("confirm.cancelled", lang))
+                return None
+            if any(is_yes(question, x, self._name) for x in (*langs, confirming.call.lang)):
+                await self._reply_alone(heard, t("speaker.not_recognised", lang))
+                return None
+        answer_langs = langs if lapsed is None else (lang, lapsed[0])
+        if lapsed is not None and any(
+            is_yes(question, x, self._name) or is_no(question, x, self._name) for x in answer_langs
+        ):
             # The answer to "je confirme ?" came too late: never the model's to take, which
             # could answer "c'est fait" with nothing done (AGENTS rule 8).
             await self._reply_alone(heard, t("confirm.expired", lang))
             return None
-        profile_id = self._named(question) if asked is not None else None
         if profile_id is None:
             asked = None  # no member named: not an answer, a request of its own
         if asked is not None and profile_id is not None:  # both, or neither
-            confirming = asked.pending
             if confirming is not None and mentions(question, "confirm.no_words", lang):
                 await self._reply_alone(heard, t("confirm.cancelled", lang))
                 return None  # "non attends, c'est Camille…": not a yes
@@ -633,6 +652,8 @@ class Talk:
                             if timings.first_audio is None:
                                 timings.first_audio = since_release()
                             yield chunk
+            if turn.awaiting is not None:
+                notes.clear()  # the question that waits is the last thing said: later
             for note in notes:
                 said = note.speech()
                 self._print(f"        {said}")
@@ -671,7 +692,7 @@ class Talk:
                     identity.vector if identity is not None else None,
                     anyone=identity is None or identity.outcome is Outcome.NOBODY_ENROLLED,
                 )
-                self._lapsed = True
+                self._lapsed = (call.lang, time.monotonic() + LAPSED_S)
             tools = tuple(
                 ToolCallRecord(
                     name=request.name,
@@ -872,6 +893,10 @@ class Talk:
             ring = self._rings.get(ring_id)
             if ring is not None:
                 ring.told = time.monotonic()  # "stop" over the chime answers it too
+            # Told over a question that waits: an "ok" now answers the ring, never the
+            # question ("je confirme ?" would run the call, M3-06).
+            self._expire()
+            self._lapsed = None
             played = await self._speaker.play(_chunks([chime()]))
             if played and words and not self._listening:
                 heard = await self._speaker.play(_chunks(words))
@@ -946,6 +971,8 @@ class Talk:
         if again:
             self._who = replace(asked, again=True)
             self._exchanged = True  # the window opens again once it is heard
+            if asked.pending is not None:  # a late bare "oui" is still not the model's
+                self._lapsed = (asked.pending.call.lang, time.monotonic() + LAPSED_S)
         self._log(heard.model_copy(update={"kind": "who", "answer": reply}))
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, asked.lang)
@@ -963,31 +990,36 @@ class Talk:
         elif verdict == "sentence":  # a guest's short "oui": too short to compare
             self._pending = replace(pending, again=True)
             reply = t("confirm.say_sentence", lang)
+        elif verdict == "unknown":  # maybe the requester, but the voice cannot tell
+            reply = t("speaker.not_recognised", lang)
         else:
             reply = t("confirm.not_requester", lang)
-        self._exchanged = self._lapsed = verdict != "no"  # the window opens again, heard
+        self._exchanged = verdict in ("who", "sentence")  # the window opens again, heard
+        if self._exchanged:
+            self._lapsed = (pending.call.lang, time.monotonic() + LAPSED_S)
         await self._reply_alone(heard, reply)
 
     def _requester(self, pending: _Pending, identity: Identity | None) -> str:
-        """Whether the yes is the requester's: "yes", "no", or what to ask first ("who",
-        "sentence"). Any voice before anyone enrols, or without speaker identification
-        (no voice is known then: the household's default role decides, as for every turn).
-        A member's request needs that member recognised; a short yes asks who is speaking.
-        A guest's yes is compared with the request's own voice, kept for the window only,
-        and needs a sentence for that; without the request's voice, nothing to compare."""
+        """Whether the yes is the requester's: "yes", "no" (another voice), "unknown" (the
+        voice cannot tell), or what to ask first ("who", "sentence"). Any voice before
+        anyone enrols, or without speaker identification (no voice is known then: the
+        household's default role decides, as for every turn). A member's request needs that
+        member recognised; a short yes asks who is speaking. A guest's yes is compared with
+        the request's own voice, kept for the window only, and needs a sentence for that;
+        without the request's voice, nothing to compare."""
         if pending.anyone:
             return "yes"
         if identity is None:
-            return "no"
+            return "unknown"
         settings = self._speaker_settings
         if pending.profile_id is not None:
             if identity.outcome is Outcome.RECOGNISED:
                 return "yes" if identity.profile_id == pending.profile_id else "no"
-            return "who" if self._can_ask_who and _unidentified(identity) else "no"
+            return "who" if self._can_ask_who and _unidentified(identity) else "unknown"
         if pending.vector is None:
-            return "no"  # nothing to compare the yes with: not taken as the requester's
+            return "unknown"  # nothing to compare the yes with: not taken as the requester's
         if identity.speech_s < settings.min_speech_s or identity.vector is None:
-            return "no" if pending.again else "sentence"
+            return "unknown" if pending.again else "sentence"
         return "yes" if identity.same_voice(pending.vector, settings.enrol_threshold) else "no"
 
     async def _run_confirmed(
@@ -1013,6 +1045,10 @@ class Talk:
             else:
                 given_by = None if pending.anyone else pending.profile_id
                 _, outcome = await registry.confirm(pending.call.id, lang=lang, given_by=given_by)
+            cut = False
+        except Exception as exc:  # not a cut: the registry failed
+            log.exception("confirmed call failed (%s)", type(exc).__name__)
+            outcome = ToolOutcome(ToolStatus.FAILED, type(exc).__name__)
             cut = False
         finally:
             reply = outcome.speech or t(f"tool.{outcome.status}", lang)

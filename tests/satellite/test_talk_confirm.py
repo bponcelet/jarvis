@@ -10,13 +10,16 @@ from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from jarvis.backends.fake import FakeLLM
+from jarvis.satellite import talk as talk_module
 from jarvis.satellite.talk import Talk
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import PluginManifest
-from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
+from jarvis.services.tool_hub.plugin import PluginEvent, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import Identity, Outcome
 from jarvis.shared.config import AudioSettings
@@ -430,3 +433,91 @@ async def test_a_confirmed_call_cut_while_it_runs_is_kept_as_unverified(tmp_path
     history = llm.requests[-1]
     results = [m.content for m in history if m.role == "tool" and m.name == "pantry_clear"]
     assert 'status="unverified"' in results[-1]
+
+
+async def test_an_ok_after_a_ring_told_over_the_question_does_not_run_the_call() -> None:
+    # The "OK" answers the ring heard last, not "je confirme ?" before it.
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, identify=speakers(CAMILLE, CAMILLE),
+        names=lambda: NAMES,
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    await tools.on_event("time_and_timers", ring_event())  # type: ignore[misc]
+    await harness.play(300, sleep=0.002)
+    harness.transcriber.text = "OK."
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    assert cleared == [] and "Le minuteur pâtes est terminé." in said(harness)
+
+
+def ring_event() -> Any:
+    return PluginEvent(
+        event_id="e_ring", kind="ring", message="timer.done", values={"name": "pâtes"},
+        lang="fr", ring_id="timer_a",
+    )  # fmt: skip
+
+
+async def test_a_polite_yes_runs_it() -> None:
+    for answer in ("Oui, merci.", "Oui, s'il te plaît."):
+        _harness, cleared = await confirming(CAMILLE, CAMILLE, answers=[answer])
+        assert cleared == [{"list": "courses"}], answer
+
+
+async def test_a_bare_no_to_who_is_speaking_cancels() -> None:
+    harness, cleared = await confirming(CAMILLE, SHORT, CAMILLE, answers=["Oui.", "Non."])
+    assert said(harness) == f"{RESTATED} {WHO} {CANCELLED}" and cleared == []
+
+
+async def test_a_bare_yes_to_who_is_speaking_is_not_recognised() -> None:
+    harness, cleared = await confirming(CAMILLE, SHORT, SHORT, answers=["Oui.", "Oui."])
+    assert said(harness) == f"{RESTATED} {WHO} {NOT_RECOGNISED}" and cleared == []
+    assert len(harness.llm.requests) == 1
+
+
+async def test_a_bare_yes_after_who_again_is_not_the_model_s() -> None:
+    # "Qui me parle ?", an answer too short, asked again, then a bare "oui" too late.
+    short_window = SETTINGS.model_copy(update={"follow_up_s": 0.3})
+    harness, cleared = await confirming(
+        CAMILLE, SHORT, BRIEF, SHORT, answers=["Oui.", ANSWER, "Oui."], settings=short_window,
+        wait=0.1,
+    )  # fmt: skip
+    assert cleared == [] and len(harness.llm.requests) == 1
+
+
+async def test_a_late_yes_long_after_is_a_remark_for_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(talk_module, "LAPSED_S", 0.1)
+    short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
+    harness, cleared = await confirming(CAMILLE, CAMILLE, settings=short_window, wait=0.3)
+    assert cleared == [] and len(harness.llm.requests) == 2
+
+
+async def test_notes_wait_until_after_the_answer_to_the_question() -> None:
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools,
+        identify=speakers(CAMILLE, CAMILLE, CAMILLE), names=lambda: NAMES,
+    )  # fmt: skip
+    await asyncio.sleep(0.05)
+    note = PluginEvent(
+        event_id="e_note", kind="message", message="timer.done", values={"name": "riz"}, lang="fr"
+    )
+    await tools.on_event("time_and_timers", note)  # type: ignore[misc]
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    for answer in ("Oui.", "Quelle heure est-il ?"):
+        harness.transcriber.text = answer
+        await harness.ask()
+        await harness.play(300)
+    await harness.quit()
+    spoken = said(harness)
+    assert spoken.startswith(f"{RESTATED} {DONE}") and cleared == [{"list": "courses"}]
+    assert "riz" in spoken.split(DONE, 1)[1]  # kept for the next answer, not lost
