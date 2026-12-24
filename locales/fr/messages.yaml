@@ -49,7 +49,7 @@ tool.confirm: "C'est une action qu'on ne peut pas défaire : je confirme ?"
 confirm.yes_words: "oui|ouais|oui oui|vas-y|vas y|allez-y|allez y|confirme|je confirme|c'est confirmé|confirmé|oui confirme|ok|okay|d'accord|bien sûr|c'est ça|exactement|tout à fait|absolument|fais-le|fais le|oui fais-le|oui fais le|c'est d'accord|tu peux y aller|vous pouvez y aller|tu peux le faire"
 confirm.no_words: "non|non non|non merci|annule|annuler|annule ça|annule tout|laisse tomber|laisse|surtout pas|pas du tout|ne fais rien|n'en fais rien|ne le fais pas|je ne confirme pas|finalement non|non finalement|non c'est bon|oublie|oublie ça"
 # Politeness that may come with a yes or a no, never make one alone ("oui, merci").
-confirm.filler_words: "merci|merci beaucoup|s'il te plaît|s'il vous plaît|stp|svp|euh|bon|alors|eh bien|ben"
+confirm.filler_words: "merci|merci beaucoup|s'il te plaît|s'il vous plaît|s'il te plait|s'il vous plait|stp|svp|euh|bon|alors|eh bien"
 confirm.cancelled: "D'accord, je ne fais rien."
 # The other requests of a turn whose irreversible call waits for its yes: not done.
 confirm.rest_later: "Je ferai le reste après votre réponse : redemandez-le-moi."

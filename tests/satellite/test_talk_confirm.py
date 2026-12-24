@@ -15,6 +15,7 @@ import pytest
 from jarvis.backends.fake import FakeLLM
 from jarvis.satellite import talk as talk_module
 from jarvis.satellite.talk import Talk
+from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
@@ -31,6 +32,9 @@ from tests.services.tool_hub.test_confirmation import CLEARED, MANIFEST, pantry
 from .test_talk import (
     NAMES,
     NO_WINDOW,
+    REMEMBER,
+    REQUESTER,
+    SAME,
     SETTINGS,
     Harness,
     RecordingSynthesizer,
@@ -453,6 +457,33 @@ async def test_an_ok_after_a_ring_told_over_the_question_does_not_run_the_call()
     await harness.play(300)
     await harness.quit()
     assert cleared == [] and "Le minuteur pâtes est terminé." in said(harness)
+    # The model's history ends with the question: the "OK" is not its to take.
+    assert said(harness).endswith(t("confirm.expired", "fr")) and len(llm.requests) == 1
+
+
+async def test_a_ring_told_over_who_is_speaking_does_not_drop_the_request() -> None:
+    # M3-04: a name cannot answer a ring, so "qui me parle ?" still waits.
+    memory = FactStore(":memory:")
+    harness = Harness(
+        llm=FakeLLM("le chien a peur de l'orage"), heard=REMEMBER, tools=True, memory=memory,
+        identify=speakers(REQUESTER, SAME), names=lambda: NAMES,
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", ring_event())
+    await harness.play(300, sleep=0.002)
+    harness.transcriber.text = "C'est Camille qui parle."
+    await harness.ask()
+    await harness.play(300)
+    await harness.quit()
+    assert [fact.text for fact in memory.all()] == ["le chien a peur de l'orage"]
+
+
+async def test_after_a_refused_yes_the_requester_s_yes_is_not_the_model_s() -> None:
+    harness, cleared = await confirming(CAMILLE, ALPHA, CAMILLE, answers=["Oui.", "Oui."])
+    assert said(harness) == f"{RESTATED} {NOT_REQUESTER} {t('confirm.expired', 'fr')}"
+    assert cleared == [] and len(harness.llm.requests) == 1
 
 
 def ring_event() -> Any:
@@ -463,7 +494,7 @@ def ring_event() -> Any:
 
 
 async def test_a_polite_yes_runs_it() -> None:
-    for answer in ("Oui, merci.", "Oui, s'il te plaît."):
+    for answer in ("Oui, merci.", "Oui, s'il te plaît.", "Oui, s'il te plait."):
         _harness, cleared = await confirming(CAMILLE, CAMILLE, answers=[answer])
         assert cleared == [{"list": "courses"}], answer
 

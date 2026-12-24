@@ -449,7 +449,8 @@ class Turn:
                     needs_model = True  # done without a fixed message: the model may say so
                 else:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
-            if later:
+            if later or (needs_model and self._awaiting is not None):
+                # Not done yet, or data the model would have said: asked again after.
                 yield self._say(self._apart(t("confirm.rest_later", lang)))
             for sentence in restated:
                 yield self._say(self._apart(sentence))

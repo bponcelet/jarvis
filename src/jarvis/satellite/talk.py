@@ -373,6 +373,7 @@ class Talk:
         async def reply() -> TurnTimings | None:
             if await self._say(text, lang):
                 then()
+            self._expire_later()  # it replaced a turn whose end would have scheduled it
             return None
 
         self._reply = asyncio.ensure_future(reply())
@@ -568,21 +569,26 @@ class Talk:
             await self._yes(pending, identity, heard)
             return None
         if pending is not None and any(is_no(question, x, self._name) for x in langs):
-            await self._reply_alone(heard, t("confirm.cancelled", lang))
+            await self._reply_alone(heard, t("confirm.cancelled", lang), pending)
             return None  # anything else drops the call too, and is a request of its own
         confirming = asked.pending if asked is not None else None
         profile_id = self._named(question) if asked is not None else None
         if confirming is not None and profile_id is None:
             # "Qui me parle ?" after a short yes, answered with a bare yes or no.
             if any(is_no(question, x, self._name) for x in (*langs, confirming.call.lang)):
-                await self._reply_alone(heard, t("confirm.cancelled", lang))
+                await self._reply_alone(heard, t("confirm.cancelled", lang), confirming)
                 return None
             if any(is_yes(question, x, self._name) for x in (*langs, confirming.call.lang)):
-                await self._reply_alone(heard, t("speaker.not_recognised", lang))
+                await self._reply_alone(heard, t("speaker.not_recognised", lang), confirming)
                 return None
         answer_langs = langs if lapsed is None else (lang, lapsed[0])
-        if lapsed is not None and any(
-            is_yes(question, x, self._name) or is_no(question, x, self._name) for x in answer_langs
+        if (
+            lapsed is not None
+            and profile_id is None
+            and any(
+                is_yes(question, x, self._name) or is_no(question, x, self._name)
+                for x in answer_langs
+            )
         ):
             # The answer to "je confirme ?" came too late: never the model's to take, which
             # could answer "c'est fait" with nothing done (AGENTS rule 8).
@@ -592,10 +598,10 @@ class Talk:
             asked = None  # no member named: not an answer, a request of its own
         if asked is not None and profile_id is not None:  # both, or neither
             if confirming is not None and mentions(question, "confirm.no_words", lang):
-                await self._reply_alone(heard, t("confirm.cancelled", lang))
+                await self._reply_alone(heard, t("confirm.cancelled", lang), confirming)
                 return None  # "non attends, c'est Camille…": not a yes
             if confirming is not None and profile_id != confirming.profile_id:
-                await self._reply_alone(heard, t("confirm.not_requester", lang))
+                await self._reply_alone(heard, t("confirm.not_requester", lang), confirming)
                 return None  # another member's name: not the requester's yes
             if not self._answers(asked, identity, profile_id):
                 await self._said_who(asked, identity, heard)
@@ -893,10 +899,10 @@ class Talk:
             ring = self._rings.get(ring_id)
             if ring is not None:
                 ring.told = time.monotonic()  # "stop" over the chime answers it too
-            # Told over a question that waits: an "ok" now answers the ring, never the
-            # question ("je confirme ?" would run the call, M3-06).
-            self._expire()
-            self._lapsed = None
+            # Told over "je confirme ?": an "ok" now must not run the call (M3-06). The
+            # call is dropped; a late yes still gets `confirm.expired`, not the model. A
+            # "qui me parle ?" waits on: a name cannot answer a ring.
+            self._pending = None
             played = await self._speaker.play(_chunks([chime()]))
             if played and words and not self._listening:
                 heard = await self._speaker.play(_chunks(words))
@@ -971,8 +977,8 @@ class Talk:
         if again:
             self._who = replace(asked, again=True)
             self._exchanged = True  # the window opens again once it is heard
-            if asked.pending is not None:  # a late bare "oui" is still not the model's
-                self._lapsed = (asked.pending.call.lang, time.monotonic() + LAPSED_S)
+        if asked.pending is not None:  # a late bare "oui" is still not the model's
+            self._lapsed = (asked.pending.call.lang, time.monotonic() + LAPSED_S)
         self._log(heard.model_copy(update={"kind": "who", "answer": reply}))
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, asked.lang)
@@ -995,9 +1001,7 @@ class Talk:
         else:
             reply = t("confirm.not_requester", lang)
         self._exchanged = verdict in ("who", "sentence")  # the window opens again, heard
-        if self._exchanged:
-            self._lapsed = (pending.call.lang, time.monotonic() + LAPSED_S)
-        await self._reply_alone(heard, reply)
+        await self._reply_alone(heard, reply, pending)
 
     def _requester(self, pending: _Pending, identity: Identity | None) -> str:
         """Whether the yes is the requester's: "yes", "no" (another voice), "unknown" (the
@@ -1074,8 +1078,14 @@ class Talk:
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, lang)
 
-    async def _reply_alone(self, heard: TurnRecord, reply: str) -> None:
-        """Say a fixed reply to an answer to "je confirme ?", logged as such."""
+    async def _reply_alone(
+        self, heard: TurnRecord, reply: str, waiting: _Pending | None = None
+    ) -> None:
+        """Say a fixed reply to an answer to "je confirme ?", logged as such. `waiting`:
+        the call it was about, not run: the model's history still ends with its question,
+        so a bare "oui" soon after is answered without the model either."""
+        if waiting is not None:
+            self._lapsed = (waiting.call.lang, time.monotonic() + LAPSED_S)
         self._log(heard.model_copy(update={"kind": "confirm", "answer": reply}))
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, heard.lang)

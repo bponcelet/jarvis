@@ -86,8 +86,15 @@ def with_add() -> tuple[ToolRegistry, list[dict[str, Any]]]:
     parameters = MANIFEST["tools"][0]["parameters"]
     tool = {"name": "pantry.add", "description": "Add.", "category": "lists",
             "side_effect": "reversible", "parameters": parameters}  # fmt: skip
-    manifest = PluginManifest.model_validate({**MANIFEST, "tools": [*MANIFEST["tools"], tool]})
-    handlers = {"pantry.clear": clear_list, "pantry.add": add}
+
+    async def read(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "2 items", {"items": ["lait", "pain"]})
+
+    reading = {**tool, "name": "pantry.read", "side_effect": "none"}
+    manifest = PluginManifest.model_validate(
+        {**MANIFEST, "tools": [*MANIFEST["tools"], tool, reading]}
+    )
+    handlers = {"pantry.clear": clear_list, "pantry.add": add, "pantry.read": read}
     return ToolRegistry(Policy(), [(manifest, handlers)]), added
 
 
@@ -122,3 +129,13 @@ async def test_the_call_waiting_is_kept_in_the_trace_as_not_done() -> None:
     current, _ = confirming(llm)
     await said(current, "Vide la liste de courses.")
     assert '"status": "failed"' in current.trace[-1].content
+
+
+async def test_data_read_in_a_round_that_waits_is_asked_for_again() -> None:
+    # "Qu'y a-t-il sur la liste, et vide-la": the model would have said the items; it is
+    # not asked before the yes, so the person hears that the rest comes after.
+    tools, _ = with_add()
+    llm = ScriptedLLM(round_of(("pantry_read", "courses"), ("pantry_clear", "courses")))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Qu'y a-t-il sur la liste, et vide-la."))
+    assert spoken.split() == f"{t('confirm.rest_later', 'fr')} {RESTATED}".split()
