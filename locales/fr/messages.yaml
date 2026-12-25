@@ -39,6 +39,28 @@ tool.unverified: "J'ai essayé, mais je ne peux pas confirmer que ça a marché.
 tool.denied: "Je n'ai pas le droit de faire ça."
 tool.needs_confirmation: "Il me faut d'abord une confirmation pour faire ça."
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."
+# Done, said from the result's envelope when the tool has no message of its own (M3-06).
+tool.done: "C'est fait."
+# Before an irreversible action (M3-06): the tool's manifest names its own sentence
+# (`confirm`), filled with the call's arguments; this one when it names none.
+tool.confirm: "C'est une action qu'on ne peut pas défaire : je confirme ?"
+# The answer to "je confirme ?": the whole utterance made of these phrases, one or more
+# ("oui, vas-y, je confirme"). Anything else cancels and is answered as a request.
+confirm.yes_words: "oui|ouais|oui oui|vas-y|vas y|allez-y|allez y|confirme|je confirme|c'est confirmé|confirmé|oui confirme|ok|okay|d'accord|bien sûr|c'est ça|exactement|tout à fait|absolument|fais-le|fais le|oui fais-le|oui fais le|c'est d'accord|tu peux y aller|vous pouvez y aller|tu peux le faire"
+confirm.no_words: "non|non non|non merci|annule|annuler|annule ça|annule tout|laisse tomber|laisse|surtout pas|pas du tout|ne fais rien|n'en fais rien|ne le fais pas|je ne confirme pas|finalement non|non finalement|non c'est bon|oublie|oublie ça"
+# Politeness that may come with a yes or a no, never make one alone ("oui, merci").
+confirm.filler_words: "merci|merci beaucoup|s'il te plaît|s'il vous plaît|s'il te plait|s'il vous plait|stp|svp|euh|bon|alors|eh bien"
+confirm.cancelled: "D'accord, je ne fais rien."
+# The other requests of a turn whose irreversible call waits for its yes: not done.
+confirm.rest_later: "Je ferai le reste après votre réponse : redemandez-le-moi."
+# A bare yes or no after the window closed: nothing is done, and the model is not asked.
+confirm.expired: "Je n'ai pas eu la réponse à temps : je n'ai rien fait. Redemandez-le si besoin."
+# A bare yes or no soon after a yes that was not taken (another voice, cancelled).
+confirm.not_done: "Je n'ai rien fait. Redemandez-le-moi si besoin."
+# The yes came from another voice than the requester's: nothing is done.
+confirm.not_requester: "Seule la personne qui l'a demandé peut confirmer : je ne fais rien."
+# A guest's "oui" too short to compare with the request's voice (M3-06).
+confirm.say_sentence: "Pour confirmer, dites-le en une phrase, par exemple « oui, je confirme, c'est d'accord, tu peux y aller »."
 
 timer.started: "C'est parti pour {duration}, minuteur {name}."
 timer.done: "Le minuteur {name} est terminé."
@@ -140,6 +162,8 @@ reminder.ask_words: "n'oublie pas de me rappeler|n'oubliez pas de me rappeler|n'
 list.added: "Ajouté à la liste {list} : {item}."
 list.already: "Il y a déjà {item} sur la liste {list}."
 list.removed: "Retiré de la liste {list} : {item}."
+# Said before emptying a whole list (M3-06): the person answers yes or no.
+list.confirm_clear: "Je vide toute la liste {list} : je confirme ?"
 list.not_found: "Je ne trouve pas {item} sur la liste {list}."
 list.not_found_anywhere: "Je ne trouve {item} sur aucune liste."
 list.which: "Sur la liste {list}, il y a {choices}. Lequel dois-je retirer ?"

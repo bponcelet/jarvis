@@ -58,11 +58,12 @@ from jarvis.services.memory.extract import fact_to_remember
 from jarvis.services.memory.recall import facts_block, recall
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
-from jarvis.shared.events import Role, ToolStatus
+from jarvis.shared.events import Role, ToolCall, ToolStatus
 from jarvis.shared.i18n import mentions, t
 from jarvis.shared.sentences import SentenceSplitter
 
@@ -216,6 +217,10 @@ _CLAIMS = (
 )
 
 
+# The summary of a call not run because a call before it in the round waits for its yes.
+WAITS_FOR_A_YES = "not run: a call before it waits for its confirmation"
+
+
 class Turn:
     def __init__(
         self,
@@ -232,6 +237,7 @@ class Turn:
         now: Callable[[], datetime] | None = None,
         assistant_name: str = "",
         ask_who: bool = False,
+        confirm: bool = False,
     ) -> None:
         """`now`: the household's local time, sent with the question (M1-12).
         `assistant_name`: left out when the fast path reads a request (M2-04).
@@ -239,7 +245,9 @@ class Turn:
         profile when there is one; `role` counts only without it (a guest, close voices),
         and None keeps `policy`'s default (nobody enrolled). `ask_who`: the speaker could
         not be identified (a voice not recognised, too short, close to another): a call
-        `policy` denies then asks "qui me parle ?" instead of refusing (M3-04)."""
+        `policy` denies then asks "qui me parle ?" instead of refusing (M3-04). `confirm`:
+        the person can answer "je confirme ?" (a follow-up window): an irreversible call is
+        restated and waits for the yes, without the model (M3-06)."""
         self._now = now
         self._assistant_name = assistant_name
         self._fast: str | None = None
@@ -257,11 +265,19 @@ class Turn:
         self._calls: list[tuple[ToolCallRequest, ToolOutcome]] = []
         self._ask_who = ask_who
         self._asked_who = False
+        self._confirm = confirm
+        self._awaiting: tuple[ToolCallRequest, ToolCall] | None = None
 
     @property
     def asked_who(self) -> bool:
         """Whether the turn asked who is speaking: the request waits for the answer."""
         return self._asked_who
+
+    @property
+    def awaiting(self) -> tuple[ToolCallRequest, ToolCall] | None:
+        """The call restated for the person's yes, as the model asked it and as `policy`
+        holds it (M3-06): the interface runs it on the yes, through the registry."""
+        return self._awaiting
 
     @property
     def answer(self) -> str:
@@ -381,12 +397,17 @@ class Turn:
                 )
             )
             trace = [ChatMessage(role="assistant", content="", tool_calls=tuple(requests))]
-            ran = []
+            ran: list[tuple[ToolManifest | None, ToolOutcome]] = []
             offered_names = {spec.name for spec in offered}
             for request in requests:
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
                     tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                elif self._confirm and any(o.awaiting is not None for _, o in ran):
+                    # After a call that waits for its yes: never run before it, as the
+                    # yes would then undo it ("vide la liste et ajoute du lait", M3-06).
+                    tool = registry.tool(request.name)
+                    outcome = ToolOutcome(ToolStatus.FAILED, WAITS_FOR_A_YES)
                 else:
                     tool, outcome = await registry.run(
                         request,
@@ -413,17 +434,34 @@ class Turn:
             if (who := self._who([outcome for _, outcome in ran], lang)) is not None:
                 yield who
                 return
-            for tool, outcome in ran:
-                if outcome.speech:
+            restated: list[str] = []  # said last: the question that waits for the answer
+            later = read = done = False
+            waits = self._confirm and any(o.awaiting is not None for _, o in ran)
+            for (tool, outcome), request in zip(ran, requests, strict=True):
+                if outcome.awaiting is not None:
+                    restated.append(self._restated(request, outcome))
+                elif outcome.summary == WAITS_FOR_A_YES:
+                    later = True
+                elif outcome.speech:
                     yield self._say(self._apart(outcome.speech))
                 elif tool is None or tool.side_effect == "none":
-                    needs_model = True
+                    needs_model = read = True
+                elif outcome.status is ToolStatus.DONE and waits:
+                    if not done:  # no model to say it; once, not about the call that waits
+                        yield self._say(self._apart(t("tool.done", lang)))
+                    done = True
                 elif outcome.status is ToolStatus.DONE:
                     needs_model = True  # done without a fixed message: the model may say so
                 else:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
-            if not needs_model:
-                return
+            if later or (read and self._awaiting is not None):
+                # Not done yet, or data the model would have said: asked again after. A call
+                # done without its own message was done: it is not to be asked again.
+                yield self._say(self._apart(t("confirm.rest_later", lang)))
+            for sentence in restated:
+                yield self._say(self._apart(sentence))
+            if not needs_model or self._awaiting is not None:
+                return  # waiting for the yes: the model would say "c'est fait" (M3-06)
 
     def _set_aside(
         self, requests: list[ToolCallRequest], offered: list[ToolSpec]
@@ -551,10 +589,21 @@ class Turn:
         if (who := self._who([outcome], lang)) is not None:
             yield who
             return
+        if outcome.awaiting is not None:
+            speech = self._restated(request, outcome)
         if speech is None and outcome.status is not ToolStatus.DONE:
             speech = t(f"tool.{outcome.status}", lang)
         if speech:
             yield self._say(self._apart(speech))
+
+    def _restated(self, request: ToolCallRequest, outcome: ToolOutcome) -> str:
+        """The call restated, asking for the yes; one call at a time. Without a way to
+        answer (no follow-up window), or for a second one, the refusal as it came."""
+        if not self._confirm or self._awaiting is not None or outcome.awaiting is None:
+            return outcome.speech or ""
+        assert self._registry is not None
+        self._awaiting = (request, outcome.awaiting)
+        return self._registry.restatement(outcome.awaiting, outcome.awaiting.lang)
 
     def _who(self, outcomes: Iterable[ToolOutcome], lang: str) -> str | None:
         """ "Qui me parle ?" when `policy` denied a call to a speaker not identified, and

@@ -12,7 +12,7 @@ import math
 import re
 import time
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -129,7 +129,7 @@ class Harness:
         synthesizer: Any = None,
         heard: str = "Quelle heure est-il à Tokyo ?",
         warm_up: bool = False,
-        tools: bool = False,
+        tools: bool | Callable[[], ToolRegistry] = False,
         memory: FactStore | None = None,
         assistant_name: str = "Jarvis",
         personality: str = "",
@@ -147,6 +147,7 @@ class Harness:
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
         self.registry: ToolRegistry | None = None  # with `tools`: where events come from
+        self._tools = tools  # True: the plugins in this process; or the registry to load
         self.llm = llm if llm is not None else FakeLLM("Il est dix heures. Bonne journée.")
         self.synthesizer = synthesizer if synthesizer is not None else RecordingSynthesizer()
         self.transcriber = FakeTranscriber(text=heard)
@@ -183,7 +184,7 @@ class Harness:
         self.played: list[np.ndarray] = []
 
     def _load(self, memory: FactStore | None) -> ToolRegistry:
-        self.registry = load_tools(memory)
+        self.registry = self._tools() if callable(self._tools) else load_tools(memory)
         return self.registry
 
     async def ask(self) -> None:

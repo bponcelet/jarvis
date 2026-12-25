@@ -197,6 +197,11 @@ class Policy:
         self._permissions = permissions
         self._overrides = overrides
 
+    @property
+    def grant_ttl_s(self) -> float:
+        """How long a yes (or an approval) lasts, unless given another lifetime."""
+        return self._grant_ttl_s
+
     def role(self, profile_id: str | None, fallback: Role | None = None) -> Role:
         """The role of a call: the profile's if there is one (an unknown id is a guest),
         else `fallback`, else the default role."""

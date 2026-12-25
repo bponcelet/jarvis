@@ -52,8 +52,9 @@ class TurnRecord(BaseModel):
     # anyone enrols (M3-04). Export and erasure go by it (M3-01).
     profile_id: str | None = None
     lang: str
-    # unsure: Whisper was too unsure, Jarvis asked again (M1-14).
-    kind: Literal["answer", "stop", "trial", "unsure", "who"] = "answer"
+    # unsure: Whisper was too unsure, Jarvis asked again (M1-14). confirm: an answer to
+    # "je confirme ?", and the call it ran (M3-06).
+    kind: Literal["answer", "stop", "trial", "unsure", "who", "confirm"] = "answer"
     question: str
     answer: str = ""
     tools: tuple[ToolCallRecord, ...] = ()

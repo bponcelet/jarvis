@@ -258,3 +258,15 @@ def test_only_the_memory_plugin_reads_the_memory_s_settings(tmp_path: Path) -> N
     text = STDIO.replace("config: [household.timezone]", "config: [memory.db_path]")
     with pytest.raises(ManifestError, match="memory"):
         load_manifest(write(tmp_path, text))
+
+
+def test_each_confirm_sentence_is_a_message_of_every_language() -> None:
+    # M3-06: without it, Jarvis would read the key aloud before an irreversible action.
+    keys = {
+        tool.confirm
+        for manifest in load_manifests(PLUGINS_DIR)
+        for tool in manifest.tools
+        if tool.confirm
+    }
+    for lang in available_languages():
+        assert keys <= load_catalog(lang).keys(), lang
