@@ -149,3 +149,13 @@ async def test_a_call_done_without_its_own_message_is_not_asked_for_again() -> N
     spoken = "".join(await said(current, "Ajoute du lait puis vide la liste de courses."))
     assert added == [{"list": "lait"}]
     assert spoken.split() == f"{t('tool.done', 'fr')} {RESTATED}".split()  # said, not asked
+
+
+async def test_calls_done_without_their_own_message_are_said_done_once() -> None:
+    tools, added = with_add(speech=None)
+    calls = round_of(("pantry_add", "lait"), ("pantry_add", "pain"), ("pantry_clear", "courses"))
+    llm = ScriptedLLM(calls)
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Ajoute du lait et du pain, puis vide la liste."))
+    assert len(added) == 2
+    assert spoken.split() == f"{t('tool.done', 'fr')} {RESTATED}".split()

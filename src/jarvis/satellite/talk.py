@@ -694,10 +694,10 @@ class Talk:
             if turn.asked_who and self._played_all and identity is not None:
                 # The request waits for who is speaking (M3-04), once the question is heard.
                 self._who = _Asked(question, lang, identity.vector, identity.close)
-            if turn.awaiting is not None and restated:
+            if turn.awaiting is not None:
                 # The call waits for the yes, once its restatement is heard (M3-06).
                 request, call = turn.awaiting
-                self._pending = _Pending(
+                waiting = _Pending(
                     request,
                     call,
                     _thread(identity),
@@ -705,7 +705,11 @@ class Talk:
                     identity.vector if identity is not None else None,
                     anyone=identity is None or identity.outcome is Outcome.NOBODY_ENROLLED,
                 )
-                self._lapsed = (call.lang, time.monotonic() + LAPSED_S, "confirm.expired")
+                if restated:
+                    self._pending = waiting
+                    self._lapse(waiting, "confirm.expired")
+                else:  # cut, or not said: no yes is taken, but the history holds the question
+                    self._lapse(waiting, "confirm.not_done")
             tools = tuple(
                 ToolCallRecord(
                     name=request.name,

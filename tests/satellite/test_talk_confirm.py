@@ -269,7 +269,9 @@ async def test_a_restatement_cut_short_waits_for_nothing() -> None:
     await harness.ask()  # the key, pressed during the restatement, cuts it
     await harness.play(300)
     await harness.quit()
-    assert cleared == [] and len(llm.requests) == 2  # the "oui" went to the model
+    # Nothing waits, and the "oui" is not the model's: its history holds the question.
+    assert cleared == [] and len(llm.requests) == 1
+    assert said(harness).endswith(t("confirm.not_done", "fr"))
 
 
 async def test_a_yes_to_a_call_that_also_needs_approval_says_so() -> None:
@@ -400,7 +402,8 @@ async def test_a_restatement_not_heard_waits_for_nothing() -> None:
     await harness.ask()
     await harness.play(300)
     await harness.quit()
-    assert cleared == [] and len(llm.requests) == 2
+    assert cleared == [] and len(llm.requests) == 1
+    assert said(harness).endswith(t("confirm.not_done", "fr"))
 
 
 async def test_a_confirmed_call_cut_while_it_runs_is_kept_as_unverified(tmp_path: Path) -> None:
