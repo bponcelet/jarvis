@@ -73,12 +73,12 @@ async def test_one_confirmation_is_asked_at_a_time() -> None:
     assert cleared == []
 
 
-def with_add() -> tuple[ToolRegistry, list[dict[str, Any]]]:
+def with_add(speech: str | None = "Ajouté.") -> tuple[ToolRegistry, list[dict[str, Any]]]:
     added: list[dict[str, Any]] = []
 
     async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         added.append(arguments)
-        return ToolOutcome(ToolStatus.DONE, "added", speech="Ajouté.")
+        return ToolOutcome(ToolStatus.DONE, "added", speech=speech)
 
     async def clear_list(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         return ToolOutcome(ToolStatus.DONE, "cleared")
@@ -139,3 +139,12 @@ async def test_data_read_in_a_round_that_waits_is_asked_for_again() -> None:
     current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
     spoken = "".join(await said(current, "Qu'y a-t-il sur la liste, et vide-la."))
     assert spoken.split() == f"{t('confirm.rest_later', 'fr')} {RESTATED}".split()
+
+
+async def test_a_call_done_without_its_own_message_is_not_asked_for_again() -> None:
+    # Done already: "redemandez-le-moi" would have it done twice.
+    tools, added = with_add(speech=None)
+    llm = ScriptedLLM(round_of(("pantry_add", "lait"), ("pantry_clear", "courses")))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Ajoute du lait puis vide la liste de courses."))
+    assert added == [{"list": "lait"}] and spoken.strip() == RESTATED

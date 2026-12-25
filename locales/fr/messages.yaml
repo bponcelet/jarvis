@@ -55,6 +55,8 @@ confirm.cancelled: "D'accord, je ne fais rien."
 confirm.rest_later: "Je ferai le reste après votre réponse : redemandez-le-moi."
 # A bare yes or no after the window closed: nothing is done, and the model is not asked.
 confirm.expired: "Je n'ai pas eu la réponse à temps : je n'ai rien fait. Redemandez-le si besoin."
+# A bare yes or no soon after a yes that was not taken (another voice, cancelled).
+confirm.not_done: "Je n'ai rien fait. Redemandez-le-moi si besoin."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Seule la personne qui l'a demandé peut confirmer : je ne fais rien."
 # A guest's "oui" too short to compare with the request's voice (M3-06).

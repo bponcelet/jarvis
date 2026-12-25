@@ -482,7 +482,7 @@ async def test_a_ring_told_over_who_is_speaking_does_not_drop_the_request() -> N
 
 async def test_after_a_refused_yes_the_requester_s_yes_is_not_the_model_s() -> None:
     harness, cleared = await confirming(CAMILLE, ALPHA, CAMILLE, answers=["Oui.", "Oui."])
-    assert said(harness) == f"{RESTATED} {NOT_REQUESTER} {t('confirm.expired', 'fr')}"
+    assert said(harness) == f"{RESTATED} {NOT_REQUESTER} {t('confirm.not_done', 'fr')}"
     assert cleared == [] and len(harness.llm.requests) == 1
 
 
@@ -552,3 +552,34 @@ async def test_notes_wait_until_after_the_answer_to_the_question() -> None:
     spoken = said(harness)
     assert spoken.startswith(f"{RESTATED} {DONE}") and cleared == [{"list": "courses"}]
     assert "riz" in spoken.split(DONE, 1)[1]  # kept for the next answer, not lost
+
+
+async def test_a_stop_to_a_ring_told_over_the_question_keeps_a_late_yes_off_the_model() -> None:
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, names=lambda: NAMES,
+        identify=speakers(CAMILLE, CAMILLE, CAMILLE),
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    await tools.on_event("time_and_timers", ring_event())  # type: ignore[misc]
+    await harness.play(300, sleep=0.002)
+    for answer in ("Stop.", "Oui, vas-y."):
+        harness.transcriber.text = answer
+        await harness.ask()
+        await harness.play(300)
+    await harness.quit()
+    assert cleared == [] and len(llm.requests) == 1
+    assert said(harness).endswith(t("confirm.expired", "fr"))
+
+
+async def test_insisting_after_the_window_is_not_the_model_s_either() -> None:
+    short_window = SETTINGS.model_copy(update={"follow_up_s": 0.05})
+    harness, cleared = await confirming(
+        CAMILLE, CAMILLE, CAMILLE, answers=["Oui.", "Oui !"], settings=short_window, wait=0.2
+    )
+    expired = t("confirm.expired", "fr")
+    assert said(harness) == f"{RESTATED} {expired} {expired}" and cleared == []
+    assert len(harness.llm.requests) == 1

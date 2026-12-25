@@ -55,6 +55,8 @@ confirm.cancelled: "All right, I won't do anything."
 confirm.rest_later: "I'll do the rest after your answer: ask me again."
 # A bare yes or no after the window closed: nothing is done, and the model is not asked.
 confirm.expired: "I didn't get your answer in time, so I did nothing. Ask me again if you need to."
+# A bare yes or no soon after a yes that was not taken (another voice, cancelled).
+confirm.not_done: "I didn't do anything. Ask me again if you need to."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Only the person who asked can confirm, so I won't do anything."
 # A guest's "yes" too short to compare with the request's voice (M3-06).
