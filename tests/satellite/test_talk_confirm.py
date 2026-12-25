@@ -583,3 +583,29 @@ async def test_insisting_after_the_window_is_not_the_model_s_either() -> None:
     expired = t("confirm.expired", "fr")
     assert said(harness) == f"{RESTATED} {expired} {expired}" and cleared == []
     assert len(harness.llm.requests) == 1
+
+
+async def test_after_a_refusal_an_unsure_yes_said_again_is_not_the_model_s() -> None:
+    tools, _, cleared = pantry(Policy(roles={"prf_a": "adult", "prf_b": "adult"}))
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm, heard=REQUEST, tools=lambda: tools, names=lambda: NAMES, min_confidence=0.5,
+        identify=speakers(CAMILLE, ALPHA, CAMILLE, CAMILLE),
+    )  # fmt: skip
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    harness.transcriber.text = "Oui."
+    for confidence in (1.0, 0.2, 1.0):  # another voice's yes; "Pardon ?"; the yes again
+        harness.transcriber.confidence = confidence
+        await harness.ask()
+        await harness.play(300)
+    await harness.quit()
+    assert cleared == [] and len(llm.requests) == 1
+    assert said(harness).endswith(t("confirm.not_done", "fr"))
+
+
+async def test_a_stop_to_the_question_is_an_answer_not_a_late_one() -> None:
+    harness, cleared = await confirming(CAMILLE, CAMILLE, CAMILLE, answers=["Stop.", "Oui."])
+    assert cleared == [] and said(harness).endswith(t("confirm.not_done", "fr"))
+    assert len(harness.llm.requests) == 1

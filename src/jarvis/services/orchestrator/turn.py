@@ -436,6 +436,7 @@ class Turn:
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
             later = read = False
+            waits = self._confirm and any(o.awaiting is not None for _, o in ran)
             for (tool, outcome), request in zip(ran, requests, strict=True):
                 if outcome.awaiting is not None:
                     restated.append(self._restated(request, outcome))
@@ -445,6 +446,8 @@ class Turn:
                     yield self._say(self._apart(outcome.speech))
                 elif tool is None or tool.side_effect == "none":
                     needs_model = read = True
+                elif outcome.status is ToolStatus.DONE and waits:
+                    yield self._say(self._apart(t("tool.done", lang)))  # no model to say it
                 elif outcome.status is ToolStatus.DONE:
                     needs_model = True  # done without a fixed message: the model may say so
                 else:

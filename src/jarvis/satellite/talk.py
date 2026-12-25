@@ -490,9 +490,11 @@ class Talk:
         # Asked once per request: any turn after the question ends it, answer or not.
         asked, self._who = self._who, None
         pending, self._pending = self._pending, None  # so is "je confirme ?" (M3-06)
-        lapsed, self._lapsed = self._lapsed, None  # a restatement was the last thing said
+        # Kept until a turn reaches the model or the call runs: a stop, a "Pardon ?" or a
+        # turn cut while the voice is worked out leaves the model's history as it was.
+        lapsed = self._lapsed  # a restatement was the last thing the model's history holds
         if lapsed is not None and time.monotonic() >= lapsed[1]:
-            lapsed = None  # long ago: a bare "oui" is a remark of its own
+            self._lapsed = lapsed = None  # long ago: a bare "oui" is a remark of its own
         within = 0 <= recording.started_monotonic - heard_at <= self._follow_up_s
         if not within:
             asked = None  # "qui me parle ?" went unanswered: this turn is a request
@@ -515,7 +517,9 @@ class Talk:
             or (self._answerable() and is_command(question, "reminder.ack_words", lang, self._name))
         ):
             said = await self._stop(lang)
-            self._lapsed = lapsed  # "merci" to a ring told over the question: a yes may follow
+            waiting = pending or (asked.pending if asked is not None else None)
+            if waiting is not None:  # "stop" answered the question: a later yes was not late
+                self._lapse(waiting, "confirm.not_done")
             self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
 
             async def confirmations() -> AsyncIterator[AudioChunk]:
@@ -554,7 +558,7 @@ class Talk:
             if self._played_all and (pending is not None or asked is not None):
                 # A short "oui" is what Whisper is most often unsure of: said again in
                 # the window "Pardon ?" opens, it still answers (M3-06).
-                self._pending, self._who, self._lapsed = pending, asked, lapsed
+                self._pending, self._who = pending, asked
                 self._exchanged = True
             return None  # a "Pardon ?": the repeated "c'est noté" still answers a reminder
         identity = await self._speaker_of(speaker, timings)
@@ -594,8 +598,7 @@ class Talk:
         ):
             # The answer to "je confirme ?" came too late: never the model's to take, which
             # could answer "c'est fait" with nothing done (AGENTS rule 8).
-            self._lapsed = lapsed  # a second late "oui" is not the model's either
-            await self._reply_alone(heard, t(lapsed[2], lang))
+            await self._reply_alone(heard, t(lapsed[2], lang))  # kept: insisting is no yes
             return None
         if profile_id is None:
             asked = None  # no member named: not an answer, a request of its own
@@ -617,6 +620,7 @@ class Talk:
             question, lang = asked.question, asked.lang
             heard = heard.model_copy(update={"question": question, "lang": lang})
         self._last_turn = time.monotonic()
+        self._lapsed = None  # this turn reaches the model: its history moves on
         follow_up = within and asked is None
         self._exchanged = True
         self._conversation.select(_thread(identity), follow_up=follow_up, now=self._last_turn)
@@ -1046,6 +1050,7 @@ class Talk:
         lang = pending.call.lang
         self._last_turn = time.monotonic()
         self._exchanged = True
+        self._lapsed = None  # the call runs: the history gets its result
         # The call again, under an id of its own: its first id already has its refusal.
         request = replace(pending.request, id=f"call_{uuid.uuid4().hex[:12]}")
         registry = self.registry
@@ -1088,6 +1093,11 @@ class Talk:
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, lang)
 
+    def _lapse(self, waiting: _Pending, key: str) -> None:
+        """A call dropped without running: a bare yes or no soon after gets `key`, never
+        the model, whose history still ends with the question (AGENTS rule 8)."""
+        self._lapsed = (waiting.call.lang, time.monotonic() + LAPSED_S, key)
+
     async def _reply_alone(
         self,
         heard: TurnRecord,
@@ -1100,7 +1110,7 @@ class Talk:
         the call it was about, not run: the model's history still ends with its question,
         so a bare "oui" soon after is answered without the model either, with `late`."""
         if waiting is not None:
-            self._lapsed = (waiting.call.lang, time.monotonic() + LAPSED_S, late)
+            self._lapse(waiting, late)
         self._log(heard.model_copy(update={"kind": "confirm", "answer": reply}))
         self._print(f"jarvis: {reply}")
         self._played_all = await self._say(reply, heard.lang)
