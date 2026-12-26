@@ -734,3 +734,56 @@ async def test_restoring_twice_keeps_each_timer_s_row(tmp_path: Path) -> None:
     await settle()
     assert ring.rings
     await both.close()
+
+
+async def test_a_restart_deletes_only_the_old_timer_s_row(tmp_path: Path) -> None:
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    both.running.start("riz", 600, "fr")
+    other = both.running.start("pâtes", 600, "fr")
+    new = both.running.start("Riz", 900, "fr")  # the same key
+    assert set(both.stores[0].ids()) == {new.id, other.id}
+    await both.close()
+
+
+async def test_a_restart_whose_old_row_cannot_be_deleted_still_runs_the_new_timer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fifth review of PR 87: the new row was saved, then a failed delete of the old one
+    # left nothing running, and Jarvis said it failed.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    both.running.start("riz", 600, "fr")
+
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(both.stores[0], "delete", locked)
+    new = both.running.start("riz", 900, "fr")
+    monkeypatch.undo()
+    assert both.running.every() == [new]
+    await settle()
+    assert ring.rings
+    await both.close()
+
+
+async def test_restoring_never_writes_back_a_row_erased_meanwhile(tmp_path: Path) -> None:
+    # Fifth review of PR 87: restore reports a missed timer (an await) between rows; a
+    # row erased then was written back by the next row's save.
+    fake, ring = FakeTime(), RingSpy()
+    path = tmp_path / "timers.sqlite3"
+    seed = TimerStore(path)
+    seed.save(Timer("brûlé", 60, "fr", ends_at=fake.now - 3600))  # missed: reported
+    seed.save(Timer("label of prf_a", 600, "fr", ends_at=fake.now + 600, profile_id="prf_a"))
+    seed.close()
+    both = SideBySide(path, fake, ring)
+
+    async def missed(timer: Timer) -> None:
+        both.command.erase("prf_a")
+
+    both.running._on_missed = missed
+    await both.running.restore()
+    assert both.stored() == []
+    await settle()
+    assert "label of prf_a" not in ring.rings
+    await both.close()

@@ -97,12 +97,14 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             named = store.create(name, list_key(name))
         entries = store.entries(named.id)
         same = [entry for entry in entries if entry.key == key(text)]
+        # Asked for by another recognised member: the household's, so that erasing one of
+        # them does not take it from the other (M3-06). Erased meanwhile (its list may have
+        # gone with it): added anew, as if asked again.
+        author = same[0].added_by if same else None
+        shared_by = context.profile_id if author not in (None, context.profile_id) else None
+        if same and shared_by is not None and not store.share(same[0].id):
+            return await list_add(arguments, context)
         if same:
-            author = same[0].added_by
-            if context.profile_id is not None and author not in (None, context.profile_id):
-                # Asked for by another recognised member: the household's, so that erasing
-                # one of them does not take it from the other (M3-06).
-                store.share(same[0].id)
             said = t("list.already", lang, list=named.name, item=same[0].text)
             return ToolOutcome(ToolStatus.DONE, "already on the list", speech=said)
         if len(entries) >= MAX_ITEMS:
@@ -488,10 +490,13 @@ class ListStore:
         )
         return [Entry(*row) for row in rows]
 
-    def share(self, item_id: int) -> None:
-        """Make an item the household's (no author)."""
+    def share(self, item_id: int) -> bool:
+        """Make an item the household's (no author); False if it is gone (erased)."""
         with self._db:
-            self._db.execute("UPDATE list_item SET added_by = NULL WHERE id = ?", (item_id,))
+            cursor = self._db.execute(
+                "UPDATE list_item SET added_by = NULL WHERE id = ?", (item_id,)
+            )
+        return cursor.rowcount > 0
 
     def erase(self, profile_id: str) -> int:
         with self._db:

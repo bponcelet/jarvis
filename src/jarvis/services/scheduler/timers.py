@@ -350,14 +350,14 @@ class Timers:
         for timer in self._store.all():
             if timer.rang_at is not None:
                 if now < timer.rang_at + self._timeout:
-                    self._schedule(timer)  # it was ringing: the rest of its ring window
+                    self._schedule(timer, save=False)  # ringing: the rest of its window
                 else:
                     self._store.delete(timer.id)  # rang to its end, and nobody stopped it
                     await _report(self._on_unanswered, timer, "unanswered")
                 continue
             if timer.ends_at > now - LATE_S:
                 timer.late = timer.ends_at <= now
-                self._schedule(timer)
+                self._schedule(timer, save=False)
                 continue
             self._store.delete(timer.id)
             log.info("timer missed during a stop of %.0f s", now - timer.ends_at)
@@ -449,14 +449,20 @@ class Timers:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def _schedule(self, timer: Timer) -> None:
-        if self._store is not None:
+    def _schedule(self, timer: Timer, *, save: bool = True) -> None:
+        """Run `timer`, replacing the one with its key. `save=False` for a restored row,
+        already in the file: saving it again could write back a row erased meanwhile."""
+        if save and self._store is not None:
             self._store.save(timer)  # first: a failed save changes nothing
         replaced = self._tasks.get(timer.key)
         if replaced is not None and replaced[0].id == timer.id:
-            self._forget(replaced[0])  # the same row, just saved: kept
+            self._forget(replaced[0])  # the same row: kept
         else:
-            self._drop(timer.key)
+            try:
+                self._drop(timer.key)
+            except sqlite3.Error as exc:
+                # Cancelled, its row left: the new timer runs all the same.
+                log.warning("replaced timer's row not deleted (%s)", type(exc).__name__)
         task = asyncio.get_running_loop().create_task(self._run(timer))
         self._tasks[timer.key] = (timer, task)
 
