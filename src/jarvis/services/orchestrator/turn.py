@@ -596,9 +596,11 @@ class Turn:
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
             later = read = done = skipped = False
-            stopped = registry.halts != halts
             # No model after: a call done without its own message is said done, once.
-            waits = stopped or (self._confirm and any(o.awaiting is not None for _, o in ran))
+            # (A halt is checked again after the results, and before each restatement.)
+            waits = registry.halts != halts or (
+                self._confirm and any(o.awaiting is not None for _, o in ran)
+            )
             for (tool, outcome), request in zip(ran, requests, strict=True):
                 if outcome.awaiting is not None:
                     restated.append(self._restated(request, outcome))
@@ -632,6 +634,10 @@ class Turn:
                 # done without its own message was done: it is not to be asked again.
                 yield self._say(self._apart(t("confirm.rest_later", lang)))
             for sentence in restated:
+                if registry.halts != halts:  # everything stopped as the rest was said
+                    self._awaiting = None
+                    yield self._say(self._apart(t("tool.stopped_rest", lang)))
+                    return
                 yield self._say(self._apart(sentence))
             if not needs_model or self._awaiting is not None:
                 return  # waiting for the yes: the model would say "c'est fait" (M3-06)

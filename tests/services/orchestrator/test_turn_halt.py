@@ -153,11 +153,13 @@ def speaking() -> tuple[ToolRegistry, list[dict[str, Any]]]:
     return ToolRegistry(Policy(), [(manifest, handlers)]), cleared
 
 
-async def halted_while_speaking(current: Turn, tools: ToolRegistry, question: str) -> str:
-    """The turn's words, with "stop everything" coming as its first sentence is said."""
-    pieces = []
+async def halted_while_speaking(
+    current: Turn, tools: ToolRegistry, question: str, at: int = 0
+) -> str:
+    """The turn's words, with "stop everything" coming as its sentence `at` is said."""
+    pieces: list[str] = []
     async for piece in current.reply(question, "fr"):
-        if not pieces:
+        if len(pieces) == at:
             await tools.halt(lang="fr")  # from another room, as Jarvis speaks
         pieces.append(piece)
     return "".join(pieces)
@@ -179,3 +181,15 @@ async def test_the_model_is_not_asked_again_when_everything_stops_as_jarvis_spea
     spoken = await halted_while_speaking(current, tools, "Ajoute du lait et lis la liste.")
     assert len(llm.requests) == 1 and "pain" not in spoken
     assert spoken.split() == f"Ajouté. {t('tool.stopped_rest', 'fr')}".split()
+
+
+async def test_nothing_is_restated_when_everything_stops_during_rest_later() -> None:
+    # "Vide la liste et ajoute du lait": the add is held back, "the rest later" is said,
+    # and everything stops as it is said: the question is not asked after it.
+    tools, cleared = speaking()
+    llm = ScriptedLLM(round_of("pantry_clear", "pantry_add"))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = await halted_while_speaking(current, tools, "Vide la liste et ajoute du lait.")
+    rest = f"{t('confirm.rest_later', 'fr')} {t('tool.stopped_rest', 'fr')}"
+    assert spoken.split() == rest.split()
+    assert current.awaiting is None and cleared == []
