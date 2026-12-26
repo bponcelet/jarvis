@@ -126,3 +126,56 @@ async def test_a_halt_between_two_model_rounds_stops_the_next_round() -> None:
     spoken = "".join(await said(current, "Lis la liste et ajoute ce qui manque."))
     assert added == [] and len(llm.requests) == 2
     assert t("tool.stopped_rest", "fr") in spoken and "C'est fait" not in spoken
+
+
+def speaking() -> tuple[ToolRegistry, list[dict[str, Any]]]:
+    """A tool with its own sentence, a reading, and an irreversible clear."""
+    cleared: list[dict[str, Any]] = []
+
+    async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "added", speech="Ajouté.")
+
+    async def read(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "1 item", {"items": ["pain"]})
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        cleared.append(arguments)
+        return ToolOutcome(ToolStatus.DONE, "cleared")
+
+    parameters = MANIFEST["tools"][0]["parameters"]
+    adding = {"name": "pantry.add", "description": "Add.", "category": "lists",
+              "side_effect": "reversible", "parameters": parameters}  # fmt: skip
+    reading = {**adding, "name": "pantry.read", "description": "Read.", "side_effect": "none"}
+    manifest = PluginManifest.model_validate(
+        {**MANIFEST, "tools": [MANIFEST["tools"][0], adding, reading]}
+    )
+    handlers = {"pantry.add": add, "pantry.read": read, "pantry.clear": clear}
+    return ToolRegistry(Policy(), [(manifest, handlers)]), cleared
+
+
+async def halted_while_speaking(current: Turn, tools: ToolRegistry, question: str) -> str:
+    """The turn's words, with "stop everything" coming as its first sentence is said."""
+    pieces = []
+    async for piece in current.reply(question, "fr"):
+        if not pieces:
+            await tools.halt(lang="fr")  # from another room, as Jarvis speaks
+        pieces.append(piece)
+    return "".join(pieces)
+
+
+async def test_nothing_is_restated_when_everything_stops_as_jarvis_speaks() -> None:
+    tools, cleared = speaking()
+    llm = ScriptedLLM(round_of("pantry_add", "pantry_clear"))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = await halted_while_speaking(current, tools, "Ajoute du lait et vide la liste.")
+    assert spoken.split() == f"Ajouté. {t('tool.stopped_rest', 'fr')}".split()
+    assert current.awaiting is None and cleared == []
+
+
+async def test_the_model_is_not_asked_again_when_everything_stops_as_jarvis_speaks() -> None:
+    tools, _ = speaking()
+    llm = ScriptedLLM(round_of("pantry_add", "pantry_read"), text("Il y a du pain."))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = await halted_while_speaking(current, tools, "Ajoute du lait et lis la liste.")
+    assert len(llm.requests) == 1 and "pain" not in spoken
+    assert spoken.split() == f"Ajouté. {t('tool.stopped_rest', 'fr')}".split()

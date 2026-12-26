@@ -620,8 +620,13 @@ class Turn:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
             for key in untrue:
                 yield self._say(self._apart(t(key, lang)))
-            if skipped:
-                yield self._say(self._apart(t("tool.stopped_rest", lang)))
+            if registry.halts != halts:
+                # Everything stopped, before or while this round was said (M3-07): what
+                # is left is not done, nothing is restated, the model is not asked again.
+                self._awaiting = None
+                if skipped or restated or later or needs_model:
+                    yield self._say(self._apart(t("tool.stopped_rest", lang)))
+                return
             if later or (read and self._awaiting is not None):
                 # Not done yet, or data the model would have said: asked again after. A call
                 # done without its own message was done: it is not to be asked again.
@@ -630,8 +635,6 @@ class Turn:
                 yield self._say(self._apart(sentence))
             if not needs_model or self._awaiting is not None:
                 return  # waiting for the yes: the model would say "c'est fait" (M3-06)
-            if stopped:
-                return  # everything stopped: the model is not asked to go on (M3-07)
 
     def _set_aside(
         self, requests: list[ToolCallRequest], offered: list[ToolSpec]
