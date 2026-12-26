@@ -229,12 +229,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, f"{len(data['reminders'])} reminders", data)
 
     async def reminder_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        """Irreversible: `policy` asks for a confirmation first. The same as `export`."""
+        """Irreversible: `policy` asks for a confirmation first. The person's own
+        reminders, stored or running; those without an owner stay the household's."""
         args = _Person.model_validate(arguments)
-        erased = [r for r in timers.owned_by(args.profile_id) if r.kind == KIND]
-        for reminder in erased:
-            timers.cancel_alarm(reminder)
-        return ToolOutcome(ToolStatus.DONE, f"{len(erased)} reminders erased")
+        erased = timers.erase(args.profile_id, KIND)
+        return ToolOutcome(ToolStatus.DONE, f"{erased} reminders erased", {"erased": erased})
 
     return {
         "reminder.set": reminder_set,

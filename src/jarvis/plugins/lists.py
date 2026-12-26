@@ -221,10 +221,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 
     async def list_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         """Erasure (spec, section 6): irreversible, so `policy` asks for a confirmation
-        first. The same items as the export; a list left empty goes too."""
+        first. The items the person added; those without an author stay the household's
+        (M3-06). A list left empty goes too."""
         args = _Person.model_validate(arguments)
         erased = store.erase(args.profile_id)
-        return ToolOutcome(ToolStatus.DONE, f"{erased} items erased")
+        return ToolOutcome(ToolStatus.DONE, f"{erased} items erased", {"erased": erased})
 
     return {
         "list.add": list_add,
@@ -484,7 +485,7 @@ class ListStore:
     def erase(self, profile_id: str) -> int:
         with self._db:
             erased = self._db.execute(
-                "DELETE FROM list_item WHERE added_by = ? OR added_by IS NULL", (profile_id,)
+                "DELETE FROM list_item WHERE added_by = ?", (profile_id,)
             ).rowcount
             self._db.execute(
                 "DELETE FROM list WHERE id NOT IN (SELECT DISTINCT list_id FROM list_item)"

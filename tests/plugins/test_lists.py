@@ -267,16 +267,18 @@ async def test_erasure_removes_the_persons_items_only(lists: Lists) -> None:
     assert (await lists.read()).data["lists"] == ["courses"]  # an emptied list goes too
 
 
-async def test_until_voices_are_recognised_items_without_author_are_everyones(
+async def test_items_without_author_are_exported_but_stay_the_household_s(
     lists: Lists,
 ) -> None:
-    """Profiles come with M3: until then an item has no known author, and the export and
-    erasure of anyone cover it, as for timers."""
+    """M3-06: an item added before anyone was recognised has no author. Everyone's export
+    shows it; one person's erasure leaves it to the household (spec, section 6)."""
     await lists.add("lait")
+    await lists.add("pain", profile_id="p_parent")
     exported = await lists.tools["list.export"]({"profile_id": "p_parent"}, context())
-    assert [entry["item"] for entry in exported.data["items"]] == ["lait"]
-    await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
-    assert await lists.items() == []
+    assert [entry["item"] for entry in exported.data["items"]] == ["lait", "pain"]
+    erased = await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
+    assert erased.status is ToolStatus.DONE and erased.data == {"erased": 1}
+    assert await lists.items() == ["lait"]
 
 
 @pytest.mark.parametrize(

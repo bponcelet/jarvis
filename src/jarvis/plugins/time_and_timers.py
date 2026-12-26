@@ -185,10 +185,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 
     async def timer_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         """Erasure (spec, section 6): irreversible, so `policy` asks for a confirmation
-        first. The same timers and alarms as `export`."""
+        first. The person's own timers and alarms, stored or running; those without an
+        owner are the household's and stay (M3-06)."""
         args = _Person.model_validate(arguments)
-        erased = timers.clear(args.profile_id)
-        return ToolOutcome(ToolStatus.DONE, f"{len(erased)} timers erased")
+        erased = timers.erase(args.profile_id)
+        return ToolOutcome(ToolStatus.DONE, f"{erased} timers erased", {"erased": erased})
 
     def now() -> datetime:
         return services.clock().astimezone(zone)

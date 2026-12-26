@@ -392,6 +392,26 @@ class Timers:
             self._store.clear(profile_id)  # whatever the file holds, not only what runs
         return cleared
 
+    def erase(self, profile_id: str, kind: str | None = None) -> int:
+        """Erasure (M3-06): cancel and forget the timers of `profile_id`, of `kind` (every
+        kind with None), running or only stored: a data command restores nothing, so
+        the file is read too. Those without an owner are the household's and stay.
+        Returns how many were erased."""
+
+        def mine(timer: Timer) -> bool:
+            return timer.profile_id == profile_id and kind in (None, timer.kind)
+
+        running = [timer for timer in self.every(None) if mine(timer)]
+        for timer in running:
+            self._drop(timer.key)
+        erased = {timer.id for timer in running}
+        if self._store is not None:
+            for timer in self._store.all():
+                if mine(timer):
+                    self._store.delete(timer.id)
+                    erased.add(timer.id)
+        return len(erased)
+
     def stop_ringing(self, ids: set[str] | None = None) -> list[Timer]:
         """Stop the ringing timers ("stop"), or only those of `ids`; returns them."""
         stopped = [t for t in self._ringing.values() if ids is None or t.id in ids]

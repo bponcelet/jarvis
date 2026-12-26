@@ -353,6 +353,34 @@ class ToolRegistry:
         )
         return outcome
 
+    def erase_tools(self) -> dict[str, str]:
+        """Each loaded plugin's hidden tool that erases a person's data (ADR 0018)."""
+        return {
+            tool.plugin.id: tool.manifest.model_name
+            for tool in self._all()
+            if tool.manifest.hidden and tool.manifest.name.endswith(".erase")
+        }
+
+    async def erase(self, plugin_id: str, profile_id: str, *, lang: str) -> ToolOutcome | None:
+        """Erase a person's data in one plugin, for the right to erasure (M3-06). Called
+        as the keyboard (a parent), like `export`. The tool is irreversible, so `policy`
+        holds it for a confirmation: `jarvis profile erase` asked its own "y/N" before,
+        and that yes becomes the grant of this very call, given by the keyboard, logged
+        with the second decision. None for a plugin without an erase tool."""
+        name = self.erase_tools().get(plugin_id)
+        if name is None:
+            return None
+        request = ToolCallRequest(
+            id=f"erase_{uuid.uuid4().hex[:12]}", name=name, arguments={"profile_id": profile_id}
+        )
+        _, outcome = await self._run(
+            request, conversation_id="c_keyboard", profile_id=KEYBOARD, lang=lang, role="parent"
+        )
+        if outcome.awaiting is None:  # refused, or its decision could not be logged
+            return outcome
+        _, outcome = await self.confirm(outcome.awaiting.id, lang=lang, given_by=KEYBOARD)
+        return outcome
+
     async def warm_up(self) -> None:
         """Embed every tool now, not during the first turn that needs it. A model that
         cannot load is logged here, and turns fall back to the first tools."""
@@ -454,7 +482,7 @@ class ToolRegistry:
     ) -> tuple[ToolCall, ActionDecision]:
         """The `ToolCall` built from the model's request and `policy`'s decision on it,
         written to the action log. A decision that cannot be written denies the call,
-        except Jarvis's own (stop, export: hidden tools)."""
+        except Jarvis's own (stop, export: hidden tools); an erasure is denied too."""
         tool = self._tools[request.name]
         call = ToolCall(
             conversation_id=conversation_id,
@@ -482,8 +510,9 @@ class ToolRegistry:
                     reason=decision.reason if yes is None else f"{decision.reason}; {yes}",
                 )
             except ActionLogError:
-                own = self._as_decided(tool.manifest).hidden  # a resolver is not Jarvis's own
-                if not own and decision.decision is not Decision.DENIED:
+                # A resolver is decided as the call it serves: not one of Jarvis's own.
+                logged = _logged_first(self._as_decided(tool.manifest))
+                if logged and decision.decision is not Decision.DENIED:
                     decision = ActionDecision(
                         call_id=call.id, decision=Decision.DENIED, reason=LOG_UNAVAILABLE, lang=lang
                     )
@@ -616,7 +645,8 @@ class ToolRegistry:
             self._finished(line, call, tool.manifest, refused)
             return refused
         line = self._started(call, tool.manifest, current.decision)
-        if line is None and self._log is not None and not self._as_decided(tool.manifest).hidden:
+        logged = _logged_first(self._as_decided(tool.manifest))
+        if line is None and self._log is not None and logged:
             return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run: yes kept
         # Nothing awaited since `usable`: the grants are still there, used up now, once.
         if current.grant_ids and not self._policy.use(current.grant_ids):
@@ -854,6 +884,13 @@ class _Held:
     call: ToolCall
     until: float
     values: Mapping[str, Any] | None = None
+
+
+def _logged_first(tool: ToolManifest) -> bool:
+    """Whether the tool runs only once its line is in the action log: every tool but
+    Jarvis's own (stop, export: hidden), which must run anyway. An erasure, hidden but
+    irreversible, waits for the log: the command is run again (M3-06)."""
+    return not tool.hidden or tool.side_effect == "irreversible"
 
 
 def _sayable(value: object) -> bool:

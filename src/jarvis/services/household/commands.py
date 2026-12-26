@@ -241,7 +241,7 @@ async def _erase(
     if not report.complete:
         print(
             f"{profile.id} is kept without its name until the rest is erased: "
-            f"run `jarvis profile erase {profile.id}` again (plugins: with M3-06)",
+            f"run `jarvis profile erase {profile.id}` again",
             file=out,
         )
         return 1
