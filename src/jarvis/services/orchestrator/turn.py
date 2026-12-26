@@ -306,19 +306,21 @@ class _Claimed:
 
 _CLAUSES = re.compile(r"[,;:.!?…]+")
 _TOKENS = re.compile(r"[\w']+")
-_ARTICLES = frozenset({"le", "la", "les", "un", "une", "votre", "ton", "the", "a", "your"})
 
 
 def _tokens(text: str) -> list[str]:
     return _TOKENS.findall(text.lower().replace("\u2019", "'").replace("\u02bc", "'"))
 
 
-def _generic_start(sentence: str, key: str, lang: str) -> bool:
-    """Whether a clause of `sentence` is a phrase of `key` followed by only a duration, or
-    by a timer ("C'est parti pour dix minutes.", "c'est parti pour le minuteur des
-    pâtes"): the shape of Jarvis's own `timer.started`, not "Starting from the main
-    screen, …" nor "…, starting ten minutes after the onions"."""
+def _generic_start(sentence: str, key: str, lang: str, *, timed: bool) -> bool:
+    """Whether a clause of `sentence` opens with a phrase of `key` in the shape of Jarvis's
+    own `timer.started`: followed by only a duration ("C'est parti pour dix minutes."), or
+    by a timer ("c'est parti pour le compte à rebours"); after a request that names a timer
+    or a duration (`timed`), by a duration and more words ("…dix minutes pour les
+    pâtes !"). Not "Starting from the main screen, …", nor "…, starting ten minutes after
+    the onions" when nothing timed was asked."""
     phrases = [words for words in (_tokens(p) for p in t(key, lang).split("|")) if words]
+    articles = set(_tokens(t("timer.generic_articles", lang)))
     for clause in _CLAUSES.split(sentence):
         said = _tokens(clause)
         for phrase in phrases:
@@ -327,10 +329,25 @@ def _generic_start(sentence: str, key: str, lang: str) -> bool:
             rest = said[len(phrase) :]
             if rest and parse_duration(rest, lang) is not None:
                 return True
-            named = rest[1:] if rest[:1] and rest[0] in _ARTICLES else rest
-            if named and mentions(named[0], "timer.asked_words", lang):
+            named = rest[1:] if rest[:1] and rest[0] in articles else rest
+            if named and mentions(" ".join(named[:3]), "timer.asked_words", lang):
+                return True
+            if timed and _duration_first(named, lang):
                 return True
     return False
+
+
+def _duration_first(words: list[str], lang: str) -> bool:
+    """Whether `words` begin with a duration ("dix minutes pour les pâtes")."""
+    return any(
+        parse_duration(words[:n], lang) is not None for n in range(1, min(len(words), 6) + 1)
+    )
+
+
+def _holds_duration(text: str, lang: str) -> bool:
+    """Whether `text` holds a duration somewhere ("préviens-moi dans dix minutes")."""
+    words = _tokens(text)
+    return any(_duration_first(words[i:], lang) for i in range(len(words)))
 
 
 def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
@@ -724,7 +741,12 @@ class Turn:
                 lang,
                 outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
             )
-            if claim.generic and not _generic_start(sentence, claim.words, lang):
+            if claim.generic and not _generic_start(
+                sentence,
+                claim.words,
+                lang,
+                timed=asked_for or _holds_duration(question, lang),
+            ):
                 continue  # "C'est parti pour les courses !"
             # Each claim by its own tools: "je règle votre réveil" stays false after a
             # listing that makes "je vous réveillerai" true (M2-08).

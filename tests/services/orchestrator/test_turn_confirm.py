@@ -1108,3 +1108,38 @@ async def test_an_english_start_with_a_duration_beside_an_add_is_a_timer_claim(
     question = "Tell me in ten minutes for the oven and add bread."
     spoken = "".join([piece async for piece in current.reply(question, "en")])
     assert t("timer.not_started_beside", "en") in spoken
+
+
+PASTA_ASKED = (
+    "Pour le dîner de ce soir, tu peux surveiller les pâtes avec un minuteur de dix minutes ?"
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Thirteenth review of M3-06 PR 3: a timer asked, more words after the duration.
+        "C'est parti pour dix minutes pour les pâtes !",
+        "C'est parti pour dix minutes de cuisson.",
+        "C'est parti pour vos dix minutes.",
+        "C'est parti pour le compte à rebours.",
+        "C'est parti pour dix minutes \u2013 je vous préviens.",
+    ],
+)
+async def test_a_start_with_more_words_after_a_timer_asked_is_a_claim(
+    home: Home, answer: str
+) -> None:
+    current = home.turn(ScriptedLLM(text(answer)))
+    spoken = "".join(await said(current, PASTA_ASKED))
+    assert spoken.strip() == t("timer.not_started", "fr")
+    assert home.timers.every(None) == []
+
+
+async def test_a_start_with_more_words_beside_an_add_is_told(home: Home) -> None:
+    llm = ScriptedLLM(said_then("C'est parti pour dix minutes pour le four.", EGGS))
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(current, "Préviens-moi dans dix minutes pour le four et ajoute des oeufs.")
+    )
+    assert "C'est parti" not in spoken
+    assert t("timer.not_started_beside", "fr") in spoken
