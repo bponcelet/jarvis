@@ -274,3 +274,75 @@ async def test_a_call_whose_time_is_up_is_not_kept(monkeypatch: pytest.MonkeyPat
     await awaiting(tools, "cuisine")
     await tools.confirm("call_made_up", lang="fr")
     assert tools._awaiting == {}
+
+
+RESOLVED = {
+    **MANIFEST,
+    "tools": [
+        {**MANIFEST["tools"][0], "resolve": "pantry.find"},
+        {"name": "pantry.find", "description": "Find a list.", "category": "lists",
+         "side_effect": "none", "hidden": True,
+         "parameters": MANIFEST["tools"][0]["parameters"]},
+    ],
+}  # fmt: skip
+
+
+def resolving(found: ToolOutcome) -> tuple[ToolRegistry, list[dict[str, Any]], list[str]]:
+    """`pantry.clear`, restated from what `pantry.find` gives; the lists it was asked."""
+    cleared: list[dict[str, Any]] = []
+    asked: list[str] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        cleared.append(arguments)
+        return CLEARED
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        asked.append(arguments["list"])
+        return found
+
+    manifest = PluginManifest.model_validate(RESOLVED)
+    tools = ToolRegistry(Policy(), [(manifest, {"pantry.clear": clear, "pantry.find": find})])
+    return tools, cleared, asked
+
+
+async def test_the_restatement_says_what_the_plugin_resolved_not_the_model_s_words() -> None:
+    # Review of M3-06 PR 2: the model's arguments are not read aloud by Jarvis's voice.
+    tools, cleared, asked = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    call = await awaiting(tools, "la liste de courses")
+    assert asked == ["la liste de courses"] and cleared == []
+    assert tools.restatement(call, "fr") == t("list.confirm_clear", "fr", list="courses")
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.DONE and cleared == [{"list": "la liste de courses"}]
+
+
+async def test_a_call_the_plugin_cannot_resolve_does_not_wait_for_a_yes() -> None:
+    # "Vide la liste bidule": no such list, said at once; no pointless "je confirme ?".
+    missing = ToolOutcome(ToolStatus.FAILED, "no such list", speech="Pas de liste bidule.")
+    tools, cleared, _ = resolving(missing)
+    _, outcome = await tools.run(
+        request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.awaiting is None and outcome.speech == "Pas de liste bidule."
+    assert outcome.status is ToolStatus.FAILED and tools._awaiting == {} and cleared == []
+
+
+async def test_a_resolution_without_what_the_sentence_needs_gives_the_general_one() -> None:
+    for data in ({}, {"list": ["a", "b"]}, None):
+        tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", data))
+        call = await awaiting(tools)
+        assert tools.restatement(call, "fr") == t("tool.confirm", "fr")
+
+
+async def test_a_resolved_name_is_cut_too() -> None:
+    tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "x" * 500}))
+    call = await awaiting(tools)
+    assert "x…" in tools.restatement(call, "fr")
+
+
+async def test_nothing_is_resolved_for_a_call_that_does_not_wait() -> None:
+    tools, _, asked = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    # A guest's lists are denied by default (M3-05): no "je confirme ?", nothing read.
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="guest"
+    )
+    assert outcome.denied and asked == []

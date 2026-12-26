@@ -2,7 +2,8 @@
 
 The lists belong to the household and live in this plugin's own file, `lists.sqlite3`
 in its folder (ADR 0018). A list is created when its first item is added; no tool
-deletes a whole list (M3). Each item keeps who added it, for the right to one's data.
+deletes a whole list but `list.clear`, behind a confirmation (M3-06). Each item keeps
+who added it, for the right to one's data.
 
 Adding and removing confirm themselves from the locales, and only once done (AGENTS
 rules 6 and 8). Reading goes back to the model as data, or to the fast path's template.
@@ -171,6 +172,37 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         said = t("list.removed", lang, list=named.name, item=found[0].text)
         return ToolOutcome(ToolStatus.DONE, "item removed", speech=said)
 
+    def to_clear(arguments: dict[str, Any], lang: str) -> Named | ToolOutcome:
+        """The list a clearing is about, or why there is none to clear."""
+        name = list_name(_List.model_validate(arguments).list, lang)
+        lists = store.lists()
+        named = store.find(list_key(name)) if name else _only(lists)
+        if named is not None:
+            return named
+        if name:
+            return _failed("no such list", t("list.no_such_list", lang, list=name))
+        if not lists:
+            return _failed("no list at all", t("list.no_list", lang))
+        return _failed("which list?", t("list.which_list_clear", lang))
+
+    async def list_find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """What `list.clear` would empty, for its restatement (M3-06): the list's own
+        name, not the model's words. It changes nothing."""
+        found = to_clear(arguments, context.lang)
+        if isinstance(found, ToolOutcome):
+            return found
+        return ToolOutcome(ToolStatus.DONE, "list found", {"list": found.name})
+
+    async def list_clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        """Empty a whole list, which then goes (M3-06). Irreversible: `policy` asks for a
+        confirmation first, restated from `list.find`."""
+        found = to_clear(arguments, context.lang)
+        if isinstance(found, ToolOutcome):
+            return found
+        store.clear(found.id)
+        said = t("list.cleared", context.lang, list=found.name)
+        return ToolOutcome(ToolStatus.DONE, "list cleared", speech=said)
+
     async def list_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         """The person's data (spec, section 6): the items they added. Until voices are
         recognised (M3), an item has no known author and belongs to everyone's export."""
@@ -198,6 +230,8 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         "list.add": list_add,
         "list.read": list_read,
         "list.remove": list_remove,
+        "list.find": list_find,
+        "list.clear": list_clear,
         "list.export": list_export,
         "list.erase": list_erase,
     }
@@ -432,6 +466,12 @@ class ListStore:
             self._db.execute(
                 "DELETE FROM list WHERE id NOT IN (SELECT DISTINCT list_id FROM list_item)"
             )
+
+    def clear(self, list_id: int) -> None:
+        """Every item of the list, and the list."""
+        with self._db:
+            self._db.execute("DELETE FROM list_item WHERE list_id = ?", (list_id,))
+            self._db.execute("DELETE FROM list WHERE id = ?", (list_id,))
 
     def added_by(self, profile_id: str) -> list[Entry]:
         rows = self._db.execute(

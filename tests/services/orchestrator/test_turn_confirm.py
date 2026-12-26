@@ -3,14 +3,22 @@ and waits for the person's yes; the model is not asked again, and nothing runs."
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any
 
+import pytest
+
+from jarvis.plugins import lists as lists_plugin
+from jarvis.plugins import time_and_timers
+from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn import Turn
 from jarvis.services.policy.policy import Policy
-from jarvis.services.tool_hub.manifest import PluginManifest
-from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
+from jarvis.services.scheduler.timers import Timer, Timers
+from jarvis.services.tool_hub.manifest import PLUGINS_DIR, PluginManifest, load_manifest
+from jarvis.services.tool_hub.plugin import PluginServices, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import LLMDelta, ToolCallRequest
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
@@ -159,3 +167,131 @@ async def test_calls_done_without_their_own_message_are_said_done_once() -> None
     spoken = "".join(await said(current, "Ajoute du lait et du pain, puis vide la liste."))
     assert len(added) == 2
     assert spoken.split() == f"{t('tool.done', 'fr')} {RESTATED}".split()
+
+
+# --- The real lists plugin: `list.clear`, and the model claiming it (PR 3) --------------
+
+CONFIG = JarvisConfig(llm=LLMSettings(model="m"))
+NOT_CLEARED = t("list.not_cleared", "fr") + "\n"
+
+
+class Home:
+    """The lists plugin and the timers, as in a real session, sentence by sentence."""
+
+    def __init__(self) -> None:
+        self.timers = Timers(_no_ring, ring_interval_s=10, ring_timeout_s=300)
+        services = PluginServices(config=CONFIG, timers=self.timers)
+        self.lists = lists_plugin.create(services)
+        plugins = [
+            (load_manifest(PLUGINS_DIR / "lists" / "manifest.yaml"), self.lists),
+            (
+                load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml"),
+                time_and_timers.create(services),
+            ),
+        ]
+        self.tools = ToolRegistry(Policy(), plugins)
+
+    def turn(self, llm: ScriptedLLM) -> Turn:
+        return Turn(
+            llm,
+            Conversation(system="s"),
+            registry=self.tools,
+            conversation_id="c",
+            memory=FactStore(":memory:"),
+            confirm=True,
+        )
+
+    async def add(self, item: str, name: str = "courses") -> None:
+        context = ToolContext("call_0", "c", None, "fr")
+        await self.lists["list.add"]({"list": name, "item": item}, context)
+
+    async def items(self, name: str = "courses") -> list[str]:
+        context = ToolContext("call_0", "c", None, "fr")
+        found = await self.lists["list.read"]({"list": name}, context)
+        return list(found.data["items"])
+
+
+async def _no_ring(timer: Timer) -> None:
+    pass
+
+
+@pytest.fixture
+async def home() -> AsyncIterator[Home]:
+    found = Home()
+    yield found
+    await found.timers.close()
+
+
+def clearing(name: str, before: str = "") -> list[LLMDelta]:
+    request = ToolCallRequest(id="c0", name="list_clear", arguments={"list": name})
+    said_first = [LLMDelta(text=before)] if before else []
+    return [*said_first, LLMDelta(tool_call=request), LLMDelta(finish_reason="tool_calls")]
+
+
+async def test_list_clear_is_restated_with_the_list_s_own_name(home: Home) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(clearing("la liste de courses")))
+    spoken = "".join(await said(current, "Vide la liste de courses."))
+    assert spoken.strip() == RESTATED and current.awaiting is not None
+    assert await home.items() == ["lait"]  # nothing ran
+
+
+async def test_a_done_streamed_before_the_call_is_not_said(home: Home) -> None:
+    # Acceptance criterion 1 (PR 3): "C'est fait, j'ai vidé la liste." comes before the
+    # call; it is not said, and the call waits for its yes.
+    await home.add("lait")
+    llm = ScriptedLLM(clearing("courses", "C'est fait, j'ai vidé la liste de courses."))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Vide la liste de courses."))
+    assert spoken.strip() == RESTATED and "C'est fait" not in current.answer
+    assert current.awaiting is not None and await home.items() == ["lait"]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Vide la liste de courses.", "J'ai vidé la liste de courses."),
+        ("Vide la liste de courses.", "C'est fait."),
+        # "Supprime" also asks to forget a fact: the list's message, not the memory's.
+        ("Supprime la liste de courses.", "C'est fait, la liste a été supprimée."),
+        ("Efface toute la liste.", "Voilà qui est fait."),
+    ],
+)
+async def test_a_list_said_cleared_without_the_call_is_replaced_by_the_truth(
+    home: Home, question: str, answer: str
+) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(text(answer)))
+    assert await said(current, question) == [NOT_CLEARED]
+    assert await home.items() == ["lait"]
+
+
+async def test_a_list_said_empty_after_reading_it_is_no_claim(home: Home) -> None:
+    llm = ScriptedLLM(text("La liste de courses est vide."))
+    current = home.turn(llm)
+    assert await said(current, "Qu'y a-t-il sur la liste de courses ?") == [
+        "La liste de courses est vide.\n"
+    ]
+
+
+async def test_a_list_that_does_not_exist_is_said_at_once_without_asking(home: Home) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(clearing("bricolage")))
+    spoken = "".join(await said(current, "Vide la liste de bricolage."))
+    assert spoken.strip() == t("list.no_such_list", "fr", list="bricolage")
+    assert current.awaiting is None
+
+
+async def test_a_timer_claimed_just_before_its_call_starts_it(home: Home) -> None:
+    # The claim was cut and its call dropped: "Je n'ai rien programmé" for a timer that
+    # the model was starting. Now the claim is not said, and the call runs.
+    request = ToolCallRequest(id="c0", name="timer_start", arguments={"minutes": 5})
+    llm = ScriptedLLM(
+        [LLMDelta(text="Très bien, je lance un minuteur."), LLMDelta(tool_call=request),
+         LLMDelta(finish_reason="tool_calls")]
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Lance un minuteur de 5 minutes."))
+    assert "je lance un minuteur" not in spoken and t("timer.not_started", "fr") not in spoken
+    assert spoken.strip() == t("timer.started_unnamed", "fr", duration="5 minutes")
+    assert len(home.timers.every(None)) == 1

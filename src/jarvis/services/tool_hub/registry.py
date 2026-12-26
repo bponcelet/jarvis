@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -108,7 +109,7 @@ class ToolRegistry:
         self._warned = False
         self._tools: dict[str, _Tool] = {}
         # Call id -> the call and until when (monotonic), waiting for its yes (M3-06).
-        self._awaiting: dict[str, tuple[ToolCall, float]] = {}
+        self._awaiting: dict[str, _Held] = {}
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -494,8 +495,8 @@ class ToolRegistry:
         only for `HOLD_S`. `given_by`: who said yes, for the log (None: the requester, or
         a voice not identified)."""
         self._drop_expired()
-        held, until = self._awaiting.pop(call_id, (None, 0.0))
-        call = held if held is not None and time.monotonic() < until else None
+        held = self._awaiting.pop(call_id, None)
+        call = held.call if held is not None and time.monotonic() < held.until else None
         tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
         if call is None or tool is None:
             return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
@@ -514,19 +515,24 @@ class ToolRegistry:
     def _drop_expired(self) -> None:
         """Forget the calls whose time for a yes is up: their arguments are not kept."""
         now = time.monotonic()
-        for call_id in [key for key, (_, until) in self._awaiting.items() if until <= now]:
+        for call_id in [key for key, held in self._awaiting.items() if held.until <= now]:
             del self._awaiting[call_id]
 
     def restatement(self, call: ToolCall, lang: str) -> str:
         """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
-        manifest's sentence (`confirm`) filled with the call's arguments, a long one cut
-        with "…"; the general one without it, or when an argument it needs is missing or
-        not text nor a number (a list would be read as Python writes it)."""
+        manifest's sentence (`confirm`) filled with the call's arguments, or with what its
+        `resolve` tool found when it has one, a long one cut with "…"; the general one
+        without it, or when a value it needs is missing or not text nor a number (a list
+        would be read as Python writes it)."""
         found = self._tools.get(call.tool.replace(".", "_"))
         key = found.manifest.confirm if found is not None else None
         if key is not None:
+            source: Mapping[str, Any] = call.arguments
+            if found is not None and found.manifest.resolve is not None:
+                held = self._awaiting.get(call.id)
+                source = held.values if held is not None and held.values is not None else {}
             needed = placeholders(template(key, lang) or "")
-            values = {name: call.arguments.get(name) for name in needed}
+            values = {name: source.get(name) for name in needed}
             if all(_sayable(value) for value in values.values()):
                 return t(key, lang, **{name: _cut(str(v)) for name, v in values.items()})
         return t("tool.confirm", lang)
@@ -694,13 +700,36 @@ class ToolRegistry:
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
         outcome = await self._answer(call, decision, lang)
+        values: Mapping[str, Any] | None = None
+        if outcome.awaiting is not None and tool.manifest.resolve is not None:
+            resolved = await self._resolve(request, tool.manifest.resolve, call)
+            if resolved.status is not ToolStatus.DONE:
+                # Nothing to act on ("no such list"): said at once, nothing waits.
+                return tool.manifest, resolved
+            values = resolved.data if isinstance(resolved.data, Mapping) else None
         if outcome.awaiting is not None:
             self._drop_expired()
             hold = HOLD_S if HOLD_S is not None else self._policy.grant_ttl_s
-            self._awaiting[call.id] = (call, time.monotonic() + hold)
+            self._awaiting[call.id] = _Held(call, time.monotonic() + hold, values)
             while len(self._awaiting) > MAX_AWAITING:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome
+
+    async def _resolve(self, request: ToolCallRequest, name: str, call: ToolCall) -> ToolOutcome:
+        """What the plugin finds the waiting call would act on, through `policy` like any
+        call: its hidden tool `name`, given the same arguments (M3-06)."""
+        _, outcome = await self._run(
+            ToolCallRequest(
+                id=f"resolve_{uuid.uuid4().hex[:12]}",
+                name=name.replace(".", "_"),
+                arguments=dict(request.arguments),
+            ),
+            conversation_id=call.conversation_id,
+            profile_id=call.profile_id,
+            lang=call.lang,
+            role=call.role,
+        )
+        return outcome
 
     async def _answer(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
         """The outcome of `call` given `decision`: run when allowed, else why not."""
@@ -746,6 +775,16 @@ class _Publisher:
         for registry in self._sinks:
             if registry.on_event is not None:
                 await registry.on_event(self._plugin_id, event)
+
+
+@dataclass(frozen=True)
+class _Held:
+    """A call that waits for its yes, until `until` (monotonic); `values`: what its
+    `resolve` tool found, for the restatement."""
+
+    call: ToolCall
+    until: float
+    values: Mapping[str, Any] | None = None
 
 
 def _sayable(value: object) -> bool:

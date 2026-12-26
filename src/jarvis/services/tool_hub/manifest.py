@@ -81,6 +81,10 @@ class ToolManifest(_Strict):
     # action, filled with its arguments: "Je vide toute la liste {list} : je confirme ?"
     # (M3-06). Never the model's words; without it, `tool.confirm`.
     confirm: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
+    # A hidden tool of the same plugin that only reads, called with the same arguments
+    # before the restatement: its data fills the sentence ("courses", the list's own name,
+    # not the model's words), and its failure is said instead of asking ("no such list").
+    resolve: str | None = None
     # Never offered to the model: "stop", export, erase (ADR 0018). Jarvis calls them itself,
     # through `policy`.
     hidden: bool = False
@@ -145,6 +149,13 @@ class PluginManifest(_Strict):
             tool.name == self.stop and tool.hidden for tool in self.tools
         ):
             raise ValueError(f"stop: {self.stop!r} is not a hidden tool of this plugin")
+        readers = {tool.name for tool in self.tools if tool.hidden and tool.side_effect == "none"}
+        for tool in self.tools:
+            if tool.resolve is not None and tool.resolve not in readers:
+                raise ValueError(
+                    f"{tool.name}: resolve: {tool.resolve!r} is not a hidden tool of this "
+                    "plugin that only reads"
+                )
         return self
 
 

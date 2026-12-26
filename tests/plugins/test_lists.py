@@ -39,6 +39,12 @@ class Lists:
     async def remove(self, item: str, name: str = "courses", **kw: Any) -> Any:
         return await self.tools["list.remove"]({"list": name, "item": item}, context(**kw))
 
+    async def clear(self, name: str = "courses", **kw: Any) -> Any:
+        return await self.tools["list.clear"]({"list": name}, context(**kw))
+
+    async def find(self, name: str = "courses", **kw: Any) -> Any:
+        return await self.tools["list.find"]({"list": name}, context(**kw))
+
     async def items(self, name: str = "courses") -> list[str]:
         return list((await self.read(name)).data["items"])
 
@@ -493,3 +499,72 @@ async def test_the_same_guess_on_two_lists_is_said_once(lists: Lists) -> None:
     await lists.add("lait de coco", "tâches")
     outcome = await lists.remove("le lait", "la liste")
     assert outcome.speech == "Je ne trouve pas lait tel quel. Vouliez-vous dire lait de coco ?"
+
+
+async def test_clearing_a_list_empties_it_and_it_goes(lists: Lists) -> None:
+    # M3-06: behind the confirmation; the other lists stay.
+    await lists.add("lait")
+    await lists.add("pain")
+    await lists.add("vélo", "tâches")
+    outcome = await lists.clear("la liste de courses")
+    assert outcome.status is ToolStatus.DONE
+    assert outcome.speech == "J'ai vidé la liste courses."
+    assert (await lists.read()).data["lists"] == ["tâches"]
+    assert await lists.items("tâches") == ["vélo"]
+
+
+async def test_clearing_a_list_that_does_not_exist_fails(lists: Lists) -> None:
+    await lists.add("lait")
+    outcome = await lists.clear("bricolage")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Il n'y a pas de liste bricolage."
+    assert await lists.items() == ["lait"]
+
+
+async def test_clearing_an_unnamed_list_among_several_asks_which(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("vélo", "tâches")
+    outcome = await lists.clear("la liste")
+    assert outcome.status is ToolStatus.FAILED
+    assert outcome.speech == "Quelle liste dois-je vider ?"
+    assert (await lists.read()).data["lists"] == ["courses", "tâches"]
+
+
+async def test_an_unnamed_list_cleared_is_the_only_one_there_is(lists: Lists) -> None:
+    await lists.add("lait")
+    assert (await lists.clear("la liste")).speech == "J'ai vidé la liste courses."
+
+
+async def test_finding_the_list_to_clear_gives_its_own_name_and_changes_nothing(
+    lists: Lists,
+) -> None:
+    # What the restatement says (M3-06): the list's name as first said, not the model's.
+    await lists.add("lait", "la liste des courses")
+    outcome = await lists.find("liste de course")
+    assert outcome.status is ToolStatus.DONE and outcome.data["list"] == "courses"
+    assert await lists.items() == ["lait"]
+
+
+async def test_finding_no_list_says_so_as_clearing_would(lists: Lists) -> None:
+    await lists.add("lait")
+    await lists.add("vélo", "tâches")
+    for name, said in (
+        ("bricolage", "Il n'y a pas de liste bricolage."),
+        ("la liste", "Quelle liste dois-je vider ?"),
+    ):
+        outcome = await lists.find(name)
+        assert outcome.status is ToolStatus.FAILED and outcome.speech == said
+
+
+async def test_clearing_in_english(lists: Lists) -> None:
+    await lists.add("milk", "shopping", lang="en")
+    found = await lists.find("the shopping list", lang="en")
+    assert found.data["list"] == "shopping"
+    outcome = await lists.clear("the shopping list", lang="en")
+    assert outcome.speech == "I've emptied the shopping list."
+
+
+async def test_clearing_without_any_list_says_there_is_none(lists: Lists) -> None:
+    for outcome in (await lists.clear("la liste"), await lists.find("la liste")):
+        assert outcome.status is ToolStatus.FAILED
+        assert outcome.speech == "Il n'y a aucune liste pour le moment."

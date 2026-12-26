@@ -163,6 +163,16 @@ list.already: "The {list} list already has {item}."
 list.removed: "Removed from the {list} list: {item}."
 # Said before emptying a whole list (M3-06): the person answers yes or no.
 list.confirm_clear: "I'll empty the whole {list} list. Shall I go ahead?"
+list.cleared: "I've emptied the {list} list."
+list.no_such_list: "There's no {list} list."
+list.no_list: "There are no lists yet."
+list.which_list_clear: "Which list should I empty?"
+# Asking to empty a whole list, in the request or the answer (M3-06): with
+# `memory.done_words` ("Done."), a claim when no list was cleared.
+list.clear_words: "empty the list|clear the list|delete the list|erase the list|wipe the list|empty the whole list|clear the whole list|empty my list|clear my list|empty the shopping list|clear the shopping list|delete the shopping list|empty the grocery list|clear the grocery list|empty the to do list|clear the to do list"
+# What the model may claim without having cleared a list (M3-06).
+list.clear_claim_words: "emptied the list|emptied your list|emptied the whole list|emptied the shopping list|emptied your shopping list|emptied the grocery list|emptied the to do list|cleared the list|cleared your list|cleared the whole list|cleared the shopping list|cleared your shopping list|cleared the grocery list|cleared the to do list|list has been emptied|list has been cleared|list is cleared|list cleared|list emptied|deleted the list|deleted the shopping list|list has been deleted|erased the list|list has been erased"
+list.not_cleared: "I haven't emptied any list: ask me again, and I'll ask you to confirm."
 list.not_found: "I can't find {item} on the {list} list."
 list.not_found_anywhere: "I can't find {item} on any list."
 list.which: "The {list} list has {choices}. Which one should I remove?"

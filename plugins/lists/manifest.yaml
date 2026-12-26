@@ -72,6 +72,36 @@ tools:
           type: string
           description: The item to remove, as the user said it.
       required: [list, item]
+  - name: list.clear
+    description: >-
+      Empty a whole household list and delete it, only when the user asks for the whole
+      list to go. Jarvis asks the user to confirm first; never say it is done.
+    examples:
+      fr: [Vide la liste de courses, Supprime toute la liste des tâches, Efface la liste]
+      en: [Empty the shopping list, Clear the whole to-do list]
+    category: lists
+    side_effect: irreversible   # the items are gone: `policy` asks for a confirmation
+    confirm: list.confirm_clear
+    resolve: list.find          # restated with the list's own name, not the model's words
+    egress: []
+    parameters:
+      type: object
+      properties:
+        list:
+          type: string
+          description: The list's name in one or two words, e.g. "courses".
+      required: [list]
+  - name: list.find
+    description: The list `list.clear` would empty, for its restatement (M3-06).
+    hidden: true            # called by the registry before asking, never by the model
+    category: lists
+    side_effect: none
+    egress: []
+    parameters:
+      type: object
+      properties:
+        list: {type: string, description: The list's name as the model gave it.}
+      required: [list]
   - name: list.export
     description: The items the person added, for the right to their data (spec, section 6).
     hidden: true            # called by the console (M6), never offered to the model
@@ -95,5 +125,5 @@ tools:
         profile_id: {type: string, description: The person whose data is erased.}
       required: [profile_id]
 notes: >
-  The lists are kept in data/plugins/lists/lists.sqlite3. No tool deletes a whole list
-  (M3). Items are never logged.
+  The lists are kept in data/plugins/lists/lists.sqlite3. Only `list.clear` deletes a
+  whole list, after the person's yes (M3-06). Items are never logged.

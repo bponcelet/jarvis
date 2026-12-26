@@ -270,3 +270,40 @@ def test_each_confirm_sentence_is_a_message_of_every_language() -> None:
     }
     for lang in available_languages():
         assert keys <= load_catalog(lang).keys(), lang
+
+
+RESOLVING = VALID.replace(
+    "side_effect: reversible", "side_effect: irreversible\n    resolve: kitchen.find"
+)
+FIND = """  - name: kitchen.find
+    description: Find the timer.
+    hidden: true
+    category: timers
+    side_effect: none
+    parameters:
+      type: object
+      properties: {label: {type: string}}
+      required: [label]
+"""
+
+
+def test_a_restatement_may_be_resolved_by_a_hidden_tool_that_only_reads(tmp_path: Path) -> None:
+    # M3-06: the plugin says what the call will act on ("courses", the list's own name),
+    # not the model's words.
+    manifest = load_manifest(write(tmp_path, RESOLVING + FIND))
+    assert manifest.tools[0].resolve == "kitchen.find"
+
+
+@pytest.mark.parametrize(
+    "find",
+    [
+        "",  # no such tool
+        FIND.replace("    hidden: true\n", ""),  # offered to the model
+        FIND.replace("side_effect: none", "side_effect: reversible"),  # it acts
+    ],
+)
+def test_a_resolving_tool_is_a_hidden_tool_of_the_plugin_that_only_reads(
+    tmp_path: Path, find: str
+) -> None:
+    with pytest.raises(ManifestError, match="resolve"):
+        load_manifest(write(tmp_path, RESOLVING + find))

@@ -164,6 +164,16 @@ list.already: "Il y a déjà {item} sur la liste {list}."
 list.removed: "Retiré de la liste {list} : {item}."
 # Said before emptying a whole list (M3-06): the person answers yes or no.
 list.confirm_clear: "Je vide toute la liste {list} : je confirme ?"
+list.cleared: "J'ai vidé la liste {list}."
+list.no_such_list: "Il n'y a pas de liste {list}."
+list.no_list: "Il n'y a aucune liste pour le moment."
+list.which_list_clear: "Quelle liste dois-je vider ?"
+# Asking to empty a whole list, in the request or the answer (M3-06): with
+# `memory.done_words` ("C'est fait."), a claim when no list was cleared.
+list.clear_words: "vide la liste|videz la liste|vider la liste|vide toute la liste|videz toute la liste|vider toute la liste|vide ma liste|vide notre liste|efface la liste|effacez la liste|effacer la liste|efface toute la liste|supprime la liste|supprimez la liste|supprimer la liste|supprime toute la liste|vide les courses|vide la liste de courses|vide la liste des courses"
+# What the model may claim without having cleared a list (M3-06).
+list.clear_claim_words: "j'ai vidé la liste|j'ai vidé toute la liste|j'ai vidé votre liste|j'ai vidé ta liste|la liste est vidée|la liste a été vidée|la liste a bien été vidée|liste vidée|j'ai effacé la liste|j'ai effacé toute la liste|la liste a été effacée|la liste est effacée|j'ai supprimé la liste|j'ai supprimé toute la liste|la liste a été supprimée|la liste est supprimée"
+list.not_cleared: "Je n'ai vidé aucune liste : redemandez-le-moi, et je vous demanderai de confirmer."
 list.not_found: "Je ne trouve pas {item} sur la liste {list}."
 list.not_found_anywhere: "Je ne trouve {item} sur aucune liste."
 list.which: "Sur la liste {list}, il y a {choices}. Lequel dois-je retirer ?"

@@ -152,6 +152,7 @@ def clock_block(now: datetime) -> str:
     return f'<data source="clock">\n{body}\n</data>'
 
 
+CLEAR_TOOL = "list_clear"
 TIMER_TOOL = "timer_start"
 ALARM_TOOL = "alarm_set"
 REMINDER_TOOL = "reminder_set"
@@ -180,6 +181,7 @@ class _Claim:
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
+# A list before memory: "C'est supprimé" after "supprime la liste" is about the list.
 _CLAIMS = (
     _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started", offers="timer.offer_words"),
     # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
@@ -200,6 +202,14 @@ _CLAIMS = (
     ),
     # "Je règle votre réveil" after a listing alone is still false (review of M2-08).
     _Claim(ALARM_TOOL, "alarm.claim_now_words", "alarm.not_set", offers="alarm.offer_words"),
+    # Only `list.clear` empties a list, after the person's yes (M3-06).
+    _Claim(
+        CLEAR_TOOL,
+        "list.clear_claim_words",
+        "list.not_cleared",
+        names="list.clear_words",
+        after_naming=("memory.done_words", "memory.forget_done_words"),
+    ),
     _Claim(
         REMEMBER_TOOL,
         "memory.claim_words",
@@ -329,23 +339,28 @@ class Turn:
             requests: list[ToolCallRequest] = []
             # With memory, whole sentences only, each checked for a false claim.
             splitter = SentenceSplitter() if self._memory is not None else None
-            claimed: str | None = None  # what to say instead of a false claim
+            # What to say instead of a false claim, and the tools that would make it true.
+            claimed: tuple[str, frozenset[str]] | None = None
             blocks = DataBlockFilter()
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
-                    if delta.text and (piece := blocks.feed(delta.text)):
+                    if claimed:
+                        # Nothing more is said, but the round's calls still come: "C'est
+                        # fait." streamed before its very call is not said, and the call
+                        # runs, or waits for its yes (M3-06).
+                        if delta.tool_call is not None and offered:
+                            requests.append(delta.tool_call)
+                    elif delta.text and (piece := blocks.feed(delta.text)):
                         if splitter is None:
                             round_text.append(piece)
                             yield self._say(piece)
                             continue
                         for sentence in splitter.feed(piece):
-                            if claimed := self._claim(sentence, question, round_text, lang):
+                            if claimed := self._false_claim(sentence, question, round_text, lang):
                                 break
                             round_text.append(f"{sentence}\n")
                             yield self._say(f"{sentence}\n")
-                        if claimed:
-                            break
                     elif delta.tool_call is not None and offered:
                         # Without tools (the last round, or a round asked again without
                         # them), a call is dropped, as Ollama does, and not logged.
@@ -360,12 +375,15 @@ class Turn:
                 yield self._say(rest)
             last = [] if splitter is None or claimed else [*splitter.feed(rest), *splitter.flush()]
             for sentence in last:
-                if claimed := self._claim(sentence, question, round_text, lang):
+                if claimed := self._false_claim(sentence, question, round_text, lang):
                     break
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
-            if claimed:
-                yield self._say(self._apart(t(claimed, lang)))
+            offered_now = {spec.name for spec in offered}
+            if claimed and not any(
+                request.name in claimed[1] and request.name in offered_now for request in requests
+            ):
+                yield self._say(self._apart(t(claimed[0], lang)))
                 return
             if not requests and not round_text and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
@@ -527,6 +545,14 @@ class Turn:
         nothing deleted, "Je vous rappellerai…" with no timer, or "C'est fait." after "Je
         peux oublier…" (P-06, M1-01b). `before`: what the model said earlier in this
         round. None when nothing is claimed."""
+        found = self._false_claim(sentence, question, before, lang)
+        return None if found is None else found[0]
+
+    def _false_claim(
+        self, sentence: str, question: str, before: list[str], lang: str
+    ) -> tuple[str, frozenset[str]] | None:
+        """`_claim`'s message, with the tools that would make the sentence true: a call to
+        one of them in the same round keeps the sentence unsaid, not the call."""
         context = " ".join((question, *before, sentence))
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
@@ -540,11 +566,12 @@ class Turn:
             )
             if done:
                 continue
+            tools = frozenset({claim.tool, *claim.true_after})
             if mentions(sentence, claim.words, lang, outranked_by=claim.offers or ()):
-                return instead
+                return instead, tools
             named = claim.names is not None and mentions(context, claim.names, lang)
             if named and any(mentions(sentence, key, lang) for key in claim.after_naming):
-                return instead
+                return instead, tools
         return None
 
     def _offerable(self) -> set[str]:
