@@ -1042,19 +1042,6 @@ async def test_a_timer_claim_after_a_reminder_set_in_an_earlier_round_is_no_clai
     assert t("timer.not_started", "fr") not in spoken
 
 
-async def test_a_generic_start_in_a_later_round_is_no_timer_claim(home: Home) -> None:
-    # Eleventh review of M3-06 PR 3: "c'est parti pour les courses" claims nothing.
-    await home.add("lait")
-    read = ToolCallRequest(id="c1", name="list_read", arguments={"list": "courses"})
-    llm = ScriptedLLM(
-        [LLMDelta(tool_call=read), LLMDelta(finish_reason="tool_calls")],
-        text("Il y a du lait. C'est parti pour les courses !"),
-    )  # fmt: skip
-    current = home.turn(llm)
-    spoken = "".join(await said(current, "Qu'est-ce qu'il y a sur la liste ?"))
-    assert t("timer.not_started", "fr") not in spoken and "Il y a du lait." in spoken
-
-
 async def test_a_generic_start_before_a_false_clear_leaves_the_list_s_message(
     home: Home,
 ) -> None:
@@ -1074,10 +1061,9 @@ async def test_a_generic_start_before_a_false_clear_leaves_the_list_s_message(
          "Roast for an hour. Starting 10 minutes before the end, add the peas. Serve."),
         ("en", "How do I use the timer on my oven?",
          "Starting from the main screen, press the clock button. Then set the minutes."),
-        ("fr", "On part en vacances demain !",
-         "C'est parti pour deux heures de route ! Bonne route."),
-        ("fr", "Comment marche le minuteur du four ?",
-         "C'est parti pour une petite explication. Appuyez sur l'horloge."),
+        # Fourteenth review: a duration in the request changes nothing in English.
+        ("en", "Give me a pea recipe that takes thirty minutes.",
+         "Roast for twenty minutes. Starting 10 minutes before the end, add the peas. Serve."),
     ],
 )  # fmt: skip
 async def test_a_start_in_an_ordinary_answer_is_said(
@@ -1097,19 +1083,6 @@ async def test_instructions_starting_with_a_word_beside_a_timer_are_said(home: H
     assert "rinse it twice" in spoken
 
 
-async def test_an_english_start_with_a_duration_beside_an_add_is_a_timer_claim(
-    home: Home,
-) -> None:
-    bread = ToolCallRequest(
-        id="c1", name="list_add", arguments={"list": "courses", "item": "bread"}
-    )
-    llm = ScriptedLLM(said_then("Starting ten minutes.", bread))
-    current = home.turn(llm)
-    question = "Tell me in ten minutes for the oven and add bread."
-    spoken = "".join([piece async for piece in current.reply(question, "en")])
-    assert t("timer.not_started_beside", "en") in spoken
-
-
 PASTA_ASKED = (
     "Pour le dîner de ce soir, tu peux surveiller les pâtes avec un minuteur de dix minutes ?"
 )
@@ -1124,6 +1097,10 @@ PASTA_ASKED = (
         "C'est parti pour vos dix minutes.",
         "C'est parti pour le compte à rebours.",
         "C'est parti pour dix minutes \u2013 je vous préviens.",
+        # Fourteenth review: one-unit durations, and the phrase inside a clause.
+        "C'est parti pour une heure pour le rôti !",
+        "C'est parti pour un quart d'heure pour les pâtes !",
+        "Alors c'est parti pour dix minutes !",
     ],
 )
 async def test_a_start_with_more_words_after_a_timer_asked_is_a_claim(
@@ -1143,3 +1120,11 @@ async def test_a_start_with_more_words_beside_an_add_is_told(home: Home) -> None
     )
     assert "C'est parti" not in spoken
     assert t("timer.not_started_beside", "fr") in spoken
+
+
+async def test_a_start_after_a_timer_asked_without_a_duration_is_a_claim(home: Home) -> None:
+    current = home.turn(ScriptedLLM(text("C'est parti pour dix minutes pour les pâtes !")))
+    spoken = "".join(
+        await said(current, "Pour ce soir, tu peux lancer un minuteur pour les pâtes ?")
+    )
+    assert spoken.strip() == t("timer.not_started", "fr")

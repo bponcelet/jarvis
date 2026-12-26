@@ -82,12 +82,9 @@ timer.missed_unnamed: "Un minuteur s'est terminé pendant que j'étais indisponi
 timer.generic_labels: "minuteur|minuterie|timer|chrono|chronomètre|compte à rebours"
 # Phrases du modèle qui prétendent avoir lancé un minuteur : sans minuteur lancé dans le tour, elles ne sont pas dites.
 timer.claim_words: "minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
-# A start said for anything: a timer claim only in timer.started's shape, opening a
-# clause with only a duration or a timer after it, or a duration and more words after
-# a request that names a timer or a duration (M3-06).
+# A start said for anything, as on main: a timer claim, told beside other calls only
+# after a request that names a timer or holds a duration (M3-06). French only.
 timer.claim_generic_words: "c'est parti pour"
-# Words that may come between that start and the timer ("c'est parti pour le minuteur").
-timer.generic_articles: "le|la|les|un|une|votre|vos|ton|tes"
 # Offers, not claims: questions only ("vous voulez que je lance…" may state it). M1-15.
 timer.offer_words: "voulez-vous que je lance un minuteur|voulez-vous que je lance le minuteur|souhaitez-vous que je lance un minuteur|souhaitez-vous que je lance le minuteur|voudriez-vous que je lance un minuteur|voudriez-vous que je lance le minuteur|aimeriez-vous que je lance un minuteur|aimeriez-vous que je lance le minuteur|désirez-vous que je lance un minuteur|désirez-vous que je lance le minuteur|préférez-vous que je lance un minuteur|préférez-vous que je lance le minuteur|faut-il que je lance un minuteur|faut-il que je lance le minuteur|est-ce que je lance un minuteur|est-ce que je lance le minuteur"
 # Requests that name a timer: a timer claim beside a reminder is then false (M3-06).

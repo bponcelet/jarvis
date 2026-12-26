@@ -48,7 +48,7 @@ from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.grammar import match as fast_match
-from jarvis.services.fast_intents.grammar import parse_duration
+from jarvis.services.fast_intents.grammar import parse_duration, words
 from jarvis.services.fast_intents.remember import (
     REMEMBER_TOOL,
     asks_to_remember,
@@ -203,9 +203,9 @@ class _Claim:
     # add, after "préviens-moi dans dix minutes"); and, in a later round, true by its own
     # tools only, `true_unless_named` aside ("minuteur lancé" after a reminder, M2-07).
     always_told: bool = False
-    # Words said for anything ("c'est parti pour"): a claim only in the shape of Jarvis's
-    # own `timer.started`, opening a clause with only a duration or a timer after them
-    # ("C'est parti pour dix minutes.", "Starting ten minutes, pasta timer.", M3-06).
+    # Words said for anything ("c'est parti pour", as on main): never said when no call
+    # acts, but specific, and told beside other calls, only after a request that names
+    # the action or holds a duration ("préviens-moi dans dix minutes", M3-06).
     generic: bool = False
 
 
@@ -221,8 +221,8 @@ _CLAIMS = (
         true_unless_named=(REMINDER_TOOL,),
         always_told=True,
     ),
-    # "C'est parti pour" is Jarvis's own phrase for anything: beside other calls, a timer
-    # claim only when the request names a timer (M3-06).
+    # "C'est parti pour" is Jarvis's own phrase for anything (French only, as on main):
+    # beside other calls, a timer claim only after a timed request (M3-06).
     _Claim(
         TIMER_TOOL,
         "timer.claim_generic_words",
@@ -304,50 +304,15 @@ class _Claimed:
     matches: tuple[_Match, ...]
 
 
-_CLAUSES = re.compile(r"[,;:.!?…]+")
-_TOKENS = re.compile(r"[\w']+")
-
-
-def _tokens(text: str) -> list[str]:
-    return _TOKENS.findall(text.lower().replace("\u2019", "'").replace("\u02bc", "'"))
-
-
-def _generic_start(sentence: str, key: str, lang: str, *, timed: bool) -> bool:
-    """Whether a clause of `sentence` opens with a phrase of `key` in the shape of Jarvis's
-    own `timer.started`: followed by only a duration ("C'est parti pour dix minutes."), or
-    by a timer ("c'est parti pour le compte à rebours"); after a request that names a timer
-    or a duration (`timed`), by a duration and more words ("…dix minutes pour les
-    pâtes !"). Not "Starting from the main screen, …", nor "…, starting ten minutes after
-    the onions" when nothing timed was asked."""
-    phrases = [words for words in (_tokens(p) for p in t(key, lang).split("|")) if words]
-    articles = set(_tokens(t("timer.generic_articles", lang)))
-    for clause in _CLAUSES.split(sentence):
-        said = _tokens(clause)
-        for phrase in phrases:
-            if said[: len(phrase)] != phrase:
-                continue
-            rest = said[len(phrase) :]
-            if rest and parse_duration(rest, lang) is not None:
-                return True
-            named = rest[1:] if rest[:1] and rest[0] in articles else rest
-            if named and mentions(" ".join(named[:3]), "timer.asked_words", lang):
-                return True
-            if timed and _duration_first(named, lang):
-                return True
-    return False
-
-
-def _duration_first(words: list[str], lang: str) -> bool:
-    """Whether `words` begin with a duration ("dix minutes pour les pâtes")."""
-    return any(
-        parse_duration(words[:n], lang) is not None for n in range(1, min(len(words), 6) + 1)
-    )
+def _duration_first(said: list[str], lang: str) -> bool:
+    """Whether `said` begins with a duration ("dix minutes pour les pâtes")."""
+    return any(parse_duration(said[:n], lang) is not None for n in range(1, min(len(said), 6) + 1))
 
 
 def _holds_duration(text: str, lang: str) -> bool:
     """Whether `text` holds a duration somewhere ("préviens-moi dans dix minutes")."""
-    words = _tokens(text)
-    return any(_duration_first(words[i:], lang) for i in range(len(words)))
+    said = words(text)
+    return any(_duration_first(said[i:], lang) for i in range(len(said)))
 
 
 def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
@@ -741,13 +706,6 @@ class Turn:
                 lang,
                 outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
             )
-            if claim.generic and not _generic_start(
-                sentence,
-                claim.words,
-                lang,
-                timed=asked_for or _holds_duration(question, lang),
-            ):
-                continue  # "C'est parti pour les courses !"
             # Each claim by its own tools: "je règle votre réveil" stays false after a
             # listing that makes "je vous réveillerai" true (M2-08).
             tools = {claim.tool, *claim.true_after}
@@ -780,6 +738,9 @@ class Turn:
                 specific = False  # "C'est fait.": any call that acts may be what it says
             else:
                 continue
+            if claim.generic and specific:
+                # "C'est parti pour vider la liste": the list's own claim comes first.
+                specific = asked_for or _holds_duration(question, lang)
             # Told beside other calls only when the request asks for it, or `always_told`:
             # "Je note : je vous rappellerai" after "rappelle-moi…" is about the timer.
             requested = (
