@@ -502,17 +502,22 @@ class ToolRegistry:
         a voice not identified)."""
         self._drop_expired()
         held = self._awaiting.pop(call_id, None)
-        call = held.call if held is not None and time.monotonic() < held.until else None
-        tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
-        if call is None or tool is None:
+        if held is not None and time.monotonic() >= held.until:
+            held = None
+        tool = None if held is None else self._tools.get(held.call.tool.replace(".", "_"))
+        if held is None or tool is None:
             return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
-        if tool.manifest.resolve is not None and held is not None:
+        call = held.call
+        if tool.manifest.resolve is not None:
             # The yes was for what was restated: resolved again, it must be the same
             # ("la liste" may name another list now that the first one went).
-            again = await self._resolve(tool.manifest.resolve, call)
+            again, verdict = await self._resolve(tool.manifest.resolve, call)
             values = None if again is APPROVAL_FIRST else again.data
             if again.status is not ToolStatus.DONE or values != held.values:
-                if (values is None) != (held.values is None):
+                withdrawn = (
+                    verdict.decision is Decision.DENIED and verdict.reason != LOG_UNAVAILABLE
+                )
+                if withdrawn or (again is APPROVAL_FIRST) != (held.values is None):
                     why = "not run: its permission changed since the restatement"
                 else:
                     why = "not run: what it acts on changed since the restatement"
@@ -744,9 +749,11 @@ class ToolRegistry:
         outcome = await self._answer(call, decision, lang)
         values: Mapping[str, Any] | None = None
         if outcome.awaiting is not None and tool.manifest.resolve is not None:
-            resolved = await self._resolve(tool.manifest.resolve, call)
+            resolved, _ = await self._resolve(tool.manifest.resolve, call)
             if resolved.status is not ToolStatus.DONE:
-                # Nothing to act on ("no such list"): said at once, nothing waits.
+                # Nothing to act on ("no such list"): said at once, nothing waits, and
+                # the log line of its "needs_confirmation" is closed.
+                self._refused(call, tool, f"not held: {resolved.summary}")
                 return tool.manifest, resolved
             values = None if resolved is APPROVAL_FIRST else resolved.data
         if outcome.awaiting is not None:
@@ -757,14 +764,15 @@ class ToolRegistry:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome
 
-    async def _resolve(self, name: str, call: ToolCall) -> ToolOutcome:
+    async def _resolve(self, name: str, call: ToolCall) -> tuple[ToolOutcome, ActionDecision]:
         """What the plugin finds the waiting call would act on, through `policy` like any
         call: its hidden tool `name`, given the same arguments (M3-06). It reads for the
         call it serves, so it is decided as that call is, with the household's cells: a
         guest given the lists by a parent may clear one. A cell that asks a parent's
         approval resolves nothing (the general sentence), so that the approval is asked
         for the call itself, after its yes. Anything else but `done` is a failure:
-        nothing waits, and nothing ran."""
+        nothing waits, and nothing ran. With `policy`'s decision on the reading, which
+        tells a permission withdrawn from a list gone."""
         resolver = self._tools[name.replace(".", "_")]
         reading = ToolCall(
             conversation_id=call.conversation_id,
@@ -776,13 +784,13 @@ class ToolRegistry:
         )
         decision = self._decided(reading, resolver, call.lang)
         if decision.decision is Decision.NEEDS_APPROVAL:
-            return APPROVAL_FIRST
+            return APPROVAL_FIRST, decision
         outcome = await self._answer(reading, decision, call.lang)
         if outcome.status is ToolStatus.DONE and outcome.data:
-            return outcome
+            return outcome, decision
         if outcome.status is ToolStatus.DONE:  # found nothing to say: nothing to confirm
-            return _failed("resolved nothing", t("tool.failed", call.lang))
-        return replace(outcome, status=ToolStatus.FAILED, denied=False)
+            return _failed("resolved nothing", t("tool.failed", call.lang)), decision
+        return replace(outcome, status=ToolStatus.FAILED, denied=False), decision
 
     async def _answer(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
         """The outcome of `call` given `decision`: run when allowed, else why not."""

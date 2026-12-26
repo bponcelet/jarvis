@@ -509,3 +509,35 @@ async def test_a_yes_after_the_cell_changed_is_refused_with_that_reason() -> Non
     refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
     assert "permission changed" in refused["reason"] and cleared == []
     assert refused["reason"].endswith("; yes heard")
+
+
+async def test_a_yes_after_the_permission_was_withdrawn_is_logged_with_that_reason() -> None:
+    # Fifth review of M3-06 PR 3: the resolver denied at the yes is a permission change,
+    # not a change of what the call acts on.
+    from .test_action_log import Recorder
+
+    roles: dict[str, Role] = {"prf_a": "adult"}
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, _ = resolving(found, Policy(roles=roles))
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools, profile_id="prf_a")
+    roles["prf_a"] = "guest"  # a parent changed it before the yes
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
+    assert "permission changed" in refused["reason"] and cleared == []
+    assert outcome.status is ToolStatus.FAILED and outcome.speech == t("tool.denied", "fr")
+
+
+async def test_a_call_whose_resolution_failed_closes_its_log_line() -> None:
+    # A "needs_confirmation" line with nothing after it would read as a yes never given.
+    from .test_action_log import Recorder
+
+    missing = ToolOutcome(ToolStatus.FAILED, "no such list", speech="Pas de liste bidule.")
+    tools, _, _ = resolving(missing)
+    recorder = Recorder()
+    tools._log = recorder
+    await tools.run(request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None)
+    lines = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"]
+    assert [ln["decision"] for ln in lines] == ["needs_confirmation", "denied"]
+    assert lines[-1]["reason"] == "not held: no such list"

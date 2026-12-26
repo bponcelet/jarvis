@@ -598,3 +598,60 @@ async def test_after_a_no_to_the_restatement_a_removal_still_runs(home: Home) ->
     current = home.turn(llm, conversation)
     await said(current, "Non, enlève juste le lait.")
     assert await home.items() == ["pain"]
+
+
+EGGS = ToolCallRequest(id="c1", name="list_add", arguments={"list": "courses", "item": "oeufs"})
+
+
+async def test_a_memory_claimed_beside_a_timer_is_told_not_saved(home: Home) -> None:
+    # Fifth review of M3-06 PR 3: the timer runs, and the person learns the fact was not
+    # kept; an allergy believed stored is worse than a dropped timer.
+    llm = ScriptedLLM(
+        text("AUCUN"),  # the fast path finds no fact of its own
+        said_then("C'est noté, Camille est allergique aux noix.", PASTA),
+    )
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(current, "Retiens que Camille est allergique aux noix, et surveille les pâtes.")
+    )
+    assert t("memory.not_saved", "fr") in spoken and home.memory.all() == []
+    assert [timer.label for timer in home.timers.every(None)] == ["pâtes"]
+
+
+async def test_a_reminder_claimed_beside_an_item_added_is_told_not_set(home: Home) -> None:
+    llm = ScriptedLLM(said_then("Je vous préviendrai dans cinq minutes.", EGGS))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Il nous faut des oeufs, et fais-moi signe plus tard."))
+    assert len(llm.requests) == 1 and await home.items() == ["oeufs"]
+    assert t("timer.not_started", "fr") in spoken
+
+
+async def test_a_clear_claimed_beside_an_item_added_is_told_not_done(home: Home) -> None:
+    await home.add("lait")
+    llm = ScriptedLLM(said_then("J'ai vidé la liste de courses et ajouté des oeufs.", EGGS))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Vide la liste de courses, il nous faut des oeufs."))
+    assert len(llm.requests) == 1 and await home.items() == ["lait", "oeufs"]
+    assert spoken.strip().endswith(t("list.not_cleared", "fr"))
+
+
+@pytest.mark.parametrize(
+    ("lang", "question", "answer"),
+    [
+        (
+            "en",
+            "Delete everything you know about my cat.",
+            "I've deleted everything about your cat.",
+        ),
+        ("fr", "Efface tout ce que tu sais sur mon chat.", "C'est effacé, tout a été oublié."),
+    ],
+)
+async def test_erasing_memories_said_done_gets_the_memory_s_message(
+    home: Home, lang: str, question: str, answer: str
+) -> None:
+    # Fifth review of M3-06 PR 3: broad list phrases ("efface tout") come after memory.
+    llm = ScriptedLLM(text(answer))
+    current = home.turn(llm)
+    spoken = "".join([piece async for piece in current.reply(question, lang)])
+    assert t("list.not_cleared", lang) not in spoken
+    assert t("memory.not_forgotten", lang) in spoken
