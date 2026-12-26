@@ -409,8 +409,8 @@ async def test_a_timer_nobody_stops_is_not_told_again(tmp_path: Path) -> None:
         await stopped(services)
 
 
-# Data rights (M2-03, M2-06): alarms keep their owner; erasure covers the person's own and
-# those without an owner (everything, until voices are recognised in M3).
+# Data rights (M2-03, M2-06): alarms keep their owner; erasure covers the person's own,
+# and those without an owner stay the household's (M3-06).
 
 
 async def test_erasure_keeps_another_person_s_alarms_in_the_file(tmp_path: Path) -> None:
@@ -437,4 +437,4 @@ async def test_export_and_erase_cover_a_person_s_alarms_and_timers(alarms: Alarm
     assert kinds == [("alarm", None), ("timer", "pâtes")]  # not the child's alarm
     await alarms.tools["timer.erase"]({"profile_id": "p_parent"}, context())
     assert alarms.moments() == [datetime(2026, 12, 9, 6, 0, tzinfo=BRUSSELS)]
-    assert alarms.timers.every() == []
+    assert [timer.label for timer in alarms.timers.every()] == ["pâtes"]  # no owner: kept

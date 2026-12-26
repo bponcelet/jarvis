@@ -97,6 +97,13 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             named = store.create(name, list_key(name))
         entries = store.entries(named.id)
         same = [entry for entry in entries if entry.key == key(text)]
+        # Asked for by another recognised member: the household's, so that erasing one of
+        # them does not take it from the other (M3-06). Erased meanwhile (its list may have
+        # gone with it): added anew, as if asked again.
+        author = same[0].added_by if same else None
+        shared_by = context.profile_id if author not in (None, context.profile_id) else None
+        if same and shared_by is not None and not store.share(same[0].id):
+            return await list_add(arguments, context)
         if same:
             said = t("list.already", lang, list=named.name, item=same[0].text)
             return ToolOutcome(ToolStatus.DONE, "already on the list", speech=said)
@@ -204,8 +211,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, "list cleared", speech=said)
 
     async def list_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        """The person's data (spec, section 6): the items they added. Until voices are
-        recognised (M3), an item has no known author and belongs to everyone's export."""
+        """The person's data (spec, section 6): the items they added, and those without a
+        known author (added before anyone was recognised): the household's, which every
+        member's export shows (M3-06)."""
         args = _Person.model_validate(arguments)
         names = {named.id: named.name for named in store.lists()}
         items = [
@@ -221,10 +229,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 
     async def list_erase(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         """Erasure (spec, section 6): irreversible, so `policy` asks for a confirmation
-        first. The same items as the export; a list left empty goes too."""
+        first. The items the person added; those without an author stay the household's
+        (M3-06). A list left empty goes too."""
         args = _Person.model_validate(arguments)
         erased = store.erase(args.profile_id)
-        return ToolOutcome(ToolStatus.DONE, f"{erased} items erased")
+        return ToolOutcome(ToolStatus.DONE, f"{erased} items erased", {"erased": erased})
 
     return {
         "list.add": list_add,
@@ -481,10 +490,18 @@ class ListStore:
         )
         return [Entry(*row) for row in rows]
 
+    def share(self, item_id: int) -> bool:
+        """Make an item the household's (no author); False if it is gone (erased)."""
+        with self._db:
+            cursor = self._db.execute(
+                "UPDATE list_item SET added_by = NULL WHERE id = ?", (item_id,)
+            )
+        return cursor.rowcount > 0
+
     def erase(self, profile_id: str) -> int:
         with self._db:
             erased = self._db.execute(
-                "DELETE FROM list_item WHERE added_by = ? OR added_by IS NULL", (profile_id,)
+                "DELETE FROM list_item WHERE added_by = ?", (profile_id,)
             ).rowcount
             self._db.execute(
                 "DELETE FROM list WHERE id NOT IN (SELECT DISTINCT list_id FROM list_item)"

@@ -5,10 +5,11 @@ The stores are the household database, the turn log, the trial log, the memory a
 plugin's own file (ADR 0018). Erasing spans them all and cannot be atomic: each store's
 result is reported, and running it again finishes what was left.
 
-Erasing a plugin's data goes through its hidden `erase` tool, which is irreversible: it
-needs the confirmation grant of M3-06. Until then the person's plugin data is only
-reported, and the profile stays as a tombstone (its id, no name) so that M3-06 can
-finish the erasure.
+Erasing a plugin's data goes through its hidden `erase` tool, which is irreversible: the
+command's own "y/N" is its confirmation grant (M3-06). Each tool erases the person's own
+records; those without an owner stay the household's. While a plugin's erasure is not
+done (not running, failed, or no erase tool for the person's records), the profile stays
+as a tombstone (its id, no name) so that running the command again finishes it.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.events import ToolStatus
 
-Status = Literal["done", "failed", "waiting"]
+Status = Literal["done", "failed"]
 
 
 @dataclass(frozen=True)
@@ -92,8 +93,9 @@ async def export(profile: Profile, stores: Stores, *, lang: str) -> tuple[dict[s
     return data, report
 
 
-async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
-    """Erase the person everywhere this ticket can; report the rest."""
+async def erase(profile: Profile, stores: Stores, *, lang: str, yes_from: str) -> Report:
+    """Erase the person everywhere; report what could not be erased. `yes_from`: who
+    said yes to it, the grant of each plugin's irreversible erase tool."""
     report = Report()
     left: list[str] = []
     steps: list[tuple[str, Callable[[], int]]] = [
@@ -111,28 +113,47 @@ async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
         # Unknown: keep the id, so that the erasure can be finished.
         left.append("plugins")
         report.results.append(StoreResult("plugins", "failed", detail="they did not load"))
-    for plugin_id, outcome in await _plugin_exports(profile, stores, lang=lang):
-        if outcome is None or outcome.status is not ToolStatus.DONE:
-            # Unknown: keep the id, so that the erasure can be finished.
-            left.append(plugin_id)
-            report.results.append(
-                StoreResult(f"plugin {plugin_id}", "failed", detail="could not be read")
-            )
-        elif owned := _owned(outcome.data, profile.id):
-            # Only the person's own records: the household's (no owner) stay theirs.
-            left.append(plugin_id)
-            report.results.append(
-                StoreResult(
-                    f"plugin {plugin_id}", "waiting", owned, "erased with the confirmation of M3-06"
-                )
-            )
-        else:
-            report.results.append(StoreResult(f"plugin {plugin_id}", "done", 0))
+    for result in await _plugin_erasures(profile, stores, lang=lang, yes_from=yes_from):
+        report.results.append(result)
+        if result.status != "done":
+            left.append(result.store)  # unknown or still there: keep the id
     household = _attempt(
         "household", lambda: stores.household.erase(profile.id, tombstone=bool(left))
     )
     report.results.insert(0, household)
     return report
+
+
+async def _plugin_erasures(
+    profile: Profile, stores: Stores, *, lang: str, yes_from: str
+) -> list[StoreResult]:
+    """Each plugin's erasure, through its erase tool; a plugin without one is read, and
+    holding the person's own records, reported as not erased."""
+    if stores.plugins is None:
+        return []
+    erasers = stores.plugins.erase_tools()
+    results = []
+    for plugin_id in sorted({*stores.plugins.export_tools(), *erasers}):
+        store = f"plugin {plugin_id}"
+        if plugin_id in erasers:
+            outcome = await stores.plugins.erase(
+                plugin_id, profile.id, lang=lang, yes_from=yes_from
+            )
+            if outcome is None or outcome.status is not ToolStatus.DONE:
+                detail = outcome.summary if outcome is not None else "did not start"
+                results.append(StoreResult(store, "failed", detail=detail))
+            else:
+                erased = (outcome.data or {}).get("erased")
+                results.append(StoreResult(store, "done", erased if isinstance(erased, int) else 0))
+            continue
+        exported = await stores.plugins.export(plugin_id, profile.id, lang=lang)
+        if exported is None or exported.status is not ToolStatus.DONE:
+            results.append(StoreResult(store, "failed", detail="could not be read"))
+        elif owned := _owned(exported.data, profile.id):
+            results.append(StoreResult(store, "failed", owned, "no erase tool"))
+        else:
+            results.append(StoreResult(store, "done", 0))
+    return results
 
 
 async def _plugin_exports(profile: Profile, stores: Stores, *, lang: str) -> list[tuple[str, Any]]:

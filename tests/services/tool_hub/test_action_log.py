@@ -303,3 +303,134 @@ async def test_the_model_calling_a_hidden_tool_is_logged_denied() -> None:
     assert [(line["tool"], line["decision"]) for line in recorder.lines] == [
         ("timer.stop", "denied")
     ]
+
+
+def erasing(recorder: Recorder, **policy: Any) -> ToolRegistry:
+    config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
+    return ToolRegistry.load(
+        PluginServices(config=config),
+        without=("memory", "weather", "web_search"),
+        in_process=True,
+        action_log=recorder,
+        policy=Policy(**policy),
+    )
+
+
+async def test_each_plugin_s_erase_tool_is_known() -> None:
+    tools = erasing(Recorder())
+    try:
+        assert tools.erase_tools() == {
+            "lists": "list_erase",
+            "reminders": "reminder_erase",
+            "time_and_timers": "timer_erase",
+        }
+    finally:
+        await tools.aclose()
+
+
+async def test_an_erasure_runs_on_the_keyboard_s_yes_and_both_decisions_are_logged() -> None:
+    # M3-06: `jarvis profile erase` asked "y/N" first; that yes is the confirmation grant.
+    recorder = Recorder()
+    tools = erasing(recorder)
+    try:
+        outcome = await tools.erase("lists", "prf_one", lang="fr", yes_from=KEYBOARD)
+    finally:
+        await tools.aclose()
+    assert outcome is not None and outcome.status is ToolStatus.DONE
+    assert outcome.data == {"erased": 0}
+    decided = [line for line in recorder.lines if line["kind"] == "decided"]
+    assert [line["decision"] for line in decided] == ["needs_confirmation", "allowed"]
+    assert decided[1]["reason"].endswith(f"; yes from {KEYBOARD}")
+    assert {line["profile_id"] for line in recorder.lines} == {KEYBOARD}
+    assert recorder.lines[-1]["kind"] == "started" and recorder.lines[-1]["status"] == "done"
+
+
+@pytest.mark.parametrize("fail", [frozenset({"decided"}), frozenset({"started"})])
+async def test_an_erasure_does_not_run_without_its_log_line(fail: frozenset[str]) -> None:
+    # Review of M3-06 PR 1: stop and export run without the log; an irreversible erasure
+    # does not, and the command can be run again once the log works.
+    recorder = Recorder()
+    tools = erasing(recorder, roles={"prf_one": "adult"})
+    try:
+        _, done = await tools.run(
+            ToolCallRequest(
+                id="c1", name="list_add", arguments={"list": "courses", "item": "lait"}
+            ),
+            conversation_id="c",
+            profile_id="prf_one",
+            lang="fr",
+            role="adult",
+        )
+        assert done.status is ToolStatus.DONE
+        recorder.lines.clear()
+        recorder.fail = fail  # from the erasure on
+        outcome = await tools.erase("lists", "prf_one", lang="fr", yes_from=KEYBOARD)
+        recorder.fail = frozenset()
+        lines = list(recorder.lines)  # the erasure's, not the export's below
+        exported = await tools.export("lists", "prf_one", lang="fr")
+    finally:
+        await tools.aclose()
+    assert exported is not None
+    added = [item for items in exported.data.values() for item in _items(items)]
+    assert outcome is not None and outcome.status is ToolStatus.FAILED
+    assert not any(line["kind"] == "started" for line in lines)
+    assert "lait" in added  # nothing erased: the person's item is still there
+
+
+async def test_a_plugin_without_an_erase_tool_has_no_erasure() -> None:
+    tools = erasing(Recorder())
+    try:
+        assert await tools.erase("weather", "prf_one", lang="fr", yes_from=KEYBOARD) is None
+    finally:
+        await tools.aclose()
+
+
+@pytest.mark.parametrize(
+    ("plugin_id", "tool", "arguments"),
+    [
+        ("lists", "list_add", {"list": "courses", "item": "lait"}),
+        ("time_and_timers", "timer_start", {"label": "riz", "minutes": 5}),
+        ("reminders", "reminder_set", {"text": "appeler le garage", "minutes": 60}),
+    ],
+)
+async def test_each_plugin_erases_what_the_person_added_on_the_keyboard_s_yes(
+    plugin_id: str, tool: str, arguments: dict[str, Any]
+) -> None:
+    # The ticket's "a test per plugin": data added by a member, erased through `policy`.
+    tools = erasing(Recorder(), roles={"prf_one": "adult"})
+    try:
+        _, added = await tools.run(
+            ToolCallRequest(id="c1", name=tool, arguments=arguments),
+            conversation_id="c",
+            profile_id="prf_one",
+            lang="fr",
+            role="adult",
+        )
+        assert added.status is ToolStatus.DONE
+        outcome = await tools.erase(plugin_id, "prf_one", lang="fr", yes_from=KEYBOARD)
+        assert outcome is not None and outcome.data == {"erased": 1}
+        exported = await tools.export(plugin_id, "prf_one", lang="fr")
+        assert exported is not None and not any(exported.data.values())
+    finally:
+        await tools.aclose()
+
+
+def _items(value: Any) -> list[str]:
+    """The item texts in a list export, whatever its nesting."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for v in value.values() for text in _items(v)]
+    if isinstance(value, list):
+        return [text for v in value for text in _items(v)]
+    return []
+
+
+async def test_an_erasure_names_who_said_yes() -> None:
+    # Review of M3-06 PR 3b: the caller must say whose yes it is; there is no default.
+    tools = erasing(Recorder())
+    try:
+        with pytest.raises(TypeError, match="yes_from"):
+            await tools.erase("lists", "prf_one", lang="fr")  # type: ignore[call-arg]
+    finally:
+        await tools.aclose()
