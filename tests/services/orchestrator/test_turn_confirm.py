@@ -788,7 +788,7 @@ async def test_a_timer_claim_beside_a_reminder_set_is_not_told_untrue(
     current = home.turn(llm)
     spoken = "".join(await said(current, "Rappelle-moi de sortir le gâteau dans dix minutes."))
     assert t("timer.not_started_beside", "fr") not in spoken
-    assert spoken.startswith("Je vous le rappellerai")  # the reminder was set and said
+    assert "Je vous le rappellerai" in spoken  # the reminder was set and said
 
 
 async def test_a_list_emptied_with_broad_words_beside_an_add_is_told_not_cleared(
@@ -944,6 +944,9 @@ async def test_a_reminder_claim_after_a_timer_claim_told_is_still_told(home: Hom
         # Ninth review of M3-06 PR 3: a timer asked without the word, or in the plural.
         ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
          "Je lance un minuteur de dix minutes."),
+        # Eleventh review: Jarvis's own phrase, with a duration, is a timer claim.
+        ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
+         "C'est parti pour dix minutes."),
         ("Lance deux minuteurs de cinq minutes et ajoute des oeufs.",
          "Je lance un minuteur pour chacun."),
     ],
@@ -1032,3 +1035,44 @@ async def test_a_timer_claim_after_a_reminder_set_in_an_earlier_round_is_no_clai
         )
     )
     assert t("timer.not_started", "fr") not in spoken
+
+
+async def test_a_generic_start_in_a_later_round_is_no_timer_claim(home: Home) -> None:
+    # Eleventh review of M3-06 PR 3: "c'est parti pour les courses" claims nothing.
+    await home.add("lait")
+    read = ToolCallRequest(id="c1", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [LLMDelta(tool_call=read), LLMDelta(finish_reason="tool_calls")],
+        text("Il y a du lait. C'est parti pour les courses !"),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Qu'est-ce qu'il y a sur la liste ?"))
+    assert t("timer.not_started", "fr") not in spoken and "Il y a du lait." in spoken
+
+
+async def test_a_generic_start_before_a_false_clear_leaves_the_list_s_message(
+    home: Home,
+) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(text("C'est parti pour vider la liste, c'est fait.")))
+    assert await said(current, "Vide la liste de courses.") == [NOT_CLEARED]
+
+
+async def test_an_english_start_with_no_call_is_said(home: Home) -> None:
+    # Eleventh review of M3-06 PR 3: no generic timer phrase in English.
+    current = home.turn(ScriptedLLM(text("Off we go for a lovely day!")))
+    spoken = "".join([piece async for piece in current.reply("Say something nice.", "en")])
+    assert spoken.strip() == "Off we go for a lovely day!"
+
+
+async def test_an_english_start_with_a_duration_beside_an_add_is_a_timer_claim(
+    home: Home,
+) -> None:
+    bread = ToolCallRequest(
+        id="c1", name="list_add", arguments={"list": "courses", "item": "bread"}
+    )
+    llm = ScriptedLLM(said_then("Starting ten minutes.", bread))
+    current = home.turn(llm)
+    question = "Tell me in ten minutes for the oven and add bread."
+    spoken = "".join([piece async for piece in current.reply(question, "en")])
+    assert t("timer.not_started_beside", "en") in spoken

@@ -48,6 +48,7 @@ from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.grammar import match as fast_match
+from jarvis.services.fast_intents.grammar import parse_duration
 from jarvis.services.fast_intents.remember import (
     REMEMBER_TOOL,
     asks_to_remember,
@@ -199,8 +200,12 @@ class _Claim:
     # "minuteur lancé" beside a reminder is false when a timer was asked (M3-06).
     true_unless_named: tuple[str, ...] = ()
     # Told beside other calls whatever the request's words ("minuteur lancé" beside a list
-    # add, after "préviens-moi dans dix minutes").
+    # add, after "préviens-moi dans dix minutes"); and, in a later round, true by its own
+    # tools only, `true_unless_named` aside ("minuteur lancé" after a reminder, M2-07).
     always_told: bool = False
+    # Words said for anything ("c'est parti pour"): a claim only when the request names
+    # the action, or a duration follows them ("c'est parti pour dix minutes", M3-06).
+    generic: bool = False
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -224,6 +229,7 @@ _CLAIMS = (
         offers="timer.offer_words",
         names="timer.asked_words",
         true_unless_named=(REMINDER_TOOL,),
+        generic=True,
     ),
     # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
     # reminder is still false (review of M2-07).
@@ -295,6 +301,20 @@ class _Claimed:
     instead: str
     beside: str  # the same claim's message beside other calls, told once a turn
     matches: tuple[_Match, ...]
+
+
+def _duration_after(sentence: str, key: str, lang: str) -> bool:
+    """Whether a phrase of `key` in `sentence` is followed by a duration: "C'est parti pour
+    dix minutes", the shape of Jarvis's own `timer.started`."""
+    said = sentence.lower()
+    for phrase in (p.strip().lower() for p in t(key, lang).split("|")):
+        at = said.find(phrase) if phrase else -1
+        if at < 0:
+            continue
+        rest = re.findall(r"[\w']+", said[at + len(phrase) :])
+        if any(parse_duration(rest[:n], lang) is not None for n in range(min(len(rest), 6), 0, -1)):
+            return True
+    return False
 
 
 def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
@@ -688,6 +708,8 @@ class Turn:
                 lang,
                 outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
             )
+            if claim.generic and not (asked_for or _duration_after(sentence, claim.words, lang)):
+                continue  # "C'est parti pour les courses !"
             # Each claim by its own tools: "je règle votre réveil" stays false after a
             # listing that makes "je vous réveillerai" true (M2-08).
             tools = {claim.tool, *claim.true_after}
@@ -722,7 +744,9 @@ class Turn:
                 continue
             # Told beside other calls only when the request asks for it, or `always_told`:
             # "Je note : je vous rappellerai" after "rappelle-moi…" is about the timer.
-            requested = followed or claim.names is None or claim.always_told or asked_for
+            requested = (
+                followed or claim.names is None or claim.always_told or claim.generic or asked_for
+            )
             beside = claim.beside or f"{claim.instead}_beside"
             matches.append(_Match(beside, frozenset(tools), told=specific and requested))
             if first is None or (specific and not first[2]):

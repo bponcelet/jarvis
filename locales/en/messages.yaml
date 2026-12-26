@@ -82,8 +82,9 @@ timer.missed_unnamed: "A timer ended while I was unavailable, more than ten minu
 timer.generic_labels: "timer|countdown|stopwatch"
 # Model phrases claiming a timer was started: without a timer started in the turn, they are not said.
 timer.claim_words: "timer started|timer is set|timer's set|i've started the timer|i have started the timer|i've started a timer|i've set a timer|i have set a timer|starting the timer|starting a timer"
-# A start said for anything, a timer claim only when the request names a timer (M3-06).
-timer.claim_generic_words: "off we go for"
+# A start said for anything, a timer claim only when the request names a timer or a
+# duration follows (M3-06): "Starting ten minutes.", as timer.started says.
+timer.claim_generic_words: "starting"
 # Offers, not claims: questions only. M1-15.
 timer.offer_words: "how about starting a timer|how about starting the timer|what about starting a timer|what about starting the timer|suggest starting a timer|suggest starting the timer"
 # Requests that name a timer: a timer claim beside a reminder is then false (M3-06).
