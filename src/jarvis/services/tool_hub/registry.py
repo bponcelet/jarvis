@@ -121,7 +121,7 @@ class ToolRegistry:
         self._halting: set[asyncio.Task[ToolOutcome]] = set()
         # The calls halts denied, for a late yes (the last `MAX_AWAITING`), and how many
         # halts there were: a turn tells from it that everything stopped during its round.
-        self._stopped: dict[str, ToolCall] = {}
+        self._stopped: dict[str, _Held] = {}
         self._halts = 0
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
@@ -550,7 +550,8 @@ class ToolRegistry:
         if held is not None and time.monotonic() >= held.until:
             held = None
         tool = None if held is None else self._tools.get(held.call.tool.replace(".", "_"))
-        stopped = self._stopped.pop(call_id, None) if held is None else None
+        late = self._stopped.pop(call_id, None) if held is None else None
+        stopped = None if late is None else late.call
         stopped_tool = None if stopped is None else self._tools.get(stopped.tool.replace(".", "_"))
         if stopped is not None and stopped_tool is not None:
             heard = f"yes from {given_by}" if given_by else "yes heard"
@@ -611,7 +612,7 @@ class ToolRegistry:
         self._drop_expired()  # a call whose time is up was not waiting any more
         denied = []
         for call_id, held in list(self._awaiting.items()):
-            self._stopped[call_id] = held.call
+            self._stopped[call_id] = held
             while len(self._stopped) > MAX_AWAITING:
                 del self._stopped[next(iter(self._stopped))]
             tool = self._tools.get(held.call.tool.replace(".", "_"))
@@ -670,8 +671,9 @@ class ToolRegistry:
     def _drop_expired(self) -> None:
         """Forget the calls whose time for a yes is up: their arguments are not kept."""
         now = time.monotonic()
-        for call_id in [key for key, held in self._awaiting.items() if held.until <= now]:
-            del self._awaiting[call_id]
+        for kept in (self._awaiting, self._stopped):
+            for call_id in [key for key, held in kept.items() if held.until <= now]:
+                del kept[call_id]
 
     def restatement(self, call: ToolCall, lang: str) -> str:
         """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
@@ -871,6 +873,7 @@ class ToolRegistry:
             decision.reason,
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
+        halts = self._halts
         outcome = await self._answer(call, decision, lang)
         values: Mapping[str, Any] | None = None
         if outcome.awaiting is not None and tool.manifest.resolve is not None:
@@ -878,13 +881,19 @@ class ToolRegistry:
             if resolved.summary == STOPPED_RUNNING:
                 # Its reading was cut: the call itself never ran. The summary stays, so
                 # that the turn stops its round; the sentence says nothing was done.
-                resolved = replace(resolved, speech=t("confirm.not_done", lang))
+                resolved = replace(
+                    resolved, status=ToolStatus.FAILED, speech=t("confirm.not_done", lang)
+                )
             if resolved.status is not ToolStatus.DONE:
                 # Nothing to act on ("no such list"): said at once, nothing waits, and
                 # the log line of its "needs_confirmation" is closed.
                 self._refused(call, tool, "not held", f": {resolved.summary}")
                 return tool.manifest, resolved
             values = None if resolved is APPROVAL_FIRST else resolved.data
+        if outcome.awaiting is not None and self._halts != halts:
+            # Everything stopped while it was read: never held, nor restated after.
+            self._refused(call, tool, STOPPED)
+            return tool.manifest, _failed(STOPPED, t("confirm.not_done", lang))
         if outcome.awaiting is not None:
             self._drop_expired()
             hold = HOLD_S if HOLD_S is not None else self._policy.grant_ttl_s

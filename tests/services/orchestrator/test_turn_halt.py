@@ -58,7 +58,7 @@ async def test_after_a_call_cut_by_stop_everything_the_round_stops() -> None:
     spoken = "".join(await said(current, "Range et ajoute du lait."))
     assert added == []  # made after the halt, never run
     assert len(llm.requests) == 1  # the model does not get to say "c'est fait"
-    assert spoken.strip() == t("tool.interrupted", "fr")
+    assert spoken.split() == f"{t('tool.interrupted', 'fr')} {t('tool.stopped_rest', 'fr')}".split()
     assert '"status": "failed"' in current.trace[-1].content  # the add: not done
 
 
@@ -92,5 +92,37 @@ async def test_a_halt_during_the_round_stops_it_even_if_no_call_was_cut() -> Non
     llm = ScriptedLLM(round_of("pantry_slow", "pantry_add"), text("C'est fait."))
     current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
     spoken = "".join(await said(current, "Range et ajoute du lait."))
-    assert added == [] and len(llm.requests) == 1
-    assert spoken.strip() == t("tool.done", "fr")
+    assert added == [] and len(llm.requests) == 1  # not "c'est fait" alone: the milk
+    assert spoken.split() == f"{t('tool.done', 'fr')} {t('tool.stopped_rest', 'fr')}".split()
+
+
+async def test_a_halt_between_two_model_rounds_stops_the_next_round() -> None:
+    # The first round reads; everything stops while the model writes the second.
+    added: list[dict[str, Any]] = []
+
+    async def read(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.DONE, "2 items", {"items": ["pain"]})
+
+    async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        added.append(arguments)
+        return ToolOutcome(ToolStatus.DONE, "added")
+
+    parameters = MANIFEST["tools"][0]["parameters"]
+    reading = {"name": "pantry.read", "description": "Read.", "category": "lists",
+               "side_effect": "none", "parameters": parameters}  # fmt: skip
+    adding = {**reading, "name": "pantry.add", "side_effect": "reversible"}
+    manifest = PluginManifest.model_validate({**MANIFEST, "tools": [reading, adding]})
+    tools = ToolRegistry(Policy(), [(manifest, {"pantry.read": read, "pantry.add": add})])
+
+    class Halting(ScriptedLLM):
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> Any:
+            if self.requests:  # the second round: the halt comes as it is written
+                await tools.halt(lang="fr")
+            async for delta in super().stream_chat(*args, **kwargs):
+                yield delta
+
+    llm = Halting(round_of("pantry_read"), round_of("pantry_add"), text("C'est fait."))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Lis la liste et ajoute ce qui manque."))
+    assert added == [] and len(llm.requests) == 2
+    assert t("tool.stopped_rest", "fr") in spoken and "C'est fait" not in spoken

@@ -258,10 +258,8 @@ class Policy:
             steps.append("approval")
         grant_ids = []
         for step in steps:
-            grant = self._held(call, step)
+            grant = self._held(call, step, waiting=True)
             if grant is None:
-                with self._granting:
-                    _bounded_add(self._waiting, call.id)
                 waiting = (
                     Decision.NEEDS_CONFIRMATION
                     if step == "confirmation"
@@ -353,10 +351,15 @@ class Policy:
                 del self._grants[grant_id]
         return True
 
-    def _held(self, call: ToolCall, step: Step) -> Grant | None:
+    def _held(self, call: ToolCall, step: Step, *, waiting: bool = False) -> Grant | None:
+        """The grant for `call`'s `step`, if any; else, with `waiting`, the call is noted as
+        waiting for one, under the same lock, so that no halt slips in between."""
         now = self._clock()
         with self._granting:
-            return next((g for g in self._grants.values() if g.holds_for(call, step, now)), None)
+            grant = next((g for g in self._grants.values() if g.holds_for(call, step, now)), None)
+            if grant is None and waiting:
+                _bounded_add(self._waiting, call.id)
+            return grant
 
     def offers(self, tool: ToolManifest) -> bool:
         """Whether the model may be offered `tool`, whoever speaks: when some role, or a

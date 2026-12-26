@@ -328,3 +328,63 @@ async def test_the_calls_halts_denied_are_kept_for_a_late_yes_within_a_bound() -
             )
         await pantry.tools.halt(lang="fr")
     assert len(pantry.tools._stopped) == registry_module.MAX_AWAITING
+
+
+async def test_a_call_whose_reading_ends_after_a_halt_is_not_held() -> None:
+    # The halt lands while the list is found, which ends anyway: nothing waits for a yes.
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        raise AssertionError("never run")
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        with contextlib.suppress(asyncio.CancelledError):
+            await tools.halt(lang="fr")  # as if from elsewhere: this read is not cut
+        return found
+
+    recorder = Recorder()
+    manifest = PluginManifest.model_validate(RESOLVED)
+    handlers = {"pantry.clear": clear, "pantry.find": find}
+    tools = ToolRegistry(Policy(), [(manifest, handlers)], action_log=recorder)
+    request = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
+    _, outcome = await tools.run(
+        request, conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.awaiting is None and outcome.status is ToolStatus.FAILED
+    assert outcome.summary == "stopped: stop everything" and tools._awaiting == {}
+    assert recorder.lines[-1]["reason"].startswith("stopped: stop everything")
+
+
+async def test_a_cut_reading_is_answered_failed() -> None:
+    later: list[asyncio.Task[Halted]] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        raise AssertionError("never run")
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        later.append(asyncio.ensure_future(tools.halt(lang="fr")))
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    manifest = PluginManifest.model_validate(RESOLVED)
+    tools = ToolRegistry(Policy(), [(manifest, {"pantry.clear": clear, "pantry.find": find})])
+    request = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
+    _, outcome = await tools.run(
+        request, conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.status is ToolStatus.FAILED  # never ran: not "unverified"
+
+
+async def test_a_stopped_call_is_forgotten_once_its_time_for_a_yes_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Its arguments are not kept past the time a yes could come (as `_awaiting`).
+    pantry = Pantry()
+    held = await pantry.run("pantry_clear")
+    assert held.awaiting is not None
+    await pantry.tools.halt(lang="fr")
+    assert list(pantry.tools._stopped) == [held.awaiting.id]
+    with monkeypatch.context() as later:
+        later.setattr(registry_module.time, "monotonic", lambda: 10.0**12)
+        pantry.tools._drop_expired()
+    assert pantry.tools._stopped == {}

@@ -441,6 +441,9 @@ class Turn:
             specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
         told: set[str] = set()  # the claims told untrue this turn, never twice
+        # A halt during the turn (a round, or the model writing the next) stops it, a
+        # call cut or not (M3-07).
+        halts = self._registry.halts if self._registry is not None else 0
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
             round_text: list[str] = []
@@ -550,7 +553,6 @@ class Turn:
             )
             trace = [ChatMessage(role="assistant", content="", tool_calls=tuple(requests))]
             ran: list[tuple[ToolManifest | None, ToolOutcome]] = []
-            halts = registry.halts  # a halt during the round stops it, call cut or not
             offered_names = {spec.name for spec in offered}
             for request in requests:
                 if request.name not in offered_names:
@@ -593,7 +595,7 @@ class Turn:
                 yield who
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
-            later = read = done = False
+            later = read = done = skipped = False
             stopped = registry.halts != halts
             # No model after: a call done without its own message is said done, once.
             waits = stopped or (self._confirm and any(o.awaiting is not None for _, o in ran))
@@ -603,7 +605,7 @@ class Turn:
                 elif outcome.summary == WAITS_FOR_A_YES:
                     later = True
                 elif outcome.summary == STOPPED:
-                    continue  # not run: the interruption is said for the call cut
+                    skipped = True  # not run: said once, after the rest
                 elif outcome.speech:
                     yield self._say(self._apart(outcome.speech))
                 elif tool is None or tool.side_effect == "none":
@@ -618,6 +620,8 @@ class Turn:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
             for key in untrue:
                 yield self._say(self._apart(t(key, lang)))
+            if skipped:
+                yield self._say(self._apart(t("tool.stopped_rest", lang)))
             if later or (read and self._awaiting is not None):
                 # Not done yet, or data the model would have said: asked again after. A call
                 # done without its own message was done: it is not to be asked again.
