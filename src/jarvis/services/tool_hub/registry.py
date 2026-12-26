@@ -22,6 +22,7 @@ import time
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,7 @@ from jarvis.services.tool_hub.audit import (
     ActionRecorder,
     logged_arguments,
 )
+from jarvis.services.tool_hub.control import CONTROL, HALT, PAUSE_WAIT_MS, PauseKeeper
 from jarvis.services.tool_hub.manifest import (
     PLUGINS_DIR,
     ManifestError,
@@ -100,7 +102,10 @@ class ToolRegistry:
         max_per_turn: int = MAX_TOOLS,
         host: PluginHost | None = None,
         action_log: ActionRecorder | None = None,
+        pause: PauseKeeper | None = None,
     ) -> None:
+        """`pause`: the household's pause; with it, Jarvis's own "stop everything" is
+        built in (M3-07, ADR 0018 amended). Without it (evaluations, commands), not."""
         self._policy = policy
         self._log = action_log  # every decision and execution (M3-05); None in evals
         self.host = host  # the stdio plugins' processes (M2-02)
@@ -123,6 +128,12 @@ class ToolRegistry:
         # halts there were: a turn tells from it that everything stopped during its round.
         self._stopped: dict[str, _Held] = {}
         self._halts = 0
+        # The calls a barge-in cancelled (tool, when, monotonic): the "stop everything"
+        # said after the wake word reports them, as it reports the calls it cuts itself.
+        self._cut: list[tuple[str, float]] = []
+        self._cut_since: float | None = None  # for the next "stop everything" only
+        if pause is not None:
+            plugins = [*plugins, (CONTROL, {HALT: self._halting_handler(pause)})]
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -152,6 +163,7 @@ class ToolRegistry:
         host: PluginHost | None = None,
         in_process: bool | Collection[str] = False,
         action_log: ActionRecorder | None = None,
+        pause: PauseKeeper | None = None,
     ) -> ToolRegistry:
         """The plugins of `directory`, except the ids in `without`.
 
@@ -197,6 +209,7 @@ class ToolRegistry:
             max_per_turn=max_per_turn,
             host=host,
             action_log=action_log,
+            pause=pause,
         )
         sinks.append(registry)
         registry._owns_host = owned
@@ -342,6 +355,67 @@ class ToolRegistry:
             role=role,
         )
         return outcome
+
+    async def stop_everything(
+        self,
+        *,
+        conversation_id: str,
+        lang: str,
+        profile_id: str | None = None,
+        role: Role | None = None,
+        cut_since: float | None = None,
+    ) -> ToolOutcome | None:
+        """ "Stop everything" (M3-07), through `policy` and the action log like any call.
+        Never waits for the speaker: anyone may stop Jarvis. `cut_since` (monotonic):
+        when the words began; the calls a barge-in cancelled since are reported too.
+        None when it is not built in (no `pause`)."""
+        if HALT.replace(".", "_") not in self._tools:
+            return None
+        request = ToolCallRequest(
+            id=f"halt_{uuid.uuid4().hex[:12]}",
+            name=HALT.replace(".", "_"),
+            arguments={"what": "everything"},
+        )
+        self._cut_since = cut_since
+        try:
+            _, outcome = await self._run(
+                request,
+                conversation_id=conversation_id,
+                profile_id=profile_id,
+                lang=lang,
+                role=role,
+            )
+        finally:
+            self._cut_since = None
+        return outcome
+
+    def _halting_handler(self, keeper: PauseKeeper) -> Handler:
+        async def halt(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            now = datetime.now(UTC)
+            keeper.hold_pause(now)  # at once: no initiative from now, written or not
+            halted = await self.halt(lang=context.lang, cut_since=self._cut_since)
+            sentences = [t("halt.done", context.lang)]
+            if len(halted.interrupted) == 1:
+                sentences.append(t("tool.interrupted", context.lang))
+            elif halted.interrupted:
+                count = len(halted.interrupted)
+                sentences.append(t("halt.interrupted_many", context.lang, count=count))
+            data: dict[str, Any] = {
+                "denied": len(halted.denied),
+                "interrupted": len(halted.interrupted),
+            }
+            try:
+                since = keeper.pause(now=now, wait_ms=PAUSE_WAIT_MS)
+            except Exception as exc:  # the database: said, and held until the restart
+                log.warning("stop everything: the pause was not written (%s)", type(exc).__name__)
+                sentences.append(t("halt.not_saved", context.lang))
+                summary = f"halted; the pause holds in memory only ({type(exc).__name__})"
+                return ToolOutcome(ToolStatus.FAILED, summary, data, speech=" ".join(sentences))
+            sentences.append(t("halt.paused", context.lang))
+            data["paused_since"] = since
+            return ToolOutcome(ToolStatus.DONE, "halted and paused", data, " ".join(sentences))
+
+        return halt
 
     def export_tools(self) -> dict[str, str]:
         """Each loaded plugin's hidden tool that exports a person's data (ADR 0018)."""
@@ -599,14 +673,16 @@ class ToolRegistry:
         )
         return tool.manifest, await self._answer(call, decision, lang)
 
-    async def halt(self, *, lang: str) -> Halted:
+    async def halt(self, *, lang: str, cut_since: float | None = None) -> Halted:
         """ "Stop everything" (M3-07): `policy` revokes every grant; the calls waiting for
         their yes become denied, each logged so; the calls running are cancelled, each
         logged `interrupted` and answered `unverified` (AGENTS rule 8: their effect is
         unknown, never said undone). Returns the tools of each kind.
 
-        Called on the registry's event loop. A tool that calls it is not cut itself. `lang`
-        is for the sentence said by the voice path (M3-07, PR 3); unused here."""
+        Called on the registry's event loop. A tool that calls it is not cut itself.
+        `cut_since` (monotonic): the calls a barge-in cancelled since then are reported
+        as interrupted too (the wake word of "arrête tout" cut them). `lang`: unused,
+        kept for the callers."""
         self._policy.halt()
         self._halts += 1
         self._drop_expired()  # a call whose time is up was not waiting any more
@@ -637,6 +713,9 @@ class ToolRegistry:
             for call, task in running
             if (not task.done() or task.cancelled()) and call.tool not in self._resolvers
         ]
+        if cut_since is not None:
+            cut += [tool for tool, at in self._cut if at >= cut_since]
+        self._cut.clear()
         log.info("stop everything: %d denied, %d interrupted", len(denied), len(cut))
         return Halted(denied=denied, interrupted=cut)
 
@@ -749,6 +828,8 @@ class ToolRegistry:
                 self._finished(line, call, tool.manifest, outcome, status=INTERRUPTED)
                 return outcome
             # A barge-in, a key press, or Jarvis stopping: the tool may have acted.
+            if call.tool not in self._resolvers:  # a reading is no action under way
+                self._cut = [*self._cut[-(MAX_AWAITING - 1) :], (call.tool, time.monotonic())]
             cancelled = ToolOutcome(ToolStatus.UNVERIFIED, "cancelled: its effect is unknown")
             self._finished(line, call, tool.manifest, cancelled, status=INTERRUPTED)
             raise

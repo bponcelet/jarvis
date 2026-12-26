@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import sqlite3
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
 from jarvis.services.household import schema
-from jarvis.services.household.action_log import ActionLog
+from jarvis.services.household.action_log import DEFAULT_WAIT_MS, ActionLog
 from jarvis.services.household.database import Migrated, migrate, open_engine
 from jarvis.services.policy.policy import (
     DEFAULT_PERMISSIONS,
@@ -123,12 +124,22 @@ class Household:
             return list(self._voices.values())
 
     @contextlib.contextmanager
-    def _writing(self) -> Iterator[Connection]:
-        """A write transaction that holds the write lock from its start (SQLite)."""
+    def _writing(self, wait_ms: int | None = None) -> Iterator[Connection]:
+        """A write transaction that holds the write lock from its start (SQLite).
+        `wait_ms`: how long to wait for that lock (pysqlite's 5 s by default)."""
         with self.engine.connect() as connection:
-            connection.execution_options(sqlite_begin="IMMEDIATE")
-            with connection.begin():
-                yield connection
+            raw: Any = None
+            if wait_ms is not None and self.engine.dialect.name == "sqlite":
+                raw = connection.connection.dbapi_connection
+                raw.execute(f"PRAGMA busy_timeout={wait_ms}")
+            try:
+                connection.execution_options(sqlite_begin="IMMEDIATE")
+                with connection.begin():
+                    yield connection
+            finally:
+                if raw is not None:  # the pooled connection waits as before
+                    with contextlib.suppress(sqlite3.Error):
+                        raw.execute(f"PRAGMA busy_timeout={DEFAULT_WAIT_MS}")
 
     # Profiles
 
@@ -426,22 +437,30 @@ class Household:
 
     # The pause (M3-07)
 
-    def pause(self, *, now: datetime | None = None) -> str:
+    def hold_pause(self, now: datetime) -> None:
+        """Pause Jarvis's own initiatives in this process at once, before the pause is
+        written ("stop everything" by voice, M3-07): it holds even if the write fails,
+        until `pause` commits, a resume, or the restart."""
+        self._pause.hold(_stamp(now))
+
+    def pause(self, *, now: datetime | None = None, wait_ms: int | None = None) -> str:
         """Pause Jarvis's own initiatives ("stop everything"); returns since when it is
         paused: a second pause keeps the first time. Not logged here: "stop everything"
-        is a tool call, which the registry logs."""
-        with self._writing() as connection:
+        is a tool call, which the registry logs. `wait_ms`: how long to wait for the
+        write lock; raises `SQLAlchemyError` when it cannot be written."""
+        with self._writing(wait_ms) as connection:
             self._ensure_household(connection)
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
             if since is None:
-                since = (now or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds")
+                since = _stamp(now or datetime.now(UTC))
                 connection.execute(
                     update(schema.household)
                     .where(schema.household.c.id == HOUSEHOLD_ID)
                     .values(paused_since=since)
                 )
+        self._pause.release()  # written: the database says it from now on
         self._changed()
         return cast(str, since)
 
@@ -449,6 +468,7 @@ class Household:
         """Lift the pause; returns since when it was paused, None if it was not (nothing
         changed). `logged`: from the keyboard (`jarvis resume`), one line in the change's
         own transaction; by voice the registry logs the call (store docstring of `_log`)."""
+        self._pause.release()
         with self._writing() as connection:
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
@@ -618,9 +638,21 @@ class LivePermissions(_Live[Overrides]):
 
 class LivePause(_Live[str]):
     """Since when Jarvis is paused ("" when it is not). Unreadable, it counts as paused:
-    no initiative while it is unknown whether a parent stopped them (M3-07)."""
+    no initiative while it is unknown whether a parent stopped them (M3-07). A pause
+    held in memory (`hold`, before it is written) counts too."""
 
     unreadable = "the pause is unreadable: Jarvis's own initiatives wait"
+
+    def __init__(self, engine: Engine) -> None:
+        super().__init__(engine)
+        self._held: str | None = None
+
+    def hold(self, since: str) -> None:
+        if self._held is None:
+            self._held = since
+
+    def release(self) -> None:
+        self._held = None
 
     def _load(self, connection: Connection) -> str:
         since = connection.execute(
@@ -630,11 +662,16 @@ class LivePause(_Live[str]):
 
     def paused(self) -> bool:
         since = self._fresh()
-        return since is None or since != ""
+        return self._held is not None or since is None or since != ""
 
     def since(self) -> str | None:
-        """Since when (UTC, ISO 8601); None if not paused, or unreadable."""
-        return self._fresh() or None
+        """Since when (UTC, ISO 8601): written, else held; None if not paused, or
+        unreadable and not held. Check `paused()` first."""
+        return self._fresh() or self._held
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def local_minute(moment: str, timezone: str) -> str:

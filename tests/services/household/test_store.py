@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import pytest
 from sqlalchemy import insert
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from jarvis.services.household import schema
 from jarvis.services.household.store import Household, ProfileError
@@ -388,3 +389,69 @@ def test_this_process_s_own_pause_is_seen_at_once() -> None:
     assert pause.paused() and pause.since() == since
     home.resume(logged=False)
     assert not pause.paused()
+
+
+# "Stop everything" by voice (M3-07 PR 3): the pause holds in memory at once, then is
+# written with a bounded wait; a failed write still holds until the restart.
+
+NOW = datetime(2026, 12, 26, 8, 0, tzinfo=UTC)
+
+
+def test_a_held_pause_counts_before_it_is_written() -> None:
+    home = household()
+    pause = home.pause_state()
+    home.hold_pause(NOW)
+    assert pause.paused() and pause.since() == "2026-12-26T08:00:00+00:00"
+    assert home.paused_since() is None  # not written yet
+
+
+def test_a_written_pause_drops_the_hold_so_a_resume_elsewhere_lifts_it(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    running, _ = Household.open(url)
+    command, _ = Household.open(url)
+    try:
+        pause = running.pause_state()
+        running.hold_pause(NOW)
+        running.pause(now=NOW, wait_ms=100)
+        command.resume(logged=True)  # `jarvis resume`
+        assert not pause.paused()
+    finally:
+        running.close()
+        command.close()
+
+
+def test_a_held_pause_holds_while_the_database_is_unreadable(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    home, _ = Household.open(url)
+    pause = home.pause_state()
+    try:
+        home.hold_pause(NOW)
+        with home.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE household")
+        assert pause.paused() and pause.since() == "2026-12-26T08:00:00+00:00"
+    finally:
+        home.close()
+
+
+def test_a_resume_in_this_process_drops_the_hold() -> None:
+    home = household()
+    home.hold_pause(NOW)
+    home.resume(logged=False)
+    assert not home.pause_state().paused()
+
+
+def test_a_pause_waits_for_the_write_lock_only_as_long_as_asked(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    home, _ = Household.open(url)
+    other = sqlite3.connect(tmp_path / "household.sqlite3")
+    try:
+        other.execute("BEGIN IMMEDIATE")  # another process holds the write lock
+        started = time.monotonic()
+        with pytest.raises(SQLAlchemyError):
+            home.pause(now=NOW, wait_ms=100)
+        assert time.monotonic() - started < 2  # not pysqlite's 5 s
+        assert home.pause_state().paused() is False  # nothing held by `pause` itself
+    finally:
+        other.rollback()
+        other.close()
+        home.close()
