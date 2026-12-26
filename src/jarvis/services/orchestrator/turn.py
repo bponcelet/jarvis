@@ -203,8 +203,9 @@ class _Claim:
     # add, after "préviens-moi dans dix minutes"); and, in a later round, true by its own
     # tools only, `true_unless_named` aside ("minuteur lancé" after a reminder, M2-07).
     always_told: bool = False
-    # Words said for anything ("c'est parti pour"): a claim only when the request names
-    # the action, or a duration follows them ("c'est parti pour dix minutes", M3-06).
+    # Words said for anything ("c'est parti pour"): a claim only in the shape of Jarvis's
+    # own `timer.started`, opening a clause with only a duration or a timer after them
+    # ("C'est parti pour dix minutes.", "Starting ten minutes, pasta timer.", M3-06).
     generic: bool = False
 
 
@@ -303,17 +304,32 @@ class _Claimed:
     matches: tuple[_Match, ...]
 
 
-def _duration_after(sentence: str, key: str, lang: str) -> bool:
-    """Whether a phrase of `key` in `sentence` is followed by a duration: "C'est parti pour
-    dix minutes", the shape of Jarvis's own `timer.started`."""
-    said = sentence.lower()
-    for phrase in (p.strip().lower() for p in t(key, lang).split("|")):
-        at = said.find(phrase) if phrase else -1
-        if at < 0:
-            continue
-        rest = re.findall(r"[\w']+", said[at + len(phrase) :])
-        if any(parse_duration(rest[:n], lang) is not None for n in range(min(len(rest), 6), 0, -1)):
-            return True
+_CLAUSES = re.compile(r"[,;:.!?…]+")
+_TOKENS = re.compile(r"[\w']+")
+_ARTICLES = frozenset({"le", "la", "les", "un", "une", "votre", "ton", "the", "a", "your"})
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKENS.findall(text.lower().replace("\u2019", "'").replace("\u02bc", "'"))
+
+
+def _generic_start(sentence: str, key: str, lang: str) -> bool:
+    """Whether a clause of `sentence` is a phrase of `key` followed by only a duration, or
+    by a timer ("C'est parti pour dix minutes.", "c'est parti pour le minuteur des
+    pâtes"): the shape of Jarvis's own `timer.started`, not "Starting from the main
+    screen, …" nor "…, starting ten minutes after the onions"."""
+    phrases = [words for words in (_tokens(p) for p in t(key, lang).split("|")) if words]
+    for clause in _CLAUSES.split(sentence):
+        said = _tokens(clause)
+        for phrase in phrases:
+            if said[: len(phrase)] != phrase:
+                continue
+            rest = said[len(phrase) :]
+            if rest and parse_duration(rest, lang) is not None:
+                return True
+            named = rest[1:] if rest[:1] and rest[0] in _ARTICLES else rest
+            if named and mentions(named[0], "timer.asked_words", lang):
+                return True
     return False
 
 
@@ -708,7 +724,7 @@ class Turn:
                 lang,
                 outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
             )
-            if claim.generic and not (asked_for or _duration_after(sentence, claim.words, lang)):
+            if claim.generic and not _generic_start(sentence, claim.words, lang):
                 continue  # "C'est parti pour les courses !"
             # Each claim by its own tools: "je règle votre réveil" stays false after a
             # listing that makes "je vous réveillerai" true (M2-08).

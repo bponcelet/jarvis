@@ -947,6 +947,11 @@ async def test_a_reminder_claim_after_a_timer_claim_told_is_still_told(home: Hom
         # Eleventh review: Jarvis's own phrase, with a duration, is a timer claim.
         ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
          "C'est parti pour dix minutes."),
+        # Twelfth review: a typographic apostrophe, and the phrase after a comma.
+        ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
+         "C\u2019est parti pour dix minutes."),
+        ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
+         "Bien sûr, c'est parti pour dix minutes."),
         ("Lance deux minuteurs de cinq minutes et ajoute des oeufs.",
          "Je lance un minuteur pour chacun."),
     ],
@@ -1058,11 +1063,38 @@ async def test_a_generic_start_before_a_false_clear_leaves_the_list_s_message(
     assert await said(current, "Vide la liste de courses.") == [NOT_CLEARED]
 
 
-async def test_an_english_start_with_no_call_is_said(home: Home) -> None:
-    # Eleventh review of M3-06 PR 3: no generic timer phrase in English.
-    current = home.turn(ScriptedLLM(text("Off we go for a lovely day!")))
-    spoken = "".join([piece async for piece in current.reply("Say something nice.", "en")])
-    assert spoken.strip() == "Off we go for a lovely day!"
+@pytest.mark.parametrize(
+    ("lang", "question", "answer"),
+    [
+        # Twelfth review of M3-06 PR 3: only Jarvis's own shape ("Starting ten minutes.")
+        # is a timer claim, not "starting" or "c'est parti pour" in an ordinary answer.
+        ("en", "How do I cook risotto?",
+         "Toast the rice. Add the broth, starting ten minutes after the onions. Serve hot."),
+        ("en", "How do I cook peas?",
+         "Roast for an hour. Starting 10 minutes before the end, add the peas. Serve."),
+        ("en", "How do I use the timer on my oven?",
+         "Starting from the main screen, press the clock button. Then set the minutes."),
+        ("fr", "On part en vacances demain !",
+         "C'est parti pour deux heures de route ! Bonne route."),
+        ("fr", "Comment marche le minuteur du four ?",
+         "C'est parti pour une petite explication. Appuyez sur l'horloge."),
+    ],
+)  # fmt: skip
+async def test_a_start_in_an_ordinary_answer_is_said(
+    home: Home, lang: str, question: str, answer: str
+) -> None:
+    current = home.turn(ScriptedLLM(text(answer)))
+    spoken = "".join([piece async for piece in current.reply(question, lang)])
+    assert " ".join(spoken.split()) == answer
+
+
+async def test_instructions_starting_with_a_word_beside_a_timer_are_said(home: Home) -> None:
+    rice = ToolCallRequest(id="c0", name="timer_start", arguments={"label": "riz", "minutes": 10})
+    llm = ScriptedLLM(said_then("Starting with the rice: rinse it twice in cold water.", rice))
+    current = home.turn(llm)
+    question = "Start a ten minute timer for the rice and tell me how to cook it."
+    spoken = "".join([piece async for piece in current.reply(question, "en")])
+    assert "rinse it twice" in spoken
 
 
 async def test_an_english_start_with_a_duration_beside_an_add_is_a_timer_claim(
