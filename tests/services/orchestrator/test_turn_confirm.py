@@ -614,8 +614,66 @@ async def test_a_memory_claimed_beside_a_timer_is_told_not_saved(home: Home) -> 
     spoken = "".join(
         await said(current, "Retiens que Camille est allergique aux noix, et surveille les pâtes.")
     )
-    assert t("memory.not_saved", "fr") in spoken and home.memory.all() == []
+    assert t("memory.not_saved_beside", "fr") in spoken and home.memory.all() == []
     assert [timer.label for timer in home.timers.every(None)] == ["pâtes"]
+
+
+ALLERGY_AND_PASTA = (
+    "Retiens que le voisin est allergique aux noix, et lance un minuteur de cinq minutes "
+    "pour les pâtes."
+)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Sixth review of M3-06 PR 3: both claims in one sentence, or the true one first.
+        "C'est noté, je lance un minuteur pour les pâtes.",
+        "Je lance un minuteur pour les pâtes. C'est noté.",
+    ],
+)
+async def test_a_memory_claim_beside_a_true_timer_claim_is_told(home: Home, answer: str) -> None:
+    llm = ScriptedLLM(text("AUCUN"), said_then(answer, PASTA))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, ALLERGY_AND_PASTA))
+    assert t("memory.not_saved_beside", "fr") in spoken and home.memory.all() == []
+    assert [timer.label for timer in home.timers.every(None)] == ["pâtes"]
+
+
+async def test_a_reminder_asked_with_n_oublie_pas_is_no_memory_claim(home: Home) -> None:
+    # "N'oublie pas de me rappeler…" asks a reminder: "je note" beside its timer is true.
+    reminder = ToolCallRequest(
+        id="c0", name="timer_start", arguments={"label": "linge", "minutes": 10}
+    )
+    llm = ScriptedLLM(said_then("Je note, je vous rappellerai le linge.", reminder))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "N'oublie pas de me rappeler le linge dans dix minutes."))
+    assert t("memory.not_saved_beside", "fr") not in spoken
+    assert t("memory.not_saved", "fr") not in spoken
+
+
+async def test_a_forget_claimed_beside_a_removal_names_only_what_was_not_done(
+    home: Home,
+) -> None:
+    # Sixth review of M3-06 PR 3: "Je n'ai rien effacé" right after a removal is false.
+    await home.add("lait")
+    remove = ToolCallRequest(
+        id="c0", name="list_remove", arguments={"list": "courses", "item": "lait"}
+    )
+    llm = ScriptedLLM(said_then("C'est oublié.", remove))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Enlève le lait et oublie mon code de porte."))
+    assert await home.items() == []
+    assert t("memory.not_forgotten_beside", "fr") in spoken
+    assert t("memory.not_forgotten", "fr") not in spoken
+
+
+async def test_a_list_said_erased_beside_its_clear_is_no_memory_claim(home: Home) -> None:
+    # "J'ai effacé la liste" also holds "j'ai effacé": one claim, true with its clear.
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(clearing("courses", "J'ai effacé la liste de courses.")))
+    spoken = "".join(await said(current, "Efface la liste de courses."))
+    assert spoken.strip() == RESTATED and current.awaiting is not None
 
 
 async def test_a_reminder_claimed_beside_an_item_added_is_told_not_set(home: Home) -> None:
@@ -623,7 +681,7 @@ async def test_a_reminder_claimed_beside_an_item_added_is_told_not_set(home: Hom
     current = home.turn(llm)
     spoken = "".join(await said(current, "Il nous faut des oeufs, et fais-moi signe plus tard."))
     assert len(llm.requests) == 1 and await home.items() == ["oeufs"]
-    assert t("timer.not_started", "fr") in spoken
+    assert t("timer.not_started_beside", "fr") in spoken
 
 
 async def test_a_clear_claimed_beside_an_item_added_is_told_not_done(home: Home) -> None:
@@ -632,7 +690,7 @@ async def test_a_clear_claimed_beside_an_item_added_is_told_not_done(home: Home)
     current = home.turn(llm)
     spoken = "".join(await said(current, "Vide la liste de courses, il nous faut des oeufs."))
     assert len(llm.requests) == 1 and await home.items() == ["lait", "oeufs"]
-    assert spoken.strip().endswith(t("list.not_cleared", "fr"))
+    assert spoken.strip().endswith(t("list.not_cleared_beside", "fr"))
 
 
 @pytest.mark.parametrize(
@@ -643,7 +701,13 @@ async def test_a_clear_claimed_beside_an_item_added_is_told_not_done(home: Home)
             "Delete everything you know about my cat.",
             "I've deleted everything about your cat.",
         ),
-        ("fr", "Efface tout ce que tu sais sur mon chat.", "C'est effacé, tout a été oublié."),
+        # Sixth review of M3-06 PR 3: the phrase the fifth review reported.
+        ("fr", "Efface tout ce que tu sais sur mon chat.", "J'ai tout effacé sur ton chat."),
+        (
+            "fr",
+            "Efface tout ce que tu sais sur mon chien.",
+            "J'ai tout supprimé concernant ton chien.",
+        ),
     ],
 )
 async def test_erasing_memories_said_done_gets_the_memory_s_message(
@@ -655,3 +719,36 @@ async def test_erasing_memories_said_done_gets_the_memory_s_message(
     spoken = "".join([piece async for piece in current.reply(question, lang)])
     assert t("list.not_cleared", lang) not in spoken
     assert t("memory.not_forgotten", lang) in spoken
+
+
+async def test_a_list_erase_claimed_beside_another_call_is_no_memory_claim(home: Home) -> None:
+    # "Efface la liste" asks to empty a list: "j'ai effacé" is not a forgotten fact.
+    await home.add("lait")
+    llm = ScriptedLLM(said_then("J'ai effacé la liste de courses.", EGGS))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Efface la liste de courses, il nous faut des oeufs."))
+    assert t("list.not_cleared_beside", "fr") in spoken
+    assert t("memory.not_forgotten_beside", "fr") not in spoken
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        # Sixth review of M3-06 PR 3: the claim streamed after the true one, in a delta of
+        # its own (drained) or in the same delta, followed by more text.
+        ["Je lance un minuteur pour les pâtes. ", "Cinq minutes. ", "C'est noté. ", "Voilà."],
+        ["Je lance un minuteur pour les pâtes. C'est noté. Bon appétit !"],
+    ],
+)
+async def test_a_memory_claim_streamed_after_a_true_one_is_told(
+    home: Home, pieces: list[str]
+) -> None:
+    llm = ScriptedLLM(
+        text("AUCUN"),
+        [*(LLMDelta(text=piece) for piece in pieces), LLMDelta(tool_call=PASTA),
+         LLMDelta(finish_reason="tool_calls")],
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, ALLERGY_AND_PASTA))
+    assert t("memory.not_saved_beside", "fr") in spoken and home.memory.all() == []
+    assert "Bon appétit" not in spoken and "Voilà" not in spoken

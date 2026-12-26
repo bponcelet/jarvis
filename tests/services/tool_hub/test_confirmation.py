@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -541,3 +542,35 @@ async def test_a_call_whose_resolution_failed_closes_its_log_line() -> None:
     lines = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"]
     assert [ln["decision"] for ln in lines] == ["needs_confirmation", "denied"]
     assert lines[-1]["reason"] == "not held: no such list"
+
+
+async def test_a_plugin_summary_stays_out_of_the_application_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Sixth review of M3-06 PR 3: a plugin's summary may hold the person's words.
+    from .test_action_log import Recorder
+
+    missing = ToolOutcome(ToolStatus.FAILED, "no list named bidule", speech="Pas de liste.")
+    tools, _, _ = resolving(missing)
+    recorder = Recorder()
+    tools._log = recorder
+    with caplog.at_level(logging.INFO):
+        await tools.run(
+            request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None
+        )
+    assert "bidule" not in caplog.text and "not held" in caplog.text
+    assert recorder.lines[-1]["reason"] == "not held: no list named bidule"
+
+
+async def test_a_yes_while_the_log_is_down_says_so_in_its_reason() -> None:
+    from .test_action_log import Recorder
+
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, _ = resolving(found)
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools)
+    recorder.failing = True
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.summary == "not run: the action log is unavailable" and cleared == []
+    assert outcome.speech == t("tool.failed", "fr")

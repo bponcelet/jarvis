@@ -517,12 +517,14 @@ class ToolRegistry:
                 withdrawn = (
                     verdict.decision is Decision.DENIED and verdict.reason != LOG_UNAVAILABLE
                 )
-                if withdrawn or (again is APPROVAL_FIRST) != (held.values is None):
+                if verdict.reason == LOG_UNAVAILABLE:
+                    why = "not run: the action log is unavailable"
+                elif withdrawn or (again is APPROVAL_FIRST) != (held.values is None):
                     why = "not run: its permission changed since the restatement"
                 else:
                     why = "not run: what it acts on changed since the restatement"
                 heard = f"yes from {given_by}" if given_by else "yes heard"
-                self._refused(call, tool, f"{why}; {heard}")
+                self._refused(call, tool, why, f"; {heard}")
                 said = again.speech if again.status is not ToolStatus.DONE else None
                 return tool.manifest, _failed(why, said or t("confirm.changed", lang))
         self._policy.grant(call, "confirmation", given_by=given_by)
@@ -537,9 +539,10 @@ class ToolRegistry:
         )
         return tool.manifest, await self._answer(call, decision, lang)
 
-    def _refused(self, call: ToolCall, tool: _Tool, reason: str) -> None:
+    def _refused(self, call: ToolCall, tool: _Tool, reason: str, detail: str = "") -> None:
         """A yes refused by the registry itself, written as a denied decision, so that a
-        parent tells it from a "non" (M3-06)."""
+        parent tells it from a "non" (M3-06). `detail` (a plugin's summary, who said yes)
+        goes to the action log only: the application log keeps the fixed reason."""
         log.info("tool %s not confirmed: %s", call.tool, reason, extra={"tool": call.tool})
         if self._log is None:
             return
@@ -549,7 +552,7 @@ class ToolRegistry:
                 tool=call.tool,
                 arguments=logged_arguments(tool.manifest, dict(call.arguments)),
                 decision=Decision.DENIED.value,
-                reason=reason,
+                reason=f"{reason}{detail}",
             )
 
     def _as_decided(self, tool: ToolManifest) -> ToolManifest:
@@ -753,7 +756,7 @@ class ToolRegistry:
             if resolved.status is not ToolStatus.DONE:
                 # Nothing to act on ("no such list"): said at once, nothing waits, and
                 # the log line of its "needs_confirmation" is closed.
-                self._refused(call, tool, f"not held: {resolved.summary}")
+                self._refused(call, tool, "not held", f": {resolved.summary}")
                 return tool.manifest, resolved
             values = None if resolved is APPROVAL_FIRST else resolved.data
         if outcome.awaiting is not None:

@@ -88,6 +88,8 @@ timer.offer_words: "how about starting a timer|how about starting the timer|what
 tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.
 timer.not_started: "I haven't set anything: for me to tell you, ask me again with a duration or a time."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+timer.not_started_beside: "I set no timer or reminder."
 
 # Fast path (M2-04): the time and the timers left, said without the model.
 fast.clock_hours: "12"
@@ -107,6 +109,8 @@ alarm.claim_now_words: "i'm setting an alarm|i'll set an alarm|i'm setting your 
 # Questions that only offer an alarm: not a claim that one is set (review of M2-08).
 alarm.offer_words: "shall i set an alarm|should i set an alarm|do you want me to set an alarm|would you like me to set an alarm|want me to set an alarm|shall i set your alarm|would you like me to set your alarm|can i set an alarm|may i set an alarm|can i set your alarm"
 alarm.not_set: "I haven't set any alarm: ask me for an alarm with its time."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+alarm.not_set_beside: "I set no alarm."
 alarm.moved: "Alarm moved to {when}."
 alarm.already: "An alarm is already set for {when}."
 alarm.ring: "Time for your {time} alarm."
@@ -182,6 +186,8 @@ list.clear_claim_words: "emptied the list|emptied your list|emptied the whole li
 # A question about the state, not a request to empty the list.
 list.empty_state_words: "is the list empty|is the shopping list empty"
 list.not_cleared: "I haven't emptied any list: ask me again, and I'll ask you to confirm."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+list.not_cleared_beside: "I emptied no list."
 list.not_found: "I can't find {item} on the {list} list."
 list.not_found_anywhere: "I can't find {item} on any list."
 list.which: "The {list} list has {choices}. Which one should I remove?"
@@ -268,8 +274,10 @@ speaker.not_recognised: "I didn't recognise your voice, so I can't do that."
 memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered"
 # When the model claimed to remember while no fact was stored.
 memory.not_saved: "I haven't saved that: for me to remember it, ask me to remember it."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+memory.not_saved_beside: "I kept nothing in memory."
 # Model sentences that claim to have forgotten (P-06): without a fact deleted in the turn, they are not said.
-memory.forget_claim_words: "i'll forget|i will forget|i'll erase|i will erase|i'll delete|i will delete|i've forgotten|i have forgotten|i forgot|it's forgotten|i've erased|i have erased|i've deleted|i have deleted|it's deleted"
+memory.forget_claim_words: "i'll forget|i will forget|i'll erase|i will erase|i'll delete|i will delete|i've forgotten|i have forgotten|i forgot|it's forgotten|i've erased|i have erased|i've deleted|i have deleted|it's deleted|i've wiped|i have wiped|i've erased everything|i've deleted everything"
 # After a sentence about remembering or forgetting, these phrases claim it is done.
 memory.done_words: "done|it's done|all done|that's done"
 # After a request to remember, these claim it was done ("The details have been saved.").
@@ -278,6 +286,8 @@ memory.remember_done_words: "has been saved|have been saved|has been noted|have 
 memory.forget_done_words: "is forgotten|are forgotten|has been forgotten|have been forgotten|is erased|has been erased|was erased|is deleted|has been deleted|was deleted"
 # When the model claimed to forget while no fact was deleted.
 memory.not_forgotten: "I haven't erased anything: I didn't recognise the fact to forget. Could you say it more precisely?"
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+memory.not_forgotten_beside: "I erased nothing from my memory."
 # Words ignored to find a fact, separated by spaces (case ignored).
 memory.stop_words: >-
   the a an of and or to in on at for by with without from this that these those it its

@@ -222,31 +222,54 @@ _CLAIMS = (
         asked_before="list.which_list_clear_words",
         not_when="list.empty_state_words",
     ),
+    # "N'oublie pas de me rappeler…" asks a reminder, not to remember (M2-07).
     _Claim(
         REMEMBER_TOOL,
         "memory.claim_words",
         "memory.not_saved",
         names="memory.remember_words",
         after_naming=("memory.done_words", "memory.remember_done_words"),
+        not_when="reminder.ask_words",
     ),
+    # "Efface la liste" asks to empty a list, not to forget a fact (M3-06).
     _Claim(
         FORGET_TOOL,
         "memory.forget_claim_words",
         "memory.not_forgotten",
         names="memory.forget_words",
         after_naming=("memory.done_words", "memory.forget_done_words"),
+        not_when="list.clear_words",
     ),
 )
 
 
 @dataclass(frozen=True)
+class _Match:
+    """One claim a sentence makes (M3-06): what to say after the results of the calls
+    that did act when its own tools did not run (`beside`), those tools, and whether the
+    person asked for that very action (`told`)."""
+
+    beside: str
+    tools: frozenset[str]
+    told: bool
+
+
+@dataclass(frozen=True)
 class _Claimed:
-    """A false claim found in a sentence: what to say instead, the tools that would make
-    it true, and whether the request named the action (`specific`)."""
+    """The false claims found in a sentence: what to say instead when no call acts (the
+    first specific one's message), and each claim it makes."""
 
     instead: str
-    tools: frozenset[str]
-    specific: bool
+    matches: tuple[_Match, ...]
+
+
+def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
+    """The messages to say after the results, once each: the claims the person asked for
+    whose tools were not called. Asked for both, "J'ai effacé la liste" with only the
+    clear also tells that no fact was forgotten."""
+    called = {request.name for request in requests}
+    untrue = [match.beside for match in found if match.told and not match.tools & called]
+    return list(dict.fromkeys(untrue))
 
 
 # After a false claim, how much more text the stream may bring, in the deltas after the one
@@ -360,6 +383,7 @@ class Turn:
             # states in their own words was already kept by the fast path.
             specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
+        told: set[str] = set()  # the claims told untrue this turn, never twice
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
             round_text: list[str] = []
@@ -367,6 +391,7 @@ class Turn:
             # With memory, whole sentences only, each checked for a false claim.
             splitter = SentenceSplitter() if self._memory is not None else None
             claimed: _Claimed | None = None  # a false claim, never said
+            found: list[_Match] = []  # every claim of the round's sentences
             after_claim = 0  # characters streamed since the claim, or its last call
             calls_seen = 0  # the calls collected when `after_claim` was last reset
             blocks = DataBlockFilter()
@@ -376,9 +401,14 @@ class Turn:
                     if claimed:
                         # Nothing more is said, but the round's calls still come: "C'est
                         # fait." streamed before its very call is not said, and the call
-                        # runs, or waits for its yes (M3-06).
+                        # runs, or waits for its yes (M3-06). Its sentences are still
+                        # checked: "Je lance le minuteur. C'est noté." claims two actions.
                         if delta.tool_call is not None and offered:
                             requests.append(delta.tool_call)
+                        if delta.text and splitter is not None:
+                            for sentence in splitter.feed(blocks.feed(delta.text)):
+                                if more := self._claimed(sentence, question, round_text, lang):
+                                    found.extend(more.matches)
                         if len(requests) > calls_seen:
                             after_claim, calls_seen = 0, len(requests)
                         after_claim += len(delta.text or "")
@@ -390,9 +420,14 @@ class Turn:
                             yield self._say(piece)
                             continue
                         for sentence in splitter.feed(piece):
+                            if claimed:  # the rest of the piece: checked, never said
+                                if more := self._claimed(sentence, question, round_text, lang):
+                                    found.extend(more.matches)
+                                continue
                             if claimed := self._claimed(sentence, question, round_text, lang):
+                                found.extend(claimed.matches)
                                 calls_seen = len(requests)
-                                break
+                                continue
                             round_text.append(f"{sentence}\n")
                             yield self._say(f"{sentence}\n")
                     elif delta.tool_call is not None and offered:
@@ -403,26 +438,29 @@ class Turn:
                 aclose = getattr(stream, "aclose", None)
                 if aclose is not None:
                     await aclose()
-            rest = "" if claimed else blocks.flush()
+            rest = blocks.flush()
             if splitter is None and rest:
                 round_text.append(rest)
                 yield self._say(rest)
-            last = [] if splitter is None or claimed else [*splitter.feed(rest), *splitter.flush()]
+            last = [] if splitter is None else [*splitter.feed(rest), *splitter.flush()]
             for sentence in last:
+                if claimed:  # checked, never said
+                    if more := self._claimed(sentence, question, round_text, lang):
+                        found.extend(more.matches)
+                    continue
                 if claimed := self._claimed(sentence, question, round_text, lang):
-                    break
+                    found.extend(claimed.matches)
+                    continue
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
             if claimed and not self._acts(requests, offered):
                 yield self._say(self._apart(t(claimed.instead, lang)))
                 return
-            # Beside other calls that act, a claim whose own tool is not called is told,
-            # after their results (review of M3-06 PR 3): "C'est noté" beside a timer.
-            untrue = (
-                claimed is not None
-                and claimed.specific
-                and not any(request.name in claimed.tools for request in requests)
-            )
+            # Beside other calls that act, each claim the person asked for whose own tool
+            # is not called is told, after their results (reviews of M3-06 PR 3): "C'est
+            # noté" beside a timer, in the same sentence or after it.
+            untrue = [key for key in _untrue(found, requests) if key not in told]
+            told.update(untrue)
             if not requests and not round_text and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words.
@@ -510,8 +548,8 @@ class Turn:
                     needs_model = True  # done without a fixed message: the model may say so
                 else:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
-            if untrue and claimed is not None:
-                yield self._say(self._apart(t(claimed.instead, lang)))
+            for key in untrue:
+                yield self._say(self._apart(t(key, lang)))
             if later or (read and self._awaiting is not None):
                 # Not done yet, or data the model would have said: asked again after. A call
                 # done without its own message was done: it is not to be asked again.
@@ -596,11 +634,12 @@ class Turn:
         words, with the action named when the claim asks it. A claim matched only through
         the request's broad phrases ("efface tout") or a "C'est fait." is not: a specific
         claim comes first ("Efface tout ce que tu sais sur mon chat" is about memory), and
-        beside other calls that act it is not told (M3-06)."""
+        beside other calls that act it is not told: only an action the request itself
+        asks for is (M3-06)."""
         context = " ".join((question, *before, sentence))
         last_answer = self._conversation.last_answer()
         first: tuple[str, bool] | None = None  # the message, and whether it is specific
-        tools: set[str] = set()  # those of every claim the sentence makes
+        matches: list[_Match] = []  # every claim the sentence makes
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
             # offer what Jarvis lacks (M1-15).
@@ -632,12 +671,25 @@ class Turn:
                 specific = False  # "C'est fait.": any call that acts may be what it says
             else:
                 continue
-            tools |= {claim.tool, *claim.true_after}
+            # Told beside other calls only when the request asks for it: "Je note : je
+            # vous rappellerai" after "rappelle-moi…" is about the timer, not memory.
+            requested = (
+                followed
+                or claim.names is None
+                or mentions(question, claim.names, lang, outranked_by=unless)
+            )
+            matches.append(
+                _Match(
+                    f"{claim.instead}_beside",
+                    frozenset({claim.tool, *claim.true_after}),
+                    told=specific and requested,
+                )
+            )
             if first is None or (specific and not first[1]):
                 first = (instead, specific)
         if first is None:
             return None
-        return _Claimed(first[0], frozenset(tools), specific=first[1])
+        return _Claimed(first[0], tuple(matches))
 
     def _acts(self, requests: list[ToolCallRequest], offered: list[ToolSpec]) -> bool:
         """Whether the round calls, offered, a tool that acts. A false claim is never said;
