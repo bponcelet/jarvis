@@ -187,6 +187,10 @@ class _Claim:
     # Longer phrases inside which `asked_by` and `names` do not count: "elle est vide, la
     # liste ?" asks about the list, not to empty it.
     not_when: str | None = None
+    # Longer phrases inside which `names` does not count for telling the claim untrue
+    # beside other calls (M3-06): "n'oublie pas de me rappeler" asks a reminder, yet a
+    # "C'est fait." with no call at all is still a false memory claim.
+    not_told_when: str | None = None
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -229,7 +233,7 @@ _CLAIMS = (
         "memory.not_saved",
         names="memory.remember_words",
         after_naming=("memory.done_words", "memory.remember_done_words"),
-        not_when="reminder.ask_words",
+        not_told_when="reminder.ask_words",
     ),
     # "Efface la liste" asks to empty a list, not to forget a fact (M3-06).
     _Claim(
@@ -238,7 +242,7 @@ _CLAIMS = (
         "memory.not_forgotten",
         names="memory.forget_words",
         after_naming=("memory.done_words", "memory.forget_done_words"),
-        not_when="list.clear_words",
+        not_told_when="list.clear_words",
     ),
 )
 
@@ -261,6 +265,18 @@ class _Claimed:
 
     instead: str
     matches: tuple[_Match, ...]
+
+
+def _covering() -> dict[str, frozenset[str]]:
+    """For each message said beside other calls, the tools of every claim sharing it: a
+    reminder set makes "je lance un minuteur" no occasion to say that nothing was set."""
+    tools: dict[str, set[str]] = {}
+    for claim in _CLAIMS:
+        tools.setdefault(f"{claim.instead}_beside", set()).update({claim.tool, *claim.true_after})
+    return {key: frozenset(found) for key, found in tools.items()}
+
+
+_COVERING = _covering()
 
 
 def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
@@ -454,7 +470,8 @@ class Turn:
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
             if claimed and not self._acts(requests, offered):
-                yield self._say(self._apart(t(claimed.instead, lang)))
+                if f"{claimed.instead}_beside" not in told:  # else said in an earlier round
+                    yield self._say(self._apart(t(claimed.instead, lang)))
                 return
             # Beside other calls that act, each claim the person asked for whose own tool
             # is not called is told, after their results (reviews of M3-06 PR 3): "C'est
@@ -676,12 +693,18 @@ class Turn:
             requested = (
                 followed
                 or claim.names is None
-                or mentions(question, claim.names, lang, outranked_by=unless)
+                or mentions(
+                    question,
+                    claim.names,
+                    lang,
+                    outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
+                )
             )
+            beside = f"{claim.instead}_beside"
             matches.append(
                 _Match(
-                    f"{claim.instead}_beside",
-                    frozenset({claim.tool, *claim.true_after}),
+                    beside,
+                    _COVERING[beside],
                     told=specific and requested,
                 )
             )

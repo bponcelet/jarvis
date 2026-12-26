@@ -10,6 +10,7 @@ import pytest
 
 from jarvis.plugins import lists as lists_plugin
 from jarvis.plugins import memory as memory_plugin
+from jarvis.plugins import reminders as reminders_plugin
 from jarvis.plugins import time_and_timers
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
@@ -177,7 +178,8 @@ NOT_CLEARED = t("list.not_cleared", "fr") + "\n"
 
 
 class Home:
-    """The lists, the timers and the memory, as in a real session, sentence by sentence."""
+    """The lists, the timers, the reminders and the memory, as in a real session, sentence
+    by sentence."""
 
     def __init__(self) -> None:
         self.timers = Timers(_no_ring, ring_interval_s=10, ring_timeout_s=300)
@@ -193,6 +195,10 @@ class Home:
             (
                 load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml"),
                 memory_plugin.create(services),
+            ),
+            (
+                load_manifest(PLUGINS_DIR / "reminders" / "manifest.yaml"),
+                reminders_plugin.create(services),
             ),
         ]
         self.tools = ToolRegistry(Policy(), plugins)
@@ -752,3 +758,64 @@ async def test_a_memory_claim_streamed_after_a_true_one_is_told(
     spoken = "".join(await said(current, ALLERGY_AND_PASTA))
     assert t("memory.not_saved_beside", "fr") in spoken and home.memory.all() == []
     assert "Bon appétit" not in spoken and "Voilà" not in spoken
+
+
+@pytest.mark.parametrize("answer", ["C'est fait.", "Le rappel a été enregistré."])
+async def test_a_reminder_asked_and_said_done_without_a_call_is_not_said(
+    home: Home, answer: str
+) -> None:
+    # Seventh review of M3-06 PR 3: "n'oublie pas de me rappeler" outranks the memory
+    # request only for what is told beside other calls, not for "C'est fait." alone.
+    current = home.turn(ScriptedLLM(text(answer), text(answer)))
+    spoken = "".join(
+        await said(current, "N'oublie pas de me rappeler d'appeler le plombier demain matin.")
+    )
+    assert answer not in spoken
+
+
+@pytest.mark.parametrize(
+    "answer", ["C'est parti pour le rappel de dix minutes.", "Je lance un minuteur de dix minutes."]
+)
+async def test_a_timer_claim_beside_a_reminder_set_is_not_told_untrue(
+    home: Home, answer: str
+) -> None:
+    # Seventh review of M3-06 PR 3: a reminder makes "je vous préviendrai" true, and the
+    # message beside it would deny the reminder just confirmed.
+    reminder = ToolCallRequest(
+        id="c0", name="reminder_set", arguments={"text": "sortir le gâteau", "minutes": 10}
+    )
+    llm = ScriptedLLM(said_then(answer, reminder))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Rappelle-moi de sortir le gâteau dans dix minutes."))
+    assert t("timer.not_started_beside", "fr") not in spoken
+    assert spoken.startswith("Je vous le rappellerai")  # the reminder was set and said
+
+
+async def test_a_list_emptied_with_broad_words_beside_an_add_is_told_not_cleared(
+    home: Home,
+) -> None:
+    # Seventh review of M3-06 PR 3: "supprime tout de la liste" asks to empty the list.
+    await home.add("lait")
+    bread = ToolCallRequest(id="c1", name="list_add", arguments={"list": "courses", "item": "pain"})
+    llm = ScriptedLLM(said_then("J'ai tout supprimé et ajouté du pain.", bread))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Supprime tout de la liste de courses et ajoute du pain."))
+    assert t("list.not_cleared_beside", "fr") in spoken
+    assert t("memory.not_forgotten_beside", "fr") not in spoken
+
+
+async def test_an_untrue_claim_is_told_once_a_turn(home: Home) -> None:
+    # Seventh review of M3-06 PR 3: told beside the timer, the same claim in the round
+    # after (asked again to say what the list holds) is not told a second time.
+    await home.add("lait")
+    read = ToolCallRequest(id="c1", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        text("AUCUN"),
+        [LLMDelta(text="C'est noté."), LLMDelta(tool_call=PASTA), LLMDelta(tool_call=read),
+         LLMDelta(finish_reason="tool_calls")],
+        text("C'est noté, il y a du lait."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, ALLERGY_AND_PASTA))
+    assert spoken.count(t("memory.not_saved_beside", "fr")) == 1
+    assert t("memory.not_saved", "fr") not in spoken
