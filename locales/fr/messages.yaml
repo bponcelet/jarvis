@@ -81,7 +81,9 @@ timer.missed_unnamed: "Un minuteur s'est terminé pendant que j'étais indisponi
 # Noms qui veulent dire « pas de nom », séparés par | ; le premier sert de nom.
 timer.generic_labels: "minuteur|minuterie|timer|chrono|chronomètre|compte à rebours"
 # Phrases du modèle qui prétendent avoir lancé un minuteur : sans minuteur lancé dans le tour, elles ne sont pas dites.
-timer.claim_words: "c'est parti pour|minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
+timer.claim_words: "minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
+# A start said for anything, a timer claim only when the request names a timer (M3-06).
+timer.claim_generic_words: "c'est parti pour"
 # Offers, not claims: questions only ("vous voulez que je lance…" may state it). M1-15.
 timer.offer_words: "voulez-vous que je lance un minuteur|voulez-vous que je lance le minuteur|souhaitez-vous que je lance un minuteur|souhaitez-vous que je lance le minuteur|voudriez-vous que je lance un minuteur|voudriez-vous que je lance le minuteur|aimeriez-vous que je lance un minuteur|aimeriez-vous que je lance le minuteur|désirez-vous que je lance un minuteur|désirez-vous que je lance le minuteur|préférez-vous que je lance un minuteur|préférez-vous que je lance le minuteur|faut-il que je lance un minuteur|faut-il que je lance le minuteur|est-ce que je lance un minuteur|est-ce que je lance le minuteur"
 # Requests that name a timer: a timer claim beside a reminder is then false (M3-06).

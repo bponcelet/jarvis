@@ -198,6 +198,9 @@ class _Claim:
     # action (`names`): "C'est parti pour le rappel" beside the reminder asked, while
     # "minuteur lancé" beside a reminder is false when a timer was asked (M3-06).
     true_unless_named: tuple[str, ...] = ()
+    # Told beside other calls whatever the request's words ("minuteur lancé" beside a list
+    # add, after "préviens-moi dans dix minutes").
+    always_told: bool = False
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -206,6 +209,17 @@ _CLAIMS = (
     _Claim(
         TIMER_TOOL,
         "timer.claim_words",
+        "timer.not_started",
+        offers="timer.offer_words",
+        names="timer.asked_words",
+        true_unless_named=(REMINDER_TOOL,),
+        always_told=True,
+    ),
+    # "C'est parti pour" is Jarvis's own phrase for anything: beside other calls, a timer
+    # claim only when the request names a timer (M3-06).
+    _Claim(
+        TIMER_TOOL,
+        "timer.claim_generic_words",
         "timer.not_started",
         offers="timer.offer_words",
         names="timer.asked_words",
@@ -667,14 +681,27 @@ class Turn:
             # offer what Jarvis lacks (M1-15).
             missing = not {claim.tool, *claim.true_after} & self._offerable()
             instead = "tool.unavailable" if missing else claim.instead
+            unless = claim.not_when or ()
+            asked_for = claim.names is not None and mentions(
+                question,
+                claim.names,
+                lang,
+                outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
+            )
+            # Each claim by its own tools: "je règle votre réveil" stays false after a
+            # listing that makes "je vous réveillerai" true (M2-08).
+            tools = {claim.tool, *claim.true_after}
+            if not asked_for:
+                tools.update(claim.true_unless_named)
+            # Done in an earlier round: by its own tools, except a generic phrase, true
+            # after a reminder too ("minuteur lancé" after a reminder stays false, M2-07).
+            done_by = tools if not claim.always_told else {claim.tool, *claim.true_after}
             done = any(
-                request.name in (claim.tool, *claim.true_after)
-                and outcome.status is ToolStatus.DONE
+                request.name in done_by and outcome.status is ToolStatus.DONE
                 for request, outcome in self._calls
             )
             if done:
                 continue
-            unless = claim.not_when or ()
             followed = claim.asked_before is not None and mentions(
                 last_answer, claim.asked_before, lang
             )
@@ -693,22 +720,9 @@ class Turn:
                 specific = False  # "C'est fait.": any call that acts may be what it says
             else:
                 continue
-            # Told beside other calls only when the request asks for it: "Je note : je
-            # vous rappellerai" after "rappelle-moi…" is about the timer, not memory.
-            asked_for = claim.names is not None and mentions(
-                question,
-                claim.names,
-                lang,
-                outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
-            )
-            requested = (
-                followed or claim.names is None or bool(claim.true_unless_named) or asked_for
-            )
-            # Each claim by its own tools: "je règle votre réveil" stays false after a
-            # listing that makes "je vous réveillerai" true (M2-08).
-            tools = {claim.tool, *claim.true_after}
-            if not asked_for:
-                tools.update(claim.true_unless_named)
+            # Told beside other calls only when the request asks for it, or `always_told`:
+            # "Je note : je vous rappellerai" after "rappelle-moi…" is about the timer.
+            requested = followed or claim.names is None or claim.always_told or asked_for
             beside = claim.beside or f"{claim.instead}_beside"
             matches.append(_Match(beside, frozenset(tools), told=specific and requested))
             if first is None or (specific and not first[2]):

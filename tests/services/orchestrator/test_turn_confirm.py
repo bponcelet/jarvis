@@ -943,7 +943,7 @@ async def test_a_reminder_claim_after_a_timer_claim_told_is_still_told(home: Hom
     [
         # Ninth review of M3-06 PR 3: a timer asked without the word, or in the plural.
         ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
-         "C'est parti pour dix minutes."),
+         "Je lance un minuteur de dix minutes."),
         ("Lance deux minuteurs de cinq minutes et ajoute des oeufs.",
          "Je lance un minuteur pour chacun."),
     ],
@@ -969,3 +969,66 @@ async def test_a_list_emptied_in_english_beside_an_add_is_told_not_cleared(home:
     spoken = "".join([piece async for piece in current.reply(question, "en")])
     assert t("list.not_cleared_beside", "en") in spoken
     assert t("memory.not_forgotten_beside", "en") not in spoken
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "call"),
+    [
+        # Tenth review of M3-06 PR 3: "c'est parti pour" is Jarvis's own phrase for
+        # anything; it claims a timer only when a timer was asked.
+        ("Vide la liste de courses.", "C'est parti pour vider la liste.",
+         ToolCallRequest(id="c0", name="list_clear", arguments={"list": "courses"})),
+        ("Ajoute des oeufs.", "C'est parti pour les courses.", EGGS),
+    ],
+)  # fmt: skip
+async def test_a_generic_start_beside_other_calls_is_no_timer_claim(
+    home: Home, question: str, answer: str, call: ToolCallRequest
+) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(said_then(answer, call)))
+    spoken = "".join(await said(current, question))
+    assert t("timer.not_started_beside", "fr") not in spoken
+    assert t("timer.not_started", "fr") not in spoken
+
+
+async def test_a_generic_start_beside_a_reminder_is_told_when_a_timer_was_asked(
+    home: Home,
+) -> None:
+    reminder = ToolCallRequest(
+        id="c0", name="reminder_set", arguments={"text": "appeler le plombier", "minutes": 60}
+    )
+    llm = ScriptedLLM(said_then("C'est parti pour cinq minutes.", reminder))
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current,
+            "Lance deux minuteurs de cinq minutes et rappelle-moi dans une heure d'appeler le "
+            "plombier.",
+        )
+    )
+    assert t("timer.not_started_beside", "fr") in spoken
+
+
+async def test_a_timer_claim_after_a_reminder_set_in_an_earlier_round_is_no_claim(
+    home: Home,
+) -> None:
+    # Tenth review of M3-06 PR 3: the reminder set in round 1 makes "c'est parti pour
+    # dix minutes" true in round 2 as well, when no timer was asked.
+    await home.add("lait")
+    reminder = ToolCallRequest(
+        id="c0", name="reminder_set", arguments={"text": "sortir le four", "minutes": 10}
+    )
+    read = ToolCallRequest(id="c1", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [LLMDelta(tool_call=reminder), LLMDelta(tool_call=read),
+         LLMDelta(finish_reason="tool_calls")],
+        text("Il y a du lait. C'est parti pour dix minutes."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current,
+            "Rappelle-moi dans dix minutes de sortir le four et dis-moi ce qu'il y a sur la liste.",
+        )
+    )
+    assert t("timer.not_started", "fr") not in spoken
