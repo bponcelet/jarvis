@@ -14,7 +14,9 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TextIO
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -103,6 +105,16 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
         file=out,
         flush=True,
     )
+    since = household.paused_since()
+    if since is not None:  # "stop everything" (M3-07), kept across the restart
+        zone = ZoneInfo(config.household.timezone)
+        local = datetime.fromisoformat(since).astimezone(zone).strftime("%Y-%m-%d %H:%M")
+        print(
+            f"Paused since {local} ({config.household.timezone}): Jarvis's own initiatives "
+            "wait; a parent lifts it (jarvis resume)",
+            file=out,
+            flush=True,
+        )
     try:
         # An action still running when Jarvis stopped is marked so, never run again. A
         # log that cannot be swept (locked by a command) is told, not fatal: a call whose

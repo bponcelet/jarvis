@@ -390,3 +390,37 @@ def test_log_of_an_erased_member_shows_what_the_keyboard_did(tmp_path: Path) -> 
     assert commands.log_command(config, name=member.id, out=out) == 0
     tools = [line.split()[3] for line in out.getvalue().splitlines()]
     assert tools == ["command.profile.add", "command.profile.erase"]
+
+
+def test_resume_lifts_the_pause_and_is_logged_as_the_keyboard(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    since = home.pause(now="2026-12-26T07:30:00+00:00")
+    home.close()
+    out = io.StringIO()
+    assert commands.resume_command(config, out=out) == 0
+    assert out.getvalue() == "Resumed: paused since 2026-12-26 08:30 (Europe/Brussels).\n"
+    home, _ = Household.open(config.database.url.get_secret_value())
+    try:
+        assert home.paused_since() is None
+        (line,) = home.action_log().lines()
+        assert (line.profile_id, line.tool, line.arguments, line.status) == (
+            "prf_keyboard",
+            "command.resume",
+            {"paused_since": since},
+            "done",
+        )
+    finally:
+        home.close()
+
+
+def test_resume_when_not_paused_changes_nothing_and_logs_nothing(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    out = io.StringIO()
+    assert commands.resume_command(config, out=out) == 0
+    assert out.getvalue() == "Jarvis is not paused.\n"
+    home, _ = Household.open(config.database.url.get_secret_value())
+    try:
+        assert home.action_log().lines() == []
+    finally:
+        home.close()

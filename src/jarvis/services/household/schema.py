@@ -32,6 +32,8 @@ household = Table(
     metadata,
     Column("id", String(32), primary_key=True),
     Column("created_at", String(32), nullable=False),
+    # Since when "stop everything" paused Jarvis's own initiatives; None: not paused (M3-07).
+    Column("paused_since", String(32)),
 )
 
 profile = Table(

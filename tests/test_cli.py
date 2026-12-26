@@ -373,3 +373,13 @@ def test_log_shows_the_action_log(  # type: ignore[no-untyped-def]
     assert capsys.readouterr().out == "No action logged.\n"
     assert main(["log", "everything"]) == 2
     assert "log [--today] [--name <name>]" in capsys.readouterr().err
+
+
+def test_resume_is_a_command(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _llm_config(isolated, monkeypatch)
+    assert main(["resume"]) == 0
+    assert capsys.readouterr().out == "Jarvis is not paused.\n"
+    assert main(["resume", "now"]) == 2
+    assert "use `resume`" in capsys.readouterr().err

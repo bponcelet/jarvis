@@ -91,6 +91,7 @@ class Household:
         self._roles = LiveRoles(engine)
         self._permissions = LivePermissions(engine)
         self._action_log = ActionLog(engine)
+        self._pause = LivePause(engine)
         self._voices: dict[str, LiveVoiceprints] = {}
         self._voices_lock = threading.Lock()
 
@@ -103,6 +104,7 @@ class Household:
     def close(self) -> None:
         self._roles.close()
         self._permissions.close()
+        self._pause.close()
         for voices in self._voice_views():
             voices.close()
         self.engine.dispose()
@@ -111,6 +113,7 @@ class Household:
         """This process wrote: the live views read again at their next use."""
         self._roles.invalidate()
         self._permissions.invalidate()
+        self._pause.invalidate()
         for voices in self._voice_views():
             voices.invalidate()
 
@@ -420,6 +423,59 @@ class Household:
         self._changed()
         return count
 
+    # The pause (M3-07)
+
+    def pause(self, *, now: str | None = None) -> str:
+        """Pause Jarvis's own initiatives ("stop everything"); returns since when it is
+        paused: a second pause keeps the first time. Not logged here: "stop everything"
+        is a tool call, which the registry logs."""
+        with self._writing() as connection:
+            self._ensure_household(connection)
+            since = connection.execute(
+                select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
+            ).scalar()
+            if since is None:
+                since = now or _now()
+                connection.execute(
+                    update(schema.household)
+                    .where(schema.household.c.id == HOUSEHOLD_ID)
+                    .values(paused_since=since)
+                )
+        self._changed()
+        return cast(str, since)
+
+    def resume(self, *, logged: bool) -> str | None:
+        """Lift the pause; returns since when it was paused, None if it was not (nothing
+        changed). `logged`: from the keyboard (`jarvis resume`), one line in the change's
+        own transaction; by voice the registry logs the call (store docstring of `_log`)."""
+        with self._writing() as connection:
+            since = connection.execute(
+                select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
+            ).scalar()
+            if since is None:
+                return None
+            connection.execute(
+                update(schema.household)
+                .where(schema.household.c.id == HOUSEHOLD_ID)
+                .values(paused_since=None)
+            )
+            if logged:
+                self._log("resume", {"paused_since": since}, connection)
+        self._changed()
+        return cast(str, since)
+
+    def paused_since(self) -> str | None:
+        """Since when Jarvis is paused (UTC, ISO 8601); None if it is not."""
+        with self.engine.connect() as connection:
+            return connection.execute(
+                select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
+            ).scalar()
+
+    def pause_state(self) -> LivePause:
+        """The pause, read often (each proposed initiative); a resume by another process
+        (`jarvis resume`) is seen at the next read, without a restart."""
+        return self._pause
+
     def _active(self, name_or_id: str) -> Profile:
         found = self.find(name_or_id)
         if found is None or found.status != "active":
@@ -557,6 +613,27 @@ class LivePermissions(_Live[Overrides]):
 
     def __call__(self) -> Overrides | None:
         return self._fresh()
+
+
+class LivePause(_Live[str]):
+    """Since when Jarvis is paused ("" when it is not). Unreadable, it counts as paused:
+    no initiative while it is unknown whether a parent stopped them (M3-07)."""
+
+    unreadable = "the pause is unreadable: Jarvis's own initiatives wait"
+
+    def _load(self, connection: Connection) -> str:
+        since = connection.execute(
+            select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
+        ).scalar()
+        return since or ""
+
+    def paused(self) -> bool:
+        since = self._fresh()
+        return since is None or since != ""
+
+    def since(self) -> str | None:
+        """Since when (UTC, ISO 8601); None if not paused, or unreadable."""
+        return self._fresh() or None
 
 
 def _cell(role: str | None, profile_id: str | None, category: str, statement: Any) -> Any:
