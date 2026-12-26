@@ -402,6 +402,8 @@ _From M3-06's review: pending confirmations and approvals become denied by revok
 
 _From M3-06's review: a confirmation that waits for this approval must last as long as the wait (10 minutes), with `Policy.grant(..., ttl_s=…)`; the approval grant names its parent (`given_by`)._
 
+_From M3-06 PR 3's review: a call whose tool has a `resolve` is restated generally when its cell asks an approval, and is not resolved again at the yes. When the approval comes, resolve it again and show the parent what it acts on ("la liste" may name another list ten minutes later)._
+
 **Label**: `channel`, `policy`. F08, F30. Technical spec, section 11.
 
 **Goal**: an action that needs approval waits for "Allow" or "Deny" on a parent's Telegram. With no answer within 10 minutes, it is denied.

@@ -197,10 +197,10 @@ class Home:
         ]
         self.tools = ToolRegistry(Policy(), plugins)
 
-    def turn(self, llm: ScriptedLLM) -> Turn:
+    def turn(self, llm: ScriptedLLM, conversation: Conversation | None = None) -> Turn:
         return Turn(
             llm,
-            Conversation(system="s"),
+            conversation or Conversation(system="s"),
             registry=self.tools,
             conversation_id="c",
             memory=self.memory,
@@ -452,3 +452,71 @@ async def test_the_yes_does_not_clear_another_list_than_the_one_restated(home: H
     _, outcome = await home.tools.confirm(current.awaiting[1].id, lang="fr")
     assert outcome.speech == t("confirm.changed", "fr")
     assert await home.items("bricolage") == ["vis"]
+
+
+def said_then(sentence: str, request: ToolCallRequest) -> list[LLMDelta]:
+    return [
+        LLMDelta(text=sentence),
+        LLMDelta(tool_call=request),
+        LLMDelta(finish_reason="tool_calls"),
+    ]
+
+
+async def test_cancelling_an_alarm_said_done_before_its_call_is_no_list_claim(
+    home: Home,
+) -> None:
+    # Third review of M3-06 PR 3: "clear the…" and "cleared your…" are not about lists.
+    cancel = ToolCallRequest(id="c0", name="alarm_cancel", arguments={"time": "07:00"})
+    llm = ScriptedLLM(said_then("Sure, I've cleared your alarm for tomorrow.", cancel))
+    current = home.turn(llm)
+    question = "Can you clear the wake-up for tomorrow? I'm off."
+    spoken = "".join([piece async for piece in current.reply(question, "en")])
+    assert t("list.not_cleared", "en") not in spoken
+    assert [call.name for call, _ in current._calls] == ["alarm_cancel"]
+
+
+async def test_cancelling_timers_said_done_before_its_call_is_no_list_claim(home: Home) -> None:
+    started = ToolContext("call_0", "c", None, "fr")
+    starting = time_and_timers_tool(home, "timer.start")
+    await starting({"label": "pâtes", "minutes": 9}, started)
+    cancel = ToolCallRequest(id="c0", name="timer_cancel", arguments={"label": "pâtes"})
+    llm = ScriptedLLM(said_then("D'accord, les minuteurs ont été supprimés.", cancel))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Supprime tout, les minuteurs et les alarmes"))
+    assert t("list.not_cleared", "fr") not in spoken
+    assert home.timers.every(None) == []
+
+
+async def test_removing_every_unit_of_an_item_said_done_first_is_no_clear(home: Home) -> None:
+    await home.add("lait")
+    await home.add("pain")
+    remove = ToolCallRequest(
+        id="c0", name="list_remove", arguments={"list": "courses", "item": "lait"}
+    )
+    llm = ScriptedLLM(said_then("C'est bon, j'ai tout enlevé.", remove))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Enlève tout le lait de la liste de courses"))
+    assert t("list.not_cleared", "fr") not in spoken and await home.items() == ["pain"]
+
+
+async def test_asking_whether_the_list_is_empty_is_no_request_to_empty_it(home: Home) -> None:
+    llm = ScriptedLLM(text("Oui, la liste de courses a été vidée tout à l'heure."))
+    current = home.turn(llm)
+    assert await said(current, "Elle est vide, la liste de courses ?") == [
+        "Oui, la liste de courses a été vidée tout à l'heure.\n"
+    ]
+
+
+async def test_answering_which_list_to_empty_is_a_request_to_empty_it(home: Home) -> None:
+    # Third review of M3-06 PR 3: "Les courses." answers "Quelle liste dois-je vider ?".
+    await home.add("lait")
+    conversation = Conversation(system="s")
+    conversation.add("Vide la liste.", t("list.which_list_clear", "fr"))
+    llm = ScriptedLLM(clearing("courses", "C'est fait, j'ai vidé la liste de courses."))
+    current = home.turn(llm, conversation)
+    spoken = "".join(await said(current, "Les courses."))
+    assert "C'est fait" not in spoken and spoken.strip() == RESTATED
+
+
+def time_and_timers_tool(home: Home, name: str) -> Any:
+    return home.tools._tools[name.replace(".", "_")].handler

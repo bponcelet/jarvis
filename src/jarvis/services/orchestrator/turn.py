@@ -178,9 +178,13 @@ class _Claim:
     true_after: tuple[str, ...] = ()
     after_naming: tuple[str, ...] = ()
     offers: str | None = None
-    # A key whose phrases the request must hold for `words` to count: "la liste a été
-    # vidée" answers "est-elle vide ?" truly after a clear in an earlier turn (M3-06).
+    # A key whose phrases the request, or Jarvis's question before it ("Quelle liste dois-je
+    # vider ?"), must hold for `words` to count: "la liste a été vidée" answers "est-elle
+    # vide ?" truly after a clear in an earlier turn (M3-06).
     asked_by: str | None = None
+    # Longer phrases inside which `asked_by` and `names` do not count: "elle est vide, la
+    # liste ?" asks about the list, not to empty it.
+    not_when: str | None = None
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -211,8 +215,9 @@ _CLAIMS = (
         "list.clear_claim_words",
         "list.not_cleared",
         names="list.clear_words",
-        after_naming=("memory.done_words", "memory.forget_done_words"),
+        after_naming=("memory.done_words", "memory.forget_done_words", "list.clear_done_words"),
         asked_by="list.clear_asked_words",
+        not_when="list.empty_state_words",
     ),
     _Claim(
         REMEMBER_TOOL,
@@ -573,6 +578,7 @@ class Turn:
         found: str | None = None
         tools: set[str] = set()
         context = " ".join((question, *before, sentence))
+        asking = f"{self._conversation.last_answer()} {question}"
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
             # offer what Jarvis lacks (M1-15).
@@ -585,9 +591,14 @@ class Turn:
             )
             if done:
                 continue
-            asked = claim.asked_by is None or mentions(question, claim.asked_by, lang)
+            unless = claim.not_when or ()
+            asked = claim.asked_by is None or mentions(
+                asking, claim.asked_by, lang, outranked_by=unless
+            )
             said = asked and mentions(sentence, claim.words, lang, outranked_by=claim.offers or ())
-            named = claim.names is not None and mentions(context, claim.names, lang)
+            named = claim.names is not None and mentions(
+                context, claim.names, lang, outranked_by=unless
+            )
             if said or (named and any(mentions(sentence, k, lang) for k in claim.after_naming)):
                 found = found or instead
                 tools |= {claim.tool, *claim.true_after}

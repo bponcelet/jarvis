@@ -335,10 +335,57 @@ async def test_a_call_the_plugin_cannot_resolve_does_not_wait_for_a_yes() -> Non
 
 
 async def test_a_resolution_without_what_the_sentence_needs_gives_the_general_one() -> None:
-    for data in ({}, {"list": ["a", "b"]}, None):
+    for data in ({"list": ["a", "b"]}, {"other": "x"}):
         tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", data))
         call = await awaiting(tools)
         assert tools.restatement(call, "fr") == t("tool.confirm", "fr")
+
+
+async def test_a_resolution_that_finds_nothing_lets_nothing_wait() -> None:
+    # Third review of M3-06 PR 3: a "done" without data would make the check at the yes
+    # vacuous; only a parent's approval leaves the sentence general.
+    for data in ({}, None):
+        tools, cleared, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", data))
+        _, outcome = await tools.run(
+            request(), conversation_id="c", profile_id=None, lang="fr", role=None
+        )
+        assert outcome.awaiting is None and outcome.status is ToolStatus.FAILED
+        assert cleared == []
+
+
+async def test_a_yes_refused_for_a_change_is_logged_and_the_call_is_gone() -> None:
+    from .test_action_log import Recorder
+
+    tools, cleared, _ = resolving(
+        [
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}),
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "bricolage"}),
+        ]
+    )
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools, "la liste")
+    await tools.confirm(call.id, lang="fr", given_by="prf_a")
+    refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
+    assert refused["decision"] == "denied" and "changed" in refused["reason"]
+    assert refused["reason"].endswith("yes from prf_a")
+    _, again = await tools.confirm(call.id, lang="fr")
+    assert again.summary == "no call waits for this confirmation" and cleared == []
+
+
+async def test_a_resolver_denied_at_the_yes_says_so() -> None:
+    from .test_action_log import Recorder
+
+    tools, cleared, _ = resolving(
+        [
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}),
+            ToolOutcome(ToolStatus.FAILED, "denied", speech=t("tool.denied", "fr")),
+        ]
+    )
+    tools._log = Recorder()
+    call = await awaiting(tools)
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.speech == t("tool.denied", "fr") and cleared == []
 
 
 async def test_a_resolved_name_is_cut_too() -> None:

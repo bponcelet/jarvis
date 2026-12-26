@@ -482,7 +482,8 @@ class ToolRegistry:
                     reason=decision.reason if yes is None else f"{decision.reason}; {yes}",
                 )
             except ActionLogError:
-                if not tool.manifest.hidden and decision.decision is not Decision.DENIED:
+                own = self._as_decided(tool.manifest).hidden  # a resolver is not Jarvis's own
+                if not own and decision.decision is not Decision.DENIED:
                     decision = ActionDecision(
                         call_id=call.id, decision=Decision.DENIED, reason=LOG_UNAVAILABLE, lang=lang
                     )
@@ -509,13 +510,12 @@ class ToolRegistry:
             # The yes was for what was restated: resolved again, it must be the same
             # ("la liste" may name another list now that the first one went).
             again = await self._resolve(tool.manifest.resolve, call)
-            values = again.data if isinstance(again.data, Mapping) else None
+            values = None if again.summary == APPROVAL_FIRST else again.data
             if again.status is not ToolStatus.DONE or values != held.values:
-                log.info("tool %s not confirmed: what it acts on changed", call.tool)
-                return tool.manifest, _failed(
-                    "not run: what it acts on changed since the restatement",
-                    t("confirm.changed", lang),
-                )
+                why = "not run: what it acts on changed since the restatement"
+                self._refused(call, tool, f"{why}; yes from {given_by or 'the requester'}")
+                said = again.speech if again.status is not ToolStatus.DONE else None
+                return tool.manifest, _failed(why, said or t("confirm.changed", lang))
         self._policy.grant(call, "confirmation", given_by=given_by)
         yes = f"yes from {given_by}" if given_by else "yes heard"
         decision = self._decided(call, tool, lang, yes=yes)
@@ -527,6 +527,21 @@ class ToolRegistry:
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
         return tool.manifest, await self._answer(call, decision, lang)
+
+    def _refused(self, call: ToolCall, tool: _Tool, reason: str) -> None:
+        """A yes refused by the registry itself, written as a denied decision, so that a
+        parent tells it from a "non" (M3-06)."""
+        log.info("tool %s not confirmed: %s", call.tool, reason, extra={"tool": call.tool})
+        if self._log is None:
+            return
+        with contextlib.suppress(ActionLogError):
+            self._log.decided(
+                profile_id=call.profile_id,
+                tool=call.tool,
+                arguments=logged_arguments(tool.manifest, dict(call.arguments)),
+                decision=Decision.DENIED.value,
+                reason=reason,
+            )
 
     def _as_decided(self, tool: ToolManifest) -> ToolManifest:
         """The manifest `policy` decides on. A tool that resolves another's restatement
@@ -589,7 +604,7 @@ class ToolRegistry:
             self._finished(line, call, tool.manifest, refused)
             return refused
         line = self._started(call, tool.manifest, current.decision)
-        if line is None and self._log is not None and not tool.manifest.hidden:
+        if line is None and self._log is not None and not self._as_decided(tool.manifest).hidden:
             return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run: yes kept
         # Nothing awaited since `usable`: the grants are still there, used up now, once.
         if current.grant_ids and not self._policy.use(current.grant_ids):
@@ -729,7 +744,7 @@ class ToolRegistry:
             if resolved.status is not ToolStatus.DONE:
                 # Nothing to act on ("no such list"): said at once, nothing waits.
                 return tool.manifest, resolved
-            values = resolved.data if isinstance(resolved.data, Mapping) else None
+            values = None if resolved.summary == APPROVAL_FIRST else resolved.data
         if outcome.awaiting is not None:
             self._drop_expired()
             hold = HOLD_S if HOLD_S is not None else self._policy.grant_ttl_s
@@ -757,10 +772,12 @@ class ToolRegistry:
         )
         decision = self._decided(reading, resolver, call.lang)
         if decision.decision is Decision.NEEDS_APPROVAL:
-            return ToolOutcome(ToolStatus.DONE, "not resolved: a parent's approval")
+            return ToolOutcome(ToolStatus.DONE, APPROVAL_FIRST)
         outcome = await self._answer(reading, decision, call.lang)
-        if outcome.status is ToolStatus.DONE:
+        if outcome.status is ToolStatus.DONE and outcome.data:
             return outcome
+        if outcome.status is ToolStatus.DONE:  # found nothing to say: nothing to confirm
+            return _failed("resolved nothing", t("tool.failed", call.lang))
         return replace(outcome, status=ToolStatus.FAILED, denied=False)
 
     async def _answer(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
@@ -807,6 +824,10 @@ class _Publisher:
         for registry in self._sinks:
             if registry.on_event is not None:
                 await registry.on_event(self._plugin_id, event)
+
+
+# A resolution left to the general sentence: the cell asks a parent's approval (M3-06).
+APPROVAL_FIRST = "not resolved: a parent's approval"
 
 
 @dataclass(frozen=True)
