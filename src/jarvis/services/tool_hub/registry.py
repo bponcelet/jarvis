@@ -510,10 +510,14 @@ class ToolRegistry:
             # The yes was for what was restated: resolved again, it must be the same
             # ("la liste" may name another list now that the first one went).
             again = await self._resolve(tool.manifest.resolve, call)
-            values = None if again.summary == APPROVAL_FIRST else again.data
+            values = None if again is APPROVAL_FIRST else again.data
             if again.status is not ToolStatus.DONE or values != held.values:
-                why = "not run: what it acts on changed since the restatement"
-                self._refused(call, tool, f"{why}; yes from {given_by or 'the requester'}")
+                if (values is None) != (held.values is None):
+                    why = "not run: its permission changed since the restatement"
+                else:
+                    why = "not run: what it acts on changed since the restatement"
+                heard = f"yes from {given_by}" if given_by else "yes heard"
+                self._refused(call, tool, f"{why}; {heard}")
                 said = again.speech if again.status is not ToolStatus.DONE else None
                 return tool.manifest, _failed(why, said or t("confirm.changed", lang))
         self._policy.grant(call, "confirmation", given_by=given_by)
@@ -744,7 +748,7 @@ class ToolRegistry:
             if resolved.status is not ToolStatus.DONE:
                 # Nothing to act on ("no such list"): said at once, nothing waits.
                 return tool.manifest, resolved
-            values = None if resolved.summary == APPROVAL_FIRST else resolved.data
+            values = None if resolved is APPROVAL_FIRST else resolved.data
         if outcome.awaiting is not None:
             self._drop_expired()
             hold = HOLD_S if HOLD_S is not None else self._policy.grant_ttl_s
@@ -772,7 +776,7 @@ class ToolRegistry:
         )
         decision = self._decided(reading, resolver, call.lang)
         if decision.decision is Decision.NEEDS_APPROVAL:
-            return ToolOutcome(ToolStatus.DONE, APPROVAL_FIRST)
+            return APPROVAL_FIRST
         outcome = await self._answer(reading, decision, call.lang)
         if outcome.status is ToolStatus.DONE and outcome.data:
             return outcome
@@ -827,7 +831,8 @@ class _Publisher:
 
 
 # A resolution left to the general sentence: the cell asks a parent's approval (M3-06).
-APPROVAL_FIRST = "not resolved: a parent's approval"
+# Told by identity, so that no plugin can return it.
+APPROVAL_FIRST = ToolOutcome(ToolStatus.DONE, "not resolved: a parent's approval")
 
 
 @dataclass(frozen=True)

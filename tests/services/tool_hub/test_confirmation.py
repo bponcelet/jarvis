@@ -490,3 +490,22 @@ def test_two_plugins_cannot_offer_the_same_tool() -> None:
         ToolRegistry(
             Policy(), [(manifest, {"pantry.clear": clear}), (other, {"pantry.clear": clear})]
         )
+
+
+async def test_a_yes_after_the_cell_changed_is_refused_with_that_reason() -> None:
+    from .test_action_log import Recorder
+
+    state = {"cells": Overrides(roles={("child", "lists"): Decision.NEEDS_APPROVAL})}
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, _ = resolving(found, Policy(overrides=lambda: state["cells"]))
+    recorder = Recorder()
+    tools._log = recorder
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="child"
+    )
+    assert outcome.awaiting is not None
+    state["cells"] = Overrides()  # a parent lifted the approval meanwhile
+    await tools.confirm(outcome.awaiting.id, lang="fr")
+    refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
+    assert "permission changed" in refused["reason"] and cleared == []
+    assert refused["reason"].endswith("; yes heard")

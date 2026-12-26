@@ -520,3 +520,81 @@ async def test_answering_which_list_to_empty_is_a_request_to_empty_it(home: Home
 
 def time_and_timers_tool(home: Home, name: str) -> Any:
     return home.tools._tools[name.replace(".", "_")].handler
+
+
+@pytest.mark.parametrize(
+    ("lang", "question", "answer"),
+    [
+        # Fourth review of M3-06 PR 3: false claims that must not be said.
+        ("fr", "Vide-la.", "Je l'ai vidée."),
+        ("fr", "Vide-la.", "C'est fait, j'ai tout enlevé."),
+        ("fr", "Vide la liste de courses.", "Voilà, la liste de courses est maintenant vide."),
+        ("fr", "Efface tout ce qu'il y a sur la liste de courses.", "J'ai vidé la liste."),
+        ("fr", "Vide complètement la liste de courses.", "J'ai retiré tous les articles."),
+        ("en", "Empty it.", "I've emptied the list."),
+        ("en", "Clear the shopping list.", "Your shopping list is now empty."),
+        ("en", "Can you clear my shopping list?", "I've cleared it."),
+        ("en", "Clear my shopping list.", "Done."),
+    ],
+)
+async def test_a_clear_claimed_without_any_call_is_replaced(
+    home: Home, lang: str, question: str, answer: str
+) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(text(answer)))
+    spoken = [piece async for piece in current.reply(question, lang)]
+    assert spoken == [t("list.not_cleared", lang) + "\n"]
+    assert await home.items() == ["lait"]
+
+
+@pytest.mark.parametrize(
+    ("question", "answer", "call"),
+    [
+        # Fourth review of M3-06 PR 3: a claim never drops an action asked for; the call
+        # says its own result.
+        (
+            "Vide la liste de courses, enfin non, enlève juste le lait.",
+            "C'est fait, j'ai enlevé le lait.",
+            ToolCallRequest(
+                id="c0", name="list_remove", arguments={"list": "courses", "item": "lait"}
+            ),
+        ),
+        (
+            "Vide la liste, non, laisse. Surveille les pâtes pendant cinq minutes.",
+            "C'est fait.",
+            PASTA,
+        ),
+    ],
+)
+async def test_a_claim_before_another_acting_call_lets_it_run(
+    home: Home, question: str, answer: str, call: ToolCallRequest
+) -> None:
+    await home.add("lait")
+    await home.add("pain")
+    current = home.turn(ScriptedLLM(said_then(answer, call)))
+    spoken = "".join(await said(current, question))
+    assert t("list.not_cleared", "fr") not in spoken and answer not in spoken
+    assert [made.name for made, _ in current._calls] == [call.name]
+
+
+async def test_done_after_jarvis_asked_which_list_is_a_claim(home: Home) -> None:
+    await home.add("lait")
+    conversation = Conversation(system="s")
+    conversation.add("Vide la liste.", t("list.which_list_clear", "fr"))
+    current = home.turn(ScriptedLLM(text("C'est fait.")), conversation)
+    assert await said(current, "Les courses.") == [NOT_CLEARED]
+
+
+async def test_after_a_no_to_the_restatement_a_removal_still_runs(home: Home) -> None:
+    # The restatement was the last answer: "Non, enlève juste le lait." is no clear.
+    await home.add("lait")
+    await home.add("pain")
+    conversation = Conversation(system="s")
+    conversation.add("Vide la liste.", RESTATED)
+    remove = ToolCallRequest(
+        id="c0", name="list_remove", arguments={"list": "courses", "item": "lait"}
+    )
+    llm = ScriptedLLM(said_then("C'est fait, la liste est maintenant vide.", remove))
+    current = home.turn(llm, conversation)
+    await said(current, "Non, enlève juste le lait.")
+    assert await home.items() == ["pain"]
