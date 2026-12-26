@@ -447,34 +447,35 @@ class Household:
         """Pause Jarvis's own initiatives ("stop everything"); returns since when it is
         paused: a second pause keeps the first time. Not logged here: "stop everything"
         is a tool call, which the registry logs. `wait_ms`: how long to wait for the
-        write lock; raises `SQLAlchemyError` when it cannot be written."""
+        write lock; raises (`SQLAlchemyError`, `sqlite3.Error`) when it cannot be written."""
         with self._writing(wait_ms) as connection:
             self._ensure_household(connection)
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
-            if since is None:
-                since = _stamp(now or datetime.now(UTC))
+            if since is None:  # the time it was held, if it was: when it began
+                since = self._pause.held or _stamp(now or datetime.now(UTC))
                 connection.execute(
                     update(schema.household)
                     .where(schema.household.c.id == HOUSEHOLD_ID)
                     .values(paused_since=since)
                 )
-        self._pause.release()  # written: the database says it from now on
         self._changed()
+        self._pause.release()  # written, and read again: the database says it from now on
         return cast(str, since)
 
     def resume(self, *, logged: bool) -> str | None:
         """Lift the pause; returns since when it was paused, None if it was not (nothing
         changed). `logged`: from the keyboard (`jarvis resume`), one line in the change's
         own transaction; by voice the registry logs the call (store docstring of `_log`)."""
+        held = self._pause.held
         self._pause.release()
         with self._writing() as connection:
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
             if since is None:
-                return None
+                return held  # a pause held in memory only (not written) was lifted too
             connection.execute(
                 update(schema.household)
                 .where(schema.household.c.id == HOUSEHOLD_ID)
@@ -654,6 +655,11 @@ class LivePause(_Live[str]):
     def release(self) -> None:
         self._held = None
 
+    @property
+    def held(self) -> str | None:
+        """Since when it is held in memory, not yet written (None: not held)."""
+        return self._held
+
     def _load(self, connection: Connection) -> str:
         since = connection.execute(
             select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
@@ -661,8 +667,9 @@ class LivePause(_Live[str]):
         return since or ""
 
     def paused(self) -> bool:
+        held = self._held  # read first: a write releases it only once it can be read
         since = self._fresh()
-        return self._held is not None or since is None or since != ""
+        return held is not None or since is None or since != ""
 
     def since(self) -> str | None:
         """Since when (UTC, ISO 8601): written, else held; None if not paused, or

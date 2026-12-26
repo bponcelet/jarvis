@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import importlib
 import logging
@@ -92,6 +93,15 @@ class _Tool:
     handler: Handler
 
 
+# Jarvis's own control tools (M3-07): never cut by a halt, never "an action under way".
+CONTROL_TOOLS = frozenset(tool.name for tool in CONTROL.tools)
+
+# When the wake word of a "stop everything" was heard, for its handler (its own task).
+_CUT_SINCE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "jarvis_cut_since", default=None
+)
+
+
 class ToolRegistry:
     def __init__(
         self,
@@ -128,10 +138,9 @@ class ToolRegistry:
         # halts there were: a turn tells from it that everything stopped during its round.
         self._stopped: dict[str, _Held] = {}
         self._halts = 0
-        # The calls a barge-in cancelled (tool, when, monotonic): the "stop everything"
+        # The calls a barge-in cancelled (id, tool, when, monotonic): the "stop everything"
         # said after the wake word reports them, as it reports the calls it cuts itself.
-        self._cut: list[tuple[str, float]] = []
-        self._cut_since: float | None = None  # for the next "stop everything" only
+        self._cut: list[tuple[str, str, float]] = []
         if pause is not None:
             plugins = [*plugins, (CONTROL, {HALT: self._halting_handler(pause)})]
         for plugin, handlers in plugins:
@@ -367,33 +376,41 @@ class ToolRegistry:
     ) -> ToolOutcome | None:
         """ "Stop everything" (M3-07), through `policy` and the action log like any call.
         Never waits for the speaker: anyone may stop Jarvis. `cut_since` (monotonic):
-        when the words began; the calls a barge-in cancelled since are reported too.
-        None when it is not built in (no `pause`)."""
-        if HALT.replace(".", "_") not in self._tools:
+        when the wake word was heard (its barge-in cuts the current call before the words
+        come); the calls a barge-in cancelled since are reported too. None when it is not
+        built in (no `pause`).
+
+        Shielded: a barge-in while it halts (a second "Jarvis") cancels the caller, not
+        the halt, whose pause is still written."""
+        found = self._tools.get(HALT.replace(".", "_"))
+        if found is None or found.plugin is not CONTROL:
             return None
         request = ToolCallRequest(
             id=f"halt_{uuid.uuid4().hex[:12]}",
             name=HALT.replace(".", "_"),
             arguments={"what": "everything"},
         )
-        self._cut_since = cut_since
+        token = _CUT_SINCE.set(cut_since)  # copied into the call's task, for its handler
         try:
-            _, outcome = await self._run(
-                request,
-                conversation_id=conversation_id,
-                profile_id=profile_id,
-                lang=lang,
-                role=role,
+            running = asyncio.ensure_future(
+                self._run(
+                    request,
+                    conversation_id=conversation_id,
+                    profile_id=profile_id,
+                    lang=lang,
+                    role=role,
+                )
             )
         finally:
-            self._cut_since = None
+            _CUT_SINCE.reset(token)
+        _, outcome = await asyncio.shield(running)
         return outcome
 
     def _halting_handler(self, keeper: PauseKeeper) -> Handler:
         async def halt(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             now = datetime.now(UTC)
             keeper.hold_pause(now)  # at once: no initiative from now, written or not
-            halted = await self.halt(lang=context.lang, cut_since=self._cut_since)
+            halted = await self.halt(lang=context.lang, cut_since=_CUT_SINCE.get())
             sentences = [t("halt.done", context.lang)]
             if len(halted.interrupted) == 1:
                 sentences.append(t("tool.interrupted", context.lang))
@@ -700,7 +717,10 @@ class ToolRegistry:
         running = []
         for call, task in list(self._running.values()):
             # A handler already returned is done, not cut: it is not cancelled any more.
-            if task is not caller and task.cancel():
+            # Another halt's (or its own) is spared; one another halt cuts is its to tell.
+            if call.tool in CONTROL_TOOLS or task is caller or task in self._halting:
+                continue
+            if task.cancel():
                 self._halting.add(task)
                 running.append((call, task))
         if running:
@@ -713,8 +733,11 @@ class ToolRegistry:
             for call, task in running
             if (not task.done() or task.cancelled()) and call.tool not in self._resolvers
         ]
-        if cut_since is not None:
-            cut += [tool for tool, at in self._cut if at >= cut_since]
+        if cut_since is not None:  # once: a call still stopping is already in `running`
+            ids = {call.id for call, _ in running}
+            cut += [
+                tool for call_id, tool, at in self._cut if at >= cut_since and call_id not in ids
+            ]
         self._cut.clear()
         log.info("stop everything: %d denied, %d interrupted", len(denied), len(cut))
         return Halted(denied=denied, interrupted=cut)
@@ -828,8 +851,10 @@ class ToolRegistry:
                 self._finished(line, call, tool.manifest, outcome, status=INTERRUPTED)
                 return outcome
             # A barge-in, a key press, or Jarvis stopping: the tool may have acted.
-            if call.tool not in self._resolvers:  # a reading is no action under way
-                self._cut = [*self._cut[-(MAX_AWAITING - 1) :], (call.tool, time.monotonic())]
+            if call.tool not in self._resolvers and call.tool not in CONTROL_TOOLS:
+                # A reading, or a halt, is no action under way.
+                cut = (call.id, call.tool, time.monotonic())
+                self._cut = [*self._cut[-(MAX_AWAITING - 1) :], cut]
             cancelled = ToolOutcome(ToolStatus.UNVERIFIED, "cancelled: its effect is unknown")
             self._finished(line, call, tool.manifest, cancelled, status=INTERRUPTED)
             raise

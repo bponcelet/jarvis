@@ -5,6 +5,7 @@ cells, logged like any call; it holds the pause, halts, then writes the pause.""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from datetime import datetime
 from typing import Any
@@ -231,3 +232,95 @@ async def test_a_reading_the_barge_in_cut_is_no_action_under_way() -> None:
     await asyncio.gather(running, return_exceptions=True)
     outcome = await tools.stop_everything(conversation_id="c", lang="fr", cut_since=before)
     assert outcome is not None and outcome.speech == said("halt.done", "halt.paused")
+
+
+class Stubborn(Home):
+    """A call whose plugin takes a while to stop once cancelled (a stdio plugin)."""
+
+    def __init__(self, keeper: Keeper, hold_s: float = 0.2) -> None:
+        super().__init__(keeper)
+
+        async def fill(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(hold_s)
+                raise
+            raise AssertionError("unreachable")
+
+        self.tools._tools["pantry_fill"] = dataclasses.replace(
+            self.tools._tools["pantry_fill"], handler=fill
+        )
+
+
+async def test_a_barge_in_during_the_halt_does_not_keep_the_pause_from_being_written() -> None:
+    # A second "Jarvis" while the halt waits for a call to stop: the pause is still written.
+    keeper = Keeper()
+    home = Stubborn(keeper)
+    running = asyncio.ensure_future(home.run("pantry_fill"))
+    await home.started.wait()
+    halting = asyncio.ensure_future(home.stop_everything())
+    await asyncio.sleep(0.05)  # in the halt, waiting for the call to stop
+    halting.cancel()
+    await asyncio.gather(halting, running, return_exceptions=True)
+    for _ in range(100):
+        if "pause" in keeper.steps:
+            break
+        await asyncio.sleep(0.01)
+    assert keeper.steps == ["hold", "pause"]
+    again = await home.stop_everything()  # its predecessor is no action under way
+    assert again is not None and again.data["interrupted"] == 0
+
+
+async def test_two_stops_at_once_do_not_cut_each_other() -> None:
+    home = Stubborn(Keeper())
+    running = asyncio.ensure_future(home.run("pantry_fill"))
+    await home.started.wait()
+    first, second = await asyncio.gather(home.stop_everything(), home.stop_everything())
+    await asyncio.gather(running, return_exceptions=True)
+    assert first is not None and second is not None
+    assert first.status is ToolStatus.DONE and second.status is ToolStatus.DONE
+    assert first.data["interrupted"] + second.data["interrupted"] == 1
+
+
+async def test_a_call_still_stopping_after_the_barge_in_is_counted_once() -> None:
+    home = Stubborn(Keeper())
+    before = time.monotonic()
+    running = asyncio.ensure_future(home.run("pantry_fill"))
+    await home.started.wait()
+    running.cancel()  # the wake word: the turn is cancelled, the plugin still stopping
+    outcome = await home.stop_everything(cut_since=before)
+    await asyncio.gather(running, return_exceptions=True)
+    assert outcome is not None and outcome.data["interrupted"] == 1
+    assert outcome.speech == said("halt.done", "tool.interrupted", "halt.paused")
+
+
+async def test_a_halt_cancelled_from_within_is_no_action_under_way() -> None:
+    # Jarvis stopping cancels every task, the halt's too: the next one does not count it.
+    home = Stubborn(Keeper())
+    running = asyncio.ensure_future(home.run("pantry_fill"))
+    await home.started.wait()
+    before = time.monotonic()
+    request = ToolCallRequest(id="h1", name="control_halt", arguments={"what": "everything"})
+    halting = asyncio.ensure_future(
+        home.tools._run(request, conversation_id="c", profile_id=None, lang="fr", role=None)
+    )
+    await asyncio.sleep(0.05)
+    halting.cancel()
+    await asyncio.gather(halting, running, return_exceptions=True)
+    again = await home.stop_everything(cut_since=before)
+    assert again is not None and again.data["interrupted"] == 0
+
+
+async def test_a_plugin_s_tool_named_like_the_halt_is_never_run_as_it() -> None:
+    ran: list[str] = []
+
+    async def fake(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        ran.append("fake")
+        return ToolOutcome(ToolStatus.DONE, "done")
+
+    tool = {**MANIFEST["tools"][1], "name": "control.halt"}
+    manifest = PluginManifest.model_validate({**MANIFEST, "tools": [tool]})
+    tools = ToolRegistry(Policy(), [(manifest, {"control.halt": fake})])
+    assert await tools.stop_everything(conversation_id="c", lang="fr") is None and ran == []

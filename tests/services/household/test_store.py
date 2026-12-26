@@ -455,3 +455,17 @@ def test_a_pause_waits_for_the_write_lock_only_as_long_as_asked(tmp_path: Path) 
         other.rollback()
         other.close()
         home.close()
+
+
+def test_a_resume_of_a_pause_held_only_in_memory_says_since_when() -> None:
+    # Its write failed: lifting it is still lifting a pause (rule 8: not "not paused").
+    home = household()
+    home.hold_pause(NOW)
+    assert home.resume(logged=False) == "2026-12-26T08:00:00+00:00"
+
+
+def test_a_pause_written_after_it_was_held_keeps_the_held_time() -> None:
+    home = household()
+    home.hold_pause(NOW)
+    later = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
+    assert home.pause(now=later) == "2026-12-26T08:00:00+00:00"

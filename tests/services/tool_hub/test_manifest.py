@@ -348,3 +348,11 @@ def test_the_control_tools_are_hidden_built_in_and_never_irreversible() -> None:
     assert CONTROL.transport == "builtin" and CONTROL.command is None and CONTROL.entry is None
     for tool in CONTROL.tools:
         assert tool.hidden and tool.category == "control" and tool.side_effect != "irreversible"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("id: kitchen", "id: control"), ("name: kitchen.timer", "name: control.halt")]
+)
+def test_the_control_names_are_jarvis_s_own(tmp_path: Path, old: str, new: str) -> None:
+    with pytest.raises(ManifestError, match="control"):
+        load_manifest(write(tmp_path, VALID.replace(old, new)))

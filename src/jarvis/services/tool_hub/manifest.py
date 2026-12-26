@@ -193,8 +193,10 @@ def load_manifest(path: Path) -> PluginManifest:
     # `control` is allowed for every role, whatever the cells.
     if manifest.transport == "builtin":
         raise ManifestError(f"{path}: a plugin folder cannot be built in")
-    if any(tool.category == "control" for tool in manifest.tools):
-        raise ManifestError(f"{path}: only Jarvis's own tools are in the control category")
+    if manifest.id == "control" or any(
+        tool.category == "control" or tool.name.startswith("control.") for tool in manifest.tools
+    ):
+        raise ManifestError(f"{path}: the control id, names and category are Jarvis's own")
     return manifest
 
 
