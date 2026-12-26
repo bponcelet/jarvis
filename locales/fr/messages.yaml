@@ -38,6 +38,10 @@ tool.failed: "Ça n'a pas marché, je n'ai pas pu le faire."
 tool.unverified: "J'ai essayé, mais je ne peux pas confirmer que ça a marché."
 tool.denied: "Je n'ai pas le droit de faire ça."
 tool.needs_confirmation: "Il me faut d'abord une confirmation pour faire ça."
+# A call cut by "stop everything" (M3-07): its effect is unknown, never said undone.
+tool.interrupted: "Une action était en cours : je ne sais pas si elle a été faite."
+# Calls of the same request not run because everything stopped (M3-07).
+tool.stopped_rest: "Tout est arrêté : le reste n'a pas été fait."
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."

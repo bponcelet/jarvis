@@ -24,6 +24,7 @@ import time
 import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, get_args, runtime_checkable
 
 from jarvis.services.tool_hub.manifest import ToolManifest
@@ -103,6 +104,11 @@ FIXED_CATEGORIES = frozenset({"control"})
 
 # A yes, or a parent's approval, holds this long for the call it was given for (M3-06).
 GRANT_TTL_S = 60.0
+
+
+class GrantRefused(ValueError):
+    """A yes or an approval for a call made before "stop everything" (M3-07)."""
+
 
 Step = Literal["confirmation", "approval"]
 
@@ -187,9 +193,16 @@ class Policy:
         overrides: Callable[[], Overrides | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         grant_ttl_s: float = GRANT_TTL_S,
+        wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._roles = roles if roles is not None else {}
         self._clock = clock
+        self._wall_clock = wall_clock  # compared with calls' `created_at` (UTC)
+        self._halted_at: datetime | None = None
+        # Told by `policy` itself, whatever the clock: the calls waiting for a grant since
+        # the last halt, and those a halt stopped (each list bounded, oldest out).
+        self._waiting: dict[str, None] = {}
+        self._stopped: dict[str, None] = {}
         self._grant_ttl_s = grant_ttl_s
         self._grants: dict[str, Grant] = {}
         self._granting = threading.Lock()  # `use` is check-and-remove, at once
@@ -245,7 +258,7 @@ class Policy:
             steps.append("approval")
         grant_ids = []
         for step in steps:
-            grant = self._held(call, step)
+            grant = self._held(call, step, waiting=True)
             if grant is None:
                 waiting = (
                     Decision.NEEDS_CONFIRMATION
@@ -279,7 +292,8 @@ class Policy:
         """A yes for `call` (the interface heard it from the right person), or a parent's
         approval: `decide` allows that very call, with those arguments, until `ttl_s`
         (the policy's `grant_ttl_s` by default). A yes that waits for a parent's
-        approval must last as long as that wait (M3-08 grants it so)."""
+        approval must last as long as that wait (M3-08 grants it so). `GrantRefused`
+        for a call made before "stop everything": it stays denied (M3-07)."""
         now = self._clock()
         ttl_s = self._grant_ttl_s if ttl_s is None else ttl_s
         grant = Grant(
@@ -292,10 +306,26 @@ class Policy:
             step=step,
             given_by=given_by,
         )
-        with self._granting:
+        with self._granting:  # checked with the halt's lock: no grant slips past it
+            stopped = call.id in self._stopped
+            if stopped or (self._halted_at is not None and call.created_at <= self._halted_at):
+                raise GrantRefused("the call was made before stop everything")
             self._grants = {k: g for k, g in self._grants.items() if now < g.expires_at}
             self._grants[grant.id] = grant
         return grant
+
+    def halt(self) -> int:
+        """ "Stop everything" (M3-07): every pending confirmation and approval becomes
+        denied. Grants are revoked, and none is given any more for a call made before
+        now. Returns how many were revoked."""
+        with self._granting:
+            revoked = len(self._grants)
+            self._grants = {}
+            self._halted_at = self._wall_clock()
+            for call_id in self._waiting:
+                _bounded_add(self._stopped, call_id)
+            self._waiting = {}
+        return revoked
 
     def usable(self, grant_ids: Collection[str]) -> bool:
         """Whether `use` would succeed now, without using anything."""
@@ -321,10 +351,15 @@ class Policy:
                 del self._grants[grant_id]
         return True
 
-    def _held(self, call: ToolCall, step: Step) -> Grant | None:
+    def _held(self, call: ToolCall, step: Step, *, waiting: bool = False) -> Grant | None:
+        """The grant for `call`'s `step`, if any; else, with `waiting`, the call is noted as
+        waiting for one, under the same lock, so that no halt slips in between."""
         now = self._clock()
         with self._granting:
-            return next((g for g in self._grants.values() if g.holds_for(call, step, now)), None)
+            grant = next((g for g in self._grants.values() if g.holds_for(call, step, now)), None)
+            if grant is None and waiting:
+                _bounded_add(self._waiting, call.id)
+            return grant
 
     def offers(self, tool: ToolManifest) -> bool:
         """Whether the model may be offered `tool`, whoever speaks: when some role, or a
@@ -366,3 +401,15 @@ class Policy:
             if profile_id is not None and profile_id in overrides.members:  # else no cell
                 decision = overrides.profiles.get((profile_id, tool.category), decision)
         return decision, f"{tool.category} for {role}"
+
+
+# How many call ids `policy` keeps in each of its lists of calls waiting or stopped.
+MAX_TRACKED_CALLS = 512
+
+
+def _bounded_add(ids: dict[str, None], call_id: str) -> None:
+    """Add `call_id` last (an insertion-ordered set), dropping the oldest past the bound."""
+    ids.pop(call_id, None)
+    ids[call_id] = None
+    while len(ids) > MAX_TRACKED_CALLS:
+        del ids[next(iter(ids))]

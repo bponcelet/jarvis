@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         "change the permission table (permission set, reset, list); "
         "show what Jarvis did or was asked (log [--today] [--name <name>]); "
         "record a member's voice (enrol <name>); "
-        'lift the pause "stop everything" set (resume); '
+        'lift the pause set by "stop everything" (resume); '
         "talk is the same as run",
     )
     parser.add_argument(

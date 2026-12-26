@@ -61,7 +61,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.services.tool_hub.plugin import ToolOutcome
-from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.tool_hub.registry import STOPPED, ToolRegistry
 from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
 from jarvis.shared.events import Role, ToolCall, ToolStatus
@@ -441,6 +441,9 @@ class Turn:
             specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
         told: set[str] = set()  # the claims told untrue this turn, never twice
+        # A halt during the turn (a round, or the model writing the next) stops it, a
+        # call cut or not (M3-07).
+        halts = self._registry.halts if self._registry is not None else 0
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
             round_text: list[str] = []
@@ -555,6 +558,11 @@ class Turn:
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
                     tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                elif registry.halts != halts:
+                    # "Stop everything" cut a call of this round: the rest is not run, as
+                    # each call is made after the halt and `policy` would not refuse it.
+                    tool = registry.tool(request.name)
+                    outcome = ToolOutcome(ToolStatus.FAILED, STOPPED)
                 elif self._confirm and any(o.awaiting is not None for _, o in ran):
                     # After a call that waits for its yes: never run before it, as the
                     # yes would then undo it ("vide la liste et ajoute du lait", M3-06).
@@ -587,13 +595,19 @@ class Turn:
                 yield who
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
-            later = read = done = False
-            waits = self._confirm and any(o.awaiting is not None for _, o in ran)
+            later = read = done = skipped = False
+            # No model after: a call done without its own message is said done, once.
+            # (A halt is checked again after the results, and before each restatement.)
+            waits = registry.halts != halts or (
+                self._confirm and any(o.awaiting is not None for _, o in ran)
+            )
             for (tool, outcome), request in zip(ran, requests, strict=True):
                 if outcome.awaiting is not None:
                     restated.append(self._restated(request, outcome))
                 elif outcome.summary == WAITS_FOR_A_YES:
                     later = True
+                elif outcome.summary == STOPPED:
+                    skipped = True  # not run: said once, after the rest
                 elif outcome.speech:
                     yield self._say(self._apart(outcome.speech))
                 elif tool is None or tool.side_effect == "none":
@@ -608,11 +622,22 @@ class Turn:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
             for key in untrue:
                 yield self._say(self._apart(t(key, lang)))
+            if registry.halts != halts:
+                # Everything stopped, before or while this round was said (M3-07): what
+                # is left is not done, nothing is restated, the model is not asked again.
+                self._awaiting = None
+                if skipped or restated or later or needs_model:
+                    yield self._say(self._apart(t("tool.stopped_rest", lang)))
+                return
             if later or (read and self._awaiting is not None):
                 # Not done yet, or data the model would have said: asked again after. A call
                 # done without its own message was done: it is not to be asked again.
                 yield self._say(self._apart(t("confirm.rest_later", lang)))
             for sentence in restated:
+                if registry.halts != halts:  # everything stopped as the rest was said
+                    self._awaiting = None
+                    yield self._say(self._apart(t("tool.stopped_rest", lang)))
+                    return
                 yield self._say(self._apart(sentence))
             if not needs_model or self._awaiting is not None:
                 return  # waiting for the yes: the model would say "c'est fait" (M3-06)

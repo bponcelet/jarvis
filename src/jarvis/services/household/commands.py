@@ -30,7 +30,7 @@ from jarvis.backends.factory import speaker_model_id
 from jarvis.services.household import rights
 from jarvis.services.household.action_log import GUEST
 from jarvis.services.household.database import MigrationError, where
-from jarvis.services.household.store import Household, Profile, ProfileError
+from jarvis.services.household.store import Household, Profile, ProfileError, local_minute
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog
@@ -338,8 +338,7 @@ def resume_command(config: JarvisConfig, *, out: TextIO | None = None) -> int:
     if since is None:
         print("Jarvis is not paused.", file=out)
         return 0
-    zone = ZoneInfo(config.household.timezone)
-    local = datetime.fromisoformat(since).astimezone(zone).strftime("%Y-%m-%d %H:%M")
+    local = local_minute(since, config.household.timezone)
     print(f"Resumed: paused since {local} ({config.household.timezone}).", file=out)
     return 0
 

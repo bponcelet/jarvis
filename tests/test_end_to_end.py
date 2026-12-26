@@ -11,6 +11,7 @@ import asyncio
 import io
 import json
 from collections.abc import AsyncIterator, Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -329,7 +330,7 @@ def test_a_pause_is_told_at_start_until_resumed(tmp_path: Path) -> None:
     out = io.StringIO()
     with prepared(config, out=out) as ready:
         assert "Paused" not in out.getvalue()
-        ready.household.pause(now="2026-12-26T07:30:00+00:00")
+        ready.household.pause(now=datetime(2026, 12, 26, 7, 30, tzinfo=UTC))
     out = io.StringIO()
     with prepared(config, out=out) as ready:
         assert ready.household.paused_since() == "2026-12-26T07:30:00+00:00"

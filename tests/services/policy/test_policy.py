@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, KEYBOARD, Overrides, Policy
+from jarvis.services.policy.policy import (
+    DEFAULT_PERMISSIONS,
+    KEYBOARD,
+    GrantRefused,
+    Overrides,
+    Policy,
+)
 from jarvis.services.tool_hub.manifest import ToolManifest, load_manifests
 from jarvis.shared.events import Decision, Role, ToolCall
 
@@ -349,3 +356,41 @@ def test_the_grant_lifetime_is_configurable() -> None:
     policy.grant(asked, "confirmation")
     clock.now += 300  # a parent's approval may take minutes (M3-08)
     assert policy.decide(asked, irreversible()).decision is Decision.ALLOWED
+
+
+# "Stop everything" (M3-07): pending confirmations and approvals become denied.
+
+
+def test_halt_revokes_every_grant() -> None:
+    policy, asked = Policy(), labelled()
+    grant = policy.grant(asked, "confirmation")
+    approval = policy.grant(asked, "approval")
+    assert policy.halt() == 2
+    assert policy.decide(asked, irreversible()).decision is Decision.NEEDS_CONFIRMATION
+    assert not policy.usable([grant.id]) and not policy.use([grant.id, approval.id])
+
+
+def test_a_grant_for_a_call_made_before_the_halt_is_refused() -> None:
+    # A late yes, or a parent's approval coming after "stop everything" (M3-08): denied.
+    halted = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
+    policy = Policy(wall_clock=lambda: halted)
+    before = labelled().model_copy(update={"created_at": halted - timedelta(seconds=1)})
+    after = labelled().model_copy(update={"created_at": halted + timedelta(seconds=1)})
+    policy.halt()
+    with pytest.raises(GrantRefused, match="stop everything"):
+        policy.grant(before, "approval")
+    assert policy.grant(after, "confirmation").call_id == after.id  # a new request: as before
+
+
+def test_a_call_waiting_at_the_halt_is_refused_whatever_the_clock_says() -> None:
+    # Third review of M3-07 PR 2: a clock set back between the call and the halt makes
+    # the call look newer; it waited for its yes when everything stopped, so it stays
+    # denied. Told by `policy` itself, not by the wall clock.
+    stamp = datetime(2026, 12, 26, 9, 0, 5, tzinfo=UTC)
+    policy = Policy(wall_clock=lambda: stamp - timedelta(seconds=3))
+    asked = labelled().model_copy(update={"created_at": stamp})
+    decision = policy.decide(asked, tool(side_effect="irreversible"))
+    assert decision.decision is Decision.NEEDS_CONFIRMATION
+    policy.halt()
+    with pytest.raises(GrantRefused, match="stop everything"):
+        policy.grant(asked, "confirmation")

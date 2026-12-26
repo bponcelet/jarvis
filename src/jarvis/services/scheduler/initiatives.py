@@ -15,7 +15,9 @@ from jarvis.shared.events import ProactiveCandidate
 
 log = logging.getLogger(__name__)
 
-# Rules that carry what the family asked for: never paused.
+# Rules that carry what the family asked for: never paused. Rings themselves are plugin
+# events and never come here (ADR 0018); M4 must mark such candidates explicitly rather
+# than by a name that an initiative could share (review of M3-07 PR 1).
 ASKED_FOR = frozenset({"timer", "alarm", "reminder"})
 
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, cast, get_args
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import numpy.typing as npt
@@ -425,7 +426,7 @@ class Household:
 
     # The pause (M3-07)
 
-    def pause(self, *, now: str | None = None) -> str:
+    def pause(self, *, now: datetime | None = None) -> str:
         """Pause Jarvis's own initiatives ("stop everything"); returns since when it is
         paused: a second pause keeps the first time. Not logged here: "stop everything"
         is a tool call, which the registry logs."""
@@ -435,7 +436,7 @@ class Household:
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
             if since is None:
-                since = now or _now()
+                since = (now or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="seconds")
                 connection.execute(
                     update(schema.household)
                     .where(schema.household.c.id == HOUSEHOLD_ID)
@@ -634,6 +635,11 @@ class LivePause(_Live[str]):
     def since(self) -> str | None:
         """Since when (UTC, ISO 8601); None if not paused, or unreadable."""
         return self._fresh() or None
+
+
+def local_minute(moment: str, timezone: str) -> str:
+    """A stored UTC moment in the household's time, to the minute: "2026-12-26 08:30"."""
+    return datetime.fromisoformat(moment).astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
 
 
 def _cell(role: str | None, profile_id: str | None, category: str, statement: Any) -> Any:
