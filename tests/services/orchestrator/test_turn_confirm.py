@@ -986,6 +986,10 @@ async def test_a_list_emptied_in_english_beside_an_add_is_told_not_cleared(home:
         # anything; it claims a timer only when a timer was asked.
         ("Vide la liste de courses.", "C'est parti pour vider la liste.",
          ToolCallRequest(id="c0", name="list_clear", arguments={"list": "courses"})),
+        # Fifteenth review: a duration in the request; the phrase is the list's claim.
+        ("Vide la liste de courses, on part dans dix minutes.",
+         "C'est parti pour vider la liste.",
+         ToolCallRequest(id="c0", name="list_clear", arguments={"list": "courses"})),
         ("Ajoute des oeufs.", "C'est parti pour les courses.", EGGS),
     ],
 )  # fmt: skip
@@ -1128,3 +1132,14 @@ async def test_a_start_after_a_timer_asked_without_a_duration_is_a_claim(home: H
         await said(current, "Pour ce soir, tu peux lancer un minuteur pour les pâtes ?")
     )
     assert spoken.strip() == t("timer.not_started", "fr")
+
+
+async def test_a_start_beside_an_add_after_a_timer_named_without_a_duration_is_told(
+    home: Home,
+) -> None:
+    # Fifteenth review of M3-06 PR 3: the timer named, no duration in the request.
+    llm = ScriptedLLM(said_then("C'est parti pour les pâtes !", EGGS))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Lance un minuteur pour les pâtes et ajoute des oeufs."))
+    assert await home.items() == ["oeufs"]
+    assert t("timer.not_started_beside", "fr") in spoken

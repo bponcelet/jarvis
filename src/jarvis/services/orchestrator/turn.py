@@ -207,6 +207,9 @@ class _Claim:
     # acts, but specific, and told beside other calls, only after a request that names
     # the action or holds a duration ("préviens-moi dans dix minutes", M3-06).
     generic: bool = False
+    # Longer phrases of other claims inside which `words` do not count: "c'est parti pour
+    # vider la liste" is the list's claim, not a timer's (M3-06).
+    outranked_by: tuple[str, ...] = ()
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -231,6 +234,7 @@ _CLAIMS = (
         names="timer.asked_words",
         true_unless_named=(REMINDER_TOOL,),
         generic=True,
+        outranked_by=("list.clear_claim_words",),
     ),
     # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
     # reminder is still false (review of M2-07).
@@ -732,7 +736,8 @@ class Turn:
                 or named
                 or mentions(question, claim.asked_by, lang, outranked_by=unless)
             )
-            if asked and mentions(sentence, claim.words, lang, outranked_by=claim.offers or ()):
+            outranked = tuple(k for k in (claim.offers, *claim.outranked_by) if k)
+            if asked and mentions(sentence, claim.words, lang, outranked_by=outranked):
                 specific = claim.asked_by is None or named
             elif named and any(mentions(sentence, key, lang) for key in claim.after_naming):
                 specific = False  # "C'est fait.": any call that acts may be what it says
