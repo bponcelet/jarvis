@@ -308,3 +308,16 @@ def test_a_resolving_tool_is_a_hidden_tool_of_the_plugin_that_only_reads(
 ) -> None:
     with pytest.raises(ManifestError, match="resolve"):
         load_manifest(write(tmp_path, RESOLVING + find))
+
+
+def test_an_erase_tool_is_irreversible(tmp_path: Path) -> None:
+    # Review of M3-06 PR 3b: a hidden `*.erase` tool runs for the right to erasure; as
+    # reversible, it would run without a confirmation and before its log line.
+    erase = VALID.replace("name: kitchen.timer", "name: kitchen.erase").replace(
+        "category: timers", "category: timers\n    hidden: true"
+    )
+    assert "kitchen.erase" in erase and "hidden: true" in erase
+    with pytest.raises(ManifestError, match="irreversible"):
+        load_manifest(write(tmp_path, erase))
+    irreversible = erase.replace("side_effect: reversible", "side_effect: irreversible")
+    load_manifest(write(tmp_path, irreversible))

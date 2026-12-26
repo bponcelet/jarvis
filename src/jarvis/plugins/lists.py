@@ -204,8 +204,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, "list cleared", speech=said)
 
     async def list_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        """The person's data (spec, section 6): the items they added. Until voices are
-        recognised (M3), an item has no known author and belongs to everyone's export."""
+        """The person's data (spec, section 6): the items they added, and those without a
+        known author (added before anyone was recognised): the household's, which every
+        member's export shows (M3-06)."""
         args = _Person.model_validate(arguments)
         names = {named.id: named.name for named in store.lists()}
         items = [

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -412,3 +414,70 @@ async def test_a_timer_that_timed_out_while_stopped_is_reported_at_start() -> No
     await clock.restore()
     assert len(told) == 1 and store.all() == []
     await clock.close()
+
+
+# An erasure (M3-06) may run in a data command beside the running Jarvis: both open the
+# same file, and the running one must not bring an erased timer back (review of PR 87).
+
+
+def side_by_side(fake: FakeTime, path: object, ring: RingSpy) -> tuple[Timers, Timers]:
+    running = Timers(
+        ring,
+        ring_interval_s=10,
+        ring_timeout_s=300,
+        store=TimerStore(str(path)),
+        clock=fake,
+        sleep=fake.sleep,
+    )
+    command = Timers(ring, ring_interval_s=10, ring_timeout_s=300, store=TimerStore(str(path)))
+    return running, command
+
+
+class RingSpy:
+    def __init__(self) -> None:
+        self.rings: list[str] = []
+        self.on_first: Callable[[], object] | None = None
+
+    async def __call__(self, timer: Timer) -> None:
+        self.rings.append(timer.label)
+        if len(self.rings) == 1 and self.on_first is not None:
+            self.on_first()
+
+
+async def test_a_timer_erased_beside_the_running_jarvis_neither_rings_nor_comes_back(
+    tmp_path: Path,
+) -> None:
+    path, fake, ring = tmp_path / "timers.sqlite3", FakeTime(), RingSpy()
+    running, command = side_by_side(fake, path, ring)
+    running.start("Camille's secret", 600, "fr", profile_id="prf_a")
+    running.start("household", 600, "fr")
+    assert command.erase("prf_a") == 1
+    await settle()
+    assert ring.rings[0] == "household" and "Camille's secret" not in ring.rings
+    await running.close()
+    assert [t.label for t in TimerStore(str(path)).all()] == []  # household rang out
+
+
+async def test_a_ringing_timer_erased_beside_the_running_jarvis_stops_and_stays_gone(
+    tmp_path: Path,
+) -> None:
+    path, fake, ring = tmp_path / "timers.sqlite3", FakeTime(), RingSpy()
+    running, command = side_by_side(fake, path, ring)
+    running.start("Camille's secret", 600, "fr", profile_id="prf_a")
+    ring.on_first = lambda: command.erase("prf_a")
+    await settle()
+    assert ring.rings == ["Camille's secret"]  # erased during its first ring: no other
+    assert running.ringing() == [] and running.active() == []
+    await running.close()
+    assert TimerStore(str(path)).all() == []
+
+
+def test_storing_the_first_ring_never_writes_back_an_erased_timer(tmp_path: Path) -> None:
+    path = str(tmp_path / "timers.sqlite3")
+    running, command = TimerStore(path), TimerStore(path)
+    timer = Timer("Camille's secret", 600, "fr", profile_id="prf_a")
+    running.save(timer)
+    assert running.mark_rang(timer.id, 1.0) and running.all()[0].rang_at == 1.0
+    command.delete(timer.id)
+    assert not running.mark_rang(timer.id, 2.0) and not running.holds(timer.id)
+    assert running.all() == []

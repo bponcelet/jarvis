@@ -285,6 +285,9 @@ async def test_a_data_command_erases_the_stored_timers(tmp_path: Path) -> None:
     tools, services = await own(tmp_path, Published())
     mine = ToolContext(call_id="c", conversation_id="c", profile_id="p_1", lang="fr")
     await tools["timer.start"]({"label": "riz", "minutes": 12}, mine)
+    theirs = ToolContext(call_id="c", conversation_id="c", profile_id="p_2", lang="fr")
+    await tools["timer.start"]({"label": "pâtes", "minutes": 12}, theirs)
+    await tools["timer.start"]({"label": "four", "minutes": 12}, CONTEXT)  # no owner
     await stopped(services)
     config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
     services = PluginServices(config=config, publish=Published(), data_dir=tmp_path, data_only=True)
@@ -295,7 +298,7 @@ async def test_a_data_command_erases_the_stored_timers(tmp_path: Path) -> None:
     finally:
         await stopped(services)
     store = TimerStore(tmp_path / "timers.sqlite3")
-    assert store.all() == []
+    assert sorted(timer.label for timer in store.all()) == ["four", "pâtes"]  # not theirs
     store.close()
 
 

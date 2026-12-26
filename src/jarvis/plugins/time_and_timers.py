@@ -178,7 +178,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 
     async def timer_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         """The person's data (spec, section 6): their timers and alarms, and those without
-        an owner. Until voices are recognised (M3), none has one: all are part of it."""
+        an owner: the household's, which every member's export shows (M3-06)."""
         args = _Person.model_validate(arguments)
         data = {"timers": [_exported(timer) for timer in timers.stored_for(args.profile_id)]}
         return ToolOutcome(ToolStatus.DONE, f"{len(data['timers'])} timers", data)

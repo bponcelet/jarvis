@@ -15,6 +15,7 @@ from jarvis.services.household.store import Household
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
 from jarvis.services.orchestrator.turn_log import TurnLog, TurnRecord
+from jarvis.services.policy.policy import KEYBOARD
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.shared.events import ToolStatus
 
@@ -32,6 +33,7 @@ class Plugins:
         self.no_erase = no_erase
         self.calls: list[tuple[str, str]] = []
         self.erased: list[tuple[str, str]] = []
+        self.yes_from: set[str] = set()
 
     def export_tools(self) -> dict[str, str]:
         return {plugin_id: f"{plugin_id}_export" for plugin_id in self.data}
@@ -39,9 +41,12 @@ class Plugins:
     def erase_tools(self) -> dict[str, str]:
         return {p: f"{p}_erase" for p in self.data if p not in self.no_erase}
 
-    async def erase(self, plugin_id: str, profile_id: str, *, lang: str) -> ToolOutcome:
+    async def erase(
+        self, plugin_id: str, profile_id: str, *, lang: str, yes_from: str
+    ) -> ToolOutcome:
         """The person's own records go; the household's (no owner) stay."""
         self.erased.append((plugin_id, profile_id))
+        self.yes_from.add(yes_from)
         found = self.data[plugin_id]
         if found is None:
             return ToolOutcome(ToolStatus.FAILED, "plugin not running")
@@ -132,7 +137,7 @@ async def test_erase_removes_the_person_everywhere_and_keeps_the_others(
     other = world.household.add("Epsilon", "parent", "fr")
     fill(world, mine.id, other.id)
 
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
 
     assert report.complete
     assert world.household.find(mine.id) is None
@@ -154,7 +159,7 @@ async def test_erase_deletes_the_person_s_export_files(tmp_path: Path) -> None:
     world.exports.mkdir()
     for name in (f"{mine.id}-20261211T100000Z.json", f"{other.id}-20261211T100000Z.json"):
         (world.exports / name).write_text("{}", encoding="utf-8")
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
     assert ("exports", "done", 1) in {(r.store, r.status, r.count) for r in report.results}
     assert [path.name for path in world.exports.iterdir()] == [f"{other.id}-20261211T100000Z.json"]
 
@@ -169,7 +174,7 @@ async def test_a_store_that_cannot_be_written_keeps_the_id(
         raise PermissionError("in use")  # Windows: Jarvis has the file open
 
     monkeypatch.setattr(world.turn_log, "erase_person", locked)
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
     assert ("turn log", "failed") in {(r.store, r.status) for r in report.results}
     assert world.memory.of_person(mine.id) == []  # the others went on
     assert world.household.find(mine.id) is not None  # run it again
@@ -185,12 +190,13 @@ async def test_each_plugin_erases_the_person_s_own_records_through_its_tool(
     plugins.data["lists"] = {"items": [{"item": "milk", "added_by": mine.id}]}
     plugins.data["time_and_timers"] = {"timers": [{"label": "x", "profile_id": None}]}
 
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
 
     assert report.complete and world.household.find(mine.id) is None
     results = {(r.store, r.status, r.count) for r in report.results}
     assert {("plugin lists", "done", 1), ("plugin time_and_timers", "done", 0)} <= results
     assert sorted(plugins.erased) == [("lists", mine.id), ("time_and_timers", mine.id)]
+    assert plugins.yes_from == {KEYBOARD}  # the command's y/N grants each plugin's erasure
     assert plugins.data["time_and_timers"] == {"timers": [{"label": "x", "profile_id": None}]}
 
 
@@ -201,14 +207,16 @@ async def test_a_plugin_erasure_that_fails_keeps_a_tombstone_until_run_again(
     world = stores(tmp_path, plugins)
     mine = world.household.add("Theta", "teen", "fr")
 
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
 
     assert not report.complete
     assert ("plugin lists", "failed") in {(r.store, r.status) for r in report.results}
     stone = world.household.find(mine.id)
     assert stone is not None and stone.name is None and stone.status == "erased"
     plugins.data["lists"] = {"items": [{"item": "milk", "added_by": mine.id}]}
-    again = await rights.erase(stone, world, lang="fr")  # safe to run again, by id
+    again = await rights.erase(
+        stone, world, lang="fr", yes_from=KEYBOARD
+    )  # safe to run again, by id
     assert again.complete and world.household.find(mine.id) is None
 
 
@@ -220,7 +228,7 @@ async def test_a_plugin_holding_the_person_s_data_without_an_erase_tool_keeps_th
     mine = world.household.add("Iota", "adult", "fr")
     plugins.data["notes"] = {"notes": [{"text": "x", "profile_id": mine.id}]}
 
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
 
     assert not report.complete and world.household.find(mine.id) is not None
     (notes,) = [r for r in report.results if r.store == "plugin notes"]
@@ -231,7 +239,7 @@ async def test_without_plugins_the_erasure_keeps_the_id(tmp_path: Path) -> None:
     plugins = Plugins({"lists": None})  # could not be read
     world = stores(tmp_path, plugins)
     mine = world.household.add("Eta", "adult", "fr")
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
     assert not report.complete
     assert world.household.find(mine.id) is not None
 
@@ -256,7 +264,7 @@ async def test_plugins_that_did_not_load_keep_the_id_and_fail_the_export(
     mine = world.household.add("Kappa", "adult", "fr")
     _, exported = await rights.export(mine, world, lang="fr")
     assert not exported.complete
-    erased = await rights.erase(mine, world, lang="fr")
+    erased = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
     assert not erased.complete and world.household.find(mine.id) is not None
 
 
@@ -274,6 +282,6 @@ async def test_a_locked_database_is_reported_and_the_erasure_goes_on(
 
     monkeypatch.setattr(world.memory, "erase_person", busy)
     monkeypatch.setattr(world.household, "erase", household_busy)
-    report = await rights.erase(mine, world, lang="fr")
+    report = await rights.erase(mine, world, lang="fr", yes_from=KEYBOARD)
     failed = {r.store for r in report.results if r.status == "failed"}
     assert failed == {"memory", "household"} and not report.complete

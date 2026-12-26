@@ -1,6 +1,6 @@
 # 0018. Plugins own their state and tell Jarvis about events through MCP
 
-- Status: Accepted
+- Status: Accepted, amended 2026-12-26 (erasure per owner, see below)
 - Date: 2026-12-10
 - Ticket: M2-02
 
@@ -104,3 +104,10 @@ Ben decided that a reminder asked for a precise time is said at that time, even 
 - The quiet-hours check is made by the reminders plugin when the reminder is set, not by the scheduler when it fires: the moment said back to the person ("je vous le rappellerai demain à 7 h") is then the true one. The plugin reads `household.quiet_hours` from its configuration.
 - A reminder event therefore passes the filter as an alarm does. The rest of the usefulness filter (already said, "stop" within the hour, the quota) does not apply to what the person asked for; it comes with M4 for Jarvis's own initiatives.
 - A reminder stays answerable for `answerable_s` (`PluginEvent`), until its second telling: "merci" or "c'est noté" heard after its words were played and before the next turn spares the second telling. A reminder waits for a quiet moment to be said (the person speaking, an answer in progress), as a ring does not: it is said twice, not every 10 seconds.
+
+## Amendment (2026-12-26, M3-06): an erasure covers the person's own records only
+
+The data-rights lines above said that `erase(profile_id)` covers the person's own records and those without an owner. Since M3-06 it covers the person's own only: a record without an owner was added before anyone was recognised, so it is the household's, and erasing it would take it from the others. Every member's `export` still shows those records.
+
+- Each plugin's hidden `erase` tool must be `side_effect: irreversible`; the manifest loader refuses one that is not. `policy` therefore holds it for a confirmation and it does not run without its action-log line. `jarvis profile erase` asks its own y/N first, and that yes is the grant, given by the keyboard: `ToolRegistry.erase` takes `yes_from` with no default, so that a caller must name who said yes.
+- The command runs beside a running Jarvis, which holds the same timers in memory. The running Jarvis checks the file before each ring and forgets a timer whose row is gone, without ringing or reporting it. It stores a first ring as an update, never an insert, so an erased timer is never written back.

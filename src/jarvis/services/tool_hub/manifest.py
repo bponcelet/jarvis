@@ -149,6 +149,11 @@ class PluginManifest(_Strict):
             tool.name == self.stop and tool.hidden for tool in self.tools
         ):
             raise ValueError(f"stop: {self.stop!r} is not a hidden tool of this plugin")
+        for tool in self.tools:
+            # Run for the right to erasure (M3-06): irreversible, so confirmed and logged
+            # before it runs.
+            if tool.hidden and tool.name.endswith(".erase") and tool.side_effect != "irreversible":
+                raise ValueError(f"{tool.name}: a hidden erase tool is irreversible")
         readers = {
             tool.name: tool.category
             for tool in self.tools

@@ -361,12 +361,15 @@ class ToolRegistry:
             if tool.manifest.hidden and tool.manifest.name.endswith(".erase")
         }
 
-    async def erase(self, plugin_id: str, profile_id: str, *, lang: str) -> ToolOutcome | None:
+    async def erase(
+        self, plugin_id: str, profile_id: str, *, lang: str, yes_from: str
+    ) -> ToolOutcome | None:
         """Erase a person's data in one plugin, for the right to erasure (M3-06). Called
         as the keyboard (a parent), like `export`. The tool is irreversible, so `policy`
-        holds it for a confirmation: `jarvis profile erase` asked its own "y/N" before,
-        and that yes becomes the grant of this very call, given by the keyboard, logged
-        with the second decision. None for a plugin without an erase tool."""
+        holds it for a confirmation: the caller already heard a person's yes (`jarvis
+        profile erase` asks its own "y/N") and names who gave it, `yes_from`; that yes
+        becomes the grant of this very call, logged with the second decision. No default:
+        a caller without a yes has none to name. None for a plugin without an erase tool."""
         name = self.erase_tools().get(plugin_id)
         if name is None:
             return None
@@ -378,7 +381,7 @@ class ToolRegistry:
         )
         if outcome.awaiting is None:  # refused, or its decision could not be logged
             return outcome
-        _, outcome = await self.confirm(outcome.awaiting.id, lang=lang, given_by=KEYBOARD)
+        _, outcome = await self.confirm(outcome.awaiting.id, lang=lang, given_by=yes_from)
         return outcome
 
     async def warm_up(self) -> None:

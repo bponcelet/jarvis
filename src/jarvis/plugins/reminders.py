@@ -212,7 +212,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         return ToolOutcome(ToolStatus.DONE, f"{len(stopped)} heard", speech=speech)
 
     async def reminder_export(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        """The person's reminders and those without an owner: all, until M3 (spec, 6)."""
+        """The person's reminders, and the household's (without an owner) (spec, 6)."""
         args = _Person.model_validate(arguments)
         data = {
             "reminders": [

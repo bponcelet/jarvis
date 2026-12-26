@@ -187,15 +187,19 @@ class TimerStore:
         with self._db:
             self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
 
-    def clear(self, profile_id: str | None = None) -> None:
-        """Every row, or those of `profile_id` and those without an owner."""
+    def mark_rang(self, timer_id: str, rang_at: float) -> bool:
+        """Store a timer's first ring; False if its row is gone. An update, never an
+        insert: a timer erased beside the running Jarvis is not written back (M3-06)."""
         with self._db:
-            if profile_id is None:
-                self._db.execute("DELETE FROM timer")
-            else:
-                self._db.execute(
-                    "DELETE FROM timer WHERE profile_id = ? OR profile_id IS NULL", (profile_id,)
-                )
+            cursor = self._db.execute(
+                "UPDATE timer SET rang_at = ? WHERE id = ?", (rang_at, timer_id)
+            )
+        return cursor.rowcount > 0
+
+    def holds(self, timer_id: str) -> bool:
+        """Whether the file still holds `timer_id`: a data command may erase it (M3-06)."""
+        row = self._db.execute("SELECT 1 FROM timer WHERE id = ?", (timer_id,)).fetchone()
+        return row is not None
 
     def all(self) -> list[Timer]:
         rows = self._db.execute(
@@ -370,8 +374,8 @@ class Timers:
         )
 
     def owned_by(self, profile_id: str) -> list[Timer]:
-        """The timers and alarms of `profile_id`, and those without an owner: until M3
-        recognises voices, every one has none and belongs to everyone's data."""
+        """The timers and alarms of `profile_id`, and those without an owner: the
+        household's, which a member's export shows too (M3-06)."""
         return [t for t in self.every(None) if t.profile_id in (profile_id, None)]
 
     def stored_for(self, profile_id: str) -> list[Timer]:
@@ -381,16 +385,6 @@ class Timers:
         if self._store is None:
             return self.owned_by(profile_id)
         return [t for t in self._store.all() if t.profile_id in (profile_id, None)]
-
-    def clear(self, profile_id: str | None = None) -> list[Timer]:
-        """Cancel and forget every timer and alarm (erasure), or only those `owned_by`
-        `profile_id`; returns them."""
-        cleared = self.every(None) if profile_id is None else self.owned_by(profile_id)
-        for timer in cleared:
-            self._drop(timer.key)
-        if self._store is not None:
-            self._store.clear(profile_id)  # whatever the file holds, not only what runs
-        return cleared
 
     def erase(self, profile_id: str, kind: str | None = None) -> int:
         """Erasure (M3-06): cancel and forget the timers of `profile_id`, of `kind` (every
@@ -443,6 +437,15 @@ class Timers:
         if task is not None and task is not asyncio.current_task():
             task.cancel()
 
+    def _erased(self, timer: Timer) -> bool:
+        """Whether a data command erased `timer` from the file beside this running Jarvis
+        (M3-06); then it is forgotten here too, without a ring or a report."""
+        if self._store is None or self._store.holds(timer.id):
+            return False
+        log.info("timer forgotten: erased from its file")
+        self._drop(timer.key)
+        return True
+
     async def _run(self, timer: Timer) -> None:
         finished = False
         try:
@@ -451,12 +454,16 @@ class Timers:
             while (left := timer.ends_at - self._clock()) > _RECHECK_S:
                 await self._sleep(_RECHECK_S)
             await self._sleep(max(0.0, left))
+            if self._erased(timer):
+                return
             self._ringing[timer.key] = timer
             resumed = timer.rang_at is not None  # it was ringing before a restart
             if timer.rang_at is None:
                 timer.rang_at = self._clock()
-                if self._store is not None:
-                    self._store.save(timer)  # a restart does not say "late" for a heard ring
+                # A restart does not say "late" for a heard ring.
+                if self._store is not None and not self._store.mark_rang(timer.id, timer.rang_at):
+                    self._drop(timer.key)  # erased between the check and the ring
+                    return
             # On the wall clock, as `ends_at`: it survives a restart. A clock set back
             # makes a ring last longer, never shorter.
             deadline = timer.rang_at + self._timeout
@@ -474,6 +481,8 @@ class Timers:
                     finished = True
                     return
             while True:
+                if self._erased(timer):
+                    return
                 try:
                     await self._on_ring(timer)
                 except Exception as exc:

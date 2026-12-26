@@ -236,7 +236,9 @@ async def _erase(
         print("Nothing erased.", file=out)
         return 1
     async with plugins(config, stores.household.action_log()) as registry:
-        report = await rights.erase(profile, stores.with_plugins(registry), lang=profile.lang)
+        report = await rights.erase(
+            profile, stores.with_plugins(registry), lang=profile.lang, yes_from=KEYBOARD
+        )  # the y/N above
     _report(report, out)
     if not report.complete:
         print(

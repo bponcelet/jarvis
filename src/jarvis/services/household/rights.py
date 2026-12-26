@@ -93,8 +93,9 @@ async def export(profile: Profile, stores: Stores, *, lang: str) -> tuple[dict[s
     return data, report
 
 
-async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
-    """Erase the person everywhere; report what could not be erased."""
+async def erase(profile: Profile, stores: Stores, *, lang: str, yes_from: str) -> Report:
+    """Erase the person everywhere; report what could not be erased. `yes_from`: who
+    said yes to it, the grant of each plugin's irreversible erase tool."""
     report = Report()
     left: list[str] = []
     steps: list[tuple[str, Callable[[], int]]] = [
@@ -112,7 +113,7 @@ async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
         # Unknown: keep the id, so that the erasure can be finished.
         left.append("plugins")
         report.results.append(StoreResult("plugins", "failed", detail="they did not load"))
-    for result in await _plugin_erasures(profile, stores, lang=lang):
+    for result in await _plugin_erasures(profile, stores, lang=lang, yes_from=yes_from):
         report.results.append(result)
         if result.status != "done":
             left.append(result.store)  # unknown or still there: keep the id
@@ -123,7 +124,9 @@ async def erase(profile: Profile, stores: Stores, *, lang: str) -> Report:
     return report
 
 
-async def _plugin_erasures(profile: Profile, stores: Stores, *, lang: str) -> list[StoreResult]:
+async def _plugin_erasures(
+    profile: Profile, stores: Stores, *, lang: str, yes_from: str
+) -> list[StoreResult]:
     """Each plugin's erasure, through its erase tool; a plugin without one is read, and
     holding the person's own records, reported as not erased."""
     if stores.plugins is None:
@@ -133,7 +136,9 @@ async def _plugin_erasures(profile: Profile, stores: Stores, *, lang: str) -> li
     for plugin_id in sorted({*stores.plugins.export_tools(), *erasers}):
         store = f"plugin {plugin_id}"
         if plugin_id in erasers:
-            outcome = await stores.plugins.erase(plugin_id, profile.id, lang=lang)
+            outcome = await stores.plugins.erase(
+                plugin_id, profile.id, lang=lang, yes_from=yes_from
+            )
             if outcome is None or outcome.status is not ToolStatus.DONE:
                 detail = outcome.summary if outcome is not None else "did not start"
                 results.append(StoreResult(store, "failed", detail=detail))
