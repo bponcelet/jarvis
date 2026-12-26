@@ -390,6 +390,8 @@ _From M3-06's review: pending confirmations and approvals become denied by revok
 - **Lifting the pause:** a parent says "Jarvis, reprends". The voice must be identified as a parent's. A short "reprends" goes through "qui me parle ?" (M3-04), and is refused unless the answer is a parent's voice. `jarvis resume` on the keyboard also works.
 - **The pause is kept in the `household` row,** so it survives a restart, and Jarvis says so at start-up ("je suis en pause depuis…").
 
+**Progress**: PR 1 keeps the pause in the `household` row (migration 0004), told in the console at start, lifted by `jarvis resume` (logged as the keyboard), and gates Jarvis's own initiatives (`scheduler.initiatives`, tested with a fake rule; timers, alarms and reminders pass). PR 2: `policy` revokes grants and the registry halts (pending calls denied, running calls cancelled, `interrupted`, `unverified`). PR 3: "arrête tout" by voice, the start-up sentence and the latency cases. PR 4: "reprends" by voice.
+
 **Acceptance criteria**
 - [ ] Tests cover:
   - each item stopped or paused;

@@ -300,3 +300,90 @@ def test_a_cell_with_an_unknown_level_is_denied() -> None:
         )
     cells = home.permissions()()
     assert cells is not None and cells.roles[("parent", "timers")] is Decision.DENIED
+
+
+# "Stop everything" pauses Jarvis's own initiatives until a parent resumes (M3-07).
+
+
+def test_a_pause_is_kept_in_the_household_row_until_resumed() -> None:
+    home = household()
+    assert home.paused_since() is None
+    since = home.pause()
+    assert home.paused_since() == since and since.endswith("+00:00")
+    assert home.resume(logged=False) == since
+    assert home.paused_since() is None
+    assert home.resume(logged=False) is None  # not paused: nothing to lift
+
+
+def test_pausing_twice_keeps_the_first_time() -> None:
+    home = household()
+    first = home.pause(now="2026-12-26T08:00:00+00:00")
+    assert home.pause(now="2026-12-26T09:00:00+00:00") == first
+    assert home.paused_since() == "2026-12-26T08:00:00+00:00"
+
+
+def test_a_pause_before_any_profile_creates_the_household_row() -> None:
+    home = household()
+    home.pause()
+    home.add("Alpha", "parent", "fr")  # the row exists: adding a profile still works
+    assert home.paused_since() is not None
+
+
+def test_a_pause_survives_a_restart(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    before, _ = Household.open(url)
+    since = before.pause()
+    before.close()
+    after, _ = Household.open(url)
+    try:
+        assert after.paused_since() == since
+    finally:
+        after.close()
+
+
+def test_a_pause_lifted_by_another_process_is_seen_at_the_next_read(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    running, _ = Household.open(url)  # Jarvis
+    command, _ = Household.open(url)  # `jarvis resume`
+    try:
+        pause = running.pause_state()
+        running.pause()
+        assert pause.paused()
+        command.resume(logged=True)
+        assert not pause.paused() and pause.since() is None
+    finally:
+        running.close()
+        command.close()
+
+
+def test_a_resume_from_the_keyboard_is_logged_and_one_by_voice_is_not() -> None:
+    home = household()
+    since = home.pause()
+    home.resume(logged=True)
+    home.pause()
+    home.resume(logged=False)  # by voice: the registry logs its own lines
+    lines = [(line.tool, line.arguments) for line in home.action_log().lines()]
+    assert lines == [("command.resume", {"paused_since": since})]
+
+
+def test_an_unreadable_pause_counts_as_paused(tmp_path: Path) -> None:
+    # No initiative while it is unknown whether a parent stopped them.
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    home, _ = Household.open(url)
+    pause = home.pause_state()
+    try:
+        with home.engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE household")
+        assert pause.paused() and pause.since() is None
+    finally:
+        home.close()
+
+
+def test_this_process_s_own_pause_is_seen_at_once() -> None:
+    home = household()
+    pause = home.pause_state()
+    assert not pause.paused()  # read once: kept in memory
+    since = home.pause()
+    assert pause.paused() and pause.since() == since
+    home.resume(logged=False)
+    assert not pause.paused()

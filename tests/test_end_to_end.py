@@ -192,7 +192,7 @@ async def test_jarvis_answers_uses_a_tool_and_remembers_across_a_restart(tmp_pat
         ["Quelle heure est-il à Tokyo ?", "Retenez que mon chat s'appelle Moustache."],
         model,
     )
-    assert "Household: 0 profiles" in printed and "3 migrations applied" in printed
+    assert "Household: 0 profiles" in printed and "4 migrations applied" in printed
     assert "Il est l'heure du test." in " ".join(spoken)  # after the clock, through policy
     assert "C'est noté : votre chat s'appelle Moustache." in spoken
     assert "Memory: 0 facts" in printed
@@ -321,3 +321,19 @@ def test_a_log_that_cannot_be_swept_at_start_is_told_not_fatal(
     with prepared(configuration(tmp_path), out=out):
         pass
     assert "Action log: not swept (ActionLogError)" in out.getvalue()
+
+
+def test_a_pause_is_told_at_start_until_resumed(tmp_path: Path) -> None:
+    # M3-07: "stop everything" survives a restart, and the console says so.
+    config = configuration(tmp_path)
+    out = io.StringIO()
+    with prepared(config, out=out) as ready:
+        assert "Paused" not in out.getvalue()
+        ready.household.pause(now="2026-12-26T07:30:00+00:00")
+    out = io.StringIO()
+    with prepared(config, out=out) as ready:
+        assert ready.household.paused_since() == "2026-12-26T07:30:00+00:00"
+    assert (
+        "Paused since 2026-12-26 08:30 (Europe/Brussels): Jarvis's own initiatives wait; "
+        "a parent lifts it (jarvis resume)" in out.getvalue()
+    )

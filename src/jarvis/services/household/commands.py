@@ -315,6 +315,35 @@ def permission_command(
     return 0
 
 
+def resume_command(config: JarvisConfig, *, out: TextIO | None = None) -> int:
+    """`jarvis resume`: lift the pause "stop everything" set (M3-07), from the keyboard
+    (a parent's, as every command). A running Jarvis sees it at its next read. Returns
+    the exit code."""
+    out = out or sys.stdout
+    try:
+        home, _ = Household.open(config.database.url.get_secret_value())
+    except MigrationError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    try:
+        since = home.resume(logged=True)
+    except (SQLAlchemyError, sqlite3.Error) as exc:  # e.g. locked: run it again
+        print(f"jarvis: the database could not be used ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    finally:
+        home.close()
+    if since is None:
+        print("Jarvis is not paused.", file=out)
+        return 0
+    zone = ZoneInfo(config.household.timezone)
+    local = datetime.fromisoformat(since).astimezone(zone).strftime("%Y-%m-%d %H:%M")
+    print(f"Resumed: paused since {local} ({config.household.timezone}).", file=out)
+    return 0
+
+
 def log_command(
     config: JarvisConfig,
     *,

@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
             "permission",
             "log",
             "enrol",
+            "resume",
         ],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
         "list audio devices, "
@@ -62,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         "change the permission table (permission set, reset, list); "
         "show what Jarvis did or was asked (log [--today] [--name <name>]); "
         "record a member's voice (enrol <name>); "
+        'lift the pause "stop everything" set (resume); '
         "talk is the same as run",
     )
     parser.add_argument(
@@ -147,6 +149,13 @@ def main(argv: list[str] | None = None) -> int:
         return log_command(config, today=args.today, name=args.name)
     if args.command == "enrol":
         return _enrol(config, args)
+    if args.command == "resume":
+        from jarvis.services.household.commands import resume_command
+
+        if args.question:
+            print("jarvis: use `resume`, without arguments", file=sys.stderr)
+            return 2
+        return resume_command(config)
     return _talk(config)  # run, talk
 
 
