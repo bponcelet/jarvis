@@ -10,7 +10,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from jarvis.backends.fake import FakeLLM, FakeSynthesizer
+from jarvis.satellite import talk as talk_module
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
@@ -202,15 +205,26 @@ async def test_a_ring_it_cannot_stop_is_said_after_the_halt_in_the_speaker_s_lan
     harness.registry.stop = plugin_down  # type: ignore[method-assign]
     harness.transcriber.text = "Arrête tout."
     await harness.ask()
-    await harness.play(60, sleep=0.01)
+    await harness.play(300, sleep=0.005)  # the halt played, then the failure
     await harness.quit()
     said_after = harness.synthesizer.spoken[-(len(HALTED) + 1) :]
     assert said_after == [*((text, "fr") for text in HALTED), (t("tool.failed", "fr"), "fr")]
 
 
-async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(tmp_path: Path) -> None:
-    # Review of PR 3b: the rings' stop calls (up to 4 s, not shielded) come after the
-    # halt; a press while they hang cuts the turn, which is still logged.
+async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reviews of PR 3b: the rings' stop calls (up to 4 s) come after the halt and its
+    # words; Jarvis is not speaking while it waits for them (the wake word is heard, no
+    # voice barges in); a press meanwhile cuts the turn, which is still logged.
+    speaking: list[bool] = []
+
+    class Watched(talk_module.WatchedPlayback):
+        def __init__(self, playback: Any) -> None:
+            super().__init__(playback)
+            self.on_speaking = speaking.append
+
+    monkeypatch.setattr(talk_module, "WatchedPlayback", Watched)
     keeper = Keeper()
     harness = Harness(tools=halting(keeper), turn_log=TurnLog(tmp_path / "turns.jsonl"))
     await asyncio.sleep(0)
@@ -243,6 +257,7 @@ async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(tmp_pat
             break
     assert spoken(harness)[-len(HALTED) :] == HALTED and not released.is_set()
     await harness.play(100, sleep=0.005)  # the last one played: it waits for the rings
+    assert speaking[-1:] == [False] and not released.is_set()  # silent while it waits
     harness.keys.press()  # pressed again while it waits to say a failure: cuts the turn
     await asyncio.sleep(0)
     harness.keys.release()
@@ -379,3 +394,63 @@ async def test_a_call_cut_before_a_pardon_is_said_unknown() -> None:
     await harness.quit()
     assert t("stt.unsure", "fr") in spoken(harness)
     assert spoken(harness)[-len(CUT) :] == CUT
+
+
+async def test_a_press_while_it_halts_still_stops_the_rings() -> None:
+    # Third review of PR 3b: the halt and the rings' stop are one task kept to its end.
+    keeper = Keeper()
+    harness = Harness(tools=halting(keeper))
+    await asyncio.sleep(0)
+    registry = harness.registry
+    assert registry is not None and registry.on_event is not None
+    await registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+    reached, gate = asyncio.Event(), asyncio.Event()
+    halt, stops = registry.stop_everything, []
+
+    async def slow_halt(**kwargs: Any) -> Any:
+        reached.set()
+        await gate.wait()
+        return await halt(**kwargs)
+
+    async def stop(*args: Any, **kwargs: Any) -> ToolOutcome:
+        stops.append(args)
+        return ToolOutcome(ToolStatus.DONE, "stopped")
+
+    registry.stop_everything = slow_halt  # type: ignore[method-assign]
+    registry.stop = stop  # type: ignore[method-assign]
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    for _ in range(300):
+        await harness.play(1, sleep=0.005)
+        if reached.is_set():
+            break
+    assert reached.is_set()
+    harness.keys.press()  # while it halts: cuts the turn
+    await asyncio.sleep(0)
+    harness.keys.release()
+    await harness.play(10, sleep=0.005)
+    gate.set()
+    await harness.play(30, sleep=0.005)
+    await harness.quit()
+    assert keeper.steps == ["hold", "pause"] and len(stops) == 1
+
+
+async def test_a_ring_stop_that_raises_is_said_failed_and_logged(tmp_path: Path) -> None:
+    harness = Harness(tools=halting(Keeper()), turn_log=TurnLog(tmp_path / "turns.jsonl"))
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+
+    async def broken(*args: Any, **kwargs: Any) -> ToolOutcome:
+        raise RuntimeError("not expected")
+
+    harness.registry.stop = broken  # type: ignore[method-assign]
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    await harness.play(300, sleep=0.005)
+    await harness.quit()
+    assert spoken(harness)[-1] == t("tool.failed", "fr")
+    (line,) = [line for line in logged(tmp_path / "turns.jsonl") if line["kind"] == "halt"]
+    assert line["answer"].endswith(t("tool.failed", "fr")) and not line["interrupted"]
