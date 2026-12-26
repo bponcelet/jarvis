@@ -23,6 +23,7 @@ import io
 import json
 import math
 import statistics
+import tempfile
 import time
 from collections.abc import AsyncIterable, Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -38,9 +39,11 @@ from jarvis.evals.tools import BRUSSELS, RESULTS, fingerprint, fixed_world
 from jarvis.evals.world import EvalPlugins
 from jarvis.satellite.capture import Recording
 from jarvis.satellite.talk import Talk
-from jarvis.services.fast_intents.stop import is_stop
+from jarvis.services.fast_intents.stop import is_stop, is_stop_all
+from jarvis.services.household.store import Household
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.tool_hub.control import HALT
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
@@ -206,12 +209,17 @@ class Suite:
             timezone=self.config.household.timezone,  # as `jarvis talk` (M1-12)
         )
         await self.plugins.open()
+        # "Stop everything" writes the pause (M3-07): in a household of the request's own,
+        # so that the next request is not paused.
+        folder = tempfile.TemporaryDirectory(prefix="jarvis-latency-")
+        household, _ = Household.open(f"sqlite:///{Path(folder.name, 'household.db').as_posix()}")
         talk.registry = self.plugins.registry(
             fixed_world(),
             timers=None,  # the timers plugin's own (M2-03)
             memory=memory,
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
+            pause=household,
         )
         calls: list[tuple[str, float]] = []
         conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
@@ -234,6 +242,8 @@ class Suite:
                 await self.plugins.reset(talk.registry)
                 await talk.registry.aclose()
             memory.close()
+            household.close()
+            folder.cleanup()
         measure = Measure(request.kind, request.input, session.text, conversation.last_answer())
         measure.tools = calls
         if request.kind == "fast":
@@ -266,9 +276,11 @@ class Suite:
 
 
 def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
-    """Time every tool call `registry` runs, from the request to its outcome (M2-08)."""
+    """Time every tool call `registry` runs, from the request to its outcome (M2-08);
+    "stop everything" (M3-07) too, which does not go through `run`."""
     calls: list[tuple[str, float]] = []
     run = registry.run
+    stop_everything = registry.stop_everything
 
     async def timed(request: ToolCallRequest, **context: Any) -> tuple[Any, ToolOutcome]:
         started = time.perf_counter()
@@ -277,7 +289,15 @@ def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
         finally:
             calls.append((request.name, (time.perf_counter() - started) * 1000))
 
+    async def halting(**context: Any) -> ToolOutcome | None:
+        started = time.perf_counter()
+        try:
+            return await stop_everything(**context)
+        finally:
+            calls.append((HALT.replace(".", "_"), (time.perf_counter() - started) * 1000))
+
     registry.run = timed  # type: ignore[method-assign]
+    registry.stop_everything = halting  # type: ignore[method-assign]
     return calls
 
 
@@ -340,7 +360,10 @@ class LatencyRun:
 
 
 def fast_group(request: Request, assistant_name: str) -> str:
-    """Which fast path a request takes: "stop", "memory" or "grammar"."""
+    """Which fast path a request takes: "halt" ("stop everything", M3-07), "stop",
+    "memory" or "grammar"."""
+    if is_stop_all(request.input, request.lang, assistant_name):
+        return "halt"
     if is_stop(request.input, request.lang, assistant_name):
         return "stop"
     return "memory" if request.memory else "grammar"

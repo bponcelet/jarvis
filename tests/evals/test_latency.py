@@ -26,6 +26,7 @@ from jarvis.shared.engines import (
     Transcript,
     require_capture_rate,
 )
+from jarvis.shared.i18n import t
 
 CONFIG = load_config(Path("config/dev-laptop.yaml"))
 CORE = load_core(CONFIG.personality.core_path)
@@ -96,12 +97,16 @@ def suite(texts: Sequence[str], sleeps: Sleeps, llm: LLMClient | None = None) ->
     )
 
 
-def test_the_requests_file_holds_58_measured_requests_of_each_kind() -> None:
+def test_the_requests_file_holds_60_measured_requests_of_each_kind() -> None:
     requests = latency.load_requests()
     measured = [request for request in requests if request.kind != "warm_up"]
     kinds = {kind: sum(r.kind == kind for r in measured) for kind in latency.KINDS}
     # M2-08: alarms, reminders, lists through the model and the web search join the 50.
-    assert len(measured) == 58 and kinds == {"question": 20, "fast": 22, "tool": 16}
+    # M3-07: "stop everything" twice, with and without the name ("Arrête tout." alone is
+    # heard "Arrêtez-vous !" in the synthesized voice).
+    assert len(measured) == 60 and kinds == {"question": 20, "fast": 24, "tool": 16}
+    halts = [r.input for r in measured if latency.fast_group(r, "Jarvis") == "halt"]
+    assert halts == ["Jarvis, arrête tout.", "On arrête tout."]
     assert requests[0].kind == "warm_up"  # the warm-up comes first, then never again
     assert all(r.kind == "warm_up" for r in requests[: len(requests) - len(measured)])
     inputs = [request.input for request in requests]
@@ -158,6 +163,31 @@ async def test_only_the_turn_s_tool_calls_are_timed_not_the_lists_set_up_before(
     run = await latency.run_suite(measured, requests, requests_text="x")
     (read,) = run.measures
     assert [name for name, _ in read.tools] == ["list_read"] and "lait" in read.answer
+
+
+async def test_stop_everything_is_measured_and_pauses_only_its_own_request() -> None:
+    # M3-07: the real halt runs, the pause written in a household of its own per request;
+    # the next request is not paused (it asks the model and is answered).
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="fast", input="Arrête tout."),
+        Request(kind="fast", input="Arrête tout."),
+        Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
+    ]
+    tested = suite([r.input for r in requests], Sleeps())
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    first, second, question = run.measures
+    for halt in (first, second):
+        assert halt.group == "halt" and halt.first_token_ms is None  # never the model
+        assert halt.first_sentence_ms is not None and halt.first_audio_ms is not None
+        assert halt.first_sentence_ms <= halt.first_audio_ms
+        assert [name for name, _ in halt.tools] == ["control_halt"]
+    synthesizer = tested.synthesizer
+    assert isinstance(synthesizer, ToneSynthesizer)
+    said = synthesizer.spoken[len(requests) :]  # after the requests themselves
+    assert said.count(t("halt.done", "fr")) == 2
+    assert t("halt.not_saved", "fr") not in said  # the pause was written, each time
+    assert question.answer == "Bruxelles. C'est la capitale."  # not paused, not halted
 
 
 async def test_the_requests_are_synthesized_at_the_capture_rate_before_measuring() -> None:
@@ -357,6 +387,7 @@ def test_the_report_compares_the_timers_and_time_with_the_memory_requests() -> N
     ("text", "memory", "group"),
     [
         ("Jarvis, stop.", [], "stop"),
+        ("Jarvis, arrête tout.", [], "halt"),
         ("Oublie x.", ["x"], "memory"),
         ("Quelle heure est-il ?", [], "grammar"),
     ],

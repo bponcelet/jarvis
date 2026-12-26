@@ -25,6 +25,8 @@
 {"kind": "fast", "input": "Arrête."}
 {"kind": "fast", "input": "Jarvis, stop."}
 {"kind": "fast", "input": "Ça suffit."}
+{"kind": "fast", "input": "Jarvis, arrête tout."}
+{"kind": "fast", "input": "On arrête tout."}
 {"kind": "fast", "input": "Oublie le nom de mon chat.", "memory": ["votre chat s'appelle Moustache"]}
 {"kind": "fast", "input": "Oublie que ma sœur arrive samedi.", "memory": ["votre sœur arrive samedi"]}
 {"kind": "fast", "input": "Efface ce que tu sais sur la lessive.", "memory": ["la lessive se fait le samedi"]}

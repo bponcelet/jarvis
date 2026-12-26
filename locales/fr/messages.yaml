@@ -47,6 +47,8 @@ halt.done: "J'arrête tout."
 halt.interrupted_many: "{count} actions étaient en cours : je ne sais pas si elles ont été faites."
 halt.paused: "Je ne prendrai plus d'initiative tant qu'un parent ne me l'aura pas permis. Les alarmes et les rappels sonneront quand même."
 halt.not_saved: "Je n'ai pas pu enregistrer la pause : elle tient jusqu'à mon redémarrage."
+# Said when the control tool is not loaded (a registry without the household).
+halt.unavailable: "Je ne peux pas tout arrêter pour l'instant."
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."
@@ -247,6 +249,8 @@ duration.and: "{first} et {second}"
 # Un « oui » à lui seul (réponse à une offre de Jarvis), séparés par |.
 intent.yes: "oui|ouais|oui merci|oui s'il te plaît|oui s'il vous plaît|oui vas-y|vas-y|d'accord|oui d'accord|ok|okay|bien sûr|oui bien sûr|volontiers|oui volontiers|oui oui|carrément"
 intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
+# "Stop everything" (M3-07): a whole utterance, never a phrase of intent.stop.
+intent.stop_all: "arrête tout|arrête-tout|arrêtez tout|arrêtez-tout|stop tout|stoppe tout|on arrête tout|tu arrêtes tout|arrête tout maintenant"
 # Also "stop", but only while something rings: otherwise "coupe le réveil" means cancel it
 # (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
 intent.stop_ringing: "arrête l'alarme|arrête le réveil|coupe l'alarme|coupe le réveil|stop l'alarme|éteins le réveil|éteins l'alarme"

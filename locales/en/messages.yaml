@@ -47,6 +47,8 @@ halt.done: "Stopping everything."
 halt.interrupted_many: "{count} actions were under way: I don't know whether they were done."
 halt.paused: "I won't take any initiative until a parent allows it again. Alarms and reminders will still ring."
 halt.not_saved: "I couldn't save the pause: it holds until I restart."
+# Said when the control tool is not loaded (a registry without the household).
+halt.unavailable: "I can't stop everything right now."
 tool.needs_approval: "I need a parent's approval before doing that."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."
@@ -246,6 +248,8 @@ duration.and: "{first} and {second}"
 # A plain yes (an answer to an offer from Jarvis), separated by |.
 intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes thanks"
 intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
+# "Stop everything" (M3-07): a whole utterance, never a phrase of intent.stop.
+intent.stop_all: "stop everything|stop it all|stop all|stop all of it"
 # Also "stop", but only while something rings: otherwise "turn off the alarm" means cancel
 # it (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
 intent.stop_ringing: "stop the alarm|turn off the alarm|turn the alarm off|switch off the alarm"

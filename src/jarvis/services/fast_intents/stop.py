@@ -24,6 +24,12 @@ def is_stop(text: str, lang: str, assistant_name: str) -> bool:
     return is_command(text, "intent.stop", lang, assistant_name)
 
 
+def is_stop_all(text: str, lang: str, assistant_name: str) -> bool:
+    """ "Arrête tout" (M3-07): a whole utterance of `intent.stop_all`, never one of
+    `intent.stop` ("arrête tout de suite" is plain "stop" for the model)."""
+    return is_command(text, "intent.stop_all", lang, assistant_name)
+
+
 def is_command(text: str, key: str, lang: str, assistant_name: str) -> bool:
     """Whether the whole utterance, without the assistant's name, is a phrase of `key`."""
     phrases = {normalised(phrase) for phrase in t(key, lang).split("|")}
