@@ -687,7 +687,7 @@ async def test_a_reminder_claimed_beside_an_item_added_is_told_not_set(home: Hom
     current = home.turn(llm)
     spoken = "".join(await said(current, "Il nous faut des oeufs, et fais-moi signe plus tard."))
     assert len(llm.requests) == 1 and await home.items() == ["oeufs"]
-    assert t("timer.not_started_beside", "fr") in spoken
+    assert t("reminder.not_set_beside", "fr") in spoken
 
 
 async def test_a_clear_claimed_beside_an_item_added_is_told_not_done(home: Home) -> None:
@@ -819,3 +819,79 @@ async def test_an_untrue_claim_is_told_once_a_turn(home: Home) -> None:
     spoken = "".join(await said(current, ALLERGY_AND_PASTA))
     assert spoken.count(t("memory.not_saved_beside", "fr")) == 1
     assert t("memory.not_saved", "fr") not in spoken
+
+
+async def test_an_alarm_set_claimed_beside_a_listing_and_a_timer_is_told(home: Home) -> None:
+    # Eighth review of M3-06 PR 3: "je règle votre réveil" after a listing alone is still
+    # false (M2-08), even when another claim of the alarms is made true by the listing.
+    listing = ToolCallRequest(id="c1", name="alarm_list", arguments={"day": "all"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="Je règle votre réveil pour 6 h 30."), LLMDelta(tool_call=listing),
+         LLMDelta(tool_call=PASTA), LLMDelta(finish_reason="tool_calls")],
+        text("Le minuteur des pâtes est lancé."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current, "Mets mon réveil à 6 h 30 et lance un minuteur de cinq minutes pour les pâtes."
+        )
+    )
+    assert t("alarm.not_set_beside", "fr") in spoken
+
+
+async def test_a_timer_claimed_beside_a_reminder_set_is_told_when_a_timer_was_asked(
+    home: Home,
+) -> None:
+    # Eighth review of M3-06 PR 3: the timer asked and claimed, only the reminder set.
+    reminder = ToolCallRequest(
+        id="c0", name="reminder_set", arguments={"text": "appeler le plombier", "minutes": 60}
+    )
+    llm = ScriptedLLM(said_then("Minuteur lancé.", reminder))
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current,
+            "Lance un minuteur de cinq minutes pour les pâtes et rappelle-moi dans une heure "
+            "d'appeler le plombier.",
+        )
+    )
+    assert spoken.startswith("Je vous le rappellerai")
+    assert t("timer.not_started_beside", "fr") in spoken
+    assert t("reminder.not_set_beside", "fr") not in spoken
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Efface tout ce qu'il y a sur la liste de courses et ajoute du pain.",
+        "Supprime tous les articles de la liste de courses et ajoute du pain.",
+    ],
+)
+async def test_a_list_emptied_in_other_words_beside_an_add_is_told_not_cleared(
+    home: Home, question: str
+) -> None:
+    await home.add("lait")
+    bread = ToolCallRequest(id="c1", name="list_add", arguments={"list": "courses", "item": "pain"})
+    llm = ScriptedLLM(said_then("J'ai tout supprimé et ajouté du pain.", bread))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, question))
+    assert t("list.not_cleared_beside", "fr") in spoken
+    assert t("memory.not_forgotten_beside", "fr") not in spoken
+
+
+async def test_an_untrue_claim_told_beside_calls_is_not_told_again_beside_others(
+    home: Home,
+) -> None:
+    await home.add("lait")
+    read = ToolCallRequest(id="c1", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        text("AUCUN"),
+        [LLMDelta(text="C'est noté."), LLMDelta(tool_call=PASTA), LLMDelta(tool_call=read),
+         LLMDelta(finish_reason="tool_calls")],
+        said_then("C'est noté.", EGGS),
+        text("Voilà."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, ALLERGY_AND_PASTA))
+    assert await home.items() == ["lait", "oeufs"]
+    assert spoken.count(t("memory.not_saved_beside", "fr")) == 1

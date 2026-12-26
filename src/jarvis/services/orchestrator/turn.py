@@ -191,12 +191,23 @@ class _Claim:
     # beside other calls (M3-06): "n'oublie pas de me rappeler" asks a reminder, yet a
     # "C'est fait." with no call at all is still a false memory claim.
     not_told_when: str | None = None
+    # What is said beside other calls when this claim's own tools did not run; by default
+    # `instead` with "_beside": "Je n'ai réglé aucune alarme."
+    beside: str | None = None
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
 # A list before memory: "C'est supprimé" after "supprime la liste" is about the list.
 _CLAIMS = (
-    _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started", offers="timer.offer_words"),
+    # Told beside other calls only when a timer was asked: "C'est parti pour le rappel"
+    # beside the reminder asked is not about a timer (M3-06).
+    _Claim(
+        TIMER_TOOL,
+        "timer.claim_words",
+        "timer.not_started",
+        offers="timer.offer_words",
+        names="timer.generic_labels",
+    ),
     # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
     # reminder is still false (review of M2-07).
     _Claim(
@@ -205,6 +216,7 @@ _CLAIMS = (
         "timer.not_started",
         offers="timer.offer_words",
         true_after=(TIMER_TOOL,),
+        beside="reminder.not_set_beside",
     ),
     _Claim(
         ALARM_TOOL,
@@ -265,18 +277,6 @@ class _Claimed:
 
     instead: str
     matches: tuple[_Match, ...]
-
-
-def _covering() -> dict[str, frozenset[str]]:
-    """For each message said beside other calls, the tools of every claim sharing it: a
-    reminder set makes "je lance un minuteur" no occasion to say that nothing was set."""
-    tools: dict[str, set[str]] = {}
-    for claim in _CLAIMS:
-        tools.setdefault(f"{claim.instead}_beside", set()).update({claim.tool, *claim.true_after})
-    return {key: frozenset(found) for key, found in tools.items()}
-
-
-_COVERING = _covering()
 
 
 def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
@@ -700,11 +700,12 @@ class Turn:
                     outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
                 )
             )
-            beside = f"{claim.instead}_beside"
+            # Each claim by its own tools: "je règle votre réveil" stays false after a
+            # listing that makes "je vous réveillerai" true (M2-08).
             matches.append(
                 _Match(
-                    beside,
-                    _COVERING[beside],
+                    claim.beside or f"{claim.instead}_beside",
+                    frozenset({claim.tool, *claim.true_after}),
                     told=specific and requested,
                 )
             )
