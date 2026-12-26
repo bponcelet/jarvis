@@ -645,11 +645,11 @@ async def test_a_cancelled_timer_never_rings_even_when_its_row_cannot_be_deleted
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(both.stores[0], "delete", locked)
-    with pytest.raises(sqlite3.OperationalError):
-        both.running.cancel("riz")
+    assert both.running.cancel("riz") is not None  # cancelled; its row is retried
     await settle()
-    assert ring.rings == []
+    assert ring.rings == [] and both.stored() == ["riz"]
     monkeypatch.undo()
+    assert both.running.every() == [] and both.stored() == []  # retried at the next read
     await both.close()
 
 
@@ -753,15 +753,17 @@ async def test_a_restart_whose_old_row_cannot_be_deleted_still_runs_the_new_time
     # left nothing running, and Jarvis said it failed.
     fake, ring = FakeTime(), RingSpy()
     both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
-    both.running.start("riz", 600, "fr")
+    old = both.running.start("riz", 600, "fr")
 
     def locked(*_: object) -> None:
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(both.stores[0], "delete", locked)
     new = both.running.start("riz", 900, "fr")
+    assert both.stores[0].ids() == {old.id, new.id}  # the old row is left, for now
     monkeypatch.undo()
     assert both.running.every() == [new]
+    assert both.stores[0].ids() == {new.id}  # Sixth review: retried at the next read
     await settle()
     assert ring.rings
     await both.close()
@@ -786,4 +788,26 @@ async def test_restoring_never_writes_back_a_row_erased_meanwhile(tmp_path: Path
     assert both.stored() == []
     await settle()
     assert "label of prf_a" not in ring.rings
+    await both.close()
+
+
+async def test_restoring_never_reports_a_timer_erased_meanwhile(tmp_path: Path) -> None:
+    # Sixth review of PR 87: a missed timer erased while another was reported was still
+    # reported, its label sent for the erased person.
+    fake, ring = FakeTime(), RingSpy()
+    path = tmp_path / "timers.sqlite3"
+    seed = TimerStore(path)
+    seed.save(Timer("household", 60, "fr", ends_at=fake.now - 7200))
+    seed.save(Timer("label of prf_a", 60, "fr", ends_at=fake.now - 3600, profile_id="prf_a"))
+    seed.close()
+    both = SideBySide(path, fake, ring)
+    reported: list[str] = []
+
+    async def missed(timer: Timer) -> None:
+        reported.append(timer.label)
+        both.command.erase("prf_a")
+
+    both.running._on_missed = missed
+    await both.running.restore()
+    assert reported == ["household"] and both.stored() == []
     await both.close()

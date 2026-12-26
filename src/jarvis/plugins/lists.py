@@ -83,7 +83,9 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
     services.on_stop.append(close)
 
     async def list_add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
-        args = _Item.model_validate(arguments)
+        return add(_Item.model_validate(arguments), context, share=True)
+
+    def add(args: _Item, context: ToolContext, *, share: bool) -> ToolOutcome:
         lang = context.lang
         name, text = list_name(args.list, lang), item_text(args.item, lang)
         if not text:  # "le", a determiner alone
@@ -99,11 +101,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         same = [entry for entry in entries if entry.key == key(text)]
         # Asked for by another recognised member: the household's, so that erasing one of
         # them does not take it from the other (M3-06). Erased meanwhile (its list may have
-        # gone with it): added anew, as if asked again.
+        # gone with it): added anew, as if asked again, once.
         author = same[0].added_by if same else None
         shared_by = context.profile_id if author not in (None, context.profile_id) else None
-        if same and shared_by is not None and not store.share(same[0].id):
-            return await list_add(arguments, context)
+        if share and same and shared_by is not None and not store.share(same[0].id):
+            return add(args, context, share=False)
         if same:
             said = t("list.already", lang, list=named.name, item=same[0].text)
             return ToolOutcome(ToolStatus.DONE, "already on the list", speech=said)

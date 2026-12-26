@@ -183,9 +183,11 @@ class TimerStore:
                 ),
             )
 
-    def delete(self, timer_id: str) -> None:
+    def delete(self, timer_id: str) -> bool:
+        """Delete a row; False if it was already gone (erased)."""
         with self._db:
-            self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
+            cursor = self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
+        return cursor.rowcount > 0
 
     def mark_rang(self, timer_id: str, rang_at: float) -> bool:
         """Store a timer's first ring; False if its row is gone. An update, never an
@@ -261,6 +263,7 @@ class Timers:
         self._sleep = sleep
         self._tasks: dict[str, tuple[Timer, asyncio.Task[None]]] = {}
         self._ringing: dict[str, Timer] = {}
+        self._stale: set[str] = set()  # rows of dropped timers a locked file kept
 
     def start(
         self,
@@ -351,17 +354,17 @@ class Timers:
             if timer.rang_at is not None:
                 if now < timer.rang_at + self._timeout:
                     self._schedule(timer, save=False)  # ringing: the rest of its window
-                else:
-                    self._store.delete(timer.id)  # rang to its end, and nobody stopped it
+                # Rang to its end, and nobody stopped it; erased meanwhile: not reported.
+                elif self._store.delete(timer.id):
                     await _report(self._on_unanswered, timer, "unanswered")
                 continue
             if timer.ends_at > now - LATE_S:
                 timer.late = timer.ends_at <= now
                 self._schedule(timer, save=False)
                 continue
-            self._store.delete(timer.id)
-            log.info("timer missed during a stop of %.0f s", now - timer.ends_at)
-            await _report(self._on_missed, timer, "missed")
+            if self._store.delete(timer.id):  # erased meanwhile: not reported
+                log.info("timer missed during a stop of %.0f s", now - timer.ends_at)
+                await _report(self._on_missed, timer, "missed")
 
     def cancel(self, label: str) -> Timer | None:
         """Cancel the timer `label` (running or ringing); None if there is none."""
@@ -458,11 +461,7 @@ class Timers:
         if replaced is not None and replaced[0].id == timer.id:
             self._forget(replaced[0])  # the same row: kept
         else:
-            try:
-                self._drop(timer.key)
-            except sqlite3.Error as exc:
-                # Cancelled, its row left: the new timer runs all the same.
-                log.warning("replaced timer's row not deleted (%s)", type(exc).__name__)
+            self._drop(timer.key)
         task = asyncio.get_running_loop().create_task(self._run(timer))
         self._tasks[timer.key] = (timer, task)
 
@@ -471,8 +470,19 @@ class Timers:
         timer, task = self._tasks.pop(key, (None, None))
         if task is not None and task is not asyncio.current_task():
             task.cancel()  # before the delete: a failed delete does not leave it ringing
-        if timer is not None and self._store is not None:
-            self._store.delete(timer.id)
+        if timer is not None:
+            self._delete_row(timer.id)
+
+    def _delete_row(self, timer_id: str) -> None:
+        """Delete a dropped timer's row; a locked file keeps it until the next read
+        retries (`_prune`), so that it does not come back at the next start."""
+        if self._store is None:
+            return
+        try:
+            self._store.delete(timer_id)
+        except sqlite3.Error as exc:
+            log.warning("timer row not deleted, retried later (%s)", type(exc).__name__)
+            self._stale.add(timer_id)
 
     def _forget(self, timer: Timer) -> None:
         """Forget `timer`, whose row is already gone: no write. Only this very timer,
@@ -489,7 +499,15 @@ class Timers:
         """Forget the timers a data command erased from the file beside this running
         Jarvis (M3-06), before they are read: every timer here has its row (saved when
         scheduled, deleted when dropped), unless it was erased from outside."""
-        if self._store is None or not self._tasks:
+        if self._store is None:
+            return
+        for timer_id in list(self._stale):
+            try:
+                self._store.delete(timer_id)
+            except sqlite3.Error:
+                break  # still locked: at the next read
+            self._stale.discard(timer_id)
+        if not self._tasks:
             return
         try:
             stored = self._store.ids()
@@ -588,8 +606,8 @@ class Timers:
                 self._ringing.pop(timer.key, None)
                 # Rang to the end: forgotten. Cancelled by close() (Jarvis stopping, or a
                 # crash): kept for the next start.
-                if finished and self._store is not None:
-                    self._store.delete(timer.id)
+                if finished:
+                    self._delete_row(timer.id)
 
 
 async def _report(callback: RingCallback | None, timer: Timer, what: str) -> None:
