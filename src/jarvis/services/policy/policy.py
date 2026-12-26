@@ -199,6 +199,10 @@ class Policy:
         self._clock = clock
         self._wall_clock = wall_clock  # compared with calls' `created_at` (UTC)
         self._halted_at: datetime | None = None
+        # Told by `policy` itself, whatever the clock: the calls waiting for a grant since
+        # the last halt, and those a halt stopped (each list bounded, oldest out).
+        self._waiting: dict[str, None] = {}
+        self._stopped: dict[str, None] = {}
         self._grant_ttl_s = grant_ttl_s
         self._grants: dict[str, Grant] = {}
         self._granting = threading.Lock()  # `use` is check-and-remove, at once
@@ -256,6 +260,8 @@ class Policy:
         for step in steps:
             grant = self._held(call, step)
             if grant is None:
+                with self._granting:
+                    _bounded_add(self._waiting, call.id)
                 waiting = (
                     Decision.NEEDS_CONFIRMATION
                     if step == "confirmation"
@@ -303,7 +309,8 @@ class Policy:
             given_by=given_by,
         )
         with self._granting:  # checked with the halt's lock: no grant slips past it
-            if self._halted_at is not None and call.created_at <= self._halted_at:
+            stopped = call.id in self._stopped
+            if stopped or (self._halted_at is not None and call.created_at <= self._halted_at):
                 raise GrantRefused("the call was made before stop everything")
             self._grants = {k: g for k, g in self._grants.items() if now < g.expires_at}
             self._grants[grant.id] = grant
@@ -317,6 +324,9 @@ class Policy:
             revoked = len(self._grants)
             self._grants = {}
             self._halted_at = self._wall_clock()
+            for call_id in self._waiting:
+                _bounded_add(self._stopped, call_id)
+            self._waiting = {}
         return revoked
 
     def usable(self, grant_ids: Collection[str]) -> bool:
@@ -388,3 +398,15 @@ class Policy:
             if profile_id is not None and profile_id in overrides.members:  # else no cell
                 decision = overrides.profiles.get((profile_id, tool.category), decision)
         return decision, f"{tool.category} for {role}"
+
+
+# How many call ids `policy` keeps in each of its lists of calls waiting or stopped.
+MAX_TRACKED_CALLS = 512
+
+
+def _bounded_add(ids: dict[str, None], call_id: str) -> None:
+    """Add `call_id` last (an insertion-ordered set), dropping the oldest past the bound."""
+    ids.pop(call_id, None)
+    ids[call_id] = None
+    while len(ids) > MAX_TRACKED_CALLS:
+        del ids[next(iter(ids))]

@@ -61,7 +61,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.services.tool_hub.plugin import ToolOutcome
-from jarvis.services.tool_hub.registry import STOPPED, STOPPED_RUNNING, ToolRegistry
+from jarvis.services.tool_hub.registry import STOPPED, ToolRegistry
 from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
 from jarvis.shared.events import Role, ToolCall, ToolStatus
@@ -550,12 +550,13 @@ class Turn:
             )
             trace = [ChatMessage(role="assistant", content="", tool_calls=tuple(requests))]
             ran: list[tuple[ToolManifest | None, ToolOutcome]] = []
+            halts = registry.halts  # a halt during the round stops it, call cut or not
             offered_names = {spec.name for spec in offered}
             for request in requests:
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
                     tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
-                elif any(o.summary in (STOPPED_RUNNING, STOPPED) for _, o in ran):
+                elif registry.halts != halts:
                     # "Stop everything" cut a call of this round: the rest is not run, as
                     # each call is made after the halt and `policy` would not refuse it.
                     tool = registry.tool(request.name)
@@ -593,7 +594,7 @@ class Turn:
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
             later = read = done = False
-            stopped = any(o.summary == STOPPED_RUNNING for _, o in ran)
+            stopped = registry.halts != halts
             # No model after: a call done without its own message is said done, once.
             waits = stopped or (self._confirm and any(o.awaiting is not None for _, o in ran))
             for (tool, outcome), request in zip(ran, requests, strict=True):

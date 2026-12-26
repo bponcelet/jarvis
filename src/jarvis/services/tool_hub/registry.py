@@ -119,7 +119,10 @@ class ToolRegistry:
         # cancels them (M3-07).
         self._running: dict[str, tuple[ToolCall, asyncio.Task[ToolOutcome]]] = {}
         self._halting: set[asyncio.Task[ToolOutcome]] = set()
-        self._stopped: set[str] = set()  # the calls the last halt denied: a late yes
+        # The calls halts denied, for a late yes (the last `MAX_AWAITING`), and how many
+        # halts there were: a turn tells from it that everything stopped during its round.
+        self._stopped: dict[str, ToolCall] = {}
+        self._halts = 0
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -547,8 +550,12 @@ class ToolRegistry:
         if held is not None and time.monotonic() >= held.until:
             held = None
         tool = None if held is None else self._tools.get(held.call.tool.replace(".", "_"))
-        if held is None and call_id in self._stopped:
-            return None, _failed(STOPPED, t("confirm.not_done", lang))
+        stopped = self._stopped.pop(call_id, None) if held is None else None
+        stopped_tool = None if stopped is None else self._tools.get(stopped.tool.replace(".", "_"))
+        if stopped is not None and stopped_tool is not None:
+            heard = f"yes from {given_by}" if given_by else "yes heard"
+            self._refused(stopped, stopped_tool, STOPPED, f"; {heard}")
+            return stopped_tool.manifest, _failed(STOPPED, t("confirm.not_done", lang))
         if held is None or tool is None:
             return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
         call = held.call
@@ -600,9 +607,13 @@ class ToolRegistry:
         Called on the registry's event loop. A tool that calls it is not cut itself. `lang`
         is for the sentence said by the voice path (M3-07, PR 3); unused here."""
         self._policy.halt()
-        self._stopped = set(self._awaiting)
+        self._halts += 1
+        self._drop_expired()  # a call whose time is up was not waiting any more
         denied = []
-        for held in list(self._awaiting.values()):
+        for call_id, held in list(self._awaiting.items()):
+            self._stopped[call_id] = held.call
+            while len(self._stopped) > MAX_AWAITING:
+                del self._stopped[next(iter(self._stopped))]
             tool = self._tools.get(held.call.tool.replace(".", "_"))
             if tool is not None:
                 self._refused(held.call, tool, STOPPED)
@@ -618,10 +629,20 @@ class ToolRegistry:
         if running:
             # Their lines are written as they end; a handler that holds on is not waited.
             await asyncio.wait([task for _, task in running], timeout=HALT_WAIT_S)
-        # A handler that caught the cancellation and returned was not cut.
-        cut = [call.tool for call, task in running if not task.done() or task.cancelled()]
+        # A handler that caught the cancellation and returned was not cut; a reading
+        # for a restatement is no action under way (its call never ran).
+        cut = [
+            call.tool
+            for call, task in running
+            if (not task.done() or task.cancelled()) and call.tool not in self._resolvers
+        ]
         log.info("stop everything: %d denied, %d interrupted", len(denied), len(cut))
         return Halted(denied=denied, interrupted=cut)
+
+    @property
+    def halts(self) -> int:
+        """How many times everything was stopped since start (M3-07)."""
+        return self._halts
 
     def _refused(self, call: ToolCall, tool: _Tool, reason: str, detail: str = "") -> None:
         """A yes refused by the registry itself, written as a denied decision, so that a

@@ -8,7 +8,10 @@ import contextlib
 import dataclasses
 from typing import Any
 
+import pytest
+
 from jarvis.services.policy.policy import Policy
+from jarvis.services.tool_hub import registry as registry_module
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import Halted, ToolRegistry
@@ -94,12 +97,13 @@ async def test_halt_denies_the_calls_waiting_for_their_yes() -> None:
     assert halted.denied == ["pantry.clear"] and halted.interrupted == []
     _, late = await pantry.tools.confirm(held.awaiting.id, lang="fr")  # a late yes
     assert late.status is ToolStatus.FAILED and pantry.cleared == []
-    denied = pantry.recorder.lines[-1]
+    denied, yes = pantry.recorder.lines[-2:]  # the halt's line, then the late yes's
     assert (denied["kind"], denied["decision"], denied["reason"]) == (
         "decided",
         "denied",
         "stopped: stop everything",
     )
+    assert yes["reason"] == "stopped: stop everything; yes heard"
 
 
 async def test_halt_cancels_a_running_call_logged_interrupted_and_unverified() -> None:
@@ -272,3 +276,55 @@ async def test_a_late_yes_after_the_halt_is_said_not_done() -> None:
     await pantry.tools.halt(lang="fr")
     _, late = await pantry.tools.confirm(held.awaiting.id, lang="fr")
     assert late.speech == t("confirm.not_done", "fr") and late.summary == "stopped: stop everything"
+
+
+async def test_a_late_yes_after_two_halts_is_still_said_not_done_and_logged() -> None:
+    pantry = Pantry()
+    held = await pantry.run("pantry_clear")
+    assert held.awaiting is not None
+    await pantry.tools.halt(lang="fr")
+    await pantry.tools.halt(lang="fr")  # said twice
+    _, late = await pantry.tools.confirm(held.awaiting.id, lang="fr", given_by="prf_a")
+    assert late.speech == t("confirm.not_done", "fr")
+    assert pantry.recorder.lines[-1]["reason"] == "stopped: stop everything; yes from prf_a"
+
+
+async def test_a_call_whose_time_for_a_yes_ran_out_is_not_denied_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(registry_module, "HOLD_S", 0.0)  # its time is up at once
+    pantry = Pantry()
+    held = await pantry.run("pantry_clear")
+    assert held.awaiting is not None
+    halted = await pantry.tools.halt(lang="fr")
+    assert halted.denied == []
+
+
+async def test_a_cut_reading_is_not_listed_as_an_action_under_way() -> None:
+    later: list[asyncio.Task[Halted]] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        raise AssertionError("never run")
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        later.append(asyncio.ensure_future(tools.halt(lang="fr")))
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    manifest = PluginManifest.model_validate(RESOLVED)
+    tools = ToolRegistry(Policy(), [(manifest, {"pantry.clear": clear, "pantry.find": find})])
+    request = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
+    await tools.run(request, conversation_id="c", profile_id=None, lang="fr", role=None)
+    assert (await later[0]).interrupted == []
+
+
+async def test_the_calls_halts_denied_are_kept_for_a_late_yes_within_a_bound() -> None:
+    pantry = Pantry()
+    for _ in range(3):  # many halts, each with calls waiting: memory stays bounded
+        for i in range(registry_module.MAX_AWAITING):
+            request = ToolCallRequest(id=f"c{_}_{i}", name="pantry_clear", arguments={"list": "l"})
+            await pantry.tools.run(
+                request, conversation_id="c", profile_id=None, lang="fr", role=None
+            )
+        await pantry.tools.halt(lang="fr")
+    assert len(pantry.tools._stopped) == registry_module.MAX_AWAITING

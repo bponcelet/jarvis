@@ -380,3 +380,17 @@ def test_a_grant_for_a_call_made_before_the_halt_is_refused() -> None:
     with pytest.raises(GrantRefused, match="stop everything"):
         policy.grant(before, "approval")
     assert policy.grant(after, "confirmation").call_id == after.id  # a new request: as before
+
+
+def test_a_call_waiting_at_the_halt_is_refused_whatever_the_clock_says() -> None:
+    # Third review of M3-07 PR 2: a clock set back between the call and the halt makes
+    # the call look newer; it waited for its yes when everything stopped, so it stays
+    # denied. Told by `policy` itself, not by the wall clock.
+    stamp = datetime(2026, 12, 26, 9, 0, 5, tzinfo=UTC)
+    policy = Policy(wall_clock=lambda: stamp - timedelta(seconds=3))
+    asked = labelled().model_copy(update={"created_at": stamp})
+    decision = policy.decide(asked, tool(side_effect="irreversible"))
+    assert decision.decision is Decision.NEEDS_CONFIRMATION
+    policy.halt()
+    with pytest.raises(GrantRefused, match="stop everything"):
+        policy.grant(asked, "confirmation")

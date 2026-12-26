@@ -69,3 +69,28 @@ async def test_a_call_done_before_the_cut_one_is_kept() -> None:
     spoken = "".join(await said(current, "Ajoute du lait et range."))
     assert added == [{"list": "courses"}] and len(llm.requests) == 1
     assert spoken.split() == f"{t('tool.done', 'fr')} {t('tool.interrupted', 'fr')}".split()
+
+
+async def test_a_halt_during_the_round_stops_it_even_if_no_call_was_cut() -> None:
+    # A handler that ignores the cancel and finishes: still, everything stopped.
+    added: list[dict[str, Any]] = []
+
+    async def stubborn(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        await tools.halt(lang="fr")  # as if from elsewhere, while it runs
+        return ToolOutcome(ToolStatus.DONE, "tidied")  # no message: the model would say it
+
+    async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        added.append(arguments)
+        return ToolOutcome(ToolStatus.DONE, "added")
+
+    parameters = MANIFEST["tools"][0]["parameters"]
+    tool = {"name": "pantry.slow", "description": "Slow.", "category": "lists",
+            "side_effect": "reversible", "parameters": parameters}  # fmt: skip
+    adding = {**tool, "name": "pantry.add", "description": "Add."}
+    manifest = PluginManifest.model_validate({**MANIFEST, "tools": [tool, adding]})
+    tools = ToolRegistry(Policy(), [(manifest, {"pantry.slow": stubborn, "pantry.add": add})])
+    llm = ScriptedLLM(round_of("pantry_slow", "pantry_add"), text("C'est fait."))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
+    spoken = "".join(await said(current, "Range et ajoute du lait."))
+    assert added == [] and len(llm.requests) == 1
+    assert spoken.strip() == t("tool.done", "fr")
