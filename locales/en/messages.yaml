@@ -84,6 +84,8 @@ timer.generic_labels: "timer|countdown|stopwatch"
 timer.claim_words: "timer started|timer is set|timer's set|i've started the timer|i have started the timer|i've started a timer|i've set a timer|i have set a timer|starting the timer|starting a timer"
 # Offers, not claims: questions only. M1-15.
 timer.offer_words: "how about starting a timer|how about starting the timer|what about starting a timer|what about starting the timer|suggest starting a timer|suggest starting the timer"
+# Requests that name a timer: a timer claim beside a reminder is then false (M3-06).
+timer.asked_words: "timer|timers|countdown|countdowns|stopwatch|stopwatches"
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.

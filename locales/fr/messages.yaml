@@ -84,6 +84,8 @@ timer.generic_labels: "minuteur|minuterie|timer|chrono|chronomètre|compte à re
 timer.claim_words: "c'est parti pour|minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
 # Offers, not claims: questions only ("vous voulez que je lance…" may state it). M1-15.
 timer.offer_words: "voulez-vous que je lance un minuteur|voulez-vous que je lance le minuteur|souhaitez-vous que je lance un minuteur|souhaitez-vous que je lance le minuteur|voudriez-vous que je lance un minuteur|voudriez-vous que je lance le minuteur|aimeriez-vous que je lance un minuteur|aimeriez-vous que je lance le minuteur|désirez-vous que je lance un minuteur|désirez-vous que je lance le minuteur|préférez-vous que je lance un minuteur|préférez-vous que je lance le minuteur|faut-il que je lance un minuteur|faut-il que je lance le minuteur|est-ce que je lance un minuteur|est-ce que je lance le minuteur"
+# Requests that name a timer: a timer claim beside a reminder is then false (M3-06).
+timer.asked_words: "minuteur|minuteurs|minuterie|minuteries|timer|timers|chrono|chronos|chronomètre|chronomètres|compte à rebours|comptes à rebours"
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "Je n'ai rien fait : je ne sais pas faire cela."
 # Quand le modèle a prétendu lancer un minuteur sans l'avoir fait.

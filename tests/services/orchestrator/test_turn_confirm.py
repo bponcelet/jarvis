@@ -895,3 +895,77 @@ async def test_an_untrue_claim_told_beside_calls_is_not_told_again_beside_others
     spoken = "".join(await said(current, ALLERGY_AND_PASTA))
     assert await home.items() == ["lait", "oeufs"]
     assert spoken.count(t("memory.not_saved_beside", "fr")) == 1
+
+
+async def test_a_reminder_claim_told_beside_calls_is_not_told_again_alone(home: Home) -> None:
+    # Ninth review of M3-06 PR 3: once a turn, by the claim's own message.
+    await home.add("lait")
+    read = ToolCallRequest(id="c2", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="Je vous préviendrai plus tard."), LLMDelta(tool_call=EGGS),
+         LLMDelta(tool_call=read), LLMDelta(finish_reason="tool_calls")],
+        text("Il y a du lait et des oeufs. Je vous le rappellerai plus tard."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current,
+            "Ajoute des oeufs, dis-moi ce qu'il y a sur la liste et fais-moi signe plus tard.",
+        )
+    )
+    assert spoken.count(t("reminder.not_set_beside", "fr")) == 1
+    assert t("timer.not_started", "fr") not in spoken
+
+
+async def test_a_reminder_claim_after_a_timer_claim_told_is_still_told(home: Home) -> None:
+    # Ninth review of M3-06 PR 3: the timer told missing does not silence the reminder.
+    await home.add("lait")
+    read = ToolCallRequest(id="c2", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="C'est parti pour cinq minutes."), LLMDelta(tool_call=EGGS),
+         LLMDelta(tool_call=read), LLMDelta(finish_reason="tool_calls")],
+        text("Je vous le rappellerai ce soir."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current,
+            "Lance un minuteur de cinq minutes, ajoute des oeufs, dis-moi ce qu'il y a sur la "
+            "liste et rappelle-moi ce soir d'appeler le plombier.",
+        )
+    )
+    assert t("timer.not_started_beside", "fr") in spoken
+    assert t("timer.not_started", "fr") in spoken
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        # Ninth review of M3-06 PR 3: a timer asked without the word, or in the plural.
+        ("Préviens-moi dans dix minutes pour le four et ajoute des oeufs.",
+         "C'est parti pour dix minutes."),
+        ("Lance deux minuteurs de cinq minutes et ajoute des oeufs.",
+         "Je lance un minuteur pour chacun."),
+    ],
+)  # fmt: skip
+async def test_a_timer_claimed_beside_an_add_is_told_without_the_word(
+    home: Home, question: str, answer: str
+) -> None:
+    llm = ScriptedLLM(said_then(answer, EGGS))
+    current = home.turn(llm)
+    spoken = "".join(await said(current, question))
+    assert await home.items() == ["oeufs"]
+    assert t("timer.not_started_beside", "fr") in spoken
+
+
+async def test_a_list_emptied_in_english_beside_an_add_is_told_not_cleared(home: Home) -> None:
+    await home.add("lait")
+    bread = ToolCallRequest(
+        id="c1", name="list_add", arguments={"list": "courses", "item": "bread"}
+    )
+    llm = ScriptedLLM(said_then("I've emptied the list and added bread.", bread))
+    current = home.turn(llm)
+    question = "Remove all the items from the list and add bread."
+    spoken = "".join([piece async for piece in current.reply(question, "en")])
+    assert t("list.not_cleared_beside", "en") in spoken
+    assert t("memory.not_forgotten_beside", "en") not in spoken

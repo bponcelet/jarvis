@@ -194,19 +194,22 @@ class _Claim:
     # What is said beside other calls when this claim's own tools did not run; by default
     # `instead` with "_beside": "Je n'ai réglé aucune alarme."
     beside: str | None = None
+    # Tools that also make the claim true beside other calls, unless the request names the
+    # action (`names`): "C'est parti pour le rappel" beside the reminder asked, while
+    # "minuteur lancé" beside a reminder is false when a timer was asked (M3-06).
+    true_unless_named: tuple[str, ...] = ()
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
 # A list before memory: "C'est supprimé" after "supprime la liste" is about the list.
 _CLAIMS = (
-    # Told beside other calls only when a timer was asked: "C'est parti pour le rappel"
-    # beside the reminder asked is not about a timer (M3-06).
     _Claim(
         TIMER_TOOL,
         "timer.claim_words",
         "timer.not_started",
         offers="timer.offer_words",
-        names="timer.generic_labels",
+        names="timer.asked_words",
+        true_unless_named=(REMINDER_TOOL,),
     ),
     # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
     # reminder is still false (review of M2-07).
@@ -276,6 +279,7 @@ class _Claimed:
     first specific one's message), and each claim it makes."""
 
     instead: str
+    beside: str  # the same claim's message beside other calls, told once a turn
     matches: tuple[_Match, ...]
 
 
@@ -470,7 +474,7 @@ class Turn:
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
             if claimed and not self._acts(requests, offered):
-                if f"{claimed.instead}_beside" not in told:  # else said in an earlier round
+                if claimed.beside not in told:  # else said in an earlier round
                     yield self._say(self._apart(t(claimed.instead, lang)))
                 return
             # Beside other calls that act, each claim the person asked for whose own tool
@@ -655,7 +659,8 @@ class Turn:
         asks for is (M3-06)."""
         context = " ".join((question, *before, sentence))
         last_answer = self._conversation.last_answer()
-        first: tuple[str, bool] | None = None  # the message, and whether it is specific
+        # The message, the one beside other calls, and whether it is specific.
+        first: tuple[str, str, bool] | None = None
         matches: list[_Match] = []  # every claim the sentence makes
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
@@ -690,30 +695,27 @@ class Turn:
                 continue
             # Told beside other calls only when the request asks for it: "Je note : je
             # vous rappellerai" after "rappelle-moi…" is about the timer, not memory.
+            asked_for = claim.names is not None and mentions(
+                question,
+                claim.names,
+                lang,
+                outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
+            )
             requested = (
-                followed
-                or claim.names is None
-                or mentions(
-                    question,
-                    claim.names,
-                    lang,
-                    outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
-                )
+                followed or claim.names is None or bool(claim.true_unless_named) or asked_for
             )
             # Each claim by its own tools: "je règle votre réveil" stays false after a
             # listing that makes "je vous réveillerai" true (M2-08).
-            matches.append(
-                _Match(
-                    claim.beside or f"{claim.instead}_beside",
-                    frozenset({claim.tool, *claim.true_after}),
-                    told=specific and requested,
-                )
-            )
-            if first is None or (specific and not first[1]):
-                first = (instead, specific)
+            tools = {claim.tool, *claim.true_after}
+            if not asked_for:
+                tools.update(claim.true_unless_named)
+            beside = claim.beside or f"{claim.instead}_beside"
+            matches.append(_Match(beside, frozenset(tools), told=specific and requested))
+            if first is None or (specific and not first[2]):
+                first = (instead, beside, specific)
         if first is None:
             return None
-        return _Claimed(first[0], tuple(matches))
+        return _Claimed(first[0], first[1], tuple(matches))
 
     def _acts(self, requests: list[ToolCallRequest], offered: list[ToolSpec]) -> bool:
         """Whether the round calls, offered, a tool that acts. A false claim is never said;
