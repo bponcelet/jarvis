@@ -288,7 +288,7 @@ RESOLVED = {
 
 
 def resolving(
-    found: ToolOutcome, policy: Policy | None = None
+    found: ToolOutcome | list[ToolOutcome], policy: Policy | None = None
 ) -> tuple[ToolRegistry, list[dict[str, Any]], list[str]]:
     """`pantry.clear`, restated from what `pantry.find` gives; the lists it was asked."""
     cleared: list[dict[str, Any]] = []
@@ -298,9 +298,14 @@ def resolving(
         cleared.append(arguments)
         return CLEARED
 
+    answers = found if isinstance(found, list) else None
+
     async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
         asked.append(arguments["list"])
-        return found
+        if answers is None:
+            assert isinstance(found, ToolOutcome)
+            return found
+        return answers.pop(0) if len(answers) > 1 else answers[0]
 
     manifest = PluginManifest.model_validate(RESOLVED)
     handlers = {"pantry.clear": clear, "pantry.find": find}
@@ -386,3 +391,55 @@ async def test_a_resolution_not_done_is_a_failure_and_nothing_waits() -> None:
 
 
 RESTATED_COURSES = t("list.confirm_clear", "fr", list="courses")
+
+
+async def test_a_yes_for_what_changed_since_the_restatement_does_not_run() -> None:
+    # Second review of M3-06 PR 3: "la liste" was the only list, courses; it went, and
+    # bricolage is now the only one. The yes was for courses: nothing is cleared.
+    tools, cleared, asked = resolving(
+        [
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}),
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "bricolage"}),
+        ]
+    )
+    call = await awaiting(tools, "la liste")
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == [] and len(asked) == 2
+    assert outcome.speech == t("confirm.changed", "fr")
+
+
+async def test_a_yes_for_what_is_still_there_runs_once_resolved_again() -> None:
+    tools, cleared, asked = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    call = await awaiting(tools)
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.DONE and asked == ["courses", "courses"]
+    assert cleared == [{"list": "courses"}]
+
+
+async def test_a_cell_asking_approval_restates_generally_and_asks_it_after_the_yes() -> None:
+    # Second review of M3-06 PR 3: the approval is for the clear, never for its reading.
+    cells = Overrides(roles={("child", "lists"): Decision.NEEDS_APPROVAL})
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, asked = resolving(found, Policy(overrides=lambda: cells))
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="child"
+    )
+    assert outcome.awaiting is not None and asked == []
+    assert tools.restatement(outcome.awaiting, "fr") == t("tool.confirm", "fr")
+    _, after = await tools.confirm(outcome.awaiting.id, lang="fr")
+    assert after.speech == t("tool.needs_approval", "fr") and cleared == []
+
+
+def test_two_plugins_cannot_offer_the_same_tool() -> None:
+    from jarvis.services.tool_hub.manifest import ManifestError
+
+    manifest = PluginManifest.model_validate(MANIFEST)
+    other = PluginManifest.model_validate({**MANIFEST, "id": "cellar"})
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return CLEARED
+
+    with pytest.raises(ManifestError, match="exists already"):
+        ToolRegistry(
+            Policy(), [(manifest, {"pantry.clear": clear}), (other, {"pantry.clear": clear})]
+        )

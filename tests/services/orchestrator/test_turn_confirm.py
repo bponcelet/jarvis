@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from jarvis.plugins import lists as lists_plugin
+from jarvis.plugins import memory as memory_plugin
 from jarvis.plugins import time_and_timers
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
@@ -176,17 +177,22 @@ NOT_CLEARED = t("list.not_cleared", "fr") + "\n"
 
 
 class Home:
-    """The lists plugin and the timers, as in a real session, sentence by sentence."""
+    """The lists, the timers and the memory, as in a real session, sentence by sentence."""
 
     def __init__(self) -> None:
         self.timers = Timers(_no_ring, ring_interval_s=10, ring_timeout_s=300)
-        services = PluginServices(config=CONFIG, timers=self.timers)
+        self.memory = FactStore(":memory:")
+        services = PluginServices(config=CONFIG, timers=self.timers, memory=self.memory)
         self.lists = lists_plugin.create(services)
         plugins = [
             (load_manifest(PLUGINS_DIR / "lists" / "manifest.yaml"), self.lists),
             (
                 load_manifest(PLUGINS_DIR / "time_and_timers" / "manifest.yaml"),
                 time_and_timers.create(services),
+            ),
+            (
+                load_manifest(PLUGINS_DIR / "memory" / "manifest.yaml"),
+                memory_plugin.create(services),
             ),
         ]
         self.tools = ToolRegistry(Policy(), plugins)
@@ -197,7 +203,7 @@ class Home:
             Conversation(system="s"),
             registry=self.tools,
             conversation_id="c",
-            memory=FactStore(":memory:"),
+            memory=self.memory,
             confirm=True,
         )
 
@@ -209,6 +215,10 @@ class Home:
         context = ToolContext("call_0", "c", None, "fr")
         found = await self.lists["list.read"]({"list": name}, context)
         return list(found.data["items"])
+
+    async def remove(self, item: str, name: str = "courses") -> None:
+        context = ToolContext("call_0", "c", None, "fr")
+        await self.lists["list.remove"]({"list": name, "item": item}, context)
 
 
 async def _no_ring(timer: Timer) -> None:
@@ -255,6 +265,10 @@ async def test_a_done_streamed_before_the_call_is_not_said(home: Home) -> None:
         # "Supprime" also asks to forget a fact: the list's message, not the memory's.
         ("Supprime la liste de courses.", "C'est fait, la liste a été supprimée."),
         ("Efface toute la liste.", "Voilà qui est fait."),
+        # Second review of M3-06 PR 3: broader requests, a passive with the list's name.
+        ("Enlève tout de la liste de courses.", "J'ai vidé la liste de courses."),
+        ("Vide-la.", "J'ai vidé la liste de courses."),
+        ("Vide la liste de courses.", "La liste de courses a été vidée."),
     ],
 )
 async def test_a_list_said_cleared_without_the_call_is_replaced_by_the_truth(
@@ -372,3 +386,69 @@ async def test_a_memory_claimed_just_before_its_call_is_stored() -> None:
     spoken = "".join(await said(memory_turn(llm, memory), "Note que le vélo est bleu."))
     assert [fact.text for fact in memory.all()] == ["le vélo est bleu"]
     assert "Je m'en souviendrai" not in spoken
+
+
+async def test_an_english_clear_said_done_without_the_call_is_replaced(home: Home) -> None:
+    await home.add("milk", "shopping")
+    current = home.turn(ScriptedLLM(text("I've cleared your shopping list.")))
+    spoken = [piece async for piece in current.reply("Clear my shopping list.", "en")]
+    assert spoken == [t("list.not_cleared", "en") + "\n"]
+
+
+async def test_a_claim_then_more_words_then_its_call_waits_for_the_yes(home: Home) -> None:
+    # The claim is found while the stream goes on: its call, still to come, is awaited.
+    await home.add("lait")
+    request = ToolCallRequest(id="c0", name="list_clear", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="C'est fait. "), LLMDelta(text="La liste est vide. "),
+         LLMDelta(tool_call=request), LLMDelta(finish_reason="tool_calls")]
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Vide la liste de courses."))
+    assert spoken.strip() == RESTATED and current.awaiting is not None
+    assert await home.items() == ["lait"]
+
+
+async def test_after_a_call_a_claim_with_a_long_answer_is_not_waited_for(home: Home) -> None:
+    # Second review of M3-06 PR 3: a call before the claim does not lift the limit.
+    await home.add("lait")
+    reading = ToolCallRequest(id="c0", name="list_read", arguments={"list": "courses"})
+    streamed = [LLMDelta(tool_call=reading), LLMDelta(text="J'ai vidé la liste de courses. ")]
+    streamed += [LLMDelta(text="Bla bla. ") for _ in range(40)]
+    clearing_late = ToolCallRequest(id="c1", name="list_clear", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [*streamed, LLMDelta(tool_call=clearing_late), LLMDelta(finish_reason="tool_calls")]
+    )
+    current = home.turn(llm)
+    assert await said(current, "Vide la liste de courses.") == [NOT_CLEARED]
+    assert current.awaiting is None
+
+
+async def test_a_sentence_true_for_one_of_its_claims_lets_that_call_run(home: Home) -> None:
+    # "La liste est effacée." claims a cleared list and a forgotten fact: the forget runs,
+    # and Jarvis does not say that no list was emptied.
+    home.memory.add("je suis allergique aux noix", "fr", scope="household")
+    forget = ToolCallRequest(id="c0", name="memory_forget", arguments={"fact": "allergique"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="La liste est effacée. "), LLMDelta(text="Plus rien. "),
+         LLMDelta(tool_call=forget), LLMDelta(finish_reason="tool_calls")],
+        text("D'accord."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    spoken = "".join(await said(current, "Efface la liste de mes allergies, et le reste."))
+    assert t("list.not_cleared", "fr") not in spoken and len(llm.requests) == 1
+    assert home.memory.all() == []  # forgotten
+
+
+async def test_the_yes_does_not_clear_another_list_than_the_one_restated(home: Home) -> None:
+    # Second review of M3-06 PR 3: "la liste" was courses, the only list; within the
+    # window courses went and bricolage became the only list. The yes clears nothing.
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(clearing("la liste")))
+    spoken = "".join(await said(current, "Vide la liste."))
+    assert spoken.strip() == RESTATED and current.awaiting is not None
+    await home.remove("lait")
+    await home.add("vis", "bricolage")
+    _, outcome = await home.tools.confirm(current.awaiting[1].id, lang="fr")
+    assert outcome.speech == t("confirm.changed", "fr")
+    assert await home.items("bricolage") == ["vis"]

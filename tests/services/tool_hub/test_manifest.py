@@ -300,6 +300,7 @@ def test_a_restatement_may_be_resolved_by_a_hidden_tool_that_only_reads(tmp_path
         "",  # no such tool
         FIND.replace("    hidden: true\n", ""),  # offered to the model
         FIND.replace("side_effect: none", "side_effect: reversible"),  # it acts
+        FIND.replace("category: timers", "category: lists"),  # decided by another cell
     ],
 )
 def test_a_resolving_tool_is_a_hidden_tool_of_the_plugin_that_only_reads(

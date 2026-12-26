@@ -178,9 +178,9 @@ class _Claim:
     true_after: tuple[str, ...] = ()
     after_naming: tuple[str, ...] = ()
     offers: str | None = None
-    # `words` count only when the request names the action (`names`): "la liste a été
+    # A key whose phrases the request must hold for `words` to count: "la liste a été
     # vidée" answers "est-elle vide ?" truly after a clear in an earlier turn (M3-06).
-    words_once_named: bool = False
+    asked_by: str | None = None
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -212,7 +212,7 @@ _CLAIMS = (
         "list.not_cleared",
         names="list.clear_words",
         after_naming=("memory.done_words", "memory.forget_done_words"),
-        words_once_named=True,
+        asked_by="list.clear_asked_words",
     ),
     _Claim(
         REMEMBER_TOOL,
@@ -231,8 +231,9 @@ _CLAIMS = (
 )
 
 
-# After a false claim, how much more text the stream may bring while its calls are awaited:
-# a model that keeps talking is not about to call, and the truth is said without waiting.
+# After a false claim, how much more text the stream may bring, in the deltas after the one
+# that ended the claim, without a new call: a model that keeps talking is not about to
+# call, and the truth is said without waiting.
 CLAIM_DRAIN_CHARS = 200
 
 # The summary of a call not run because a call before it in the round waits for its yes.
@@ -349,7 +350,8 @@ class Turn:
             splitter = SentenceSplitter() if self._memory is not None else None
             # What to say instead of a false claim, and the tools that would make it true.
             claimed: tuple[str, frozenset[str]] | None = None
-            after_claim = 0  # characters streamed since the claim
+            after_claim = 0  # characters streamed since the claim, or its last call
+            calls_seen = 0  # the calls collected when `after_claim` was last reset
             blocks = DataBlockFilter()
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
@@ -360,8 +362,10 @@ class Turn:
                         # runs, or waits for its yes (M3-06).
                         if delta.tool_call is not None and offered:
                             requests.append(delta.tool_call)
+                        if len(requests) > calls_seen:
+                            after_claim, calls_seen = 0, len(requests)
                         after_claim += len(delta.text or "")
-                        if after_claim > CLAIM_DRAIN_CHARS and not requests:
+                        if after_claim > CLAIM_DRAIN_CHARS:
                             break
                     elif delta.text and (piece := blocks.feed(delta.text)):
                         if splitter is None:
@@ -370,6 +374,7 @@ class Turn:
                             continue
                         for sentence in splitter.feed(piece):
                             if claimed := self._false_claim(sentence, question, round_text, lang):
+                                calls_seen = len(requests)
                                 break
                             round_text.append(f"{sentence}\n")
                             yield self._say(f"{sentence}\n")
@@ -563,7 +568,8 @@ class Turn:
         """`_claim`'s message (the first claim the sentence makes), with the tools that
         would make it true (those of every claim it makes: "C'est effacé." claims a list
         and a forgotten fact alike). A call to one of them, acting, in the same round
-        keeps the sentence unsaid, not the call (`_makes_true`)."""
+        keeps the sentence unsaid, not the call (`_makes_true`): then a request for both
+        that calls only one is answered by that call alone, honestly."""
         found: str | None = None
         tools: set[str] = set()
         context = " ".join((question, *before, sentence))
@@ -579,9 +585,7 @@ class Turn:
             )
             if done:
                 continue
-            asked = not claim.words_once_named or (
-                claim.names is not None and mentions(question, claim.names, lang)
-            )
+            asked = claim.asked_by is None or mentions(question, claim.asked_by, lang)
             said = asked and mentions(sentence, claim.words, lang, outranked_by=claim.offers or ())
             named = claim.names is not None and mentions(context, claim.names, lang)
             if said or (named and any(mentions(sentence, k, lang) for k in claim.after_naming)):

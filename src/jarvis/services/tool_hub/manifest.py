@@ -149,12 +149,18 @@ class PluginManifest(_Strict):
             tool.name == self.stop and tool.hidden for tool in self.tools
         ):
             raise ValueError(f"stop: {self.stop!r} is not a hidden tool of this plugin")
-        readers = {tool.name for tool in self.tools if tool.hidden and tool.side_effect == "none"}
+        readers = {
+            tool.name: tool.category
+            for tool in self.tools
+            if tool.hidden and tool.side_effect == "none"
+        }
         for tool in self.tools:
-            if tool.resolve is not None and tool.resolve not in readers:
+            # Decided as the call it serves (M3-06): of the same category, so that the
+            # same cell decides both.
+            if tool.resolve is not None and readers.get(tool.resolve) != tool.category:
                 raise ValueError(
                     f"{tool.name}: resolve: {tool.resolve!r} is not a hidden tool of this "
-                    "plugin that only reads"
+                    "plugin that only reads, of the same category"
                 )
         return self
 

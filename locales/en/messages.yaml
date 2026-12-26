@@ -57,6 +57,8 @@ confirm.rest_later: "I'll do the rest after your answer: ask me again."
 confirm.expired: "I didn't get your answer in time, so I did nothing. Ask me again if you need to."
 # A bare yes or no soon after a yes that was not taken (another voice, cancelled).
 confirm.not_done: "I didn't do anything. Ask me again if you need to."
+# The yes came, but what the call acts on is no longer what was restated (M3-06).
+confirm.changed: "That changed in the meantime, so I did nothing. Ask me again if you need to."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Only the person who asked can confirm, so I won't do anything."
 # A guest's "yes" too short to compare with the request's voice (M3-06).
@@ -170,8 +172,11 @@ list.which_list_clear: "Which list should I empty?"
 # Asking to empty a whole list, in the request or the answer (M3-06): with
 # `memory.done_words` ("Done."), a claim when no list was cleared.
 list.clear_words: "empty the list|clear the list|delete the list|erase the list|wipe the list|empty the whole list|clear the whole list|empty my list|clear my list|empty the shopping list|clear the shopping list|delete the shopping list|empty the grocery list|clear the grocery list|empty the to do list|clear the to do list"
+# Requests that may ask to empty a list, broader than `list.clear_words` ("empty it",
+# "clear everything off"): only with one of them do `list.clear_claim_words` count as a claim (M3-06).
+list.clear_asked_words: "empty the list|clear the list|delete the list|erase the list|wipe the list|empty the whole list|clear the whole list|empty my list|clear my list|empty the shopping list|clear the shopping list|delete the shopping list|empty the grocery list|clear the grocery list|empty the to do list|clear the to do list|clear my shopping list|delete my list|delete my shopping list|empty my shopping list|wipe my list|clear everything off|remove everything from|take everything off|delete everything from|empty it|clear it|empty the|clear the"
 # What the model may claim without having cleared a list (M3-06).
-list.clear_claim_words: "emptied the list|emptied your list|emptied the whole list|emptied the shopping list|emptied your shopping list|emptied the grocery list|emptied the to do list|cleared the list|cleared your list|cleared the whole list|cleared the shopping list|cleared your shopping list|cleared the grocery list|cleared the to do list|list has been emptied|list has been cleared|list is cleared|list cleared|list emptied|deleted the list|deleted the shopping list|list has been deleted|erased the list|list has been erased"
+list.clear_claim_words: "emptied the list|emptied your list|emptied the whole list|emptied the shopping list|emptied your shopping list|emptied the grocery list|emptied the to do list|cleared the list|cleared your list|cleared the whole list|cleared the shopping list|cleared your shopping list|cleared the grocery list|cleared the to do list|list has been emptied|list has been cleared|list is cleared|list cleared|list emptied|deleted the list|deleted the shopping list|list has been deleted|erased the list|list has been erased|has been cleared|have been cleared|has been emptied|is now empty|is empty now|have been removed|have been deleted|cleared your|emptied your|cleared it|emptied it|removed everything|deleted everything"
 list.not_cleared: "I haven't emptied any list: ask me again, and I'll ask you to confirm."
 list.not_found: "I can't find {item} on the {list} list."
 list.not_found_anywhere: "I can't find {item} on any list."

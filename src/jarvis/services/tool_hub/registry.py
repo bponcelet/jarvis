@@ -119,6 +119,8 @@ class ToolRegistry:
                     f"handlers without a tool {sorted(extra)}"
                 )
             for tool in plugin.tools:
+                if tool.model_name in self._tools:  # one would run as the other
+                    raise ManifestError(f"plugin {plugin.id}: tool {tool.name} exists already")
                 self._tools[tool.model_name] = _Tool(tool, plugin, handlers[tool.name])
         self._resolvers = {
             tool.manifest.resolve for tool in self._tools.values() if tool.manifest.resolve
@@ -503,6 +505,17 @@ class ToolRegistry:
         tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
         if call is None or tool is None:
             return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
+        if tool.manifest.resolve is not None and held is not None:
+            # The yes was for what was restated: resolved again, it must be the same
+            # ("la liste" may name another list now that the first one went).
+            again = await self._resolve(tool.manifest.resolve, call)
+            values = again.data if isinstance(again.data, Mapping) else None
+            if again.status is not ToolStatus.DONE or values != held.values:
+                log.info("tool %s not confirmed: what it acts on changed", call.tool)
+                return tool.manifest, _failed(
+                    "not run: what it acts on changed since the restatement",
+                    t("confirm.changed", lang),
+                )
         self._policy.grant(call, "confirmation", given_by=given_by)
         yes = f"yes from {given_by}" if given_by else "yes heard"
         decision = self._decided(call, tool, lang, yes=yes)
@@ -712,7 +725,7 @@ class ToolRegistry:
         outcome = await self._answer(call, decision, lang)
         values: Mapping[str, Any] | None = None
         if outcome.awaiting is not None and tool.manifest.resolve is not None:
-            resolved = await self._resolve(request, tool.manifest.resolve, call)
+            resolved = await self._resolve(tool.manifest.resolve, call)
             if resolved.status is not ToolStatus.DONE:
                 # Nothing to act on ("no such list"): said at once, nothing waits.
                 return tool.manifest, resolved
@@ -725,11 +738,13 @@ class ToolRegistry:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome
 
-    async def _resolve(self, request: ToolCallRequest, name: str, call: ToolCall) -> ToolOutcome:
+    async def _resolve(self, name: str, call: ToolCall) -> ToolOutcome:
         """What the plugin finds the waiting call would act on, through `policy` like any
         call: its hidden tool `name`, given the same arguments (M3-06). It reads for the
         call it serves, so it is decided as that call is, with the household's cells: a
-        guest given the lists by a parent may clear one. Anything but `done` is a failure:
+        guest given the lists by a parent may clear one. A cell that asks a parent's
+        approval resolves nothing (the general sentence), so that the approval is asked
+        for the call itself, after its yes. Anything else but `done` is a failure:
         nothing waits, and nothing ran."""
         resolver = self._tools[name.replace(".", "_")]
         reading = ToolCall(
@@ -737,10 +752,12 @@ class ToolRegistry:
             profile_id=call.profile_id,
             role=call.role,
             tool=resolver.manifest.name,
-            arguments=dict(request.arguments),
+            arguments=dict(call.arguments),
             lang=call.lang,
         )
         decision = self._decided(reading, resolver, call.lang)
+        if decision.decision is Decision.NEEDS_APPROVAL:
+            return ToolOutcome(ToolStatus.DONE, "not resolved: a parent's approval")
         outcome = await self._answer(reading, decision, call.lang)
         if outcome.status is ToolStatus.DONE:
             return outcome
