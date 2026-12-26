@@ -1143,3 +1143,41 @@ async def test_a_start_beside_an_add_after_a_timer_named_without_a_duration_is_t
     spoken = "".join(await said(current, "Lance un minuteur pour les pâtes et ajoute des oeufs."))
     assert await home.items() == ["oeufs"]
     assert t("timer.not_started_beside", "fr") in spoken
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        # Sixteenth review of M3-06 PR 3: "vider" is not about a list unless one was asked.
+        ("Tu peux lancer un minuteur pour vider le lave-vaisselle ?",
+         "C'est parti pour vider le lave-vaisselle dans vingt minutes !"),
+        ("Préviens-moi dans vingt minutes pour vider la machine.",
+         "C'est parti pour vider la machine dans vingt minutes !"),
+        ("Pour ce soir, tu peux lancer un minuteur pour effacer le tableau ?",
+         "C'est parti pour effacer le tableau dans dix minutes."),
+    ],
+)  # fmt: skip
+async def test_a_start_to_empty_something_else_is_a_timer_claim(
+    home: Home, question: str, answer: str
+) -> None:
+    current = home.turn(ScriptedLLM(text(answer)))
+    spoken = "".join(await said(current, question))
+    assert spoken.strip() == t("timer.not_started", "fr")
+
+
+async def test_a_start_to_empty_the_machine_beside_an_add_is_told(home: Home) -> None:
+    llm = ScriptedLLM(said_then("C'est parti pour vider la machine dans vingt minutes !", EGGS))
+    current = home.turn(llm)
+    spoken = "".join(
+        await said(
+            current, "Préviens-moi dans vingt minutes pour vider la machine et ajoute des oeufs."
+        )
+    )
+    assert "C'est parti" not in spoken
+    assert t("timer.not_started_beside", "fr") in spoken
+
+
+async def test_the_list_phrase_outranks_the_start_only_after_a_clear_asked(home: Home) -> None:
+    current = home.turn(ScriptedLLM(text("C'est parti pour vider la liste dans dix minutes.")))
+    spoken = "".join(await said(current, "Pour ce soir, lance un minuteur de dix minutes."))
+    assert spoken.strip() == t("timer.not_started", "fr")
