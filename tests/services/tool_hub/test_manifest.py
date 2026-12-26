@@ -321,3 +321,8 @@ def test_an_erase_tool_is_irreversible(tmp_path: Path) -> None:
         load_manifest(write(tmp_path, erase))
     irreversible = erase.replace("side_effect: reversible", "side_effect: irreversible")
     load_manifest(write(tmp_path, irreversible))
+    tool = irreversible[irreversible.index("  - name: kitchen.erase") :]
+    second = tool.replace("kitchen.erase", "pantry.erase").split("\nnotes:")[0]
+    assert second.startswith("  - name: pantry.erase")
+    with pytest.raises(ManifestError, match="one hidden erase tool"):
+        load_manifest(write(tmp_path, irreversible.rstrip("\n") + "\n" + second))
