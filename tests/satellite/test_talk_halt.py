@@ -62,6 +62,15 @@ def spoken(harness: Harness) -> list[str]:
     return [text for text, _ in harness.synthesizer.spoken]
 
 
+async def until(harness: Harness, done: Any, steps: int = 1000) -> None:
+    """Play until `done()`, however slow the machine (CI)."""
+    for _ in range(steps):
+        if done():
+            return
+        await harness.play(1, sleep=0.005)
+    raise AssertionError("never happened")
+
+
 async def test_arrete_tout_halts_pauses_and_says_so_without_the_model() -> None:
     keeper = Keeper()
     harness = Harness(heard="Jarvis, arrête tout.", tools=halting(keeper))
@@ -205,7 +214,9 @@ async def test_a_ring_it_cannot_stop_is_said_after_the_halt_in_the_speaker_s_lan
     harness.registry.stop = plugin_down  # type: ignore[method-assign]
     harness.transcriber.text = "Arrête tout."
     await harness.ask()
-    await harness.play(300, sleep=0.005)  # the halt played, then the failure
+    failed = t("tool.failed", "fr")
+    await until(harness, lambda: failed in spoken(harness))  # the halt played, then this
+    await harness.play(20, sleep=0.005)
     await harness.quit()
     said_after = harness.synthesizer.spoken[-(len(HALTED) + 1) :]
     assert said_after == [*((text, "fr") for text in HALTED), (t("tool.failed", "fr"), "fr")]
@@ -256,8 +267,13 @@ async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(
         if spoken(harness)[-len(HALTED) :] == HALTED:
             break
     assert spoken(harness)[-len(HALTED) :] == HALTED and not released.is_set()
-    await harness.play(100, sleep=0.005)  # the last one played: it waits for the rings
+    for _ in range(1000):  # the last one played: then it waits for the rings
+        await harness.play(1, sleep=0.005)
+        if speaking[-1:] == [False]:
+            break
     assert speaking[-1:] == [False] and not released.is_set()  # silent while it waits
+    await harness.play(20, sleep=0.005)
+    assert speaking[-1:] == [False]  # and stays so
     harness.keys.press()  # pressed again while it waits to say a failure: cuts the turn
     await asyncio.sleep(0)
     harness.keys.release()
@@ -449,7 +465,9 @@ async def test_a_ring_stop_that_raises_is_said_failed_and_logged(tmp_path: Path)
     harness.registry.stop = broken  # type: ignore[method-assign]
     harness.transcriber.text = "Arrête tout."
     await harness.ask()
-    await harness.play(300, sleep=0.005)
+    await until(harness, lambda: t("tool.failed", "fr") in spoken(harness))
+    turns = tmp_path / "turns.jsonl"
+    await until(harness, lambda: turns.exists() and "halt" in turns.read_text("utf-8"))
     await harness.quit()
     assert spoken(harness)[-1] == t("tool.failed", "fr")
     (line,) = [line for line in logged(tmp_path / "turns.jsonl") if line["kind"] == "halt"]
