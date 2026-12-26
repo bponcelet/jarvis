@@ -441,7 +441,7 @@ async def test_reminders_survive_a_restart(tmp_path: Path) -> None:
         await stopped(services)
 
 
-# Data rights: the person's reminders, and those without an owner (all, until M3).
+# Data rights: the person's reminders; those without an owner are the household's.
 
 
 async def test_export_and_erase_cover_a_person_s_reminders(tmp_path: Path) -> None:
@@ -455,6 +455,34 @@ async def test_export_and_erase_cover_a_person_s_reminders(tmp_path: Path) -> No
         await tools["reminder.erase"]({"profile_id": "p_a"}, context())
         listed = await tools["reminder.list"]({"day": "all"}, context())
         assert [r["text"] for r in listed.data["reminders"]] == ["piscine"]
+    finally:
+        await stopped(services)
+    store = TimerStore(tmp_path / "reminders.sqlite3")
+    assert [r.label for r in store.all()] == ["piscine"]
+    store.close()
+
+
+async def test_a_data_command_erases_the_stored_reminders_and_only_the_person_s(
+    tmp_path: Path,
+) -> None:
+    # `jarvis profile erase` starts the plugin without restoring (`data_only`): the file
+    # holds the reminders, and the erasure must reach it (M3-06).
+    clock = Clock(MORNING)
+    tools, services = await own(tmp_path, clock, Published())
+    await tools["reminder.set"]({"text": GARAGE, "minutes": 60}, context(profile_id="p_a"))
+    await tools["reminder.set"]({"text": "piscine", "minutes": 90}, context())  # no owner
+    await stopped(services)
+    config = JarvisConfig(
+        llm=LLMSettings(model="m"),
+        timers=TimerSettings(ring_interval_s=10, ring_timeout_s=300, reminder_repeat_s=REPEAT_S),
+    )
+    services = PluginServices(
+        config=config, publish=Published(), data_dir=tmp_path, clock=clock, data_only=True
+    )
+    tools = dict(create(services))  # not started: nothing restored
+    try:
+        erased = await tools["reminder.erase"]({"profile_id": "p_a"}, context())
+        assert erased.status is ToolStatus.DONE and erased.data == {"erased": 1}
     finally:
         await stopped(services)
     store = TimerStore(tmp_path / "reminders.sqlite3")

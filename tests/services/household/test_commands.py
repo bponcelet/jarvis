@@ -54,6 +54,9 @@ async def empty_plugins(config: JarvisConfig, action_log: object = None) -> Asyn
         def export_tools(self) -> dict[str, str]:
             return {}
 
+        def erase_tools(self) -> dict[str, str]:
+            return {}
+
     yield Empty()
 
 

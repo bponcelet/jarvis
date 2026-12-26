@@ -183,19 +183,38 @@ class TimerStore:
                 ),
             )
 
-    def delete(self, timer_id: str) -> None:
+    def delete(self, timer_id: str) -> bool:
+        """Delete a row; False if it was already gone (erased)."""
         with self._db:
-            self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
+            cursor = self._db.execute("DELETE FROM timer WHERE id = ?", (timer_id,))
+        return cursor.rowcount > 0
 
-    def clear(self, profile_id: str | None = None) -> None:
-        """Every row, or those of `profile_id` and those without an owner."""
+    def mark_rang(self, timer_id: str, rang_at: float) -> bool:
+        """Store a timer's first ring; False if its row is gone. An update, never an
+        insert: a timer erased beside the running Jarvis is not written back (M3-06)."""
         with self._db:
-            if profile_id is None:
-                self._db.execute("DELETE FROM timer")
-            else:
-                self._db.execute(
-                    "DELETE FROM timer WHERE profile_id = ? OR profile_id IS NULL", (profile_id,)
-                )
+            cursor = self._db.execute(
+                "UPDATE timer SET rang_at = ? WHERE id = ?", (rang_at, timer_id)
+            )
+        return cursor.rowcount > 0
+
+    def holds(self, timer_id: str) -> bool:
+        """Whether the file still holds `timer_id`: a data command may erase it (M3-06)."""
+        row = self._db.execute("SELECT 1 FROM timer WHERE id = ?", (timer_id,)).fetchone()
+        return row is not None
+
+    def share(self, timer_id: str) -> bool:
+        """Make a timer the household's: asked for by two members (M3-06). False if its
+        row is gone (erased)."""
+        with self._db:
+            cursor = self._db.execute(
+                "UPDATE timer SET profile_id = NULL WHERE id = ?", (timer_id,)
+            )
+        return cursor.rowcount > 0
+
+    def ids(self) -> set[str]:
+        """The ids the file holds."""
+        return {row[0] for row in self._db.execute("SELECT id FROM timer")}
 
     def all(self) -> list[Timer]:
         rows = self._db.execute(
@@ -244,6 +263,7 @@ class Timers:
         self._sleep = sleep
         self._tasks: dict[str, tuple[Timer, asyncio.Task[None]]] = {}
         self._ringing: dict[str, Timer] = {}
+        self._stale: set[str] = set()  # rows of dropped timers a locked file kept
 
     def start(
         self,
@@ -309,9 +329,18 @@ class Timers:
             profile_id=profile_id,
             device_id=device_id,
         )
+        self._prune()
         existing = self._tasks.get(timer.key)
         if existing is not None:
-            return existing[0], False
+            held = existing[0]
+            if profile_id is None or held.profile_id in (None, profile_id):
+                return held, False
+            # Asked for by another recognised member: the household's, so that erasing
+            # one of them does not take it from the other (M3-06).
+            if self._store is None or self._store.share(held.id):
+                held.profile_id = None
+                return held, False
+            self._forget(held)  # erased meanwhile: set anew
         self._schedule(timer)
         log.info("%s set in %.0f s", kind, at - now)
         return timer, True
@@ -324,21 +353,22 @@ class Timers:
         for timer in self._store.all():
             if timer.rang_at is not None:
                 if now < timer.rang_at + self._timeout:
-                    self._schedule(timer)  # it was ringing: the rest of its ring window
-                else:
-                    self._store.delete(timer.id)  # rang to its end, and nobody stopped it
+                    self._schedule(timer, save=False)  # ringing: the rest of its window
+                # Rang to its end, and nobody stopped it; erased meanwhile: not reported.
+                elif self._store.delete(timer.id):
                     await _report(self._on_unanswered, timer, "unanswered")
                 continue
             if timer.ends_at > now - LATE_S:
                 timer.late = timer.ends_at <= now
-                self._schedule(timer)
+                self._schedule(timer, save=False)
                 continue
-            self._store.delete(timer.id)
-            log.info("timer missed during a stop of %.0f s", now - timer.ends_at)
-            await _report(self._on_missed, timer, "missed")
+            if self._store.delete(timer.id):  # erased meanwhile: not reported
+                log.info("timer missed during a stop of %.0f s", now - timer.ends_at)
+                await _report(self._on_missed, timer, "missed")
 
     def cancel(self, label: str) -> Timer | None:
         """Cancel the timer `label` (running or ringing); None if there is none."""
+        self._prune()
         key = timer_key(label)
         timer = self._tasks.get(key, (None, None))[0]
         self._drop(key)
@@ -350,6 +380,7 @@ class Timers:
     def active(self, kind: str = "timer") -> list[tuple[Timer, float]]:
         """Running timers (not ringing) of `kind` with their remaining seconds, soonest
         first."""
+        self._prune()
         now = self._clock()
         running = [
             (timer, max(0.0, timer.ends_at - now))
@@ -360,18 +391,20 @@ class Timers:
 
     def ringing(self, kind: str | None = "timer") -> list[Timer]:
         """The timers of `kind` ringing; every one with None."""
+        self._prune()
         return [t for t in self._ringing.values() if kind is None or t.kind == kind]
 
     def every(self, kind: str | None = "timer") -> list[Timer]:
         """Every timer of `kind` (every one with None), running or ringing, soonest first."""
+        self._prune()
         return sorted(
             (t for t, _ in self._tasks.values() if kind is None or t.kind == kind),
             key=lambda t: t.ends_at,
         )
 
     def owned_by(self, profile_id: str) -> list[Timer]:
-        """The timers and alarms of `profile_id`, and those without an owner: until M3
-        recognises voices, every one has none and belongs to everyone's data."""
+        """The timers and alarms of `profile_id`, and those without an owner: the
+        household's, which a member's export shows too (M3-06)."""
         return [t for t in self.every(None) if t.profile_id in (profile_id, None)]
 
     def stored_for(self, profile_id: str) -> list[Timer]:
@@ -382,18 +415,29 @@ class Timers:
             return self.owned_by(profile_id)
         return [t for t in self._store.all() if t.profile_id in (profile_id, None)]
 
-    def clear(self, profile_id: str | None = None) -> list[Timer]:
-        """Cancel and forget every timer and alarm (erasure), or only those `owned_by`
-        `profile_id`; returns them."""
-        cleared = self.every(None) if profile_id is None else self.owned_by(profile_id)
-        for timer in cleared:
+    def erase(self, profile_id: str, kind: str | None = None) -> int:
+        """Erasure (M3-06): cancel and forget the timers of `profile_id`, of `kind` (every
+        kind with None), running or only stored: a data command restores nothing, so
+        the file is read too. Those without an owner are the household's and stay.
+        Returns how many were erased."""
+
+        def mine(timer: Timer) -> bool:
+            return timer.profile_id == profile_id and kind in (None, timer.kind)
+
+        running = [timer for timer in self.every(None) if mine(timer)]
+        for timer in running:
             self._drop(timer.key)
+        erased = {timer.id for timer in running}
         if self._store is not None:
-            self._store.clear(profile_id)  # whatever the file holds, not only what runs
-        return cleared
+            for timer in self._store.all():
+                if mine(timer):
+                    self._store.delete(timer.id)
+                    erased.add(timer.id)
+        return len(erased)
 
     def stop_ringing(self, ids: set[str] | None = None) -> list[Timer]:
         """Stop the ringing timers ("stop"), or only those of `ids`; returns them."""
+        self._prune()
         stopped = [t for t in self._ringing.values() if ids is None or t.id in ids]
         for timer in stopped:
             self._drop(timer.key)
@@ -408,20 +452,99 @@ class Timers:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def _schedule(self, timer: Timer) -> None:
-        self._drop(timer.key)
+    def _schedule(self, timer: Timer, *, save: bool = True) -> None:
+        """Run `timer`, replacing the one with its key. `save=False` for a restored row,
+        already in the file: saving it again could write back a row erased meanwhile."""
+        if save and self._store is not None:
+            self._store.save(timer)  # first: a failed save changes nothing
+        replaced = self._tasks.get(timer.key)
+        if replaced is not None and replaced[0].id == timer.id:
+            self._forget(replaced[0])  # the same row: kept
+        else:
+            self._drop(timer.key)
         task = asyncio.get_running_loop().create_task(self._run(timer))
         self._tasks[timer.key] = (timer, task)
-        if self._store is not None:
-            self._store.save(timer)
 
     def _drop(self, key: str) -> None:
         self._ringing.pop(key, None)
         timer, task = self._tasks.pop(key, (None, None))
-        if timer is not None and self._store is not None:
-            self._store.delete(timer.id)
         if task is not None and task is not asyncio.current_task():
-            task.cancel()
+            task.cancel()  # before the delete: a failed delete does not leave it ringing
+        if timer is not None:
+            self._delete_row(timer.id)
+
+    def _delete_row(self, timer_id: str) -> None:
+        """Delete a dropped timer's row; a locked file keeps it until the next read
+        retries (`_prune`), so that it does not come back at the next start."""
+        if self._store is None:
+            return
+        try:
+            self._store.delete(timer_id)
+        except sqlite3.Error as exc:
+            log.warning("timer row not deleted, retried later (%s)", type(exc).__name__)
+            self._stale.add(timer_id)
+
+    def _forget(self, timer: Timer) -> None:
+        """Forget `timer`, whose row is already gone: no write. Only this very timer,
+        never another one that now holds its key."""
+        current = self._tasks.get(timer.key)
+        if current is None or current[0] is not timer:
+            return
+        del self._tasks[timer.key]
+        self._ringing.pop(timer.key, None)
+        if current[1] is not asyncio.current_task():
+            current[1].cancel()
+
+    def _prune(self) -> None:
+        """Forget the timers a data command erased from the file beside this running
+        Jarvis (M3-06), before they are read: every timer here has its row (saved when
+        scheduled, deleted when dropped), unless it was erased from outside."""
+        if self._store is None:
+            return
+        for timer_id in list(self._stale):
+            try:
+                self._store.delete(timer_id)
+            except sqlite3.Error:
+                break  # still locked: at the next read
+            self._stale.discard(timer_id)
+        if not self._tasks:
+            return
+        try:
+            stored = self._store.ids()
+        except sqlite3.Error as exc:
+            log.warning("timers file not read (%s)", type(exc).__name__)
+            return  # kept: a missed alarm is worse than a forgotten erasure
+        for timer, _ in list(self._tasks.values()):
+            if timer.id not in stored:
+                log.info("timer forgotten: erased from its file")
+                self._forget(timer)
+
+    def _erased(self, timer: Timer) -> bool:
+        """Whether a data command erased `timer` from the file beside this running Jarvis
+        (M3-06); then it is forgotten here too, without a ring or a report."""
+        if self._store is None:
+            return False
+        try:
+            if self._store.holds(timer.id):
+                return False
+        except sqlite3.Error as exc:
+            log.warning("timers file not read (%s)", type(exc).__name__)
+            return False  # rings on: a missed alarm is worse than one more ring
+        log.info("timer forgotten: erased from its file")
+        self._forget(timer)
+        return True
+
+    def _mark_rang(self, timer: Timer) -> bool:
+        """Store the first ring, so that a restart does not say "late" for a heard ring;
+        False if a data command erased the timer. A file that cannot be written keeps
+        the timer ringing: a missed alarm is worse."""
+        if self._store is None or timer.rang_at is None:
+            return True
+        try:
+            return self._store.mark_rang(timer.id, timer.rang_at)
+        except sqlite3.Error as exc:
+            log.warning("timer ring not stored (%s)", type(exc).__name__)
+            return True
 
     async def _run(self, timer: Timer) -> None:
         finished = False
@@ -431,12 +554,15 @@ class Timers:
             while (left := timer.ends_at - self._clock()) > _RECHECK_S:
                 await self._sleep(_RECHECK_S)
             await self._sleep(max(0.0, left))
+            if self._erased(timer):
+                return
             self._ringing[timer.key] = timer
             resumed = timer.rang_at is not None  # it was ringing before a restart
             if timer.rang_at is None:
                 timer.rang_at = self._clock()
-                if self._store is not None:
-                    self._store.save(timer)  # a restart does not say "late" for a heard ring
+                if not self._mark_rang(timer):
+                    self._forget(timer)  # erased between the check and the ring
+                    return
             # On the wall clock, as `ends_at`: it survives a restart. A clock set back
             # makes a ring last longer, never shorter.
             deadline = timer.rang_at + self._timeout
@@ -449,11 +575,15 @@ class Timers:
                 if self._ringing.get(timer.key) is not timer:
                     return
                 if self._clock() > deadline:
+                    if self._erased(timer):
+                        return
                     log.info("timer stopped ringing: nobody answered")
                     await _report(self._on_unanswered, timer, "unanswered")
                     finished = True
                     return
             while True:
+                if self._erased(timer):
+                    return
                 try:
                     await self._on_ring(timer)
                 except Exception as exc:
@@ -462,8 +592,8 @@ class Timers:
                     return  # stopped or cancelled during its ring
                 if self._clock() + self._interval > deadline:
                     await self._sleep(self._interval)  # time to answer the last ring
-                    if self._ringing.get(timer.key) is not timer:
-                        return  # stopped after its last ring
+                    if self._ringing.get(timer.key) is not timer or self._erased(timer):
+                        return  # stopped (or erased) after its last ring
                     log.info("timer stopped ringing: nobody answered")
                     await _report(self._on_unanswered, timer, "unanswered")
                     break
@@ -476,8 +606,8 @@ class Timers:
                 self._ringing.pop(timer.key, None)
                 # Rang to the end: forgotten. Cancelled by close() (Jarvis stopping, or a
                 # crash): kept for the next start.
-                if finished and self._store is not None:
-                    self._store.delete(timer.id)
+                if finished:
+                    self._delete_row(timer.id)
 
 
 async def _report(callback: RingCallback | None, timer: Timer, what: str) -> None:

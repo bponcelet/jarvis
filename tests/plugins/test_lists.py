@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from jarvis.plugins.lists import MAX_ITEMS, MAX_LISTS, create
+from jarvis.plugins.lists import MAX_ITEMS, MAX_LISTS, ListStore, create
 from jarvis.services.tool_hub.plugin import Handler, PluginServices, ToolContext
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.events import ToolStatus
@@ -267,16 +267,50 @@ async def test_erasure_removes_the_persons_items_only(lists: Lists) -> None:
     assert (await lists.read()).data["lists"] == ["courses"]  # an emptied list goes too
 
 
-async def test_until_voices_are_recognised_items_without_author_are_everyones(
+async def test_items_without_author_are_exported_but_stay_the_household_s(
     lists: Lists,
 ) -> None:
-    """Profiles come with M3: until then an item has no known author, and the export and
-    erasure of anyone cover it, as for timers."""
+    """M3-06: an item added before anyone was recognised has no author. Everyone's export
+    shows it; one person's erasure leaves it to the household (spec, section 6)."""
     await lists.add("lait")
+    await lists.add("pain", profile_id="p_parent")
     exported = await lists.tools["list.export"]({"profile_id": "p_parent"}, context())
-    assert [entry["item"] for entry in exported.data["items"]] == ["lait"]
-    await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
-    assert await lists.items() == []
+    assert [entry["item"] for entry in exported.data["items"]] == ["lait", "pain"]
+    erased = await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
+    assert erased.status is ToolStatus.DONE and erased.data == {"erased": 1}
+    assert await lists.items() == ["lait"]
+
+
+async def test_an_item_two_members_asked_for_is_the_household_s(lists: Lists) -> None:
+    # Fourth review of PR 87: the second member hears "already on the list" and nothing
+    # is stored for them; erasing the first would take their item too.
+    await lists.add("lait", profile_id="p_parent")
+    await lists.add("lait", profile_id="p_parent")  # the same member: still theirs
+    await lists.add("lait")  # an unrecognised voice: still theirs
+    exported = await lists.tools["list.export"]({"profile_id": "p_parent"}, context())
+    assert [entry["added_by"] for entry in exported.data["items"]] == ["p_parent"]
+    await lists.add("du lait", profile_id="p_teen")
+    erased = await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
+    assert erased.data == {"erased": 0} and await lists.items() == ["lait"]
+
+
+async def test_an_item_erased_while_it_is_shared_is_added_anew(
+    lists: Lists, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fifth review of PR 87: erased between the read and the sharing, it was "already
+    # on the list" though gone.
+    await lists.add("lait", profile_id="p_parent")
+    share = ListStore.share
+
+    def erased_first(store: ListStore, item_id: int) -> bool:
+        store.erase("p_parent")
+        return share(store, item_id)
+
+    monkeypatch.setattr(ListStore, "share", erased_first)
+    outcome = await lists.add("lait", profile_id="p_teen")
+    assert outcome.summary == "item added" and await lists.items() == ["lait"]
+    exported = await lists.tools["list.export"]({"profile_id": "p_teen"}, context())
+    assert [entry["added_by"] for entry in exported.data["items"]] == ["p_teen"]
 
 
 @pytest.mark.parametrize(

@@ -257,23 +257,49 @@ async def test_after_a_restart_a_ringing_timer_rings_on_under_new_event_ids(
         await stopped(services)
 
 
-async def test_export_and_erase_cover_the_household_s_timers(tmp_path: Path) -> None:
+async def test_export_and_erase_cover_the_person_s_timers(tmp_path: Path) -> None:
     tools, services = await own(tmp_path, Published())
+    mine = ToolContext(call_id="c", conversation_id="c", profile_id="p_1", lang="fr")
     try:
-        await tools["timer.start"]({"label": "riz", "minutes": 12}, CONTEXT)
+        await tools["timer.start"]({"label": "riz", "minutes": 12}, mine)
+        await tools["timer.start"]({"label": "pâtes", "minutes": 9}, CONTEXT)  # no owner
         exported = await tools["timer.export"]({"profile_id": "p_1"}, CONTEXT)
-        ((timer,),) = [exported.data["timers"]]
-        assert (timer["label"], timer["lang"]) == ("riz", "fr") and timer["ends_at"].endswith(
-            "+00:00"
-        )
+        labels = sorted(timer["label"] for timer in exported.data["timers"])
+        assert labels == ["pâtes", "riz"]  # an export shows the household's too
+        riz = next(timer for timer in exported.data["timers"] if timer["label"] == "riz")
+        assert riz["lang"] == "fr" and riz["ends_at"].endswith("+00:00")
         erased = await tools["timer.erase"]({"profile_id": "p_1"}, CONTEXT)
-        assert erased.status is ToolStatus.DONE
-        assert (await tools["timer.list"]({}, CONTEXT)).data["timers"] == []
+        assert erased.status is ToolStatus.DONE and erased.data == {"erased": 1}
+        listed = (await tools["timer.list"]({}, CONTEXT)).data["timers"]
+        assert [timer["label"] for timer in listed] == ["pâtes"]  # the household's stays
         store = TimerStore(tmp_path / "timers.sqlite3")
-        assert store.all() == []
+        assert [timer.label for timer in store.all()] == ["pâtes"]
         store.close()
     finally:
         await stopped(services)
+
+
+async def test_a_data_command_erases_the_stored_timers(tmp_path: Path) -> None:
+    # `jarvis profile erase` starts the plugin without restoring its timers (`data_only`):
+    # only the file knows them, and the erasure must reach it, and count them.
+    tools, services = await own(tmp_path, Published())
+    mine = ToolContext(call_id="c", conversation_id="c", profile_id="p_1", lang="fr")
+    await tools["timer.start"]({"label": "riz", "minutes": 12}, mine)
+    theirs = ToolContext(call_id="c", conversation_id="c", profile_id="p_2", lang="fr")
+    await tools["timer.start"]({"label": "pâtes", "minutes": 12}, theirs)
+    await tools["timer.start"]({"label": "four", "minutes": 12}, CONTEXT)  # no owner
+    await stopped(services)
+    config = JarvisConfig(llm=LLMSettings(model="m"), timers=FAST)
+    services = PluginServices(config=config, publish=Published(), data_dir=tmp_path, data_only=True)
+    tools = dict(create(services))  # not started: nothing restored
+    try:
+        erased = await tools["timer.erase"]({"profile_id": "p_1"}, CONTEXT)
+        assert erased.data == {"erased": 1}
+    finally:
+        await stopped(services)
+    store = TimerStore(tmp_path / "timers.sqlite3")
+    assert sorted(timer.label for timer in store.all()) == ["four", "pâtes"]  # not theirs
+    store.close()
 
 
 @pytest.mark.parametrize(
