@@ -811,3 +811,57 @@ async def test_restoring_never_reports_a_timer_erased_meanwhile(tmp_path: Path) 
     await both.running.restore()
     assert reported == ["household"] and both.stored() == []
     await both.close()
+
+
+async def test_an_erasure_counts_only_the_rows_it_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of PR 87: a row the running Jarvis deleted meanwhile (rang to its end) was
+    # counted as erased.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    both.running.start("label of prf_a", 600, "fr", profile_id="prf_a")
+    monkeypatch.setattr(both.stores[1], "delete", lambda timer_id: False)  # already gone
+    assert both.command.erase("prf_a") == 0
+    await both.close()
+
+
+async def test_stopping_deletes_the_rows_a_locked_file_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of PR 87: a row kept by a locked file is retried at the next read, and at
+    # the stop, so that a cancelled timer does not come back at the next start.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    both.running.start("riz", 600, "fr")
+
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(both.stores[0], "delete", locked)
+    both.running.cancel("riz")
+    monkeypatch.undo()
+    await both.close()  # no read in between
+    assert both.stored() == []
+
+
+async def test_a_timer_that_rang_to_its_end_has_its_kept_row_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring, timeout=5)  # one ring
+    both.running.start("riz", 600, "fr")
+    delete = both.stores[0].delete
+    failing = {"on": True}
+
+    def locked_once(timer_id: str) -> bool:
+        if failing.pop("on", False):
+            raise sqlite3.OperationalError("database is locked")
+        return delete(timer_id)
+
+    monkeypatch.setattr(both.stores[0], "delete", locked_once)
+    await settle()
+    assert ring.rings == ["riz"] and ring.unanswered == ["riz"]
+    assert both.stored() == ["riz"]  # kept by the lock
+    assert both.running.every() == [] and both.stored() == []  # retried at the next read
+    await both.close()
