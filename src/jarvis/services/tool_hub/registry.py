@@ -141,6 +141,7 @@ class ToolRegistry:
         # The calls a barge-in cancelled (id, tool, when, monotonic): the "stop everything"
         # said after the wake word reports them, as it reports the calls it cuts itself.
         self._cut: list[tuple[str, str, float]] = []
+        self._shielded: set[asyncio.Task[tuple[ToolManifest | None, ToolOutcome]]] = set()
         if pause is not None:
             plugins = [*plugins, (CONTROL, {HALT: self._halting_handler(pause)})]
         for plugin, handlers in plugins:
@@ -403,6 +404,8 @@ class ToolRegistry:
             )
         finally:
             _CUT_SINCE.reset(token)
+        self._shielded.add(running)  # kept until it ends, its caller cancelled or not
+        running.add_done_callback(self._shielded.discard)
         _, outcome = await asyncio.shield(running)
         return outcome
 
@@ -733,11 +736,8 @@ class ToolRegistry:
             for call, task in running
             if (not task.done() or task.cancelled()) and call.tool not in self._resolvers
         ]
-        if cut_since is not None:  # once: a call still stopping is already in `running`
-            ids = {call.id for call, _ in running}
-            cut += [
-                tool for call_id, tool, at in self._cut if at >= cut_since and call_id not in ids
-            ]
+        if cut_since is not None:
+            cut += [tool for _, tool, at in self._cut if at >= cut_since]
         self._cut.clear()
         log.info("stop everything: %d denied, %d interrupted", len(denied), len(cut))
         return Halted(denied=denied, interrupted=cut)
@@ -851,8 +851,9 @@ class ToolRegistry:
                 self._finished(line, call, tool.manifest, outcome, status=INTERRUPTED)
                 return outcome
             # A barge-in, a key press, or Jarvis stopping: the tool may have acted.
-            if call.tool not in self._resolvers and call.tool not in CONTROL_TOOLS:
-                # A reading, or a halt, is no action under way.
+            if handler not in self._halting and call.tool not in (self._resolvers | CONTROL_TOOLS):
+                # A reading, or a halt, is no action under way; a call a halt cut is that
+                # halt's to tell.
                 cut = (call.id, call.tool, time.monotonic())
                 self._cut = [*self._cut[-(MAX_AWAITING - 1) :], cut]
             cancelled = ToolOutcome(ToolStatus.UNVERIFIED, "cancelled: its effect is unknown")

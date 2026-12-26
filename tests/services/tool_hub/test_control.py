@@ -5,6 +5,7 @@ cells, logged like any call; it holds the pause, halts, then writes the pause.""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import time
 from datetime import datetime
@@ -245,7 +246,10 @@ class Stubborn(Home):
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
-                await asyncio.sleep(hold_s)
+                end = time.monotonic() + hold_s  # deaf to more cancels until it is done
+                while (left := end - time.monotonic()) > 0:
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.sleep(left)
                 raise
             raise AssertionError("unreachable")
 
@@ -324,3 +328,18 @@ async def test_a_plugin_s_tool_named_like_the_halt_is_never_run_as_it() -> None:
     manifest = PluginManifest.model_validate({**MANIFEST, "tools": [tool]})
     tools = ToolRegistry(Policy(), [(manifest, {"control.halt": fake})])
     assert await tools.stop_everything(conversation_id="c", lang="fr") is None and ran == []
+
+
+async def test_a_call_one_halt_reported_is_not_reported_by_the_next() -> None:
+    # A slow plugin ends its cut call after a second "Jarvis, arrête tout".
+    home = Stubborn(Keeper(), hold_s=0.8)  # longer than the halt waits
+    first_words = time.monotonic()
+    running = asyncio.ensure_future(home.run("pantry_fill"))
+    await home.started.wait()
+    running.cancel()  # the wake word
+    first = await home.stop_everything(cut_since=first_words)
+    second_words = time.monotonic()
+    await asyncio.gather(running, return_exceptions=True)  # ends after the second words
+    second = await home.stop_everything(cut_since=second_words)
+    assert first is not None and first.data["interrupted"] == 1
+    assert second is not None and second.data["interrupted"] == 0
