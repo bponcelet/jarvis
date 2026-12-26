@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
 
-from jarvis.services.policy.policy import Policy
+from jarvis.services.policy.policy import Overrides, Policy
 from jarvis.services.tool_hub import registry as registry_module
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
@@ -274,3 +275,302 @@ async def test_a_call_whose_time_is_up_is_not_kept(monkeypatch: pytest.MonkeyPat
     await awaiting(tools, "cuisine")
     await tools.confirm("call_made_up", lang="fr")
     assert tools._awaiting == {}
+
+
+RESOLVED = {
+    **MANIFEST,
+    "tools": [
+        {**MANIFEST["tools"][0], "resolve": "pantry.find"},
+        {"name": "pantry.find", "description": "Find a list.", "category": "lists",
+         "side_effect": "none", "hidden": True,
+         "parameters": MANIFEST["tools"][0]["parameters"]},
+    ],
+}  # fmt: skip
+
+
+def resolving(
+    found: ToolOutcome | list[ToolOutcome], policy: Policy | None = None
+) -> tuple[ToolRegistry, list[dict[str, Any]], list[str]]:
+    """`pantry.clear`, restated from what `pantry.find` gives; the lists it was asked."""
+    cleared: list[dict[str, Any]] = []
+    asked: list[str] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        cleared.append(arguments)
+        return CLEARED
+
+    answers = found if isinstance(found, list) else None
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        asked.append(arguments["list"])
+        if answers is None:
+            assert isinstance(found, ToolOutcome)
+            return found
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    manifest = PluginManifest.model_validate(RESOLVED)
+    handlers = {"pantry.clear": clear, "pantry.find": find}
+    tools = ToolRegistry(policy or Policy(), [(manifest, handlers)])
+    return tools, cleared, asked
+
+
+async def test_the_restatement_says_what_the_plugin_resolved_not_the_model_s_words() -> None:
+    # Review of M3-06 PR 2: the model's arguments are not read aloud by Jarvis's voice.
+    tools, cleared, asked = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    call = await awaiting(tools, "la liste de courses")
+    assert asked == ["la liste de courses"] and cleared == []
+    assert tools.restatement(call, "fr") == t("list.confirm_clear", "fr", list="courses")
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.DONE and cleared == [{"list": "la liste de courses"}]
+
+
+async def test_a_call_the_plugin_cannot_resolve_does_not_wait_for_a_yes() -> None:
+    # "Vide la liste bidule": no such list, said at once; no pointless "je confirme ?".
+    missing = ToolOutcome(ToolStatus.FAILED, "no such list", speech="Pas de liste bidule.")
+    tools, cleared, _ = resolving(missing)
+    _, outcome = await tools.run(
+        request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.awaiting is None and outcome.speech == "Pas de liste bidule."
+    assert outcome.status is ToolStatus.FAILED and tools._awaiting == {} and cleared == []
+
+
+async def test_a_resolution_without_what_the_sentence_needs_gives_the_general_one() -> None:
+    for data in ({"list": ["a", "b"]}, {"other": "x"}):
+        tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", data))
+        call = await awaiting(tools)
+        assert tools.restatement(call, "fr") == t("tool.confirm", "fr")
+
+
+async def test_a_resolution_that_finds_nothing_lets_nothing_wait() -> None:
+    # Third review of M3-06 PR 3: a "done" without data would make the check at the yes
+    # vacuous; only a parent's approval leaves the sentence general.
+    for data in ({}, None):
+        tools, cleared, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", data))
+        _, outcome = await tools.run(
+            request(), conversation_id="c", profile_id=None, lang="fr", role=None
+        )
+        assert outcome.awaiting is None and outcome.status is ToolStatus.FAILED
+        assert cleared == []
+
+
+async def test_a_yes_refused_for_a_change_is_logged_and_the_call_is_gone() -> None:
+    from .test_action_log import Recorder
+
+    tools, cleared, _ = resolving(
+        [
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}),
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "bricolage"}),
+        ]
+    )
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools, "la liste")
+    await tools.confirm(call.id, lang="fr", given_by="prf_a")
+    refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
+    assert refused["decision"] == "denied" and "changed" in refused["reason"]
+    assert refused["reason"].endswith("yes from prf_a")
+    _, again = await tools.confirm(call.id, lang="fr")
+    assert again.summary == "no call waits for this confirmation" and cleared == []
+
+
+async def test_a_resolver_denied_at_the_yes_says_so() -> None:
+    from .test_action_log import Recorder
+
+    tools, cleared, _ = resolving(
+        [
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}),
+            ToolOutcome(ToolStatus.FAILED, "denied", speech=t("tool.denied", "fr")),
+        ]
+    )
+    tools._log = Recorder()
+    call = await awaiting(tools)
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.speech == t("tool.denied", "fr") and cleared == []
+
+
+async def test_a_resolved_name_is_cut_too() -> None:
+    tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "x" * 500}))
+    call = await awaiting(tools)
+    assert "x…" in tools.restatement(call, "fr")
+
+
+async def test_nothing_is_resolved_for_a_call_that_does_not_wait() -> None:
+    tools, _, asked = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    # A guest's lists are denied by default (M3-05): no "je confirme ?", nothing read.
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="guest"
+    )
+    assert outcome.denied and asked == []
+
+
+async def test_the_resolution_is_decided_by_policy_and_logged() -> None:
+    from .test_action_log import Recorder
+
+    tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    recorder = Recorder()
+    tools._log = recorder
+    await awaiting(tools)
+    decided = [(ln["tool"], ln["decision"]) for ln in recorder.lines if ln["kind"] == "decided"]
+    assert decided == [("pantry.clear", "needs_confirmation"), ("pantry.find", "allowed")]
+
+
+async def test_the_resolution_follows_the_household_s_cells_as_its_call_does() -> None:
+    # Review of M3-06 PR 3: a guest a parent gave the lists to may clear one. Decided on
+    # the table alone, as stop or export are, its resolution would be denied.
+    cells = Overrides(roles={("guest", "lists"): Decision.ALLOWED})
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, asked = resolving(found, Policy(overrides=lambda: cells))
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="guest"
+    )
+    assert outcome.awaiting is not None and asked == ["courses"]
+    assert tools.restatement(outcome.awaiting, "fr") == RESTATED_COURSES
+    _, done = await tools.confirm(outcome.awaiting.id, lang="fr")
+    assert done.status is ToolStatus.DONE and cleared == [{"list": "courses"}]
+
+
+async def test_a_resolution_not_done_is_a_failure_and_nothing_waits() -> None:
+    tools, cleared, _ = resolving(ToolOutcome(ToolStatus.UNVERIFIED, "unsure"))
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.status is ToolStatus.FAILED and outcome.awaiting is None and cleared == []
+
+
+RESTATED_COURSES = t("list.confirm_clear", "fr", list="courses")
+
+
+async def test_a_yes_for_what_changed_since_the_restatement_does_not_run() -> None:
+    # Second review of M3-06 PR 3: "la liste" was the only list, courses; it went, and
+    # bricolage is now the only one. The yes was for courses: nothing is cleared.
+    tools, cleared, asked = resolving(
+        [
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}),
+            ToolOutcome(ToolStatus.DONE, "found", {"list": "bricolage"}),
+        ]
+    )
+    call = await awaiting(tools, "la liste")
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.FAILED and cleared == [] and len(asked) == 2
+    assert outcome.speech == t("confirm.changed", "fr")
+
+
+async def test_a_yes_for_what_is_still_there_runs_once_resolved_again() -> None:
+    tools, cleared, asked = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    call = await awaiting(tools)
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.status is ToolStatus.DONE and asked == ["courses", "courses"]
+    assert cleared == [{"list": "courses"}]
+
+
+async def test_a_cell_asking_approval_restates_generally_and_asks_it_after_the_yes() -> None:
+    # Second review of M3-06 PR 3: the approval is for the clear, never for its reading.
+    cells = Overrides(roles={("child", "lists"): Decision.NEEDS_APPROVAL})
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, asked = resolving(found, Policy(overrides=lambda: cells))
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="child"
+    )
+    assert outcome.awaiting is not None and asked == []
+    assert tools.restatement(outcome.awaiting, "fr") == t("tool.confirm", "fr")
+    _, after = await tools.confirm(outcome.awaiting.id, lang="fr")
+    assert after.speech == t("tool.needs_approval", "fr") and cleared == []
+
+
+def test_two_plugins_cannot_offer_the_same_tool() -> None:
+    from jarvis.services.tool_hub.manifest import ManifestError
+
+    manifest = PluginManifest.model_validate(MANIFEST)
+    other = PluginManifest.model_validate({**MANIFEST, "id": "cellar"})
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        return CLEARED
+
+    with pytest.raises(ManifestError, match="exists already"):
+        ToolRegistry(
+            Policy(), [(manifest, {"pantry.clear": clear}), (other, {"pantry.clear": clear})]
+        )
+
+
+async def test_a_yes_after_the_cell_changed_is_refused_with_that_reason() -> None:
+    from .test_action_log import Recorder
+
+    state = {"cells": Overrides(roles={("child", "lists"): Decision.NEEDS_APPROVAL})}
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, _ = resolving(found, Policy(overrides=lambda: state["cells"]))
+    recorder = Recorder()
+    tools._log = recorder
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="child"
+    )
+    assert outcome.awaiting is not None
+    state["cells"] = Overrides()  # a parent lifted the approval meanwhile
+    await tools.confirm(outcome.awaiting.id, lang="fr")
+    refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
+    assert "permission changed" in refused["reason"] and cleared == []
+    assert refused["reason"].endswith("; yes heard")
+
+
+async def test_a_yes_after_the_permission_was_withdrawn_is_logged_with_that_reason() -> None:
+    # Fifth review of M3-06 PR 3: the resolver denied at the yes is a permission change,
+    # not a change of what the call acts on.
+    from .test_action_log import Recorder
+
+    roles: dict[str, Role] = {"prf_a": "adult"}
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, _ = resolving(found, Policy(roles=roles))
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools, profile_id="prf_a")
+    roles["prf_a"] = "guest"  # a parent changed it before the yes
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    refused = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"][-1]
+    assert "permission changed" in refused["reason"] and cleared == []
+    assert outcome.status is ToolStatus.FAILED and outcome.speech == t("tool.denied", "fr")
+
+
+async def test_a_call_whose_resolution_failed_closes_its_log_line() -> None:
+    # A "needs_confirmation" line with nothing after it would read as a yes never given.
+    from .test_action_log import Recorder
+
+    missing = ToolOutcome(ToolStatus.FAILED, "no such list", speech="Pas de liste bidule.")
+    tools, _, _ = resolving(missing)
+    recorder = Recorder()
+    tools._log = recorder
+    await tools.run(request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None)
+    lines = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"]
+    assert [ln["decision"] for ln in lines] == ["needs_confirmation", "denied"]
+    assert lines[-1]["reason"] == "not held: no such list"
+
+
+async def test_a_plugin_summary_stays_out_of_the_application_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Sixth review of M3-06 PR 3: a plugin's summary may hold the person's words.
+    from .test_action_log import Recorder
+
+    missing = ToolOutcome(ToolStatus.FAILED, "no list named bidule", speech="Pas de liste.")
+    tools, _, _ = resolving(missing)
+    recorder = Recorder()
+    tools._log = recorder
+    with caplog.at_level(logging.INFO):
+        await tools.run(
+            request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None
+        )
+    assert "bidule" not in caplog.text and "not held" in caplog.text
+    assert recorder.lines[-1]["reason"] == "not held: no list named bidule"
+
+
+async def test_a_yes_while_the_log_is_down_says_so_in_its_reason() -> None:
+    from .test_action_log import Recorder
+
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, _ = resolving(found)
+    recorder = Recorder()
+    tools._log = recorder
+    call = await awaiting(tools)
+    recorder.failing = True
+    _, outcome = await tools.confirm(call.id, lang="fr")
+    assert outcome.summary == "not run: the action log is unavailable" and cleared == []
+    assert outcome.speech == t("tool.failed", "fr")

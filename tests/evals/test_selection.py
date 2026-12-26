@@ -31,10 +31,10 @@ async def test_the_expected_tool_is_offered_or_reported() -> None:
     ]
     ticks = iter(range(100))
     run = await selection.run_selection(tools, cases, clock=lambda: next(ticks) / 1000)
-    assert (run.tools, run.budget, run.cases, run.found) == (17, 8, 2, 2) and run.misses == []
+    assert (run.tools, run.budget, run.cases, run.found) == (18, 8, 2, 2) and run.misses == []
     assert len(run.texts) == 12
     assert run.median_ms == 1.0
-    assert "17 tools, 8 per turn, 2 cases" in selection.report(run)
+    assert "18 tools, 8 per turn, 2 cases" in selection.report(run)
 
 
 async def test_a_miss_names_what_was_offered() -> None:

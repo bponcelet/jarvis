@@ -48,6 +48,7 @@ from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
 from jarvis.services.fast_intents.grammar import match as fast_match
+from jarvis.services.fast_intents.grammar import parse_duration, words
 from jarvis.services.fast_intents.remember import (
     REMEMBER_TOOL,
     asks_to_remember,
@@ -152,6 +153,7 @@ def clock_block(now: datetime) -> str:
     return f'<data source="clock">\n{body}\n</data>'
 
 
+CLEAR_TOOL = "list_clear"
 TIMER_TOOL = "timer_start"
 ALARM_TOOL = "alarm_set"
 REMINDER_TOOL = "reminder_set"
@@ -177,11 +179,64 @@ class _Claim:
     true_after: tuple[str, ...] = ()
     after_naming: tuple[str, ...] = ()
     offers: str | None = None
+    # A key whose phrases the request must hold for `words` to count: "la liste a été
+    # vidée" answers "est-elle vide ?" truly after a clear in an earlier turn (M3-06).
+    asked_by: str | None = None
+    # Jarvis's own question that makes the next request one for the action, as if it named
+    # it: "Quelle liste dois-je vider ?" then "Les courses." (M3-06).
+    asked_before: str | None = None
+    # Longer phrases inside which `asked_by` and `names` do not count: "elle est vide, la
+    # liste ?" asks about the list, not to empty it.
+    not_when: str | None = None
+    # Longer phrases inside which `names` does not count for telling the claim untrue
+    # beside other calls (M3-06): "n'oublie pas de me rappeler" asks a reminder, yet a
+    # "C'est fait." with no call at all is still a false memory claim.
+    not_told_when: str | None = None
+    # What is said beside other calls when this claim's own tools did not run; by default
+    # `instead` with "_beside": "Je n'ai réglé aucune alarme."
+    beside: str | None = None
+    # Tools that also make the claim true beside other calls, unless the request names the
+    # action (`names`): "C'est parti pour le rappel" beside the reminder asked, while
+    # "minuteur lancé" beside a reminder is false when a timer was asked (M3-06).
+    true_unless_named: tuple[str, ...] = ()
+    # Told beside other calls whatever the request's words ("minuteur lancé" beside a list
+    # add, after "préviens-moi dans dix minutes"); and, in a later round, true by its own
+    # tools only, `true_unless_named` aside ("minuteur lancé" after a reminder, M2-07).
+    always_told: bool = False
+    # Words said for anything ("c'est parti pour", as on main): never said when no call
+    # acts, but specific, and told beside other calls, only after a request that names
+    # the action or holds a duration ("préviens-moi dans dix minutes", M3-06).
+    generic: bool = False
+    # Longer phrases of other claims inside which `words` do not count, each with the
+    # phrases the request must hold for that: "c'est parti pour vider la liste" after
+    # "vide la liste…" is the list's claim, not a timer's (M3-06).
+    outranked_by: tuple[tuple[str, str], ...] = ()
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
+# A list before memory: "C'est supprimé" after "supprime la liste" is about the list.
 _CLAIMS = (
-    _Claim(TIMER_TOOL, "timer.claim_words", "timer.not_started", offers="timer.offer_words"),
+    _Claim(
+        TIMER_TOOL,
+        "timer.claim_words",
+        "timer.not_started",
+        offers="timer.offer_words",
+        names="timer.asked_words",
+        true_unless_named=(REMINDER_TOOL,),
+        always_told=True,
+    ),
+    # "C'est parti pour" is Jarvis's own phrase for anything (French only, as on main):
+    # beside other calls, a timer claim only after a timed request (M3-06).
+    _Claim(
+        TIMER_TOOL,
+        "timer.claim_generic_words",
+        "timer.not_started",
+        offers="timer.offer_words",
+        names="timer.asked_words",
+        true_unless_named=(REMINDER_TOOL,),
+        generic=True,
+        outranked_by=(("list.clear_claim_words", "list.clear_asked_words"),),
+    ),
     # "Je vous le rappellerai": true after a reminder or a timer; "minuteur lancé" after a
     # reminder is still false (review of M2-07).
     _Claim(
@@ -190,6 +245,7 @@ _CLAIMS = (
         "timer.not_started",
         offers="timer.offer_words",
         true_after=(TIMER_TOOL,),
+        beside="reminder.not_set_beside",
     ),
     _Claim(
         ALARM_TOOL,
@@ -200,22 +256,83 @@ _CLAIMS = (
     ),
     # "Je règle votre réveil" after a listing alone is still false (review of M2-08).
     _Claim(ALARM_TOOL, "alarm.claim_now_words", "alarm.not_set", offers="alarm.offer_words"),
+    # Only `list.clear` empties a list, after the person's yes (M3-06).
+    _Claim(
+        CLEAR_TOOL,
+        "list.clear_claim_words",
+        "list.not_cleared",
+        names="list.clear_words",
+        after_naming=("memory.done_words", "memory.forget_done_words", "list.clear_claim_words"),
+        asked_by="list.clear_asked_words",
+        asked_before="list.which_list_clear_words",
+        not_when="list.empty_state_words",
+    ),
+    # "N'oublie pas de me rappeler…" asks a reminder, not to remember (M2-07).
     _Claim(
         REMEMBER_TOOL,
         "memory.claim_words",
         "memory.not_saved",
         names="memory.remember_words",
         after_naming=("memory.done_words", "memory.remember_done_words"),
+        not_told_when="reminder.ask_words",
     ),
+    # "Efface la liste" asks to empty a list, not to forget a fact (M3-06).
     _Claim(
         FORGET_TOOL,
         "memory.forget_claim_words",
         "memory.not_forgotten",
         names="memory.forget_words",
         after_naming=("memory.done_words", "memory.forget_done_words"),
+        not_told_when="list.clear_words",
     ),
 )
 
+
+@dataclass(frozen=True)
+class _Match:
+    """One claim a sentence makes (M3-06): what to say after the results of the calls
+    that did act when its own tools did not run (`beside`), those tools, and whether the
+    person asked for that very action (`told`)."""
+
+    beside: str
+    tools: frozenset[str]
+    told: bool
+
+
+@dataclass(frozen=True)
+class _Claimed:
+    """The false claims found in a sentence: what to say instead when no call acts (the
+    first specific one's message), and each claim it makes."""
+
+    instead: str
+    beside: str  # the same claim's message beside other calls, told once a turn
+    matches: tuple[_Match, ...]
+
+
+def _duration_first(said: list[str], lang: str) -> bool:
+    """Whether `said` begins with a duration ("dix minutes pour les pâtes")."""
+    return any(parse_duration(said[:n], lang) is not None for n in range(1, min(len(said), 6) + 1))
+
+
+def _holds_duration(text: str, lang: str) -> bool:
+    """Whether `text` holds a duration somewhere ("préviens-moi dans dix minutes")."""
+    said = words(text)
+    return any(_duration_first(said[i:], lang) for i in range(len(said)))
+
+
+def _untrue(found: list[_Match], requests: list[ToolCallRequest]) -> list[str]:
+    """The messages to say after the results, once each: the claims the person asked for
+    whose tools were not called. Asked for both, "J'ai effacé la liste" with only the
+    clear also tells that no fact was forgotten."""
+    called = {request.name for request in requests}
+    untrue = [match.beside for match in found if match.told and not match.tools & called]
+    return list(dict.fromkeys(untrue))
+
+
+# After a false claim, how much more text the stream may bring, in the deltas after the one
+# that ended the claim, without a new call: a model that keeps talking is not about to
+# call, and the truth is said without waiting.
+CLAIM_DRAIN_CHARS = 200
 
 # The summary of a call not run because a call before it in the round waits for its yes.
 WAITS_FOR_A_YES = "not run: a call before it waits for its confirmation"
@@ -323,29 +440,53 @@ class Turn:
             # states in their own words was already kept by the fast path.
             specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
+        told: set[str] = set()  # the claims told untrue this turn, never twice
         for round_index in range(self._max_rounds):
             offered = specs if round_index < self._max_rounds - 1 else []
             round_text: list[str] = []
             requests: list[ToolCallRequest] = []
             # With memory, whole sentences only, each checked for a false claim.
             splitter = SentenceSplitter() if self._memory is not None else None
-            claimed: str | None = None  # what to say instead of a false claim
+            claimed: _Claimed | None = None  # a false claim, never said
+            found: list[_Match] = []  # every claim of the round's sentences
+            after_claim = 0  # characters streamed since the claim, or its last call
+            calls_seen = 0  # the calls collected when `after_claim` was last reset
             blocks = DataBlockFilter()
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
-                    if delta.text and (piece := blocks.feed(delta.text)):
+                    if claimed:
+                        # Nothing more is said, but the round's calls still come: "C'est
+                        # fait." streamed before its very call is not said, and the call
+                        # runs, or waits for its yes (M3-06). Its sentences are still
+                        # checked: "Je lance le minuteur. C'est noté." claims two actions.
+                        if delta.tool_call is not None and offered:
+                            requests.append(delta.tool_call)
+                        if delta.text and splitter is not None:
+                            for sentence in splitter.feed(blocks.feed(delta.text)):
+                                if more := self._claimed(sentence, question, round_text, lang):
+                                    found.extend(more.matches)
+                        if len(requests) > calls_seen:
+                            after_claim, calls_seen = 0, len(requests)
+                        after_claim += len(delta.text or "")
+                        if after_claim > CLAIM_DRAIN_CHARS:
+                            break
+                    elif delta.text and (piece := blocks.feed(delta.text)):
                         if splitter is None:
                             round_text.append(piece)
                             yield self._say(piece)
                             continue
                         for sentence in splitter.feed(piece):
-                            if claimed := self._claim(sentence, question, round_text, lang):
-                                break
+                            if claimed:  # the rest of the piece: checked, never said
+                                if more := self._claimed(sentence, question, round_text, lang):
+                                    found.extend(more.matches)
+                                continue
+                            if claimed := self._claimed(sentence, question, round_text, lang):
+                                found.extend(claimed.matches)
+                                calls_seen = len(requests)
+                                continue
                             round_text.append(f"{sentence}\n")
                             yield self._say(f"{sentence}\n")
-                        if claimed:
-                            break
                     elif delta.tool_call is not None and offered:
                         # Without tools (the last round, or a round asked again without
                         # them), a call is dropped, as Ollama does, and not logged.
@@ -354,19 +495,30 @@ class Turn:
                 aclose = getattr(stream, "aclose", None)
                 if aclose is not None:
                     await aclose()
-            rest = "" if claimed else blocks.flush()
+            rest = blocks.flush()
             if splitter is None and rest:
                 round_text.append(rest)
                 yield self._say(rest)
-            last = [] if splitter is None or claimed else [*splitter.feed(rest), *splitter.flush()]
+            last = [] if splitter is None else [*splitter.feed(rest), *splitter.flush()]
             for sentence in last:
-                if claimed := self._claim(sentence, question, round_text, lang):
-                    break
+                if claimed:  # checked, never said
+                    if more := self._claimed(sentence, question, round_text, lang):
+                        found.extend(more.matches)
+                    continue
+                if claimed := self._claimed(sentence, question, round_text, lang):
+                    found.extend(claimed.matches)
+                    continue
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
-            if claimed:
-                yield self._say(self._apart(t(claimed, lang)))
+            if claimed and not self._acts(requests, offered):
+                if claimed.beside not in told:  # else said in an earlier round
+                    yield self._say(self._apart(t(claimed.instead, lang)))
                 return
+            # Beside other calls that act, each claim the person asked for whose own tool
+            # is not called is told, after their results (reviews of M3-06 PR 3): "C'est
+            # noté" beside a timer, in the same sentence or after it.
+            untrue = [key for key in _untrue(found, requests) if key not in told]
+            told.update(untrue)
             if not requests and not round_text and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words.
@@ -454,6 +606,8 @@ class Turn:
                     needs_model = True  # done without a fixed message: the model may say so
                 else:
                     yield self._say(self._apart(t(f"tool.{outcome.status}", lang)))
+            for key in untrue:
+                yield self._say(self._apart(t(key, lang)))
             if later or (read and self._awaiting is not None):
                 # Not done yet, or data the model would have said: asked again after. A call
                 # done without its own message was done: it is not to be asked again.
@@ -527,25 +681,104 @@ class Turn:
         nothing deleted, "Je vous rappellerai…" with no timer, or "C'est fait." after "Je
         peux oublier…" (P-06, M1-01b). `before`: what the model said earlier in this
         round. None when nothing is claimed."""
+        found = self._claimed(sentence, question, before, lang)
+        return None if found is None else found.instead
+
+    def _claimed(
+        self, sentence: str, question: str, before: list[str], lang: str
+    ) -> _Claimed | None:
+        """`_claim`, with the tools of every claim the sentence makes ("La liste est
+        effacée." claims a list and a forgotten fact), and whether it is specific: its own
+        words, with the action named when the claim asks it. A claim matched only through
+        the request's broad phrases ("efface tout") or a "C'est fait." is not: a specific
+        claim comes first ("Efface tout ce que tu sais sur mon chat" is about memory), and
+        beside other calls that act it is not told: only an action the request itself
+        asks for is (M3-06)."""
         context = " ".join((question, *before, sentence))
+        last_answer = self._conversation.last_answer()
+        # The message, the one beside other calls, and whether it is specific.
+        first: tuple[str, str, bool] | None = None
+        matches: list[_Match] = []  # every claim the sentence makes
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
             # offer what Jarvis lacks (M1-15).
             missing = not {claim.tool, *claim.true_after} & self._offerable()
             instead = "tool.unavailable" if missing else claim.instead
+            unless = claim.not_when or ()
+            asked_for = claim.names is not None and mentions(
+                question,
+                claim.names,
+                lang,
+                outranked_by=tuple(k for k in (claim.not_when, claim.not_told_when) if k),
+            )
+            # Each claim by its own tools: "je règle votre réveil" stays false after a
+            # listing that makes "je vous réveillerai" true (M2-08).
+            tools = {claim.tool, *claim.true_after}
+            if not asked_for:
+                tools.update(claim.true_unless_named)
+            # Done in an earlier round: by its own tools, except a generic phrase, true
+            # after a reminder too ("minuteur lancé" after a reminder stays false, M2-07).
+            done_by = tools if not claim.always_told else {claim.tool, *claim.true_after}
             done = any(
-                request.name in (claim.tool, *claim.true_after)
-                and outcome.status is ToolStatus.DONE
+                request.name in done_by and outcome.status is ToolStatus.DONE
                 for request, outcome in self._calls
             )
             if done:
                 continue
-            if mentions(sentence, claim.words, lang, outranked_by=claim.offers or ()):
-                return instead
-            named = claim.names is not None and mentions(context, claim.names, lang)
-            if named and any(mentions(sentence, key, lang) for key in claim.after_naming):
-                return instead
-        return None
+            followed = claim.asked_before is not None and mentions(
+                last_answer, claim.asked_before, lang
+            )
+            named = followed or (
+                claim.names is not None
+                and mentions(context, claim.names, lang, outranked_by=unless)
+            )
+            asked = (
+                claim.asked_by is None
+                or named
+                or mentions(question, claim.asked_by, lang, outranked_by=unless)
+            )
+            longer = (
+                key
+                for key, asked_with in claim.outranked_by
+                # A list claim never holds a duration: "…vider la liste dans vingt minutes"
+                # is a timer's.
+                if mentions(question, asked_with, lang) and not _holds_duration(sentence, lang)
+            )
+            outranked = tuple(k for k in (claim.offers, *longer) if k)
+            if asked and mentions(sentence, claim.words, lang, outranked_by=outranked):
+                specific = claim.asked_by is None or named
+            elif named and any(mentions(sentence, key, lang) for key in claim.after_naming):
+                specific = False  # "C'est fait.": any call that acts may be what it says
+            else:
+                continue
+            if claim.generic and specific:
+                # "C'est parti pour vider la liste": the list's own claim comes first.
+                specific = asked_for or _holds_duration(question, lang)
+            # Told beside other calls only when the request asks for it, or `always_told`:
+            # "Je note : je vous rappellerai" after "rappelle-moi…" is about the timer.
+            requested = (
+                followed or claim.names is None or claim.always_told or claim.generic or asked_for
+            )
+            beside = claim.beside or f"{claim.instead}_beside"
+            matches.append(_Match(beside, frozenset(tools), told=specific and requested))
+            if first is None or (specific and not first[2]):
+                first = (instead, beside, specific)
+        if first is None:
+            return None
+        return _Claimed(first[0], first[1], tuple(matches))
+
+    def _acts(self, requests: list[ToolCallRequest], offered: list[ToolSpec]) -> bool:
+        """Whether the round calls, offered, a tool that acts. A false claim is never said;
+        with such a call, the call runs and says its own result, whatever the claim was
+        about ("C'est fait." before a timer, a removal, or a clear that waits for its yes):
+        a claim never drops an action asked for. Without one ("je vous réveillerai" beside
+        a listing of the alarms), the truth is said instead (M3-06)."""
+        offered_names = {spec.name for spec in offered}
+        for request in requests:
+            tool = self._registry.tool(request.name) if self._registry is not None else None
+            if request.name in offered_names and tool is not None and tool.side_effect != "none":
+                return True
+        return False
 
     def _offerable(self) -> set[str]:
         """The tools offered, whoever speaks and whatever the request (model names, M3-04)."""

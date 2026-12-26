@@ -57,6 +57,8 @@ confirm.rest_later: "I'll do the rest after your answer: ask me again."
 confirm.expired: "I didn't get your answer in time, so I did nothing. Ask me again if you need to."
 # A bare yes or no soon after a yes that was not taken (another voice, cancelled).
 confirm.not_done: "I didn't do anything. Ask me again if you need to."
+# The yes came, but what the call acts on is no longer what was restated (M3-06).
+confirm.changed: "That changed in the meantime, so I did nothing. Ask me again if you need to."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Only the person who asked can confirm, so I won't do anything."
 # A guest's "yes" too short to compare with the request's voice (M3-06).
@@ -80,12 +82,20 @@ timer.missed_unnamed: "A timer ended while I was unavailable, more than ten minu
 timer.generic_labels: "timer|countdown|stopwatch"
 # Model phrases claiming a timer was started: without a timer started in the turn, they are not said.
 timer.claim_words: "timer started|timer is set|timer's set|i've started the timer|i have started the timer|i've started a timer|i've set a timer|i have set a timer|starting the timer|starting a timer"
+# No generic start in English, as on main: the French phrase, which English answers
+# do not hold (the key must exist in every language).
+timer.claim_generic_words: "c'est parti pour"
 # Offers, not claims: questions only. M1-15.
 timer.offer_words: "how about starting a timer|how about starting the timer|what about starting a timer|what about starting the timer|suggest starting a timer|suggest starting the timer"
+# Requests that name a timer: a timer claim beside a reminder is then false (M3-06).
+timer.asked_words: "timer|timers|countdown|countdowns|stopwatch|stopwatches"
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "I haven't done anything: I can't do that."
 # When the model claimed a timer without starting one.
 timer.not_started: "I haven't set anything: for me to tell you, ask me again with a duration or a time."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+timer.not_started_beside: "I started no timer."
+reminder.not_set_beside: "I set no reminder."
 
 # Fast path (M2-04): the time and the timers left, said without the model.
 fast.clock_hours: "12"
@@ -105,6 +115,8 @@ alarm.claim_now_words: "i'm setting an alarm|i'll set an alarm|i'm setting your 
 # Questions that only offer an alarm: not a claim that one is set (review of M2-08).
 alarm.offer_words: "shall i set an alarm|should i set an alarm|do you want me to set an alarm|would you like me to set an alarm|want me to set an alarm|shall i set your alarm|would you like me to set your alarm|can i set an alarm|may i set an alarm|can i set your alarm"
 alarm.not_set: "I haven't set any alarm: ask me for an alarm with its time."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+alarm.not_set_beside: "I set no alarm."
 alarm.moved: "Alarm moved to {when}."
 alarm.already: "An alarm is already set for {when}."
 alarm.ring: "Time for your {time} alarm."
@@ -163,6 +175,25 @@ list.already: "The {list} list already has {item}."
 list.removed: "Removed from the {list} list: {item}."
 # Said before emptying a whole list (M3-06): the person answers yes or no.
 list.confirm_clear: "I'll empty the whole {list} list. Shall I go ahead?"
+list.cleared: "I've emptied the {list} list."
+list.no_such_list: "There's no {list} list."
+list.no_list: "There are no lists yet."
+list.which_list_clear: "Which list should I empty?"
+# Asking to empty a whole list, in the request or the answer (M3-06): with
+# `memory.done_words` ("Done."), a claim when no list was cleared.
+list.clear_words: "empty the list|clear the list|delete the list|erase the list|wipe the list|empty the whole list|clear the whole list|empty my list|clear my list|empty the shopping list|clear the shopping list|delete the shopping list|empty the grocery list|clear the grocery list|empty the to do list|clear the to do list|clear my shopping list|empty my shopping list|delete my list|delete my shopping list|wipe the shopping list|clear out the shopping list|delete everything from the list|remove everything from the list|clear everything from the list|delete everything on the list|remove everything on the list|clear everything on the list|take everything off the list|delete all the items on the list|delete all items on the list|remove all the items from the list|remove all items from the list|remove everything that's on the list|delete everything that's on the list"
+# Requests that may ask to empty a list, broader than `list.clear_words` ("empty it",
+# "clear everything off"): only with one of them do `list.clear_claim_words` count as a claim (M3-06).
+list.clear_asked_words: "empty the list|clear the list|delete the list|erase the list|wipe the list|empty the whole list|clear the whole list|empty my list|clear my list|empty the shopping list|clear the shopping list|delete the shopping list|empty the grocery list|clear the grocery list|empty the to do list|clear the to do list|clear my shopping list|delete my list|delete my shopping list|empty my shopping list|wipe my list|wipe the|clear out|clear everything|remove everything|take everything off|delete everything|empty it|clear it|empty the|clear the"
+# Jarvis's question after which the answer names the list to empty (M3-06).
+list.which_list_clear_words: "which list should i empty"
+# What the model may claim without having cleared a list (M3-06).
+list.clear_claim_words: "emptied the list|emptied your list|emptied the whole list|emptied the shopping list|emptied your shopping list|emptied the grocery list|emptied the to do list|cleared the list|cleared your list|cleared the whole list|cleared the shopping list|cleared your shopping list|cleared the grocery list|cleared the to do list|list has been emptied|list has been cleared|list is cleared|list cleared|list emptied|deleted the list|deleted the shopping list|list has been deleted|erased the list|list has been erased|has been emptied|has been cleared|have been cleared|cleared your|cleared it|emptied it|emptied your|is now empty|removed everything|deleted everything"
+# A question about the state, not a request to empty the list.
+list.empty_state_words: "is the list empty|is the shopping list empty"
+list.not_cleared: "I haven't emptied any list: ask me again, and I'll ask you to confirm."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+list.not_cleared_beside: "I emptied no list."
 list.not_found: "I can't find {item} on the {list} list."
 list.not_found_anywhere: "I can't find {item} on any list."
 list.which: "The {list} list has {choices}. Which one should I remove?"
@@ -249,8 +280,10 @@ speaker.not_recognised: "I didn't recognise your voice, so I can't do that."
 memory.claim_words: "i'll remember|i will remember|i'll keep that in mind|i will keep that in mind|i've noted|i have noted|noted|i'll note|i will note|i've made a note|i'll make a note|i've saved|i have saved|i'll keep it in mind|i've remembered"
 # When the model claimed to remember while no fact was stored.
 memory.not_saved: "I haven't saved that: for me to remember it, ask me to remember it."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+memory.not_saved_beside: "I kept nothing in memory."
 # Model sentences that claim to have forgotten (P-06): without a fact deleted in the turn, they are not said.
-memory.forget_claim_words: "i'll forget|i will forget|i'll erase|i will erase|i'll delete|i will delete|i've forgotten|i have forgotten|i forgot|it's forgotten|i've erased|i have erased|i've deleted|i have deleted|it's deleted"
+memory.forget_claim_words: "i'll forget|i will forget|i'll erase|i will erase|i'll delete|i will delete|i've forgotten|i have forgotten|i forgot|it's forgotten|i've erased|i have erased|i've deleted|i have deleted|it's deleted|i've wiped|i have wiped|i've erased everything|i've deleted everything"
 # After a sentence about remembering or forgetting, these phrases claim it is done.
 memory.done_words: "done|it's done|all done|that's done"
 # After a request to remember, these claim it was done ("The details have been saved.").
@@ -259,6 +292,8 @@ memory.remember_done_words: "has been saved|have been saved|has been noted|have 
 memory.forget_done_words: "is forgotten|are forgotten|has been forgotten|have been forgotten|is erased|has been erased|was erased|is deleted|has been deleted|was deleted"
 # When the model claimed to forget while no fact was deleted.
 memory.not_forgotten: "I haven't erased anything: I didn't recognise the fact to forget. Could you say it more precisely?"
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+memory.not_forgotten_beside: "I erased nothing from my memory."
 # Words ignored to find a fact, separated by spaces (case ignored).
 memory.stop_words: >-
   the a an of and or to in on at for by with without from this that these those it its

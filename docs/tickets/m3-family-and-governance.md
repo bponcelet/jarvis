@@ -363,9 +363,9 @@ Decisions taken after the tickets' review (2026-12-11):
   - erasing a profile's plugin data with `jarvis profile erase`, completing M3-01: the command's own yes/no prompt is the confirmation, and it creates the grant.
 
 **Acceptance criteria**
-- [ ] With a model that calls an irreversible tool, nothing runs before the yes. A test covers the model saying "c'est fait" without the yes. (PR 2: nothing runs, and the model is not asked again once a call waits. Open for PR 3: a sentence it streams before its call ("C'est fait, j'ai vidé la liste.") is already said; a claim check for `list.clear`, as for memory and timers.)
+- [x] With a model that calls an irreversible tool, nothing runs before the yes. A test covers the model saying "c'est fait" without the yes. (PR 2: nothing runs, and the model is not asked again once a call waits. PR 3: a sentence it streams before its call ("C'est fait, j'ai vidé la liste.") is not said, and "j'ai vidé la liste" without the call is replaced by the truth: a claim check for `list.clear`, as for memory and timers. A false claim is never said, and no longer drops the round's calls: with a call that acts, whatever it is, the call runs and says its own result (the timer starts, the clear waits for its yes), and the claim of an action the request asked for without a call of that kind ("c'est noté" beside a timer, in the same sentence or after it) is followed by a short sentence naming only what was not done; without a call that acts, the truth is said.)
 - [x] Tests cover: no; silence; another voice; a new request instead of an answer; the model issuing another call after the yes; a grant used twice; and a confirmed call that also needs approval, which does not run without it.
-- [ ] `list.clear` exists, behind the confirmation.
+- [x] `list.clear` exists, behind the confirmation. (PR 3a: restated with the list's own name, from the hidden `list.find`; a list that does not exist is said at once, without asking.)
 - [ ] `jarvis profile erase` erases each plugin's data through its hidden `erase` tool, behind the confirmation grant, with a test per plugin.
 
 ## M3-07 — "Stop everything"
@@ -401,6 +401,8 @@ _From M3-06's review: pending confirmations and approvals become denied by revok
 ## M3-08 — Approvals on a parent's phone (Telegram)
 
 _From M3-06's review: a confirmation that waits for this approval must last as long as the wait (10 minutes), with `Policy.grant(..., ttl_s=…)`; the approval grant names its parent (`given_by`)._
+
+_From M3-06 PR 3's review: a call whose tool has a `resolve` is restated generally when its cell asks an approval, and its yes only checks that the approval is still needed. Its resolver's reading then writes a `needs_approval` line of its own (`list.find`): it must not ask a parent's phone for that read. When the approval comes, resolve it again and show the parent what it acts on ("la liste" may name another list ten minutes later)._
 
 **Label**: `channel`, `policy`. F08, F30. Technical spec, section 11.
 

@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -108,7 +109,7 @@ class ToolRegistry:
         self._warned = False
         self._tools: dict[str, _Tool] = {}
         # Call id -> the call and until when (monotonic), waiting for its yes (M3-06).
-        self._awaiting: dict[str, tuple[ToolCall, float]] = {}
+        self._awaiting: dict[str, _Held] = {}
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -118,7 +119,12 @@ class ToolRegistry:
                     f"handlers without a tool {sorted(extra)}"
                 )
             for tool in plugin.tools:
+                if tool.model_name in self._tools:  # one would run as the other
+                    raise ManifestError(f"plugin {plugin.id}: tool {tool.name} exists already")
                 self._tools[tool.model_name] = _Tool(tool, plugin, handlers[tool.name])
+        self._resolvers = {
+            tool.manifest.resolve for tool in self._tools.values() if tool.manifest.resolve
+        }
 
     @classmethod
     def load(
@@ -465,7 +471,7 @@ class ToolRegistry:
     ) -> ActionDecision:
         """`policy`'s decision on `call`, written to the action log; see `submit`. `yes`:
         who said yes, written with the decision's reason (M3-06)."""
-        decision = self._policy.decide(call, tool.manifest)
+        decision = self._policy.decide(call, self._as_decided(tool.manifest))
         if self._log is not None:
             try:
                 self._log.decided(
@@ -476,7 +482,8 @@ class ToolRegistry:
                     reason=decision.reason if yes is None else f"{decision.reason}; {yes}",
                 )
             except ActionLogError:
-                if not tool.manifest.hidden and decision.decision is not Decision.DENIED:
+                own = self._as_decided(tool.manifest).hidden  # a resolver is not Jarvis's own
+                if not own and decision.decision is not Decision.DENIED:
                     decision = ActionDecision(
                         call_id=call.id, decision=Decision.DENIED, reason=LOG_UNAVAILABLE, lang=lang
                     )
@@ -494,11 +501,32 @@ class ToolRegistry:
         only for `HOLD_S`. `given_by`: who said yes, for the log (None: the requester, or
         a voice not identified)."""
         self._drop_expired()
-        held, until = self._awaiting.pop(call_id, (None, 0.0))
-        call = held if held is not None and time.monotonic() < until else None
-        tool = None if call is None else self._tools.get(call.tool.replace(".", "_"))
-        if call is None or tool is None:
+        held = self._awaiting.pop(call_id, None)
+        if held is not None and time.monotonic() >= held.until:
+            held = None
+        tool = None if held is None else self._tools.get(held.call.tool.replace(".", "_"))
+        if held is None or tool is None:
             return None, _failed("no call waits for this confirmation", t("tool.failed", lang))
+        call = held.call
+        if tool.manifest.resolve is not None:
+            # The yes was for what was restated: resolved again, it must be the same
+            # ("la liste" may name another list now that the first one went).
+            again, verdict = await self._resolve(tool.manifest.resolve, call)
+            values = None if again is APPROVAL_FIRST else again.data
+            if again.status is not ToolStatus.DONE or values != held.values:
+                withdrawn = (
+                    verdict.decision is Decision.DENIED and verdict.reason != LOG_UNAVAILABLE
+                )
+                if verdict.reason == LOG_UNAVAILABLE:
+                    why = "not run: the action log is unavailable"
+                elif withdrawn or (again is APPROVAL_FIRST) != (held.values is None):
+                    why = "not run: its permission changed since the restatement"
+                else:
+                    why = "not run: what it acts on changed since the restatement"
+                heard = f"yes from {given_by}" if given_by else "yes heard"
+                self._refused(call, tool, why, f"; {heard}")
+                said = again.speech if again.status is not ToolStatus.DONE else None
+                return tool.manifest, _failed(why, said or t("confirm.changed", lang))
         self._policy.grant(call, "confirmation", given_by=given_by)
         yes = f"yes from {given_by}" if given_by else "yes heard"
         decision = self._decided(call, tool, lang, yes=yes)
@@ -511,22 +539,50 @@ class ToolRegistry:
         )
         return tool.manifest, await self._answer(call, decision, lang)
 
+    def _refused(self, call: ToolCall, tool: _Tool, reason: str, detail: str = "") -> None:
+        """A yes refused by the registry itself, written as a denied decision, so that a
+        parent tells it from a "non" (M3-06). `detail` (a plugin's summary, who said yes)
+        goes to the action log only: the application log keeps the fixed reason."""
+        log.info("tool %s not confirmed: %s", call.tool, reason, extra={"tool": call.tool})
+        if self._log is None:
+            return
+        with contextlib.suppress(ActionLogError):
+            self._log.decided(
+                profile_id=call.profile_id,
+                tool=call.tool,
+                arguments=logged_arguments(tool.manifest, dict(call.arguments)),
+                decision=Decision.DENIED.value,
+                reason=f"{reason}{detail}",
+            )
+
+    def _as_decided(self, tool: ToolManifest) -> ToolManifest:
+        """The manifest `policy` decides on. A tool that resolves another's restatement
+        (`resolve`, M3-06) is hidden from the model, but reads for the call it serves:
+        it is decided as that call is, with the household's cells, not as Jarvis's own
+        hidden tools (stop, export, erase), on the table alone."""
+        return tool.model_copy(update={"hidden": False}) if tool.name in self._resolvers else tool
+
     def _drop_expired(self) -> None:
         """Forget the calls whose time for a yes is up: their arguments are not kept."""
         now = time.monotonic()
-        for call_id in [key for key, (_, until) in self._awaiting.items() if until <= now]:
+        for call_id in [key for key, held in self._awaiting.items() if held.until <= now]:
             del self._awaiting[call_id]
 
     def restatement(self, call: ToolCall, lang: str) -> str:
         """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
-        manifest's sentence (`confirm`) filled with the call's arguments, a long one cut
-        with "…"; the general one without it, or when an argument it needs is missing or
-        not text nor a number (a list would be read as Python writes it)."""
+        manifest's sentence (`confirm`) filled with the call's arguments, or with what its
+        `resolve` tool found when it has one, a long one cut with "…"; the general one
+        without it, or when a value it needs is missing or not text nor a number (a list
+        would be read as Python writes it)."""
         found = self._tools.get(call.tool.replace(".", "_"))
         key = found.manifest.confirm if found is not None else None
         if key is not None:
+            source: Mapping[str, Any] = call.arguments
+            if found is not None and found.manifest.resolve is not None:
+                held = self._awaiting.get(call.id)
+                source = held.values if held is not None and held.values is not None else {}
             needed = placeholders(template(key, lang) or "")
-            values = {name: call.arguments.get(name) for name in needed}
+            values = {name: source.get(name) for name in needed}
             if all(_sayable(value) for value in values.values()):
                 return t(key, lang, **{name: _cut(str(v)) for name, v in values.items()})
         return t("tool.confirm", lang)
@@ -537,7 +593,7 @@ class ToolRegistry:
         tool = self._tools.get(call.tool.replace(".", "_"))
         if tool is None:
             return _failed(f"unknown tool {call.tool!r}")
-        current = self._policy.decide(call, tool.manifest)
+        current = self._policy.decide(call, self._as_decided(tool.manifest))
         if (
             decision.call_id != call.id
             or decision.decision is not Decision.ALLOWED
@@ -560,7 +616,7 @@ class ToolRegistry:
             self._finished(line, call, tool.manifest, refused)
             return refused
         line = self._started(call, tool.manifest, current.decision)
-        if line is None and self._log is not None and not tool.manifest.hidden:
+        if line is None and self._log is not None and not self._as_decided(tool.manifest).hidden:
             return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # not run: yes kept
         # Nothing awaited since `usable`: the grants are still there, used up now, once.
         if current.grant_ids and not self._policy.use(current.grant_ids):
@@ -694,13 +750,50 @@ class ToolRegistry:
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
         outcome = await self._answer(call, decision, lang)
+        values: Mapping[str, Any] | None = None
+        if outcome.awaiting is not None and tool.manifest.resolve is not None:
+            resolved, _ = await self._resolve(tool.manifest.resolve, call)
+            if resolved.status is not ToolStatus.DONE:
+                # Nothing to act on ("no such list"): said at once, nothing waits, and
+                # the log line of its "needs_confirmation" is closed.
+                self._refused(call, tool, "not held", f": {resolved.summary}")
+                return tool.manifest, resolved
+            values = None if resolved is APPROVAL_FIRST else resolved.data
         if outcome.awaiting is not None:
             self._drop_expired()
             hold = HOLD_S if HOLD_S is not None else self._policy.grant_ttl_s
-            self._awaiting[call.id] = (call, time.monotonic() + hold)
+            self._awaiting[call.id] = _Held(call, time.monotonic() + hold, values)
             while len(self._awaiting) > MAX_AWAITING:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome
+
+    async def _resolve(self, name: str, call: ToolCall) -> tuple[ToolOutcome, ActionDecision]:
+        """What the plugin finds the waiting call would act on, through `policy` like any
+        call: its hidden tool `name`, given the same arguments (M3-06). It reads for the
+        call it serves, so it is decided as that call is, with the household's cells: a
+        guest given the lists by a parent may clear one. A cell that asks a parent's
+        approval resolves nothing (the general sentence), so that the approval is asked
+        for the call itself, after its yes. Anything else but `done` is a failure:
+        nothing waits, and nothing ran. With `policy`'s decision on the reading, which
+        tells a permission withdrawn from a list gone."""
+        resolver = self._tools[name.replace(".", "_")]
+        reading = ToolCall(
+            conversation_id=call.conversation_id,
+            profile_id=call.profile_id,
+            role=call.role,
+            tool=resolver.manifest.name,
+            arguments=dict(call.arguments),
+            lang=call.lang,
+        )
+        decision = self._decided(reading, resolver, call.lang)
+        if decision.decision is Decision.NEEDS_APPROVAL:
+            return APPROVAL_FIRST, decision
+        outcome = await self._answer(reading, decision, call.lang)
+        if outcome.status is ToolStatus.DONE and outcome.data:
+            return outcome, decision
+        if outcome.status is ToolStatus.DONE:  # found nothing to say: nothing to confirm
+            return _failed("resolved nothing", t("tool.failed", call.lang)), decision
+        return replace(outcome, status=ToolStatus.FAILED, denied=False), decision
 
     async def _answer(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
         """The outcome of `call` given `decision`: run when allowed, else why not."""
@@ -746,6 +839,21 @@ class _Publisher:
         for registry in self._sinks:
             if registry.on_event is not None:
                 await registry.on_event(self._plugin_id, event)
+
+
+# A resolution left to the general sentence: the cell asks a parent's approval (M3-06).
+# Told by identity, so that no plugin can return it.
+APPROVAL_FIRST = ToolOutcome(ToolStatus.DONE, "not resolved: a parent's approval")
+
+
+@dataclass(frozen=True)
+class _Held:
+    """A call that waits for its yes, until `until` (monotonic); `values`: what its
+    `resolve` tool found, for the restatement."""
+
+    call: ToolCall
+    until: float
+    values: Mapping[str, Any] | None = None
 
 
 def _sayable(value: object) -> bool:

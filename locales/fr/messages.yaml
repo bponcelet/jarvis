@@ -57,6 +57,8 @@ confirm.rest_later: "Je ferai le reste après votre réponse : redemandez-le-moi
 confirm.expired: "Je n'ai pas eu la réponse à temps : je n'ai rien fait. Redemandez-le si besoin."
 # A bare yes or no soon after a yes that was not taken (another voice, cancelled).
 confirm.not_done: "Je n'ai rien fait. Redemandez-le-moi si besoin."
+# The yes came, but what the call acts on is no longer what was restated (M3-06).
+confirm.changed: "Ça a changé entre-temps : je n'ai rien fait. Redemandez-le-moi si besoin."
 # The yes came from another voice than the requester's: nothing is done.
 confirm.not_requester: "Seule la personne qui l'a demandé peut confirmer : je ne fais rien."
 # A guest's "oui" too short to compare with the request's voice (M3-06).
@@ -79,13 +81,21 @@ timer.missed_unnamed: "Un minuteur s'est terminé pendant que j'étais indisponi
 # Noms qui veulent dire « pas de nom », séparés par | ; le premier sert de nom.
 timer.generic_labels: "minuteur|minuterie|timer|chrono|chronomètre|compte à rebours"
 # Phrases du modèle qui prétendent avoir lancé un minuteur : sans minuteur lancé dans le tour, elles ne sont pas dites.
-timer.claim_words: "c'est parti pour|minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
+timer.claim_words: "minuteur lancé|minuteur démarré|le minuteur est lancé|le minuteur est en route|j'ai lancé le minuteur|j'ai lancé un minuteur|je lance le minuteur|je lance un minuteur"
+# A start said for anything, as on main: a timer claim, told beside other calls only
+# after a request that names a timer or holds a duration (M3-06). French only.
+timer.claim_generic_words: "c'est parti pour"
 # Offers, not claims: questions only ("vous voulez que je lance…" may state it). M1-15.
 timer.offer_words: "voulez-vous que je lance un minuteur|voulez-vous que je lance le minuteur|souhaitez-vous que je lance un minuteur|souhaitez-vous que je lance le minuteur|voudriez-vous que je lance un minuteur|voudriez-vous que je lance le minuteur|aimeriez-vous que je lance un minuteur|aimeriez-vous que je lance le minuteur|désirez-vous que je lance un minuteur|désirez-vous que je lance le minuteur|préférez-vous que je lance un minuteur|préférez-vous que je lance le minuteur|faut-il que je lance un minuteur|faut-il que je lance le minuteur|est-ce que je lance un minuteur|est-ce que je lance le minuteur"
+# Requests that name a timer: a timer claim beside a reminder is then false (M3-06).
+timer.asked_words: "minuteur|minuteurs|minuterie|minuteries|timer|timers|chrono|chronos|chronomètre|chronomètres|compte à rebours|comptes à rebours"
 # A claim of an action no loaded plugin can do (M1-15): nothing done, nothing offered.
 tool.unavailable: "Je n'ai rien fait : je ne sais pas faire cela."
 # Quand le modèle a prétendu lancer un minuteur sans l'avoir fait.
 timer.not_started: "Je n'ai rien programmé : pour que je vous prévienne, redemandez-le-moi avec une durée ou une heure."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+timer.not_started_beside: "Je n'ai lancé aucun minuteur."
+reminder.not_set_beside: "Je n'ai programmé aucun rappel."
 
 # Fast path (M2-04): the time and the timers left, said without the model.
 fast.clock_hours: "24"
@@ -105,6 +115,8 @@ alarm.claim_now_words: "je règle une alarme|je règle le réveil|je règle votr
 # Questions that only offer an alarm: not a claim that one is set (review of M2-08).
 alarm.offer_words: "voulez-vous que je règle une alarme|voulez-vous que je règle l'alarme|voulez-vous que je règle votre alarme|voulez-vous que je règle le réveil|voulez-vous que je règle votre réveil|voulez-vous que je mette une alarme|voulez-vous que je mette l'alarme|voulez-vous que je mette votre alarme|voulez-vous que je mette le réveil|voulez-vous que je mette votre réveil|souhaitez-vous que je règle une alarme|souhaitez-vous que je règle l'alarme|souhaitez-vous que je règle votre alarme|souhaitez-vous que je règle le réveil|souhaitez-vous que je règle votre réveil|souhaitez-vous que je mette une alarme|souhaitez-vous que je mette l'alarme|souhaitez-vous que je mette votre alarme|souhaitez-vous que je mette le réveil|souhaitez-vous que je mette votre réveil|voudriez-vous que je règle une alarme|voudriez-vous que je règle l'alarme|voudriez-vous que je règle votre alarme|voudriez-vous que je règle le réveil|voudriez-vous que je règle votre réveil|voudriez-vous que je mette une alarme|voudriez-vous que je mette l'alarme|voudriez-vous que je mette votre alarme|voudriez-vous que je mette le réveil|voudriez-vous que je mette votre réveil|aimeriez-vous que je règle une alarme|aimeriez-vous que je règle l'alarme|aimeriez-vous que je règle votre alarme|aimeriez-vous que je règle le réveil|aimeriez-vous que je règle votre réveil|aimeriez-vous que je mette une alarme|aimeriez-vous que je mette l'alarme|aimeriez-vous que je mette votre alarme|aimeriez-vous que je mette le réveil|aimeriez-vous que je mette votre réveil|désirez-vous que je règle une alarme|désirez-vous que je règle l'alarme|désirez-vous que je règle votre alarme|désirez-vous que je règle le réveil|désirez-vous que je règle votre réveil|désirez-vous que je mette une alarme|désirez-vous que je mette l'alarme|désirez-vous que je mette votre alarme|désirez-vous que je mette le réveil|désirez-vous que je mette votre réveil|préférez-vous que je règle une alarme|préférez-vous que je règle l'alarme|préférez-vous que je règle votre alarme|préférez-vous que je règle le réveil|préférez-vous que je règle votre réveil|préférez-vous que je mette une alarme|préférez-vous que je mette l'alarme|préférez-vous que je mette votre alarme|préférez-vous que je mette le réveil|préférez-vous que je mette votre réveil|faut-il que je règle une alarme|faut-il que je règle l'alarme|faut-il que je règle votre alarme|faut-il que je règle le réveil|faut-il que je règle votre réveil|faut-il que je mette une alarme|faut-il que je mette l'alarme|faut-il que je mette votre alarme|faut-il que je mette le réveil|faut-il que je mette votre réveil|vous voulez que je règle une alarme|vous voulez que je règle l'alarme|vous voulez que je règle votre alarme|vous voulez que je règle le réveil|vous voulez que je règle votre réveil|vous voulez que je mette une alarme|vous voulez que je mette l'alarme|vous voulez que je mette votre alarme|vous voulez que je mette le réveil|vous voulez que je mette votre réveil|vous souhaitez que je règle une alarme|vous souhaitez que je règle l'alarme|vous souhaitez que je règle votre alarme|vous souhaitez que je règle le réveil|vous souhaitez que je règle votre réveil|vous souhaitez que je mette une alarme|vous souhaitez que je mette l'alarme|vous souhaitez que je mette votre alarme|vous souhaitez que je mette le réveil|vous souhaitez que je mette votre réveil|tu veux que je règle une alarme|tu veux que je règle l'alarme|tu veux que je règle votre alarme|tu veux que je règle le réveil|tu veux que je règle votre réveil|tu veux que je mette une alarme|tu veux que je mette l'alarme|tu veux que je mette votre alarme|tu veux que je mette le réveil|tu veux que je mette votre réveil|voulez-vous que je vous réveille à|voulez-vous que je vous réveille demain|souhaitez-vous que je vous réveille à|souhaitez-vous que je vous réveille demain|voudriez-vous que je vous réveille à|voudriez-vous que je vous réveille demain|aimeriez-vous que je vous réveille à|aimeriez-vous que je vous réveille demain|désirez-vous que je vous réveille à|désirez-vous que je vous réveille demain|préférez-vous que je vous réveille à|préférez-vous que je vous réveille demain|faut-il que je vous réveille à|faut-il que je vous réveille demain|vous voulez que je vous réveille à|vous voulez que je vous réveille demain|vous souhaitez que je vous réveille à|vous souhaitez que je vous réveille demain|tu veux que je vous réveille à|tu veux que je vous réveille demain|est-ce que je règle une alarme|est-ce que je règle l'alarme|est-ce que je règle votre alarme|est-ce que je règle le réveil|est-ce que je règle votre réveil|est-ce que je mets une alarme|est-ce que je mets l'alarme|est-ce que je mets votre alarme|est-ce que je mets le réveil|est-ce que je mets votre réveil|est-ce que je vous réveille à|est-ce que je vous réveille demain"
 alarm.not_set: "Je n'ai réglé aucune alarme : demandez-moi une alarme avec son heure."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+alarm.not_set_beside: "Je n'ai réglé aucune alarme."
 alarm.moved: "Alarme déplacée : {when}."
 alarm.already: "Une alarme est déjà réglée pour {when}."
 alarm.ring: "C'est l'heure de votre alarme de {time}."
@@ -164,6 +176,25 @@ list.already: "Il y a déjà {item} sur la liste {list}."
 list.removed: "Retiré de la liste {list} : {item}."
 # Said before emptying a whole list (M3-06): the person answers yes or no.
 list.confirm_clear: "Je vide toute la liste {list} : je confirme ?"
+list.cleared: "J'ai vidé la liste {list}."
+list.no_such_list: "Il n'y a pas de liste {list}."
+list.no_list: "Il n'y a aucune liste pour le moment."
+list.which_list_clear: "Quelle liste dois-je vider ?"
+# Asking to empty a whole list, in the request or the answer (M3-06): with
+# `memory.done_words` ("C'est fait."), a claim when no list was cleared.
+list.clear_words: "vide la liste|videz la liste|vider la liste|vide toute la liste|videz toute la liste|vider toute la liste|vide ma liste|vide notre liste|efface la liste|effacez la liste|effacer la liste|efface toute la liste|supprime la liste|supprimez la liste|supprimer la liste|supprime toute la liste|vide les courses|vide la liste de courses|vide la liste des courses|vide tout de la liste|videz tout de la liste|efface tout de la liste|effacez tout de la liste|supprime tout de la liste|supprimez tout de la liste|enlève tout de la liste|enlevez tout de la liste|retire tout de la liste|retirez tout de la liste|efface tout sur la liste|effacez tout sur la liste|supprime tout sur la liste|supprimez tout sur la liste|enlève tout sur la liste|enlevez tout sur la liste|efface tout ce qu'il y a sur la liste|effacez tout ce qu'il y a sur la liste|supprime tout ce qu'il y a sur la liste|supprimez tout ce qu'il y a sur la liste|enlève tout ce qu'il y a sur la liste|enlevez tout ce qu'il y a sur la liste|retire tout ce qu'il y a sur la liste|retirez tout ce qu'il y a sur la liste|vide tout ce qu'il y a sur la liste|supprime tous les articles de la liste|supprimez tous les articles de la liste|efface tous les articles de la liste|effacez tous les articles de la liste|enlève tous les articles de la liste|enlevez tous les articles de la liste|retire tous les articles de la liste|retirez tous les articles de la liste"
+# Requests that may ask to empty a list, broader than `list.clear_words` ("vide-la",
+# "enlève tout"): only with one of them do `list.clear_claim_words` count as a claim (M3-06).
+list.clear_asked_words: "vide la liste|videz la liste|vider la liste|vide toute la liste|videz toute la liste|vider toute la liste|vide ma liste|vide notre liste|efface la liste|effacez la liste|effacer la liste|efface toute la liste|supprime la liste|supprimez la liste|supprimer la liste|supprime toute la liste|vide les courses|vide la liste de courses|vide la liste des courses|vide la|videz la|vide les|videz les|vide tout|videz tout|vide complètement|videz complètement|enlève tout|enlevez tout|retire tout|retirez tout|efface tout|effacez tout|supprime tout|supprimez tout"
+# Jarvis's question after which the answer names the list to empty (M3-06).
+list.which_list_clear_words: "quelle liste dois je vider|laquelle dois je vider"
+# What the model may claim without having cleared a list (M3-06).
+list.clear_claim_words: "j'ai vidé la liste|j'ai vidé toute la liste|j'ai vidé votre liste|j'ai vidé ta liste|la liste est vidée|la liste a été vidée|la liste a bien été vidée|liste vidée|j'ai effacé la liste|j'ai effacé toute la liste|la liste a été effacée|la liste est effacée|j'ai supprimé la liste|j'ai supprimé toute la liste|la liste a été supprimée|la liste est supprimée|a été vidée|a bien été vidée|a été entièrement vidée|je l'ai vidée|elle est vidée|c'est vidé|est maintenant vide|est désormais vide|est vide maintenant|j'ai tout enlevé|j'ai tout retiré|j'ai tout effacé|j'ai tout supprimé|ont été supprimés|ont été retirés|ont été effacés|ont tous été retirés|ont tous été supprimés|j'ai retiré tous les articles|j'ai supprimé tous les articles|j'ai retiré tous les éléments|j'ai supprimé tous les éléments|c'est parti pour vider la liste|c'est parti pour effacer la liste|c'est parti pour supprimer la liste|c'est parti pour vider ta liste|c'est parti pour vider votre liste|c'est parti pour effacer ta liste|c'est parti pour effacer votre liste|c'est parti pour supprimer ta liste|c'est parti pour supprimer votre liste|c'est parti pour vider les courses"
+# A question about the state, "Elle est vide, la liste ?": not a request to empty it.
+list.empty_state_words: "est vide la liste de courses|est vide la liste des courses|est vide la liste des tâches|est vide la liste|est vide la|est bien vide la liste|sont vides la|est vide les|est toute vide la|est vraiment vide la|est bien vide la"
+list.not_cleared: "Je n'ai vidé aucune liste : redemandez-le-moi, et je vous demanderai de confirmer."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+list.not_cleared_beside: "Je n'ai vidé aucune liste."
 list.not_found: "Je ne trouve pas {item} sur la liste {list}."
 list.not_found_anywhere: "Je ne trouve {item} sur aucune liste."
 list.which: "Sur la liste {list}, il y a {choices}. Lequel dois-je retirer ?"
@@ -250,8 +281,10 @@ speaker.not_recognised: "Je n'ai pas reconnu votre voix : je ne peux pas faire �
 memory.claim_words: "je m'en souviendrai|je m'en rappellerai|je vais m'en souvenir|je le retiendrai|je la retiendrai|je retiendrai|je retiens|je l'ai retenu|je l'ai retenue|c'est noté|bien noté|noté|je note|je le note|j'ai noté|je l'ai noté|je prends note|c'est enregistré|je l'ai enregistré|je garde ça en mémoire|je le garde en mémoire|je vais le noter|je vais le retenir|je l'ai enregistrée|je les ai enregistrés|je les ai enregistrées|je l'ai notée|je les ai notés|je les ai notées|je l'ai mémorisé|je l'ai mémorisée|c'est mémorisé"
 # Quand le modèle a prétendu retenir sans qu'aucun fait n'ait été enregistré.
 memory.not_saved: "Je ne l'ai pas enregistré : pour que je m'en souvienne, demandez-moi de le retenir."
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+memory.not_saved_beside: "Je n'ai rien retenu en mémoire."
 # Phrases du modèle qui prétendent avoir oublié (P-06) : sans fait effacé dans le tour, elles ne sont pas dites.
-memory.forget_claim_words: "je vais oublier|je vais l'oublier|je l'oublie|je vais effacer|je vais l'effacer|je vais supprimer|j'ai oublié|je l'ai oublié|je l'ai oubliée|c'est oublié|c'est effacé|je l'ai effacé|je l'ai effacée|j'ai effacé|c'est supprimé|je l'ai supprimé|je l'ai supprimée|j'ai supprimé"
+memory.forget_claim_words: "je vais oublier|je vais l'oublier|je l'oublie|je vais effacer|je vais l'effacer|je vais supprimer|j'ai oublié|je l'ai oublié|je l'ai oubliée|c'est oublié|c'est effacé|je l'ai effacé|je l'ai effacée|j'ai effacé|c'est supprimé|je l'ai supprimé|je l'ai supprimée|j'ai supprimé|j'ai tout effacé|j'ai tout supprimé|j'ai tout oublié|je viens de tout effacer"
 # Après une phrase qui parle de retenir ou d'oublier, ces phrases prétendent l'avoir fait.
 memory.done_words: "c'est fait|c'est chose faite|voilà qui est fait|voilà c'est fait"
 # Après une demande de retenir, ces tournures prétendent l'avoir fait (« Les informations ont été enregistrées. »).
@@ -260,6 +293,8 @@ memory.remember_done_words: "a été enregistré|a été enregistrée|ont été 
 memory.forget_done_words: "est oublié|est oubliée|sont oubliés|sont oubliées|a été oublié|a été oubliée|ont été oubliés|est effacé|est effacée|sont effacés|a été effacé|a été effacée|ont été effacés|est supprimé|est supprimée|a été supprimé|a été supprimée"
 # Quand le modèle a prétendu oublier sans qu'aucun fait n'ait été effacé.
 memory.not_forgotten: "Je n'ai rien effacé : je n'ai pas reconnu le fait à oublier. Pouvez-vous le redire plus précisément ?"
+# Said after the results of the calls that did act, for a claim whose own action did not run (M3-06).
+memory.not_forgotten_beside: "Je n'ai rien effacé de ma mémoire."
 # Mots ignorés pour retrouver un fait, séparés par des espaces (accents et majuscules ignorés).
 memory.stop_words: >-
   le la les un une des du de et ou au aux en dans sur sous pour par avec sans chez ce cet
