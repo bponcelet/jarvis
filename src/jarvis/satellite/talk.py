@@ -66,6 +66,7 @@ from jarvis.services.orchestrator.turn_log import (
     TurnRecord,
     utc_now,
 )
+from jarvis.services.tool_hub.control import HALT
 from jarvis.services.tool_hub.plugin import PluginEvent, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import Identity, Outcome, named
@@ -353,7 +354,10 @@ class Talk:
     def listening(self) -> None:
         """The key is pressed: silence everything, answer or ring, while the person speaks."""
         self._listening = True
-        self._listening_since = time.monotonic()  # before the barge-in below
+        if self._listening_since is None:  # the earliest since the last turn was heard
+            # A press without a word, or the listening "Oui ?" opens, comes after the
+            # barge-in that cut a call: the halt must still report that call.
+            self._listening_since = time.monotonic()  # before the barge-in below
         if self._expiry is not None:  # the answer may be this: its turn decides
             self._expiry.cancel()
             self._expiry = None
@@ -397,7 +401,11 @@ class Talk:
             if self._identify is None
             else asyncio.ensure_future(self._identify(recording.audio))
         )
-        self._reply = asyncio.ensure_future(self._answer(recording, session, after_pardon, speaker))
+        # Since when listening went on: the calls a barge-in cut since are the halt's.
+        cut_since = self._listening_since  # dropped once this turn is heard (`_answer`)
+        self._reply = asyncio.ensure_future(
+            self._answer(recording, session, after_pardon, speaker, cut_since=cut_since)
+        )
         if speaker is not None:
             self._reply.add_done_callback(lambda _: speaker.cancel())
         self._reply.add_done_callback(self._record)
@@ -467,9 +475,12 @@ class Talk:
         session: TranscriptionSession,
         after_pardon: bool = False,
         speaker: asyncio.Future[Identity] | None = None,
+        *,
+        cut_since: float | None = None,
     ) -> TurnTimings | None:
         """`after_pardon`: heard in the follow-up window a "Pardon" opened. `speaker`:
-        who spoke, being worked out; "stop" never waits for it."""
+        who spoke, being worked out; "stop" never waits for it. `cut_since` (monotonic):
+        when listening began, for "arrête tout"."""
         released = recording.ended_monotonic
 
         def since_release() -> float:
@@ -489,6 +500,8 @@ class Talk:
             return None
         question, lang = transcript.text, transcript.lang
         self._print(f"you: {question}")
+        if self._listening_since == cut_since:  # a later press keeps its own (review of 3b)
+            self._listening_since = None  # heard: the next halt reports what is cut after
         # Whatever this turn turns out to be, the exchange before it is no longer the last.
         heard_at, self._heard_at = self._heard_at, float("-inf")
         # Asked once per request: any turn after the question ends it, answer or not.
@@ -516,7 +529,9 @@ class Talk:
         # "Arrête tout" first: obeyed when unsure, never waiting for the speaker (M3-07).
         if is_stop_all(question, lang, self._name):
             waiting = pending or (asked.pending if asked is not None else None)
-            return await self._halt(heard, timings, since_release, lang, waiting)
+            return await self._halt(
+                heard, timings, since_release, lang, waiting, cut_since=cut_since, speaker=speaker
+            )
         # "Coupe le réveil" stops a ring; with nothing ringing, it is a request (M2-06).
         # "C'est noté" answers a reminder told since the last turn; else a remark (M2-07).
         if (
@@ -805,38 +820,45 @@ class Talk:
         since_release: Callable[[], float],
         lang: str,
         waiting: _Pending | None,
+        *,
+        cut_since: float | None,
+        speaker: asyncio.Future[Identity] | None,
     ) -> TurnTimings:
-        """ "Arrête tout" (M3-07): the speech is already cut; the rings are silenced and
-        stopped, then Jarvis's own "stop everything" halts and pauses, through `policy`.
-        Its sentences are said one by one, and no follow-up window opens (it never
-        sets `_played_all`): it means silence. A yes awaited is dropped (the halt denied
-        its call)."""
+        """ "Arrête tout" (M3-07): the speech is already cut; the rings are silenced, then
+        Jarvis's own "stop everything" halts and pauses, through `policy`, and only then
+        are the ringing plugins told to stop. Its sentences are said one by one, and no
+        follow-up window opens (it never sets `_played_all`): it means silence. A yes
+        awaited is dropped (the halt denied its call)."""
         self._print("(stop everything)")
+        if speaker is not None:
+            speaker.cancel()  # anyone may stop Jarvis: who spoke is not needed
         if waiting is not None:
             self._lapse(waiting, "confirm.not_done")
-        failed = await self._stop(lang, quiet=True)  # "J'arrête tout" says they stopped
+        ringing = await self._silence_rings()
         registry = self._registry
-        outcome = (
-            None
-            if registry is None
-            else await registry.stop_everything(
-                conversation_id=self._conversation_id,
-                lang=lang,
-                cut_since=self._listening_since,
-            )
-        )
+        outcome: ToolOutcome | None = None
+        try:
+            if registry is not None:
+                # Before the rings' stop calls (up to 4 s with a slow plugin, and not
+                # shielded): nothing holds the halt; started after it, they are not cut.
+                outcome = await registry.stop_everything(
+                    conversation_id=self._conversation_id, lang=lang, cut_since=cut_since
+                )
+            failed = await self._stop_rings(ringing, lang, quiet=True)  # "J'arrête tout"
+        except asyncio.CancelledError:
+            # A second "Jarvis": the halt goes on (shielded); the turn says what it knows.
+            halting = registry is not None
+            self._log_halt(heard, outcome, "", halting=halting, interrupted=True)
+            raise
         if outcome is None:  # not built in: a registry without the household's pause
             text = t("halt.unavailable", lang)
         else:
             text = outcome.speech or t(f"tool.{outcome.status}", lang)
         timings.first_sentence = since_release()  # its words are known: no model to wait for
-        # A ring that would not stop: said after, in the language `_stop` gives it.
+        # A ring that would not stop: said after, in the language `_stop_rings` gives it.
         sentences = [*((part, lang) for part in _SENTENCE_END.split(text)), *failed.items()]
-        fast_intent = None if outcome is None else "control.halt"
         answer = " ".join(sentence for sentence, _ in sentences)
-        self._log(
-            heard.model_copy(update={"kind": "halt", "answer": answer, "fast_intent": fast_intent})
-        )
+        self._log_halt(heard, outcome, answer, halting=outcome is not None, interrupted=False)
         self._print(f"jarvis: {answer}")
 
         async def sentences_aloud() -> AsyncIterator[AudioChunk]:
@@ -854,13 +876,48 @@ class Talk:
         self._print(timings.line())
         return timings
 
-    async def _stop(self, lang: str, *, quiet: bool = False) -> dict[str, str]:
+    def _log_halt(
+        self,
+        heard: TurnRecord,
+        outcome: ToolOutcome | None,
+        answer: str,
+        *,
+        halting: bool,
+        interrupted: bool,
+    ) -> None:
+        """The halt's turn line, with its call's status when it has one."""
+        tools = (
+            ()
+            if outcome is None
+            else (
+                ToolCallRecord(
+                    name=HALT,
+                    arguments={"what": "everything"},
+                    status=str(outcome.status),
+                    summary=outcome.summary,
+                    data=dict(outcome.data),
+                ),
+            )
+        )
+        update = {
+            "kind": "halt",
+            "answer": answer,
+            "fast_intent": HALT if halting else None,
+            "tools": tools,
+            "interrupted": interrupted,
+        }
+        self._log(heard.model_copy(update=update))
+
+    async def _stop(self, lang: str) -> dict[str, str]:
         """ "Stop" without the model (ADR 0018): the speech is already cut and the local
         ring silenced; each ringing plugin's stop tool runs through `policy`.
 
-        Returns what to say, with its language. `quiet` ("arrête tout"): only failures."""
-        if not quiet:
-            self._print("(stop)")
+        Returns what to say, with its language."""
+        self._print("(stop)")
+        return await self._stop_rings(await self._silence_rings(), lang)
+
+    async def _silence_rings(self) -> dict[str, set[str]]:
+        """Silence what rings, here and at once; returns the rings to stop, by plugin."""
         ringing: dict[str, set[str]] = {}
         for ring_id, ring in self._rings.items():
             # Older rings stopped at their timeout; a reminder waits for its "merci".
@@ -880,6 +937,13 @@ class Talk:
         self._stopped.update(stopped)
         self._drop_notes(stopped)
         await self._silence(keep=waiting)
+        return ringing
+
+    async def _stop_rings(
+        self, ringing: dict[str, set[str]], lang: str, *, quiet: bool = False
+    ) -> dict[str, str]:
+        """Each ringing plugin's stop tool, through `policy`; returns what to say, with its
+        language. `quiet` ("arrête tout"): only failures."""
         registry = self._registry
         if registry is None or not ringing:
             return {}

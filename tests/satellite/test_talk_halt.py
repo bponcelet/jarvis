@@ -10,15 +10,17 @@ import time
 from pathlib import Path
 from typing import Any
 
+from jarvis.backends.fake import FakeLLM
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.plugin import PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
+from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
-from tests.services.tool_hub.test_control import Keeper
+from tests.services.tool_hub.test_control import Home, Keeper
 
 from .test_talk import (
     FAST_RINGS,
@@ -26,11 +28,12 @@ from .test_talk import (
     FakeVoiceActivityDetector,
     Harness,
     event,
+    logged,
     said,
     say,
     timer_call,
 )
-from .test_talk_confirm import CAMILLE, confirming
+from .test_talk_confirm import CAMILLE, SHORT, confirming
 
 
 def sentences(*keys: str) -> list[str]:
@@ -185,3 +188,138 @@ async def test_a_ring_it_cannot_stop_is_said_after_the_halt_in_the_speaker_s_lan
     await harness.quit()
     said_after = harness.synthesizer.spoken[-(len(HALTED) + 1) :]
     assert said_after == [*((text, "fr") for text in HALTED), (t("tool.failed", "fr"), "fr")]
+
+
+async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(tmp_path: Path) -> None:
+    # Review of PR 3b: the rings' stop calls (up to 4 s, not shielded) come after the
+    # halt; a press while they hang cuts the turn, which is still logged.
+    keeper = Keeper()
+    harness = Harness(tools=halting(keeper), turn_log=TurnLog(tmp_path / "turns.jsonl"))
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+    stopping, released = asyncio.Event(), asyncio.Event()
+
+    async def stuck(*args: Any, **kwargs: Any) -> ToolOutcome:
+        stopping.set()
+        await released.wait()
+        return ToolOutcome(ToolStatus.DONE, "stopped")
+
+    harness.registry.stop = stuck  # type: ignore[method-assign]
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    for _ in range(300):
+        await harness.play(1, sleep=0.005)
+        if stopping.is_set():
+            break
+    assert stopping.is_set() and keeper.steps == ["hold", "pause"]  # halted first
+    harness.keys.press()  # nothing heard yet: pressed again, released at once
+    await asyncio.sleep(0)
+    harness.keys.release()
+    await harness.play(30, sleep=0.01)
+    await harness.quit()
+    (line,) = [line for line in logged(tmp_path / "turns.jsonl") if line["kind"] == "halt"]
+    assert line["interrupted"] and line["fast_intent"] == "control.halt"
+    assert [(call["name"], call["status"]) for call in line["tools"]] == [("control.halt", "done")]
+
+
+async def test_it_never_waits_for_who_is_speaking(tmp_path: Path) -> None:
+    keeper = Keeper()
+    steps_when_cancelled: list[list[str]] = []
+
+    async def never(audio: Any) -> Any:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:  # not needed: its work stops before the halt's
+            steps_when_cancelled.append(list(keeper.steps))
+            raise
+
+    harness = Harness(
+        heard="Arrête tout.",
+        tools=halting(keeper),
+        identify=never,
+        turn_log=TurnLog(tmp_path / "turns.jsonl"),
+    )
+    await harness.ask()
+    await harness.play(60)
+    await harness.quit()
+    assert spoken(harness) == HALTED and steps_when_cancelled == [[]]
+    (line,) = logged(tmp_path / "turns.jsonl")
+    assert line.get("speaker_wait_ms") is None and line.get("profile_id") is None
+
+
+async def test_a_yes_awaited_after_who_is_speaking_is_dropped_too() -> None:
+    # "Qui me parle ?" after a short yes: "arrête tout" drops the call it waits for.
+    harness, cleared = await confirming(
+        CAMILLE, SHORT, CAMILLE, CAMILLE, answers=("Oui.", "Arrête tout.", "Oui.")
+    )
+    assert cleared == [] and len(harness.llm.requests) == 1
+    assert said(harness).endswith(t("confirm.not_done", "fr"))
+
+
+CUT = sentences("halt.done", "tool.interrupted", "halt.paused")
+
+
+def filling(home: Home) -> Harness:
+    """The model starts filling the list, which never ends (until it is cut)."""
+    fill = ToolCallRequest(id="f1", name="pantry_fill", arguments={"list": "courses"})
+    llm = FakeLLM("C'est fait.", tool_calls=[fill])
+    return Harness(llm=llm, heard="Remplis la liste.", tools=lambda: home.tools)
+
+
+async def started(harness: Harness, home: Home) -> None:
+    await harness.ask()
+    for _ in range(300):
+        await harness.play(1, sleep=0.002)
+        if home.started.is_set():
+            return
+    raise AssertionError("the call did not start")
+
+
+async def test_a_call_the_press_cut_is_said_unknown() -> None:
+    home = Home(Keeper())
+    harness = filling(home)
+    await started(harness, home)
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()  # the press cuts the call before the words come
+    await harness.play(100)
+    await harness.quit()
+    assert spoken(harness)[-len(CUT) :] == CUT
+
+
+async def test_a_call_cut_by_an_earlier_press_without_words_is_said_unknown_too() -> None:
+    # Review of PR 3b: a press released at once (or the "Oui ?" the name alone opens)
+    # cut the call; the press with the words, later, must not hide it.
+    home = Home(Keeper())
+    harness = filling(home)
+    await started(harness, home)
+    harness.keys.press()
+    await asyncio.sleep(0)
+    harness.keys.release()  # at once: abandoned, but the call is cut
+    await harness.play(30, sleep=0.002)
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    assert spoken(harness)[-len(CUT) :] == CUT
+
+
+async def test_a_call_cut_before_the_last_request_heard_is_not_reported() -> None:
+    # The request heard after the cut began a new utterance: a later halt reports only
+    # what is cut after it.
+    home = Home(Keeper())
+    harness = filling(home)
+    await started(harness, home)
+    assert isinstance(harness.llm, FakeLLM)
+    harness.llm.tool_calls = ()
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()  # cuts the call, and is answered
+    await harness.play(300)
+    await asyncio.sleep(0.05)  # past a tick of the monotonic clock (15.6 ms on Windows)
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    assert spoken(harness)[-len(HALTED) :] == HALTED
+    assert t("tool.interrupted", "fr") not in spoken(harness)

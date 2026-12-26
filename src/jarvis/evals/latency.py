@@ -19,6 +19,7 @@ rule 4). Messages here are for the operator (English).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import math
@@ -42,6 +43,7 @@ from jarvis.satellite.talk import Talk
 from jarvis.services.fast_intents.stop import is_stop, is_stop_all
 from jarvis.services.household.store import Household
 from jarvis.services.memory.personality import system_prompt
+from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.control import HALT
 from jarvis.services.tool_hub.plugin import ToolOutcome
@@ -191,7 +193,34 @@ class Suite:
         return resample(AudioChunk(samples.astype(np.float32), rate), CAPTURE_SAMPLE_RATE)
 
     async def replay(self, request: Request, audio: AudioChunk) -> Measure:
-        memory = self.plugins.memory()  # the memory plugin's file, as in `jarvis talk`
+        with contextlib.ExitStack() as owned:  # closed whatever fails, in reverse order
+            # "Stop everything" writes the pause (M3-07): in a household of the request's
+            # own, so that the next request is not paused.
+            folder = owned.enter_context(
+                tempfile.TemporaryDirectory(prefix="jarvis-latency-", ignore_cleanup_errors=True)
+            )
+            household, _ = Household.open(f"sqlite:///{Path(folder, 'household.db').as_posix()}")
+            owned.callback(household.close)
+            memory = self.plugins.memory()  # the memory plugin's file, as in `jarvis talk`
+            owned.callback(memory.close)
+            conversation, talk, session, calls = await self._turn(request, audio, memory, household)
+        measure = Measure(request.kind, request.input, session.text, conversation.last_answer())
+        measure.tools = calls
+        if request.kind == "fast":
+            measure.group = fast_group(request, self.config.assistant_name)
+        if talk.timings:
+            (timings,) = talk.timings
+            measure.transcript_ms = timings.transcript
+            measure.first_token_ms = timings.first_token
+            measure.first_sentence_ms = timings.first_sentence
+            measure.first_audio_ms = timings.first_audio
+        return measure
+
+    async def _turn(
+        self, request: Request, audio: AudioChunk, memory: FactStore, household: Household
+    ) -> tuple[Conversation, Talk, _Heard, list[tuple[str, float]]]:
+        """One request through the voice loop: its conversation, its loop, what was heard
+        and its calls."""
         for fact in request.memory:
             memory.add(fact, request.lang)
         # Written once the registry says what Jarvis can do; history as `jarvis talk` keeps it.
@@ -209,10 +238,6 @@ class Suite:
             timezone=self.config.household.timezone,  # as `jarvis talk` (M1-12)
         )
         await self.plugins.open()
-        # "Stop everything" writes the pause (M3-07): in a household of the request's own,
-        # so that the next request is not paused.
-        folder = tempfile.TemporaryDirectory(prefix="jarvis-latency-")
-        household, _ = Household.open(f"sqlite:///{Path(folder.name, 'household.db').as_posix()}")
         talk.registry = self.plugins.registry(
             fixed_world(),
             timers=None,  # the timers plugin's own (M2-03)
@@ -222,16 +247,16 @@ class Suite:
             pause=household,
         )
         calls: list[tuple[str, float]] = []
-        conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
-            self.core,
-            self.config.assistant_name,
-            request.lang,
-            capabilities=talk.registry.capabilities(None, request.lang),
-        )
+        session = _Heard(self.transcriber.open_session([request.lang]))
         try:
+            conversation.system = system_prompt(  # as `jarvis talk` (M1-15)
+                self.core,
+                self.config.assistant_name,
+                request.lang,
+                capabilities=talk.registry.capabilities(None, request.lang),
+            )
             await self.plugins.fill_lists(talk.registry, request.lists, request.lang)
             calls = _time_calls(talk.registry)  # the turn's calls, not the suite's own
-            session = _Heard(self.transcriber.open_session([request.lang]))
             recording = await self._say(audio, session)
             talk.answer(recording, session)
             await talk.wait()
@@ -241,20 +266,7 @@ class Suite:
                 vars(talk.registry).pop("run", None)  # the reset is not the turn's
                 await self.plugins.reset(talk.registry)
                 await talk.registry.aclose()
-            memory.close()
-            household.close()
-            folder.cleanup()
-        measure = Measure(request.kind, request.input, session.text, conversation.last_answer())
-        measure.tools = calls
-        if request.kind == "fast":
-            measure.group = fast_group(request, self.config.assistant_name)
-        if talk.timings:
-            (timings,) = talk.timings
-            measure.transcript_ms = timings.transcript
-            measure.first_token_ms = timings.first_token
-            measure.first_sentence_ms = timings.first_sentence
-            measure.first_audio_ms = timings.first_audio
-        return measure
+        return conversation, talk, session, calls
 
     async def _say(self, audio: AudioChunk, session: _Heard) -> Recording:
         """Feed the audio at the pace of speech; returns it as a released recording."""

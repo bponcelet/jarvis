@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -409,3 +411,21 @@ def test_save_writes_the_results_and_one_summary_line(tmp_path: Path) -> None:
     assert "\r" not in summary and summary.count("| 2026-12-08T09:30 | gemma4:26b |") == 2
     assert "| 1500 / 1500 |" in summary  # question first audio: median / p90
     assert "| 104 W P0, limit 95 W |" in summary
+
+
+async def test_a_request_that_fails_leaves_no_household_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of M3-07 PR 3b: the request's household is closed and removed whatever fails
+    # (on Windows, a file still open could not be removed).
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    tested = suite(["Arrête tout."], Sleeps())
+
+    def broken(*args: Any, **kwargs: Any) -> ToolRegistry:
+        raise RuntimeError("a plugin would not load")
+
+    monkeypatch.setattr(tested.plugins, "registry", broken)
+    request = Request(kind="fast", input="On arrête tout.")
+    with pytest.raises(RuntimeError, match="would not load"):
+        await tested.replay(request, await tested.speak(request))
+    assert list(tmp_path.iterdir()) == []
