@@ -271,6 +271,8 @@ class Talk:
         # When listening last started (monotonic, the registry's clock): its barge-in cut
         # the call in progress before "arrête tout" was heard (M3-07).
         self._listening_since: float | None = None
+        # The rings' stop calls after "arrête tout": kept to their end (M3-07).
+        self._stopping: set[asyncio.Future[dict[str, str]]] = set()
         self._played_all = False  # the last reply was heard to the end
         # Called when a reply was heard to the end: the follow-up window opens (M1-09).
         self.on_finished: Callable[[], None] | None = None
@@ -334,6 +336,9 @@ class Talk:
         self._closed = True
         self._expire()
         await self._silence()
+        for stopping in list(self._stopping):  # Jarvis is stopping: its plugins too
+            stopping.cancel()
+        await asyncio.gather(*self._stopping, return_exceptions=True)
 
     async def _silence(self, keep: Collection[str] = ()) -> None:
         tasks = [task for ring_id, task in self._playing.items() if ring_id not in keep]
@@ -572,6 +577,8 @@ class Talk:
             # trial note, which are safe to obey.
             self._print(f"(unsure: confidence {transcript.confidence:.2f})")
             reply = t("stt.unsure", lang)
+            if self._listening_since is None:  # asked again, not heard (review of M3-07 3b):
+                self._listening_since = cut_since  # a call cut before stays the halt's to say
             self._log(heard.model_copy(update={"kind": "unsure", "answer": reply}))
             self._print(f"jarvis: {reply}")
             played = await self._say(reply, lang)
@@ -826,43 +833,44 @@ class Talk:
     ) -> TurnTimings:
         """ "Arrête tout" (M3-07): the speech is already cut; the rings are silenced, then
         Jarvis's own "stop everything" halts and pauses, through `policy`, and only then
-        are the ringing plugins told to stop. Its sentences are said one by one, and no
-        follow-up window opens (it never sets `_played_all`): it means silence. A yes
-        awaited is dropped (the halt denied its call)."""
+        are the ringing plugins told to stop, while its sentences are said one by one; a
+        ring that would not stop is said after them. No follow-up window opens (it never
+        sets `_played_all`): it means silence. A yes awaited is dropped (the halt denied
+        its call). A second "Jarvis" cuts the words, never the halt or the rings' stop."""
         self._print("(stop everything)")
         if speaker is not None:
             speaker.cancel()  # anyone may stop Jarvis: who spoke is not needed
         if waiting is not None:
             self._lapse(waiting, "confirm.not_done")
-        ringing = await self._silence_rings()
         registry = self._registry
         outcome: ToolOutcome | None = None
+        halting = False
         try:
+            ringing = await self._silence_rings()
             if registry is not None:
-                # Before the rings' stop calls (up to 4 s with a slow plugin, and not
-                # shielded): nothing holds the halt; started after it, they are not cut.
+                halting = True  # shielded: once called, it completes
                 outcome = await registry.stop_everything(
                     conversation_id=self._conversation_id, lang=lang, cut_since=cut_since
                 )
-            failed = await self._stop_rings(ringing, lang, quiet=True)  # "J'arrête tout"
+                halting = outcome is not None  # None: not built in (no household pause)
         except asyncio.CancelledError:
-            # A second "Jarvis": the halt goes on (shielded); the turn says what it knows.
-            halting = registry is not None
             self._log_halt(heard, outcome, "", halting=halting, interrupted=True)
             raise
-        if outcome is None:  # not built in: a registry without the household's pause
+        # After the halt, which then never waits for them (up to 4 s with a slow plugin),
+        # and so not cut by it; kept to the end, whatever happens to this turn.
+        stopping = asyncio.ensure_future(self._stop_rings(ringing, lang, quiet=True))
+        self._stopping.add(stopping)
+        stopping.add_done_callback(self._stopping.discard)
+        if outcome is None:
             text = t("halt.unavailable", lang)
         else:
             text = outcome.speech or t(f"tool.{outcome.status}", lang)
         timings.first_sentence = since_release()  # its words are known: no model to wait for
-        # A ring that would not stop: said after, in the language `_stop_rings` gives it.
-        sentences = [*((part, lang) for part in _SENTENCE_END.split(text)), *failed.items()]
-        answer = " ".join(sentence for sentence, _ in sentences)
-        self._log_halt(heard, outcome, answer, halting=outcome is not None, interrupted=False)
-        self._print(f"jarvis: {answer}")
+        self._print(f"jarvis: {text}")
+        said = [text]
 
         async def sentences_aloud() -> AsyncIterator[AudioChunk]:
-            for sentence, its_lang in sentences:
+            async def aloud(sentence: str, its_lang: str) -> AsyncIterator[AudioChunk]:
                 audio = self._synthesize(sentence, its_lang)
                 async with _closing(audio):
                     async for chunk in audio:
@@ -870,9 +878,26 @@ class Talk:
                             timings.first_audio = since_release()
                         yield chunk
 
-        with contextlib.suppress(EngineUnavailableError):
-            async with self._speaking:
-                await self._speaker.play(sentences_aloud())
+            for sentence in _SENTENCE_END.split(text):
+                async for chunk in aloud(sentence, lang):
+                    yield chunk
+            # A ring that would not stop: said after, in the language given.
+            failed = await asyncio.shield(stopping)
+            for failure, failure_lang in failed.items():
+                self._print(f"        {failure}")
+                said.append(failure)
+                async for chunk in aloud(failure, failure_lang):
+                    yield chunk
+
+        interrupted = False  # speech that fails is not cut: the halt was still done
+        try:
+            with contextlib.suppress(EngineUnavailableError):
+                async with self._speaking:
+                    interrupted = not await self._speaker.play(sentences_aloud())
+        except asyncio.CancelledError:
+            self._log_halt(heard, outcome, " ".join(said), halting=halting, interrupted=True)
+            raise
+        self._log_halt(heard, outcome, " ".join(said), halting=halting, interrupted=interrupted)
         self._print(timings.line())
         return timings
 

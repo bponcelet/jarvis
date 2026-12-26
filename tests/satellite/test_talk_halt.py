@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from jarvis.backends.fake import FakeLLM
+from jarvis.backends.fake import FakeLLM, FakeSynthesizer
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
@@ -104,12 +104,30 @@ async def test_a_pause_it_cannot_write_is_said() -> None:
     assert spoken(harness) == sentences("halt.done", "halt.not_saved")
 
 
-async def test_without_the_control_tool_it_says_it_cannot() -> None:
-    harness = Harness(heard="Arrête tout.", tools=True)  # no household pause given
+async def test_without_the_control_tool_it_says_it_cannot(tmp_path: Path) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    harness = Harness(heard="Arrête tout.", tools=True, turn_log=turns)  # no household pause
     await harness.ask()
     await harness.play(60)
     await harness.quit()
     assert spoken(harness) == [t("halt.unavailable", "fr")] and harness.llm.requests == []
+    (line,) = logged(tmp_path / "turns.jsonl")
+    assert line["kind"] == "halt" and line["fast_intent"] is None and line["tools"] == []
+
+
+async def test_a_halt_it_cannot_say_is_logged_whole(tmp_path: Path) -> None:
+    keeper = Keeper()
+    harness = Harness(
+        heard="Arrête tout.",
+        tools=halting(keeper),
+        synthesizer=FakeSynthesizer(available=False),
+        turn_log=TurnLog(tmp_path / "turns.jsonl"),
+    )
+    await harness.ask()
+    await harness.play(60)
+    await harness.quit()
+    (line,) = logged(tmp_path / "turns.jsonl")
+    assert keeper.steps == ["hold", "pause"] and not line["interrupted"]
 
 
 async def test_it_is_in_the_turn_log_as_a_halt(tmp_path: Path) -> None:
@@ -200,10 +218,15 @@ async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(tmp_pat
     await harness.registry.on_event("time_and_timers", event())
     await harness.play(100, sleep=0.002)
     stopping, released = asyncio.Event(), asyncio.Event()
+    cut: list[bool] = []
 
     async def stuck(*args: Any, **kwargs: Any) -> ToolOutcome:
         stopping.set()
-        await released.wait()
+        try:
+            await released.wait()
+        except asyncio.CancelledError:
+            cut.append(True)
+            raise
         return ToolOutcome(ToolStatus.DONE, "stopped")
 
     harness.registry.stop = stuck  # type: ignore[method-assign]
@@ -214,11 +237,19 @@ async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(tmp_pat
         if stopping.is_set():
             break
     assert stopping.is_set() and keeper.steps == ["hold", "pause"]  # halted first
-    harness.keys.press()  # nothing heard yet: pressed again, released at once
+    for _ in range(300):  # its words do not wait for the rings' stop either
+        await harness.play(1, sleep=0.005)
+        if spoken(harness)[-len(HALTED) :] == HALTED:
+            break
+    assert spoken(harness)[-len(HALTED) :] == HALTED and not released.is_set()
+    await harness.play(100, sleep=0.005)  # the last one played: it waits for the rings
+    harness.keys.press()  # pressed again while it waits to say a failure: cuts the turn
     await asyncio.sleep(0)
     harness.keys.release()
     await harness.play(30, sleep=0.01)
+    assert cut == []  # the rings' stop goes on: it is not the words
     await harness.quit()
+    assert cut == [True]  # Jarvis stopping stops its plugins' calls too
     (line,) = [line for line in logged(tmp_path / "turns.jsonl") if line["kind"] == "halt"]
     assert line["interrupted"] and line["fast_intent"] == "control.halt"
     assert [(call["name"], call["status"]) for call in line["tools"]] == [("control.halt", "done")]
@@ -254,6 +285,7 @@ async def test_a_yes_awaited_after_who_is_speaking_is_dropped_too() -> None:
     harness, cleared = await confirming(
         CAMILLE, SHORT, CAMILLE, CAMILLE, answers=("Oui.", "Arrête tout.", "Oui.")
     )
+    assert t("speaker.who", "fr") in said(harness)  # the yes waited behind the question
     assert cleared == [] and len(harness.llm.requests) == 1
     assert said(harness).endswith(t("confirm.not_done", "fr"))
 
@@ -323,3 +355,27 @@ async def test_a_call_cut_before_the_last_request_heard_is_not_reported() -> Non
     await harness.quit()
     assert spoken(harness)[-len(HALTED) :] == HALTED
     assert t("tool.interrupted", "fr") not in spoken(harness)
+
+
+async def test_a_call_cut_before_a_pardon_is_said_unknown() -> None:
+    # Second review of PR 3b: "Pardon ?" is no turn heard; the halt said in its window
+    # still reports the call the first press cut.
+    home = Home(Keeper())
+    fill = ToolCallRequest(id="f1", name="pantry_fill", arguments={"list": "courses"})
+    harness = Harness(
+        llm=FakeLLM("C'est fait.", tool_calls=[fill]),
+        heard="Remplis la liste.",
+        tools=lambda: home.tools,
+        min_confidence=0.6,
+    )
+    await started(harness, home)
+    harness.transcriber.text, harness.transcriber.confidence = "Ah, tête tout.", 0.3
+    await harness.ask()  # cuts the call; not understood: "Pardon ?"
+    await harness.play(100)
+    await asyncio.sleep(0.05)  # past a tick of the monotonic clock (15.6 ms on Windows)
+    harness.transcriber.text, harness.transcriber.confidence = "Arrête tout.", 1.0
+    await harness.ask()
+    await harness.play(100)
+    await harness.quit()
+    assert t("stt.unsure", "fr") in spoken(harness)
+    assert spoken(harness)[-len(CUT) :] == CUT
