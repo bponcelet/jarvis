@@ -281,6 +281,19 @@ async def test_items_without_author_are_exported_but_stay_the_household_s(
     assert await lists.items() == ["lait"]
 
 
+async def test_an_item_two_members_asked_for_is_the_household_s(lists: Lists) -> None:
+    # Fourth review of PR 87: the second member hears "already on the list" and nothing
+    # is stored for them; erasing the first would take their item too.
+    await lists.add("lait", profile_id="p_parent")
+    await lists.add("lait", profile_id="p_parent")  # the same member: still theirs
+    await lists.add("lait")  # an unrecognised voice: still theirs
+    exported = await lists.tools["list.export"]({"profile_id": "p_parent"}, context())
+    assert [entry["added_by"] for entry in exported.data["items"]] == ["p_parent"]
+    await lists.add("du lait", profile_id="p_teen")
+    erased = await lists.tools["list.erase"]({"profile_id": "p_parent"}, context())
+    assert erased.data == {"erased": 0} and await lists.items() == ["lait"]
+
+
 @pytest.mark.parametrize(
     "arguments",
     [{"list": "courses"}, {"list": "courses", "item": ""}, {"list": "", "item": "lait"},

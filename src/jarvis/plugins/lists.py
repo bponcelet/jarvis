@@ -98,6 +98,11 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
         entries = store.entries(named.id)
         same = [entry for entry in entries if entry.key == key(text)]
         if same:
+            author = same[0].added_by
+            if context.profile_id is not None and author not in (None, context.profile_id):
+                # Asked for by another recognised member: the household's, so that erasing
+                # one of them does not take it from the other (M3-06).
+                store.share(same[0].id)
             said = t("list.already", lang, list=named.name, item=same[0].text)
             return ToolOutcome(ToolStatus.DONE, "already on the list", speech=said)
         if len(entries) >= MAX_ITEMS:
@@ -482,6 +487,11 @@ class ListStore:
             (profile_id,),
         )
         return [Entry(*row) for row in rows]
+
+    def share(self, item_id: int) -> None:
+        """Make an item the household's (no author)."""
+        with self._db:
+            self._db.execute("UPDATE list_item SET added_by = NULL WHERE id = ?", (item_id,))
 
     def erase(self, profile_id: str) -> int:
         with self._db:

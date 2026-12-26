@@ -201,10 +201,14 @@ class TimerStore:
         row = self._db.execute("SELECT 1 FROM timer WHERE id = ?", (timer_id,)).fetchone()
         return row is not None
 
-    def share(self, timer_id: str) -> None:
-        """Make a timer the household's: asked for by two members (M3-06)."""
+    def share(self, timer_id: str) -> bool:
+        """Make a timer the household's: asked for by two members (M3-06). False if its
+        row is gone (erased)."""
         with self._db:
-            self._db.execute("UPDATE timer SET profile_id = NULL WHERE id = ?", (timer_id,))
+            cursor = self._db.execute(
+                "UPDATE timer SET profile_id = NULL WHERE id = ?", (timer_id,)
+            )
+        return cursor.rowcount > 0
 
     def ids(self) -> set[str]:
         """The ids the file holds."""
@@ -326,13 +330,14 @@ class Timers:
         existing = self._tasks.get(timer.key)
         if existing is not None:
             held = existing[0]
-            if held.profile_id not in (None, profile_id):
-                # Asked for by two members: the household's, so that erasing one of them
-                # does not take it from the other (M3-06).
-                if self._store is not None:
-                    self._store.share(held.id)
+            if profile_id is None or held.profile_id in (None, profile_id):
+                return held, False
+            # Asked for by another recognised member: the household's, so that erasing
+            # one of them does not take it from the other (M3-06).
+            if self._store is None or self._store.share(held.id):
                 held.profile_id = None
-            return held, False
+                return held, False
+            self._forget(held)  # erased meanwhile: set anew
         self._schedule(timer)
         log.info("%s set in %.0f s", kind, at - now)
         return timer, True
@@ -445,9 +450,13 @@ class Timers:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     def _schedule(self, timer: Timer) -> None:
-        self._drop(timer.key)
         if self._store is not None:
-            self._store.save(timer)  # first: a failed save leaves no timer without a row
+            self._store.save(timer)  # first: a failed save changes nothing
+        replaced = self._tasks.get(timer.key)
+        if replaced is not None and replaced[0].id == timer.id:
+            self._forget(replaced[0])  # the same row, just saved: kept
+        else:
+            self._drop(timer.key)
         task = asyncio.get_running_loop().create_task(self._run(timer))
         self._tasks[timer.key] = (timer, task)
 

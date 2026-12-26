@@ -662,6 +662,8 @@ async def test_an_alarm_two_members_asked_for_is_the_household_s(tmp_path: Path)
     both.running.set_alarm(at, "fr", profile_id="prf_a")
     again, new = both.running.set_alarm(at, "fr", profile_id="prf_a")
     assert not new and again.profile_id == "prf_a"  # the same member: still theirs
+    unknown, new = both.running.set_alarm(at, "fr")
+    assert not new and unknown.profile_id == "prf_a"  # an unrecognised voice: still theirs
     shared, new = both.running.set_alarm(at, "fr", profile_id="prf_b")
     assert not new and shared.profile_id is None
     assert both.command.erase("prf_a") == 0
@@ -680,4 +682,55 @@ async def test_forgetting_an_erased_timer_never_forgets_the_one_now_under_its_na
     new = both.running.start("riz", 900, "fr", profile_id="prf_b")  # replaces it
     assert both.running._erased(old)  # its row is gone
     assert both.running.every() == [new] and both.stored() == ["riz"]
+    await both.close()
+
+
+async def test_a_restart_whose_save_fails_keeps_the_timer_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fourth review of PR 87: the old timer was dropped before the new one was saved.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    old = both.running.start("riz", 600, "fr")
+
+    def full(*_: object) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(both.stores[0], "save", full)
+    with pytest.raises(sqlite3.OperationalError):
+        both.running.start("riz", 900, "fr")
+    monkeypatch.undo()
+    assert both.running.every() == [old] and both.stored() == ["riz"]
+    await both.close()
+
+
+async def test_an_alarm_erased_while_it_is_shared_is_set_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fourth review of PR 87: erased between the check and the sharing, it was "already set".
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    at = fake.now + 3600
+    both.running.set_alarm(at, "fr", profile_id="prf_a")
+    share = both.stores[0].share
+
+    def erased_first(timer_id: str) -> bool:
+        both.command.erase("prf_a")
+        return share(timer_id)
+
+    monkeypatch.setattr(both.stores[0], "share", erased_first)
+    alarm, new = both.running.set_alarm(at, "fr", profile_id="prf_b")
+    assert new and alarm.profile_id == "prf_b"
+    assert both.running.every("alarm") == [alarm]
+    await both.close()
+
+
+async def test_restoring_twice_keeps_each_timer_s_row(tmp_path: Path) -> None:
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    both.running.start("riz", 600, "fr")
+    await both.running.restore()  # the same id, saved again: its row stays
+    assert both.stored() == ["riz"] and [t.label for t in both.running.every()] == ["riz"]
+    await settle()
+    assert ring.rings
     await both.close()
