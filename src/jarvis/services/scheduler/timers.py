@@ -201,6 +201,11 @@ class TimerStore:
         row = self._db.execute("SELECT 1 FROM timer WHERE id = ?", (timer_id,)).fetchone()
         return row is not None
 
+    def share(self, timer_id: str) -> None:
+        """Make a timer the household's: asked for by two members (M3-06)."""
+        with self._db:
+            self._db.execute("UPDATE timer SET profile_id = NULL WHERE id = ?", (timer_id,))
+
     def ids(self) -> set[str]:
         """The ids the file holds."""
         return {row[0] for row in self._db.execute("SELECT id FROM timer")}
@@ -320,7 +325,14 @@ class Timers:
         self._prune()
         existing = self._tasks.get(timer.key)
         if existing is not None:
-            return existing[0], False
+            held = existing[0]
+            if held.profile_id not in (None, profile_id):
+                # Asked for by two members: the household's, so that erasing one of them
+                # does not take it from the other (M3-06).
+                if self._store is not None:
+                    self._store.share(held.id)
+                held.profile_id = None
+            return held, False
         self._schedule(timer)
         log.info("%s set in %.0f s", kind, at - now)
         return timer, True
@@ -434,18 +446,29 @@ class Timers:
 
     def _schedule(self, timer: Timer) -> None:
         self._drop(timer.key)
+        if self._store is not None:
+            self._store.save(timer)  # first: a failed save leaves no timer without a row
         task = asyncio.get_running_loop().create_task(self._run(timer))
         self._tasks[timer.key] = (timer, task)
-        if self._store is not None:
-            self._store.save(timer)
 
     def _drop(self, key: str) -> None:
         self._ringing.pop(key, None)
         timer, task = self._tasks.pop(key, (None, None))
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()  # before the delete: a failed delete does not leave it ringing
         if timer is not None and self._store is not None:
             self._store.delete(timer.id)
-        if task is not None and task is not asyncio.current_task():
-            task.cancel()
+
+    def _forget(self, timer: Timer) -> None:
+        """Forget `timer`, whose row is already gone: no write. Only this very timer,
+        never another one that now holds its key."""
+        current = self._tasks.get(timer.key)
+        if current is None or current[0] is not timer:
+            return
+        del self._tasks[timer.key]
+        self._ringing.pop(timer.key, None)
+        if current[1] is not asyncio.current_task():
+            current[1].cancel()
 
     def _prune(self) -> None:
         """Forget the timers a data command erased from the file beside this running
@@ -458,10 +481,10 @@ class Timers:
         except sqlite3.Error as exc:
             log.warning("timers file not read (%s)", type(exc).__name__)
             return  # kept: a missed alarm is worse than a forgotten erasure
-        for key, (timer, _) in list(self._tasks.items()):
+        for timer, _ in list(self._tasks.values()):
             if timer.id not in stored:
                 log.info("timer forgotten: erased from its file")
-                self._drop(key)
+                self._forget(timer)
 
     def _erased(self, timer: Timer) -> bool:
         """Whether a data command erased `timer` from the file beside this running Jarvis
@@ -475,8 +498,20 @@ class Timers:
             log.warning("timers file not read (%s)", type(exc).__name__)
             return False  # rings on: a missed alarm is worse than one more ring
         log.info("timer forgotten: erased from its file")
-        self._drop(timer.key)
+        self._forget(timer)
         return True
+
+    def _mark_rang(self, timer: Timer) -> bool:
+        """Store the first ring, so that a restart does not say "late" for a heard ring;
+        False if a data command erased the timer. A file that cannot be written keeps
+        the timer ringing: a missed alarm is worse."""
+        if self._store is None or timer.rang_at is None:
+            return True
+        try:
+            return self._store.mark_rang(timer.id, timer.rang_at)
+        except sqlite3.Error as exc:
+            log.warning("timer ring not stored (%s)", type(exc).__name__)
+            return True
 
     async def _run(self, timer: Timer) -> None:
         finished = False
@@ -492,9 +527,8 @@ class Timers:
             resumed = timer.rang_at is not None  # it was ringing before a restart
             if timer.rang_at is None:
                 timer.rang_at = self._clock()
-                # A restart does not say "late" for a heard ring.
-                if self._store is not None and not self._store.mark_rang(timer.id, timer.rang_at):
-                    self._drop(timer.key)  # erased between the check and the ring
+                if not self._mark_rang(timer):
+                    self._forget(timer)  # erased between the check and the ring
                     return
             # On the wall clock, as `ends_at`: it survives a restart. A clock set back
             # makes a ring last longer, never shorter.

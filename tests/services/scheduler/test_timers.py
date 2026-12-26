@@ -589,6 +589,7 @@ async def test_a_busy_file_never_silences_a_timer(
 
     monkeypatch.setattr(both.stores[0], "holds", locked)
     monkeypatch.setattr(both.stores[0], "ids", locked)
+    monkeypatch.setattr(both.stores[0], "mark_rang", locked)
     assert [timer.label for timer in both.running.every()] == ["riz"]
     await settle()
     assert len(ring.rings) > 1  # it rang on
@@ -607,3 +608,76 @@ def test_storing_the_first_ring_never_writes_back_an_erased_timer(tmp_path: Path
     assert running.all() == [] and running.ids() == set()
     running.close()
     command.close()
+
+
+async def test_a_failed_write_never_leaves_an_erased_timer_s_task_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Third review of PR 87: forgetting an erased timer writes nothing (its row is gone);
+    # a failed delete there left its task running, which later dropped another member's
+    # alarm at the same moment.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    at = fake.now + 3600
+    both.running.set_alarm(at, "fr", profile_id="prf_a")
+    both.command.erase("prf_a")
+
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(both.stores[0], "delete", locked)
+    alarm, new = both.running.set_alarm(at, "fr", profile_id="prf_b")
+    assert new and alarm.profile_id == "prf_b"
+    monkeypatch.undo()
+    await settle()
+    assert ring.rings and set(ring.rings) == {alarm.label}
+    await both.close()
+
+
+async def test_a_cancelled_timer_never_rings_even_when_its_row_cannot_be_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    both.running.start("riz", 600, "fr")
+
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(both.stores[0], "delete", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        both.running.cancel("riz")
+    await settle()
+    assert ring.rings == []
+    monkeypatch.undo()
+    await both.close()
+
+
+async def test_an_alarm_two_members_asked_for_is_the_household_s(tmp_path: Path) -> None:
+    # Third review of PR 87: the second member was told "already set" and nothing was
+    # stored for them; erasing the first would have taken their alarm too.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    at = fake.now + 3600
+    both.running.set_alarm(at, "fr", profile_id="prf_a")
+    again, new = both.running.set_alarm(at, "fr", profile_id="prf_a")
+    assert not new and again.profile_id == "prf_a"  # the same member: still theirs
+    shared, new = both.running.set_alarm(at, "fr", profile_id="prf_b")
+    assert not new and shared.profile_id is None
+    assert both.command.erase("prf_a") == 0
+    await settle()
+    assert ring.rings and set(ring.rings) == {shared.label}
+    await both.close()
+
+
+async def test_forgetting_an_erased_timer_never_forgets_the_one_now_under_its_name(
+    tmp_path: Path,
+) -> None:
+    # Defence in depth: a stale check, for a timer replaced since, leaves its successor.
+    fake, ring = FakeTime(), RingSpy()
+    both = SideBySide(tmp_path / "timers.sqlite3", fake, ring)
+    old = both.running.start("riz", 600, "fr", profile_id="prf_a")
+    new = both.running.start("riz", 900, "fr", profile_id="prf_b")  # replaces it
+    assert both.running._erased(old)  # its row is gone
+    assert both.running.every() == [new] and both.stored() == ["riz"]
+    await both.close()
