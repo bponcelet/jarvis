@@ -4,6 +4,8 @@ denied, running calls are cancelled, logged `interrupted`, their effect unknown.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 from typing import Any
 
 from jarvis.services.policy.policy import Policy
@@ -215,3 +217,58 @@ async def test_a_yes_whose_check_is_cut_by_stop_everything_runs_nothing() -> Non
     assert (outcome.status, outcome.summary) == (ToolStatus.FAILED, "stopped: stop everything")
     assert outcome.speech == t("confirm.not_done", "fr") and cleared == []
     assert recorder.lines[-1]["reason"] == "stopped: stop everything; yes heard"
+
+
+async def test_a_check_cut_before_the_restatement_is_said_not_done() -> None:
+    # The list is being found when everything stops: the clear never ran, nothing waits.
+    asked: list[str] = []
+    later: list[asyncio.Task[Halted]] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        raise AssertionError("never run")
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        asked.append(arguments["list"])
+        later.append(asyncio.ensure_future(tools.halt(lang="fr")))
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    manifest = PluginManifest.model_validate(RESOLVED)
+    tools = ToolRegistry(Policy(), [(manifest, {"pantry.clear": clear, "pantry.find": find})])
+    request = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
+    _, outcome = await tools.run(
+        request, conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.awaiting is None and outcome.status is not ToolStatus.DONE
+    assert outcome.summary == "interrupted by stop everything"  # the turn stops its round
+    assert outcome.speech == t("confirm.not_done", "fr")  # not "je ne sais pas"
+
+
+async def test_a_handler_that_swallows_the_cancel_is_not_counted_cut() -> None:
+    # It caught the cancellation and finished its work: done, not interrupted.
+    started = asyncio.Event()
+
+    async def fill(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.Event().wait()
+        return ToolOutcome(ToolStatus.DONE, "filled")
+
+    pantry = Pantry()
+    pantry.tools._tools["pantry_fill"] = dataclasses.replace(
+        pantry.tools._tools["pantry_fill"], handler=fill
+    )
+    running = asyncio.ensure_future(pantry.run("pantry_fill"))
+    await started.wait()
+    halted = await pantry.tools.halt(lang="fr")
+    assert halted.interrupted == []
+    assert (await running).status is ToolStatus.DONE
+
+
+async def test_a_late_yes_after_the_halt_is_said_not_done() -> None:
+    pantry = Pantry()
+    held = await pantry.run("pantry_clear")
+    assert held.awaiting is not None
+    await pantry.tools.halt(lang="fr")
+    _, late = await pantry.tools.confirm(held.awaiting.id, lang="fr")
+    assert late.speech == t("confirm.not_done", "fr") and late.summary == "stopped: stop everything"

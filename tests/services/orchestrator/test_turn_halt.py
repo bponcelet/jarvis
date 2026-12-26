@@ -68,4 +68,4 @@ async def test_a_call_done_before_the_cut_one_is_kept() -> None:
     current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", confirm=True)
     spoken = "".join(await said(current, "Ajoute du lait et range."))
     assert added == [{"list": "courses"}] and len(llm.requests) == 1
-    assert t("tool.interrupted", "fr") in spoken
+    assert spoken.split() == f"{t('tool.done', 'fr')} {t('tool.interrupted', 'fr')}".split()

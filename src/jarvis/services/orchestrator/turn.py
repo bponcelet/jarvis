@@ -593,7 +593,9 @@ class Turn:
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
             later = read = done = False
-            waits = self._confirm and any(o.awaiting is not None for _, o in ran)
+            stopped = any(o.summary == STOPPED_RUNNING for _, o in ran)
+            # No model after: a call done without its own message is said done, once.
+            waits = stopped or (self._confirm and any(o.awaiting is not None for _, o in ran))
             for (tool, outcome), request in zip(ran, requests, strict=True):
                 if outcome.awaiting is not None:
                     restated.append(self._restated(request, outcome))
@@ -623,7 +625,7 @@ class Turn:
                 yield self._say(self._apart(sentence))
             if not needs_model or self._awaiting is not None:
                 return  # waiting for the yes: the model would say "c'est fait" (M3-06)
-            if any(o.summary == STOPPED_RUNNING for _, o in ran):
+            if stopped:
                 return  # everything stopped: the model is not asked to go on (M3-07)
 
     def _set_aside(

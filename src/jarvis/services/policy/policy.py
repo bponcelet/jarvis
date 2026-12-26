@@ -290,8 +290,6 @@ class Policy:
         (the policy's `grant_ttl_s` by default). A yes that waits for a parent's
         approval must last as long as that wait (M3-08 grants it so). `GrantRefused`
         for a call made before "stop everything": it stays denied (M3-07)."""
-        if self._halted_at is not None and call.created_at <= self._halted_at:
-            raise GrantRefused("the call was made before stop everything")
         now = self._clock()
         ttl_s = self._grant_ttl_s if ttl_s is None else ttl_s
         grant = Grant(
@@ -304,7 +302,9 @@ class Policy:
             step=step,
             given_by=given_by,
         )
-        with self._granting:
+        with self._granting:  # checked with the halt's lock: no grant slips past it
+            if self._halted_at is not None and call.created_at <= self._halted_at:
+                raise GrantRefused("the call was made before stop everything")
             self._grants = {k: g for k, g in self._grants.items() if now < g.expires_at}
             self._grants[grant.id] = grant
         return grant
