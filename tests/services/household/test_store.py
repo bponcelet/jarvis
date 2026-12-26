@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -317,8 +318,8 @@ def test_a_pause_is_kept_in_the_household_row_until_resumed() -> None:
 
 def test_pausing_twice_keeps_the_first_time() -> None:
     home = household()
-    first = home.pause(now="2026-12-26T08:00:00+00:00")
-    assert home.pause(now="2026-12-26T09:00:00+00:00") == first
+    first = home.pause(now=datetime(2026, 12, 26, 8, 0, tzinfo=UTC))
+    assert home.pause(now=datetime(2026, 12, 26, 9, 0, tzinfo=UTC)) == first
     assert home.paused_since() == "2026-12-26T08:00:00+00:00"
 
 

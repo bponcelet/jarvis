@@ -29,7 +29,7 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import ValidationError
 
-from jarvis.services.policy.policy import KEYBOARD, Policy
+from jarvis.services.policy.policy import KEYBOARD, GrantRefused, Policy
 from jarvis.services.tool_hub.audit import (
     IDS_ONLY,
     INTERRUPTED,
@@ -76,6 +76,11 @@ RESTATED_CHARS = 60
 # How long a call refused waits for its yes, then is dropped; None: as long as a grant
 # of the registry's `policy` lasts.
 HOLD_S: float | None = None
+# "Stop everything" (M3-07): the reasons logged, and how long it waits for the cancelled
+# calls to write their lines.
+STOPPED = "stopped: stop everything"
+STOPPED_RUNNING = "interrupted by stop everything"
+HALT_WAIT_S = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +115,10 @@ class ToolRegistry:
         self._tools: dict[str, _Tool] = {}
         # Call id -> the call and until when (monotonic), waiting for its yes (M3-06).
         self._awaiting: dict[str, _Held] = {}
+        # Call id -> the call and its handler's task while it runs: "stop everything"
+        # cancels them (M3-07).
+        self._running: dict[str, tuple[ToolCall, asyncio.Task[ToolOutcome]]] = {}
+        self._halting: set[asyncio.Task[ToolOutcome]] = set()
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -559,7 +568,12 @@ class ToolRegistry:
                 self._refused(call, tool, why, f"; {heard}")
                 said = again.speech if again.status is not ToolStatus.DONE else None
                 return tool.manifest, _failed(why, said or t("confirm.changed", lang))
-        self._policy.grant(call, "confirmation", given_by=given_by)
+        try:
+            self._policy.grant(call, "confirmation", given_by=given_by)
+        except GrantRefused:  # "stop everything" came while it was resolved again
+            heard = f"yes from {given_by}" if given_by else "yes heard"
+            self._refused(call, tool, STOPPED, f"; {heard}")
+            return tool.manifest, _failed(STOPPED, t("confirm.not_done", lang))
         yes = f"yes from {given_by}" if given_by else "yes heard"
         decision = self._decided(call, tool, lang, yes=yes)
         log.info(
@@ -570,6 +584,29 @@ class ToolRegistry:
             extra={"tool": call.tool, "call_id": call.id, "decision": decision.decision},
         )
         return tool.manifest, await self._answer(call, decision, lang)
+
+    async def halt(self, *, lang: str) -> Halted:
+        """ "Stop everything" (M3-07): `policy` revokes every grant; the calls waiting for
+        their yes become denied, each logged so; the calls running are cancelled, each
+        logged `interrupted` and answered `unverified` (AGENTS rule 8: their effect is
+        unknown, never said undone). Returns the tools of each kind."""
+        self._policy.halt()
+        denied = []
+        for held in list(self._awaiting.values()):
+            tool = self._tools.get(held.call.tool.replace(".", "_"))
+            if tool is not None:
+                self._refused(held.call, tool, STOPPED)
+            denied.append(held.call.tool)
+        self._awaiting.clear()
+        running = list(self._running.values())
+        for _, task in running:
+            self._halting.add(task)
+            task.cancel()
+        if running:
+            # Their lines are written as they end; a handler that holds on is not waited.
+            await asyncio.wait([task for _, task in running], timeout=HALT_WAIT_S)
+        log.info("stop everything: %d denied, %d interrupted", len(denied), len(running))
+        return Halted(denied=denied, interrupted=[call.tool for call, _ in running])
 
     def _refused(self, call: ToolCall, tool: _Tool, reason: str, detail: str = "") -> None:
         """A yes refused by the registry itself, written as a denied decision, so that a
@@ -658,9 +695,20 @@ class ToolRegistry:
             return refused
         context = ToolContext(call.id, call.conversation_id, call.profile_id, lang)
         started = time.perf_counter()
+        # Its own task, which "stop everything" cancels without cancelling the turn.
+        handler = asyncio.ensure_future(tool.handler(dict(call.arguments), context))
+        self._running[call.id] = (call, handler)
         try:
-            outcome = await tool.handler(dict(call.arguments), context)
+            outcome = await handler
         except asyncio.CancelledError:
+            turn = asyncio.current_task()
+            if handler in self._halting and not (turn is not None and turn.cancelling()):
+                # "Stop everything": the turn goes on and says the effect is unknown.
+                outcome = ToolOutcome(
+                    ToolStatus.UNVERIFIED, STOPPED_RUNNING, speech=t("tool.interrupted", lang)
+                )
+                self._finished(line, call, tool.manifest, outcome, status=INTERRUPTED)
+                return outcome
             # A barge-in, a key press, or Jarvis stopping: the tool may have acted.
             cancelled = ToolOutcome(ToolStatus.UNVERIFIED, "cancelled: its effect is unknown")
             self._finished(line, call, tool.manifest, cancelled, status=INTERRUPTED)
@@ -670,6 +718,9 @@ class ToolRegistry:
         except Exception as exc:
             log.exception("tool %s crashed (%s)", call.tool, type(exc).__name__)
             outcome = _failed(f"{type(exc).__name__}")
+        finally:
+            self._running.pop(call.id, None)
+            self._halting.discard(handler)
         elapsed_ms = (time.perf_counter() - started) * 1000
         log.info(
             "tool %s: %s in %.0f ms",
@@ -877,6 +928,15 @@ class _Publisher:
 # A resolution left to the general sentence: the cell asks a parent's approval (M3-06).
 # Told by identity, so that no plugin can return it.
 APPROVAL_FIRST = ToolOutcome(ToolStatus.DONE, "not resolved: a parent's approval")
+
+
+@dataclass(frozen=True)
+class Halted:
+    """What "stop everything" ended (M3-07): the tools whose call waited for its yes,
+    now denied, and those cancelled while they ran, their effect unknown."""
+
+    denied: list[str]
+    interrupted: list[str]
 
 
 @dataclass(frozen=True)

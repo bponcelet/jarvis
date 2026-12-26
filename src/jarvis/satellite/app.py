@@ -14,9 +14,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import TextIO
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,7 +24,7 @@ from jarvis.satellite.devices import DeviceTable
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.talk import TurnTimings, run_talk
 from jarvis.services.household.database import where
-from jarvis.services.household.store import Household
+from jarvis.services.household.store import Household, local_minute
 from jarvis.services.memory.personality import load_core
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.trial_log import TrialLog
@@ -100,22 +98,21 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
     applied = f", {len(migrated.applied)} migrations applied" if migrated.applied else ""
     if migrated.kept is not None:
         applied += f"; delete its backup by hand, it holds every profile: {migrated.kept}"
-    print(
-        f"Household: {len(household.profiles())} profiles in {where(make_url(url))}{applied}",
-        file=out,
-        flush=True,
-    )
-    since = household.paused_since()
-    if since is not None:  # "stop everything" (M3-07), kept across the restart
-        zone = ZoneInfo(config.household.timezone)
-        local = datetime.fromisoformat(since).astimezone(zone).strftime("%Y-%m-%d %H:%M")
+    try:
         print(
-            f"Paused since {local} ({config.household.timezone}): Jarvis's own initiatives "
-            "wait; a parent lifts it (jarvis resume)",
+            f"Household: {len(household.profiles())} profiles in {where(make_url(url))}{applied}",
             file=out,
             flush=True,
         )
-    try:
+        since = household.paused_since()
+        if since is not None:  # "stop everything" (M3-07), kept across the restart
+            local = local_minute(since, config.household.timezone)
+            print(
+                f"Paused since {local} ({config.household.timezone}): Jarvis's own initiatives "
+                "wait; a parent lifts it (jarvis resume)",
+                file=out,
+                flush=True,
+            )
         # An action still running when Jarvis stopped is marked so, never run again. A
         # log that cannot be swept (locked by a command) is told, not fatal: a call whose
         # line cannot be written is not run anyway.

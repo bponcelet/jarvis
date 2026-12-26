@@ -395,7 +395,7 @@ def test_log_of_an_erased_member_shows_what_the_keyboard_did(tmp_path: Path) -> 
 def test_resume_lifts_the_pause_and_is_logged_as_the_keyboard(tmp_path: Path) -> None:
     config = configuration(tmp_path)
     home, _ = Household.open(config.database.url.get_secret_value())
-    since = home.pause(now="2026-12-26T07:30:00+00:00")
+    since = home.pause(now=datetime(2026, 12, 26, 7, 30, tzinfo=UTC))
     home.close()
     out = io.StringIO()
     assert commands.resume_command(config, out=out) == 0

@@ -38,6 +38,8 @@ tool.failed: "That didn't work, I couldn't do it."
 tool.unverified: "I tried, but I can't confirm it worked."
 tool.denied: "I'm not allowed to do that."
 tool.needs_confirmation: "I need a confirmation before doing that."
+# A call cut by "stop everything" (M3-07): its effect is unknown, never said undone.
+tool.interrupted: "An action was under way: I don't know whether it was done."
 tool.needs_approval: "I need a parent's approval before doing that."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."
