@@ -1181,3 +1181,27 @@ async def test_the_list_phrase_outranks_the_start_only_after_a_clear_asked(home:
     current = home.turn(ScriptedLLM(text("C'est parti pour vider la liste dans dix minutes.")))
     spoken = "".join(await said(current, "Pour ce soir, lance un minuteur de dix minutes."))
     assert spoken.strip() == t("timer.not_started", "fr")
+
+
+async def test_a_start_to_empty_the_list_with_a_duration_is_a_timer_claim(home: Home) -> None:
+    # Seventeenth review of M3-06 PR 3: a list claim never holds a duration.
+    current = home.turn(ScriptedLLM(text("C'est parti pour vider la liste dans vingt minutes !")))
+    spoken = "".join(
+        await said(current, "Préviens-moi dans vingt minutes pour vider la liste des courses.")
+    )
+    assert spoken.strip() == t("timer.not_started", "fr")
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Vide les courses.", "C'est parti pour vider les courses !"),
+        ("Efface la liste de courses.", "C'est parti pour effacer ta liste !"),
+    ],
+)
+async def test_more_list_starts_get_the_list_s_message(
+    home: Home, question: str, answer: str
+) -> None:
+    await home.add("lait")
+    current = home.turn(ScriptedLLM(text(answer)))
+    assert await said(current, question) == [NOT_CLEARED]

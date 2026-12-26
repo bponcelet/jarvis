@@ -740,7 +740,9 @@ class Turn:
             longer = (
                 key
                 for key, asked_with in claim.outranked_by
-                if mentions(question, asked_with, lang)
+                # A list claim never holds a duration: "…vider la liste dans vingt minutes"
+                # is a timer's.
+                if mentions(question, asked_with, lang) and not _holds_duration(sentence, lang)
             )
             outranked = tuple(k for k in (claim.offers, *longer) if k)
             if asked and mentions(sentence, claim.words, lang, outranked_by=outranked):
