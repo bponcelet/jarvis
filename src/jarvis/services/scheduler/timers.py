@@ -430,8 +430,8 @@ class Timers:
         erased = {timer.id for timer in running}
         if self._store is not None:
             for timer in self._store.all():
-                if mine(timer):
-                    self._store.delete(timer.id)
+                # Counted only if deleted here: not if the running Jarvis deleted it meanwhile.
+                if mine(timer) and self._store.delete(timer.id):
                     erased.add(timer.id)
         return len(erased)
 
@@ -444,7 +444,10 @@ class Timers:
         return stopped
 
     async def close(self) -> None:
-        """Stop the tasks; stored timers stay stored, for the next start."""
+        """Stop the tasks; stored timers stay stored, for the next start. The rows of
+        dropped timers a locked file kept are tried once more, so that they do not come
+        back at the next start."""
+        self._retry_stale()
         tasks = [task for _, task in self._tasks.values()]
         self._tasks.clear()
         self._ringing.clear()
@@ -501,12 +504,7 @@ class Timers:
         scheduled, deleted when dropped), unless it was erased from outside."""
         if self._store is None:
             return
-        for timer_id in list(self._stale):
-            try:
-                self._store.delete(timer_id)
-            except sqlite3.Error:
-                break  # still locked: at the next read
-            self._stale.discard(timer_id)
+        self._retry_stale()
         if not self._tasks:
             return
         try:
@@ -518,6 +516,17 @@ class Timers:
             if timer.id not in stored:
                 log.info("timer forgotten: erased from its file")
                 self._forget(timer)
+
+    def _retry_stale(self) -> None:
+        """Delete the rows of dropped timers a locked file kept (`_delete_row`)."""
+        if self._store is None:
+            return
+        for timer_id in list(self._stale):
+            try:
+                self._store.delete(timer_id)
+            except sqlite3.Error:
+                return  # still locked: at the next read
+            self._stale.discard(timer_id)
 
     def _erased(self, timer: Timer) -> bool:
         """Whether a data command erased `timer` from the file beside this running Jarvis
