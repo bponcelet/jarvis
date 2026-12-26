@@ -84,7 +84,7 @@ class ToolManifest(_Strict):
     # A hidden tool of the same plugin that only reads, called with the same arguments
     # before the restatement: its data fills the sentence ("courses", the list's own name,
     # not the model's words), and its failure is said instead of asking ("no such list").
-    resolve: str | None = None
+    resolve: str | None = Field(default=None, pattern=r"^[a-z][a-z_]*\.[a-z][a-z_]*$")
     # Never offered to the model: "stop", export, erase (ADR 0018). Jarvis calls them itself,
     # through `policy`.
     hidden: bool = False

@@ -120,6 +120,9 @@ class ToolRegistry:
                 )
             for tool in plugin.tools:
                 self._tools[tool.model_name] = _Tool(tool, plugin, handlers[tool.name])
+        self._resolvers = {
+            tool.manifest.resolve for tool in self._tools.values() if tool.manifest.resolve
+        }
 
     @classmethod
     def load(
@@ -466,7 +469,7 @@ class ToolRegistry:
     ) -> ActionDecision:
         """`policy`'s decision on `call`, written to the action log; see `submit`. `yes`:
         who said yes, written with the decision's reason (M3-06)."""
-        decision = self._policy.decide(call, tool.manifest)
+        decision = self._policy.decide(call, self._as_decided(tool.manifest))
         if self._log is not None:
             try:
                 self._log.decided(
@@ -512,6 +515,13 @@ class ToolRegistry:
         )
         return tool.manifest, await self._answer(call, decision, lang)
 
+    def _as_decided(self, tool: ToolManifest) -> ToolManifest:
+        """The manifest `policy` decides on. A tool that resolves another's restatement
+        (`resolve`, M3-06) is hidden from the model, but reads for the call it serves:
+        it is decided as that call is, with the household's cells, not as Jarvis's own
+        hidden tools (stop, export, erase), on the table alone."""
+        return tool.model_copy(update={"hidden": False}) if tool.name in self._resolvers else tool
+
     def _drop_expired(self) -> None:
         """Forget the calls whose time for a yes is up: their arguments are not kept."""
         now = time.monotonic()
@@ -543,7 +553,7 @@ class ToolRegistry:
         tool = self._tools.get(call.tool.replace(".", "_"))
         if tool is None:
             return _failed(f"unknown tool {call.tool!r}")
-        current = self._policy.decide(call, tool.manifest)
+        current = self._policy.decide(call, self._as_decided(tool.manifest))
         if (
             decision.call_id != call.id
             or decision.decision is not Decision.ALLOWED
@@ -717,19 +727,24 @@ class ToolRegistry:
 
     async def _resolve(self, request: ToolCallRequest, name: str, call: ToolCall) -> ToolOutcome:
         """What the plugin finds the waiting call would act on, through `policy` like any
-        call: its hidden tool `name`, given the same arguments (M3-06)."""
-        _, outcome = await self._run(
-            ToolCallRequest(
-                id=f"resolve_{uuid.uuid4().hex[:12]}",
-                name=name.replace(".", "_"),
-                arguments=dict(request.arguments),
-            ),
+        call: its hidden tool `name`, given the same arguments (M3-06). It reads for the
+        call it serves, so it is decided as that call is, with the household's cells: a
+        guest given the lists by a parent may clear one. Anything but `done` is a failure:
+        nothing waits, and nothing ran."""
+        resolver = self._tools[name.replace(".", "_")]
+        reading = ToolCall(
             conversation_id=call.conversation_id,
             profile_id=call.profile_id,
-            lang=call.lang,
             role=call.role,
+            tool=resolver.manifest.name,
+            arguments=dict(request.arguments),
+            lang=call.lang,
         )
-        return outcome
+        decision = self._decided(reading, resolver, call.lang)
+        outcome = await self._answer(reading, decision, call.lang)
+        if outcome.status is ToolStatus.DONE:
+            return outcome
+        return replace(outcome, status=ToolStatus.FAILED, denied=False)
 
     async def _answer(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
         """The outcome of `call` given `decision`: run when allowed, else why not."""

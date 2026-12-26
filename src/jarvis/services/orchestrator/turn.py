@@ -178,6 +178,9 @@ class _Claim:
     true_after: tuple[str, ...] = ()
     after_naming: tuple[str, ...] = ()
     offers: str | None = None
+    # `words` count only when the request names the action (`names`): "la liste a été
+    # vidée" answers "est-elle vide ?" truly after a clear in an earlier turn (M3-06).
+    words_once_named: bool = False
 
 
 # The timer first: "Je note : je vous rappellerai…" is about a timer, not about memory.
@@ -209,6 +212,7 @@ _CLAIMS = (
         "list.not_cleared",
         names="list.clear_words",
         after_naming=("memory.done_words", "memory.forget_done_words"),
+        words_once_named=True,
     ),
     _Claim(
         REMEMBER_TOOL,
@@ -226,6 +230,10 @@ _CLAIMS = (
     ),
 )
 
+
+# After a false claim, how much more text the stream may bring while its calls are awaited:
+# a model that keeps talking is not about to call, and the truth is said without waiting.
+CLAIM_DRAIN_CHARS = 200
 
 # The summary of a call not run because a call before it in the round waits for its yes.
 WAITS_FOR_A_YES = "not run: a call before it waits for its confirmation"
@@ -341,6 +349,7 @@ class Turn:
             splitter = SentenceSplitter() if self._memory is not None else None
             # What to say instead of a false claim, and the tools that would make it true.
             claimed: tuple[str, frozenset[str]] | None = None
+            after_claim = 0  # characters streamed since the claim
             blocks = DataBlockFilter()
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
@@ -351,6 +360,9 @@ class Turn:
                         # runs, or waits for its yes (M3-06).
                         if delta.tool_call is not None and offered:
                             requests.append(delta.tool_call)
+                        after_claim += len(delta.text or "")
+                        if after_claim > CLAIM_DRAIN_CHARS and not requests:
+                            break
                     elif delta.text and (piece := blocks.feed(delta.text)):
                         if splitter is None:
                             round_text.append(piece)
@@ -379,10 +391,7 @@ class Turn:
                     break
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
-            offered_now = {spec.name for spec in offered}
-            if claimed and not any(
-                request.name in claimed[1] and request.name in offered_now for request in requests
-            ):
+            if claimed and not self._makes_true(claimed[1], requests, offered):
                 yield self._say(self._apart(t(claimed[0], lang)))
                 return
             if not requests and not round_text and offered:
@@ -551,8 +560,12 @@ class Turn:
     def _false_claim(
         self, sentence: str, question: str, before: list[str], lang: str
     ) -> tuple[str, frozenset[str]] | None:
-        """`_claim`'s message, with the tools that would make the sentence true: a call to
-        one of them in the same round keeps the sentence unsaid, not the call."""
+        """`_claim`'s message (the first claim the sentence makes), with the tools that
+        would make it true (those of every claim it makes: "C'est effacé." claims a list
+        and a forgotten fact alike). A call to one of them, acting, in the same round
+        keeps the sentence unsaid, not the call (`_makes_true`)."""
+        found: str | None = None
+        tools: set[str] = set()
         context = " ".join((question, *before, sentence))
         for claim in _CLAIMS:
             # Without the tool for this person (plugin, `policy`, budget), its message would
@@ -566,13 +579,29 @@ class Turn:
             )
             if done:
                 continue
-            tools = frozenset({claim.tool, *claim.true_after})
-            if mentions(sentence, claim.words, lang, outranked_by=claim.offers or ()):
-                return instead, tools
+            asked = not claim.words_once_named or (
+                claim.names is not None and mentions(question, claim.names, lang)
+            )
+            said = asked and mentions(sentence, claim.words, lang, outranked_by=claim.offers or ())
             named = claim.names is not None and mentions(context, claim.names, lang)
-            if named and any(mentions(sentence, key, lang) for key in claim.after_naming):
-                return instead, tools
-        return None
+            if said or (named and any(mentions(sentence, k, lang) for k in claim.after_naming)):
+                found = found or instead
+                tools |= {claim.tool, *claim.true_after}
+        return None if found is None else (found, frozenset(tools))
+
+    def _makes_true(
+        self, tools: frozenset[str], requests: list[ToolCallRequest], offered: list[ToolSpec]
+    ) -> bool:
+        """Whether the round calls, offered, a tool that acts and would make the claim
+        true: listing the alarms makes "je vous réveillerai" a description, not an alarm
+        set, so it does not count here (review of M3-06 PR 3)."""
+        offered_names = {spec.name for spec in offered}
+        for request in requests:
+            tool = self._registry.tool(request.name) if self._registry is not None else None
+            acts = tool is not None and tool.side_effect != "none"
+            if request.name in tools and request.name in offered_names and acts:
+                return True
+        return False
 
     def _offerable(self) -> set[str]:
         """The tools offered, whoever speaks and whatever the request (model names, M3-04)."""

@@ -282,16 +282,93 @@ async def test_a_list_that_does_not_exist_is_said_at_once_without_asking(home: H
     assert current.awaiting is None
 
 
+PASTA = ToolCallRequest(id="c0", name="timer_start", arguments={"label": "pâtes", "minutes": 5})
+
+
 async def test_a_timer_claimed_just_before_its_call_starts_it(home: Home) -> None:
     # The claim was cut and its call dropped: "Je n'ai rien programmé" for a timer that
     # the model was starting. Now the claim is not said, and the call runs.
-    request = ToolCallRequest(id="c0", name="timer_start", arguments={"minutes": 5})
     llm = ScriptedLLM(
-        [LLMDelta(text="Très bien, je lance un minuteur."), LLMDelta(tool_call=request),
+        [LLMDelta(text="Très bien, je lance un minuteur."), LLMDelta(tool_call=PASTA),
          LLMDelta(finish_reason="tool_calls")]
     )  # fmt: skip
     current = home.turn(llm)
-    spoken = "".join(await said(current, "Lance un minuteur de 5 minutes."))
+    spoken = "".join(await said(current, "Tu peux surveiller les pâtes pour moi ?"))
+    assert current.fast_intent is None and len(llm.requests) == 1  # the model's round
     assert "je lance un minuteur" not in spoken and t("timer.not_started", "fr") not in spoken
-    assert spoken.strip() == t("timer.started_unnamed", "fr", duration="5 minutes")
-    assert len(home.timers.every(None)) == 1
+    assert [timer.label for timer in home.timers.every(None)] == ["pâtes"]
+
+
+async def test_an_alarm_claimed_beside_a_listing_is_still_a_claim(home: Home) -> None:
+    # Review of M3-06 PR 3: listing the alarms only reads; it makes "je vous réveillerai"
+    # true afterwards as a description, never an alarm set in this turn.
+    listing = ToolCallRequest(id="c0", name="alarm_list", arguments={"day": "all"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="Je vous réveillerai à 7 h."), LLMDelta(tool_call=listing),
+         LLMDelta(finish_reason="tool_calls")],
+        text("Très bien, je vous réveillerai à 7 h."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    question = "J'aimerais bien que tu me tires du lit vers sept heures, possible ?"
+    assert await said(current, question) == [t("alarm.not_set", "fr") + "\n"]
+    assert len(llm.requests) == 1
+
+
+async def test_a_list_said_cleared_without_being_asked_is_no_claim(home: Home) -> None:
+    # Review of M3-06 PR 3: true after a clear confirmed in an earlier turn.
+    llm = ScriptedLLM(text("Oui, la liste a été vidée tout à l'heure."))
+    current = home.turn(llm)
+    assert await said(current, "Est-ce que la liste de courses est vide ?") == [
+        "Oui, la liste a été vidée tout à l'heure.\n"
+    ]
+
+
+async def test_a_claim_followed_by_a_long_answer_is_replaced_without_waiting(
+    home: Home,
+) -> None:
+    # A model that keeps talking after its claim is not about to call: the truth is said
+    # once `CLAIM_DRAIN_CHARS` more have come, and a late call is not run.
+    await home.add("lait")
+    request = ToolCallRequest(id="c0", name="list_clear", arguments={"list": "courses"})
+    streamed = [LLMDelta(text="J'ai vidé la liste de courses. ")]
+    streamed += [LLMDelta(text="Bla bla. ") for _ in range(40)]  # as a stream comes
+    llm = ScriptedLLM(
+        [*streamed, LLMDelta(tool_call=request), LLMDelta(finish_reason="tool_calls")]
+    )
+    current = home.turn(llm)
+    assert await said(current, "Vide la liste de courses.") == [NOT_CLEARED]
+    assert current.awaiting is None and await home.items() == ["lait"]
+
+
+async def test_a_claim_left_unsaid_is_not_sent_back_to_the_model(home: Home) -> None:
+    # The timer runs, the list is read: the model is asked again, without the claim.
+    reading = ToolCallRequest(id="c1", name="list_read", arguments={"list": "courses"})
+    llm = ScriptedLLM(
+        [LLMDelta(text="Je lance un minuteur pour les pâtes."), LLMDelta(tool_call=PASTA),
+         LLMDelta(tool_call=reading), LLMDelta(finish_reason="tool_calls")],
+        text("Et la liste est vide."),
+    )  # fmt: skip
+    current = home.turn(llm)
+    await said(current, "Surveille les pâtes, et qu'y a-t-il sur la liste ?")
+    assert len(llm.requests) == 2
+    sent = [m.content for m in llm.requests[1][0] if m.role == "assistant"]
+    assert sent and "minuteur" not in sent[-1]
+
+
+async def test_a_memory_claimed_just_before_its_call_is_stored() -> None:
+    from .test_turn import memory_turn
+
+    memory = FactStore(":memory:")
+    remember = ToolCallRequest(
+        id="c0",
+        name="memory_remember",
+        arguments={"fact": "le vélo est bleu", "scope": "household"},
+    )
+    llm = ScriptedLLM(
+        text("AUCUN"),  # the fast path's extraction finds no fact of its own
+        [LLMDelta(text="Je m'en souviendrai."), LLMDelta(tool_call=remember),
+         LLMDelta(finish_reason="tool_calls")],
+    )  # fmt: skip
+    spoken = "".join(await said(memory_turn(llm, memory), "Note que le vélo est bleu."))
+    assert [fact.text for fact in memory.all()] == ["le vélo est bleu"]
+    assert "Je m'en souviendrai" not in spoken

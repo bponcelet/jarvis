@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from jarvis.services.policy.policy import Policy
+from jarvis.services.policy.policy import Overrides, Policy
 from jarvis.services.tool_hub import registry as registry_module
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
@@ -287,7 +287,9 @@ RESOLVED = {
 }  # fmt: skip
 
 
-def resolving(found: ToolOutcome) -> tuple[ToolRegistry, list[dict[str, Any]], list[str]]:
+def resolving(
+    found: ToolOutcome, policy: Policy | None = None
+) -> tuple[ToolRegistry, list[dict[str, Any]], list[str]]:
     """`pantry.clear`, restated from what `pantry.find` gives; the lists it was asked."""
     cleared: list[dict[str, Any]] = []
     asked: list[str] = []
@@ -301,7 +303,8 @@ def resolving(found: ToolOutcome) -> tuple[ToolRegistry, list[dict[str, Any]], l
         return found
 
     manifest = PluginManifest.model_validate(RESOLVED)
-    tools = ToolRegistry(Policy(), [(manifest, {"pantry.clear": clear, "pantry.find": find})])
+    handlers = {"pantry.clear": clear, "pantry.find": find}
+    tools = ToolRegistry(policy or Policy(), [(manifest, handlers)])
     return tools, cleared, asked
 
 
@@ -346,3 +349,40 @@ async def test_nothing_is_resolved_for_a_call_that_does_not_wait() -> None:
         request(), conversation_id="c", profile_id=None, lang="fr", role="guest"
     )
     assert outcome.denied and asked == []
+
+
+async def test_the_resolution_is_decided_by_policy_and_logged() -> None:
+    from .test_action_log import Recorder
+
+    tools, _, _ = resolving(ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"}))
+    recorder = Recorder()
+    tools._log = recorder
+    await awaiting(tools)
+    decided = [(ln["tool"], ln["decision"]) for ln in recorder.lines if ln["kind"] == "decided"]
+    assert decided == [("pantry.clear", "needs_confirmation"), ("pantry.find", "allowed")]
+
+
+async def test_the_resolution_follows_the_household_s_cells_as_its_call_does() -> None:
+    # Review of M3-06 PR 3: a guest a parent gave the lists to may clear one. Decided on
+    # the table alone, as stop or export are, its resolution would be denied.
+    cells = Overrides(roles={("guest", "lists"): Decision.ALLOWED})
+    found = ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+    tools, cleared, asked = resolving(found, Policy(overrides=lambda: cells))
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role="guest"
+    )
+    assert outcome.awaiting is not None and asked == ["courses"]
+    assert tools.restatement(outcome.awaiting, "fr") == RESTATED_COURSES
+    _, done = await tools.confirm(outcome.awaiting.id, lang="fr")
+    assert done.status is ToolStatus.DONE and cleared == [{"list": "courses"}]
+
+
+async def test_a_resolution_not_done_is_a_failure_and_nothing_waits() -> None:
+    tools, cleared, _ = resolving(ToolOutcome(ToolStatus.UNVERIFIED, "unsure"))
+    _, outcome = await tools.run(
+        request(), conversation_id="c", profile_id=None, lang="fr", role=None
+    )
+    assert outcome.status is ToolStatus.FAILED and outcome.awaiting is None and cleared == []
+
+
+RESTATED_COURSES = t("list.confirm_clear", "fr", list="courses")
