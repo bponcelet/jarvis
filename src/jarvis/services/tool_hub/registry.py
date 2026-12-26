@@ -558,13 +558,16 @@ class ToolRegistry:
                 withdrawn = (
                     verdict.decision is Decision.DENIED and verdict.reason != LOG_UNAVAILABLE
                 )
+                heard = f"yes from {given_by}" if given_by else "yes heard"
+                if again.summary == STOPPED_RUNNING:  # cut while it was resolved again
+                    self._refused(call, tool, STOPPED, f"; {heard}")
+                    return tool.manifest, _failed(STOPPED, t("confirm.not_done", lang))
                 if verdict.reason == LOG_UNAVAILABLE:
                     why = "not run: the action log is unavailable"
                 elif withdrawn or (again is APPROVAL_FIRST) != (held.values is None):
                     why = "not run: its permission changed since the restatement"
                 else:
                     why = "not run: what it acts on changed since the restatement"
-                heard = f"yes from {given_by}" if given_by else "yes heard"
                 self._refused(call, tool, why, f"; {heard}")
                 said = again.speech if again.status is not ToolStatus.DONE else None
                 return tool.manifest, _failed(why, said or t("confirm.changed", lang))
@@ -589,7 +592,10 @@ class ToolRegistry:
         """ "Stop everything" (M3-07): `policy` revokes every grant; the calls waiting for
         their yes become denied, each logged so; the calls running are cancelled, each
         logged `interrupted` and answered `unverified` (AGENTS rule 8: their effect is
-        unknown, never said undone). Returns the tools of each kind."""
+        unknown, never said undone). Returns the tools of each kind.
+
+        Called on the registry's event loop. A tool that calls it is not cut itself. `lang`
+        is for the sentence said by the voice path (M3-07, PR 3); unused here."""
         self._policy.halt()
         denied = []
         for held in list(self._awaiting.values()):
@@ -598,10 +604,13 @@ class ToolRegistry:
                 self._refused(held.call, tool, STOPPED)
             denied.append(held.call.tool)
         self._awaiting.clear()
-        running = list(self._running.values())
-        for _, task in running:
-            self._halting.add(task)
-            task.cancel()
+        caller = asyncio.current_task()
+        running = []
+        for call, task in list(self._running.values()):
+            # A handler already returned is done, not cut: it is not cancelled any more.
+            if task is not caller and task.cancel():
+                self._halting.add(task)
+                running.append((call, task))
         if running:
             # Their lines are written as they end; a handler that holds on is not waited.
             await asyncio.wait([task for _, task in running], timeout=HALT_WAIT_S)
@@ -695,10 +704,11 @@ class ToolRegistry:
             return refused
         context = ToolContext(call.id, call.conversation_id, call.profile_id, lang)
         started = time.perf_counter()
-        # Its own task, which "stop everything" cancels without cancelling the turn.
-        handler = asyncio.ensure_future(tool.handler(dict(call.arguments), context))
-        self._running[call.id] = (call, handler)
+        handler: asyncio.Task[ToolOutcome] | None = None
         try:
+            # Its own task, which "stop everything" cancels without cancelling the turn.
+            handler = asyncio.ensure_future(tool.handler(dict(call.arguments), context))
+            self._running[call.id] = (call, handler)
             outcome = await handler
         except asyncio.CancelledError:
             turn = asyncio.current_task()
@@ -720,7 +730,8 @@ class ToolRegistry:
             outcome = _failed(f"{type(exc).__name__}")
         finally:
             self._running.pop(call.id, None)
-            self._halting.discard(handler)
+            if handler is not None:
+                self._halting.discard(handler)
         elapsed_ms = (time.perf_counter() - started) * 1000
         log.info(
             "tool %s: %s in %.0f ms",

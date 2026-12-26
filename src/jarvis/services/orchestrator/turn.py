@@ -61,7 +61,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.services.tool_hub.plugin import ToolOutcome
-from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.tool_hub.registry import STOPPED, STOPPED_RUNNING, ToolRegistry
 from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
 from jarvis.shared.events import Role, ToolCall, ToolStatus
@@ -555,6 +555,11 @@ class Turn:
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
                     tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                elif any(o.summary in (STOPPED_RUNNING, STOPPED) for _, o in ran):
+                    # "Stop everything" cut a call of this round: the rest is not run, as
+                    # each call is made after the halt and `policy` would not refuse it.
+                    tool = registry.tool(request.name)
+                    outcome = ToolOutcome(ToolStatus.FAILED, STOPPED)
                 elif self._confirm and any(o.awaiting is not None for _, o in ran):
                     # After a call that waits for its yes: never run before it, as the
                     # yes would then undo it ("vide la liste et ajoute du lait", M3-06).
@@ -594,6 +599,8 @@ class Turn:
                     restated.append(self._restated(request, outcome))
                 elif outcome.summary == WAITS_FOR_A_YES:
                     later = True
+                elif outcome.summary == STOPPED:
+                    continue  # not run: the interruption is said for the call cut
                 elif outcome.speech:
                     yield self._say(self._apart(outcome.speech))
                 elif tool is None or tool.side_effect == "none":
@@ -616,6 +623,8 @@ class Turn:
                 yield self._say(self._apart(sentence))
             if not needs_model or self._awaiting is not None:
                 return  # waiting for the yes: the model would say "c'est fait" (M3-06)
+            if any(o.summary == STOPPED_RUNNING for _, o in ran):
+                return  # everything stopped: the model is not asked to go on (M3-07)
 
     def _set_aside(
         self, requests: list[ToolCallRequest], offered: list[ToolSpec]

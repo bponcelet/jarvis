@@ -9,12 +9,13 @@ from typing import Any
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import PluginManifest
 from jarvis.services.tool_hub.plugin import ToolContext, ToolOutcome
-from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.tool_hub.registry import Halted, ToolRegistry
 from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
 from .test_action_log import Recorder
+from .test_confirmation import CLEARED, RESOLVED
 
 MANIFEST = {
     "id": "pantry", "version": "0.1.0", "scope": "household", "transport": "in-process",
@@ -25,6 +26,15 @@ MANIFEST = {
          "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
                         "required": ["list"]}},
         {"name": "pantry.fill", "description": "Fill a list.", "category": "lists",
+         "side_effect": "reversible",
+         "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
+                        "required": ["list"]}},
+
+        {"name": "pantry.stop", "description": "Stop all.", "category": "lists",
+         "side_effect": "reversible",
+         "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
+                        "required": ["list"]}},
+        {"name": "pantry.quick", "description": "Quick.", "category": "lists",
          "side_effect": "reversible",
          "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
                         "required": ["list"]}},
@@ -48,10 +58,21 @@ class Pantry:
             await asyncio.Event().wait()  # slow: a plugin that does not answer
             raise AssertionError("unreachable")
 
+        self.halted: Halted | None = None
+
+        async def stop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.halted = await self.tools.halt(lang=context.lang)
+            return ToolOutcome(ToolStatus.DONE, "stopped")
+
+        async def quick(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.started.set()
+            return ToolOutcome(ToolStatus.DONE, "done")
+
         manifest = PluginManifest.model_validate(MANIFEST)
+        handlers = {"pantry.clear": clear, "pantry.fill": fill, "pantry.stop": stop}
         self.tools = ToolRegistry(
             self.policy,
-            [(manifest, {"pantry.clear": clear, "pantry.fill": fill})],
+            [(manifest, {**handlers, "pantry.quick": quick})],
             action_log=self.recorder,
         )
 
@@ -146,3 +167,51 @@ async def test_a_turn_cancelled_as_everything_stops_is_still_cancelled() -> None
     else:
         raise AssertionError("the turn went on")
     assert pantry.recorder.lines[-1]["status"] == "interrupted"
+
+
+async def test_a_tool_that_stops_everything_is_not_cut_itself() -> None:
+    pantry = Pantry()
+    outcome = await asyncio.wait_for(pantry.run("pantry_stop"), timeout=5)
+    assert (outcome.status, outcome.summary) == (ToolStatus.DONE, "stopped")
+    assert pantry.halted is not None and pantry.halted.interrupted == []
+
+
+async def test_a_call_that_ended_as_everything_stops_is_not_counted_cut() -> None:
+    # Its handler returned, its turn not yet woken: it is not cancelled, it was done.
+    pantry = Pantry()
+    running = asyncio.ensure_future(pantry.run("pantry_quick"))
+    await pantry.started.wait()
+    halted = await pantry.tools.halt(lang="fr")
+    assert halted.interrupted == []
+    assert (await running).status is ToolStatus.DONE
+
+
+async def test_a_yes_whose_check_is_cut_by_stop_everything_runs_nothing() -> None:
+    # Resolved again at the yes (M3-06), the list is being found when everything stops:
+    # not "what it acts on changed", the call is stopped.
+    cleared: list[dict[str, Any]] = []
+    asked: list[str] = []
+    later: list[asyncio.Task[Halted]] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        cleared.append(arguments)
+        return CLEARED
+
+    async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        asked.append(arguments["list"])
+        if len(asked) > 1:  # at the yes
+            later.append(asyncio.ensure_future(tools.halt(lang="fr")))
+            await asyncio.Event().wait()
+        return ToolOutcome(ToolStatus.DONE, "found", {"list": "courses"})
+
+    recorder = Recorder()
+    manifest = PluginManifest.model_validate(RESOLVED)
+    handlers = {"pantry.clear": clear, "pantry.find": find}
+    tools = ToolRegistry(Policy(), [(manifest, handlers)], action_log=recorder)
+    request = ToolCallRequest(id="c1", name="pantry_clear", arguments={"list": "courses"})
+    _, held = await tools.run(request, conversation_id="c", profile_id=None, lang="fr", role=None)
+    assert held.awaiting is not None
+    _, outcome = await tools.confirm(held.awaiting.id, lang="fr")
+    assert (outcome.status, outcome.summary) == (ToolStatus.FAILED, "stopped: stop everything")
+    assert outcome.speech == t("confirm.not_done", "fr") and cleared == []
+    assert recorder.lines[-1]["reason"] == "stopped: stop everything; yes heard"
