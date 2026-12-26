@@ -119,7 +119,7 @@ class PluginManifest(_Strict):
     id: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     version: str
     scope: Literal["personal", "household"]
-    transport: Literal["stdio", "in-process"]
+    transport: Literal["stdio", "in-process", "builtin"]  # builtin: Jarvis's own, in code
     command: tuple[str, ...] | None = None  # stdio: the MCP server to start
     entry: str | None = Field(default=None, pattern=r"^[\w.]+:\w+$")  # in-process
     secrets: tuple[str, ...] = ()
@@ -143,6 +143,8 @@ class PluginManifest(_Strict):
             raise ValueError("an in-process plugin needs an entry, e.g. jarvis.plugins.x:create")
         if self.transport == "stdio" and not self.command:
             raise ValueError("a stdio plugin needs a command")
+        if self.transport == "builtin" and (self.command or self.entry):
+            raise ValueError("a built-in plugin has no command nor entry")
         if self.id != "memory" and any(key.startswith("memory.") for key in self.config):
             raise ValueError("only the memory plugin reads the memory's settings (ADR 0018)")
         if self.stop is not None and not any(
@@ -176,7 +178,7 @@ class PluginManifest(_Strict):
 def load_manifest(path: Path) -> PluginManifest:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        return PluginManifest.model_validate(data)
+        manifest = PluginManifest.model_validate(data)
     except OSError as exc:
         raise ManifestError(f"{path}: cannot read: {exc.strerror}") from None
     except yaml.YAMLError as exc:
@@ -187,6 +189,15 @@ def load_manifest(path: Path) -> PluginManifest:
             for error in exc.errors()
         )
         raise ManifestError(f"{path}: {problems}") from None
+    # Jarvis's own control tools are built into the registry (M3-07, ADR 0018 amended):
+    # `control` is allowed for every role, whatever the cells.
+    if manifest.transport == "builtin":
+        raise ManifestError(f"{path}: a plugin folder cannot be built in")
+    if manifest.id == "control" or any(
+        tool.category == "control" or tool.name.startswith("control.") for tool in manifest.tools
+    ):
+        raise ManifestError(f"{path}: the control id, names and category are Jarvis's own")
+    return manifest
 
 
 def load_manifests(directory: Path = PLUGINS_DIR) -> list[PluginManifest]:

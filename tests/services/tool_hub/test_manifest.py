@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis.services.tool_hub.control import CONTROL
 from jarvis.services.tool_hub.manifest import (
     PLUGINS_DIR,
     ManifestError,
@@ -326,3 +327,32 @@ def test_an_erase_tool_is_irreversible(tmp_path: Path) -> None:
     assert second.startswith("  - name: pantry.erase")
     with pytest.raises(ManifestError, match="one hidden erase tool"):
         load_manifest(write(tmp_path, irreversible.rstrip("\n") + "\n" + second))
+
+
+def test_a_plugin_folder_cannot_claim_to_be_built_in(tmp_path: Path) -> None:
+    # Built-in tools are Jarvis's own, declared in code (M3-07, ADR 0018 amended).
+    text = VALID.replace("transport: in-process\nentry: tests.services.tool_hub.plugins:create\n",
+                         "transport: builtin\n")  # fmt: skip
+    with pytest.raises(ManifestError, match="built in"):
+        load_manifest(write(tmp_path, text))
+
+
+def test_a_plugin_cannot_declare_a_control_tool(tmp_path: Path) -> None:
+    # `control` is allowed for every role, whatever the cells: only Jarvis's own tools.
+    text = VALID.replace("category: timers", "category: control")
+    with pytest.raises(ManifestError, match="control"):
+        load_manifest(write(tmp_path, text))
+
+
+def test_the_control_tools_are_hidden_built_in_and_never_irreversible() -> None:
+    assert CONTROL.transport == "builtin" and CONTROL.command is None and CONTROL.entry is None
+    for tool in CONTROL.tools:
+        assert tool.hidden and tool.category == "control" and tool.side_effect != "irreversible"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("id: kitchen", "id: control"), ("name: kitchen.timer", "name: control.halt")]
+)
+def test_the_control_names_are_jarvis_s_own(tmp_path: Path, old: str, new: str) -> None:
+    with pytest.raises(ManifestError, match="control"):
+        load_manifest(write(tmp_path, VALID.replace(old, new)))

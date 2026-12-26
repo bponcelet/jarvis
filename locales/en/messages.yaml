@@ -42,6 +42,11 @@ tool.needs_confirmation: "I need a confirmation before doing that."
 tool.interrupted: "An action was under way: I don't know whether it was done."
 # Calls of the same request not run because everything stopped (M3-07).
 tool.stopped_rest: "Everything stopped: the rest was not done."
+# "Stop everything" by voice (M3-07): said in this order; a pause not written is said.
+halt.done: "Stopping everything."
+halt.interrupted_many: "{count} actions were under way: I don't know whether they were done."
+halt.paused: "I won't take any initiative until a parent allows it again. Alarms and reminders will still ring."
+halt.not_saved: "I couldn't save the pause: it holds until I restart."
 tool.needs_approval: "I need a parent's approval before doing that."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."

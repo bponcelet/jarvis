@@ -42,6 +42,11 @@ tool.needs_confirmation: "Il me faut d'abord une confirmation pour faire ça."
 tool.interrupted: "Une action était en cours : je ne sais pas si elle a été faite."
 # Calls of the same request not run because everything stopped (M3-07).
 tool.stopped_rest: "Tout est arrêté : le reste n'a pas été fait."
+# "Stop everything" by voice (M3-07): said in this order; a pause not written is said.
+halt.done: "J'arrête tout."
+halt.interrupted_many: "{count} actions étaient en cours : je ne sais pas si elles ont été faites."
+halt.paused: "Je ne prendrai plus d'initiative tant qu'un parent ne me l'aura pas permis. Les alarmes et les rappels sonneront quand même."
+halt.not_saved: "Je n'ai pas pu enregistrer la pause : elle tient jusqu'à mon redémarrage."
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."

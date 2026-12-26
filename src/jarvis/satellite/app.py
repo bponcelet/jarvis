@@ -176,6 +176,7 @@ async def run_jarvis(
             embedder=engines.embedder,
             max_per_turn=config.tools.max_per_turn,
             action_log=ready.household.action_log(),
+            pause=ready.household,  # Jarvis's own "stop everything" (M3-07)
         )
 
     identify = None
