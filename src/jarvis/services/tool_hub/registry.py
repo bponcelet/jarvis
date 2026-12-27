@@ -897,6 +897,12 @@ class ToolRegistry:
         hidden tools (stop, export, erase), on the table alone."""
         return tool.model_copy(update={"hidden": False}) if tool.name in self._resolvers else tool
 
+    def _child(self, call: ToolCall) -> bool:
+        """A child's call (M3-09): `policy`'s role for the profile or the role the voice
+        gave, either one, as for the child rule (a parent's profile with a voice taken for
+        a child's is filtered). Unreadable roles read as a guest's: not filtered."""
+        return call.role == "child" or self._policy.role(call.profile_id, call.role) == "child"
+
     def _drop_expired(self) -> None:
         """Forget the calls whose time for a yes is up: their arguments are not kept."""
         now = time.monotonic()
@@ -980,7 +986,13 @@ class ToolRegistry:
             refused = _failed("its confirmation was used or expired")
             self._finished(line, call, tool.manifest, refused)
             return refused
-        context = ToolContext(call.id, call.conversation_id, call.profile_id, lang)
+        context = ToolContext(
+            call.id,
+            call.conversation_id,
+            call.profile_id,
+            lang,
+            safe_search="strict" if tool.plugin.safe_search and self._child(call) else None,
+        )
         started = time.perf_counter()
         handler: asyncio.Task[ToolOutcome] | None = None
         try:

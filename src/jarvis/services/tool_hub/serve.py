@@ -6,8 +6,8 @@ This runs in the plugin's own process. A repository plugin's module ends with
 
 - **Tools.** The server lists the manifest's tools and runs the plugin's handlers. Each
   answer is the normalised envelope, as structured content.
-- **Per call.** `_meta` gives the person, the language, the device and the conversation
-  (`jarvis/...` keys).
+- **Per call.** `_meta` gives the person, the language, the device, the conversation and,
+  for a child's call to a plugin whose manifest asks, strict safe search (`jarvis/...`).
 - **Configuration.** The plugin's settings arrive in `JARVIS_PLUGIN_CONFIG`: only the keys
   its manifest names. No `.env` file or `JARVIS__` variable is read here.
 - **Events.** They are published on the `jarvis://events` resource. Jarvis listens to it
@@ -155,6 +155,7 @@ class PluginServer:
             profile_id=meta.get("profile_id"),
             lang=meta.get("lang", "fr"),
             device_id=meta.get("device_id"),
+            safe_search="strict" if meta.get("safe_search") == "strict" else None,
         )
         try:
             outcome = await handler(dict(params.arguments or {}), context)

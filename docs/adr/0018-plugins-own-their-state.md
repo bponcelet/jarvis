@@ -29,7 +29,7 @@ Out of process, internal plugins lose what they had for free. A timer rang throu
 
 **Calls**
 - `policy` decides before every call and again at execution, as before.
-- A call carries namespaced `_meta`: `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` (where a ring should sound) and `jarvis/conversation_id`. Nothing more.
+- A call carries namespaced `_meta`: `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` (where a ring should sound) and `jarvis/conversation_id`, and `jarvis/safe_search` for a child's call to a plugin that asks for it (amended in M3-09). Nothing more.
 - The model only ever sees the manifest's description and schema, never the server's own text. A tool the server lists but the manifest does not declare is refused.
 - `speech` (what Jarvis says, from the locales) is accepted only from the repository's plugins, whose `command` runs a `jarvis.plugins.` module; they render it with `t()`. From any other plugin it is ignored, and the result goes to the model as a data block (rule 5).
 
@@ -126,3 +126,23 @@ The data-rights lines above said that `erase(profile_id)` covers the person's ow
 - The registry builds them only when given the household's pause (`ToolRegistry(pause=…)`): the evaluations and the `jarvis` commands run without them.
 - A barge-in while it halts cancels its caller, not the halt (shielded): the pause is still written. A halt never cuts another halt, nor counts it as an action under way.
 - This exception covers Jarvis's own control tools only ("stop everything", and PR 4's "reprends"). Any other built-in tool needs a new ADR. The halt and the pause held in memory are per process: a `jarvis` command in another process is not stopped, and a pause held only in memory (its write failed) cannot be lifted by `jarvis resume` from another process; it ends with a resume in this process or the restart.
+
+## Amendment (2026-12-27, M3-09): a child's call asks for safe search
+
+A child's web search must filter what it shows (F10), and a plugin should learn as little as possible about who is asking.
+
+- **Who gets the key.** A plugin's manifest asks for it with `safe_search: true`. Today only web search does, as it shows external content. Then a call made for a child carries `jarvis/safe_search: "strict"` in `_meta`. Any other call, and every call to a plugin that does not ask, carries no such key. Like speech and events, it is for the repository's plugins only: a plugin from elsewhere that asks is logged and gets no key.
+- **What counts as a child.** "A child" is the role `policy` reads for the profile, or the role the voice gave. Either one is enough, which is the safe side when they disagree.
+- **What the key reveals.** It never carries the role, the name or the age. But a plugin that asks for it also receives `jarvis/profile_id`, so it can tell which profiles' calls are filtered. Plugins that do not ask cannot.
+- **What web search does with it.**
+  - It sends `safesearch=2` to SearXNG.
+  - It drops the results whose host is a site in `tools.web_search_blocked`, or a subdomain of one. The host is read as a browser reads it, and a result without a host, or whose host cannot be read, is dropped.
+  - A call without the key leaves SearXNG's own setting.
+- **The blocklist.**
+  - It is a short backstop, not a protection on its own.
+  - It is declared in web search's manifest, like `tools.searxng_url`, and has a default.
+  - Setting it replaces the default; it does not add to it.
+  - Never import an outside list without checking its licence first.
+- **Known limits.**
+  - SearXNG passes `safesearch` to each engine, and an engine without safe search may ignore it. The blocklist is then the only filter that does not depend on SearXNG.
+  - A child whose voice is not recognised is a guest, and their searches are not filtered (M3-09).

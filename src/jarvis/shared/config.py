@@ -103,6 +103,33 @@ DeviceSpec = Annotated[int | str | None, BeforeValidator(_device)]
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
 
 
+def _domain(value: str) -> str:
+    label = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+    if not re.fullmatch(rf"{label}(?:\.{label})+", value):
+        raise ValueError(
+            f"{value!r} is no domain (lower case, e.g. example.com; punycode for others)"
+        )
+    return value
+
+
+Domain = Annotated[str, AfterValidator(_domain)]
+# A child's web search never shows these sites, nor their subdomains (M3-09): a short
+# backstop beside SearXNG's strict safe search, which filters most; not a protection on
+# its own. Setting `tools.web_search_blocked` replaces this list. Never import an outside
+# list without checking its licence first.
+CHILD_BLOCKED = (
+    "pornhub.com",
+    "xvideos.com",
+    "xnxx.com",
+    "xhamster.com",
+    "redtube.com",
+    "youporn.com",
+    "onlyfans.com",
+    "chaturbate.com",
+    "4chan.org",
+)
+
+
 _DURATION = re.compile(r"-?(\d+(\.\d+)?(ns|us|ms|s|m|h))+")
 _SECONDS = re.compile(r"-?\d+")
 
@@ -365,6 +392,7 @@ class ToolSettings(_Section):
     """Tools (tickets P-05, M2-01)."""
 
     searxng_url: HttpUrl = "http://localhost:8888"  # compose.yaml; off: web search says so
+    web_search_blocked: tuple[Domain, ...] = Field(default=CHILD_BLOCKED, max_length=200)
     weather_url: HttpUrl = "https://api.open-meteo.com/v1/forecast"  # evals: a local world
     # The model is offered at most this many tools per turn, chosen by similarity among
     # those `policy` offers (ADR 0004): small local models err less with a short list. Up

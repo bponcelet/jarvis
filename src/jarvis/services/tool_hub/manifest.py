@@ -132,6 +132,9 @@ class PluginManifest(_Strict):
     config: tuple[ConfigKey, ...] = ()
     # The plugin tells Jarvis about events on `jarvis://events` (ADR 0018).
     events: bool = False
+    # The plugin shows external content and filters it for a child (M3-09): only then do
+    # its calls carry `jarvis/safe_search`. Others never learn which calls are filtered.
+    safe_search: bool = False
     # The hidden tool that stops its rings, called by "stop" with the ring ids (ADR 0018).
     stop: str | None = None
     # What the plugin lets Jarvis do, per language, for the system prompt (M1-15):

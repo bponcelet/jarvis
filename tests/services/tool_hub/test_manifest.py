@@ -138,7 +138,7 @@ def test_the_repository_manifests_load() -> None:
     # timers and the memory since M2-03.
     assert all(m.transport == "stdio" for m in manifests.values())
     assert manifests["memory"].config == ("memory.db_path",)
-    assert manifests["web_search"].config == ("tools.searxng_url",)
+    assert manifests["web_search"].config == ("tools.searxng_url", "tools.web_search_blocked")
     assert set(manifests["weather"].config) == {
         "household.latitude",
         "household.longitude",

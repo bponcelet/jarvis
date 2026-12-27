@@ -37,6 +37,9 @@ class ToolContext:
     profile_id: str | None
     lang: str
     device_id: str | None = None  # where a ring sounds (ADR 0018)
+    # "strict" for a child's call (M3-09): what a search shows is filtered. Never the role
+    # or the name: a plugin learns only what to filter.
+    safe_search: Literal["strict"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
