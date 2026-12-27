@@ -435,3 +435,33 @@ async def test_a_phone_that_fails_is_logged_by_its_type_and_the_call_still_waits
         await desk.ask()
     assert desk.statuses() == ["pending"]
     assert "RuntimeError" in caplog.text and "SECRET" not in caplog.text
+
+
+async def test_an_approved_call_still_running_when_jarvis_stops_is_told_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jarvis.services.tool_hub import registry as registry_module
+
+    monkeypatch.setattr(registry_module, "HALT_WAIT_S", 0.01)
+    desk = Desk(phones=Phones())
+    desk.gate = asyncio.Event()
+    await desk.ask()
+    await desk.answer(MUM)
+    await desk.tools.aclose()  # cuts it: nothing runs against plugins that stop
+    desk.gate.set()
+    await settle()
+    assert desk.ran == []
+    (result,) = desk.results
+    assert result.outcome.status is ToolStatus.UNVERIFIED
+    assert result.outcome.speech == t("tool.interrupted", "fr")
+
+
+async def test_stop_everything_after_the_allow_before_it_runs_is_recorded_denied() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask()
+    answering = desk.tools.answer_approval(desk.approval_id(), profile_id=MUM, allow=True)
+    assert (await answering).accepted  # its task has not run yet
+    await desk.tools.halt(lang="fr")
+    await settle()
+    assert desk.ran == [] and desk.statuses() == ["denied"]
+    assert desk.phones.closed[-1][1] == ApprovalEnd("stopped", MUM)  # type: ignore[union-attr]

@@ -449,6 +449,7 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - an answer after "stop everything";
   - an answer after the requester's role changed.
 - [ ] A voice "oui" never approves an action that needs approval. This has a test.
+- [ ] A target that changed between the parent's message and "Allow" runs nothing. This has a test (PR 5).
 - [ ] The token never appears in captured logs, including on a network error. This has a test.
 - [ ] A trial with Ben's real bot: one approved action and one denied, recorded in the ticket without Telegram ids or usernames.
 

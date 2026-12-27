@@ -342,10 +342,21 @@ class ToolRegistry:
         run the in-process plugins' stop hooks. The approvals under way are refused
         first, as after a restart: no answer runs against plugins that stop."""
         for approval_id, waiting in list(self._approving.items()):
+            # Recorded only: the phones' channel stops with Jarvis, and a late press on
+            # their buttons is refused (ADR 0021).
             waiting.timer.cancel()
             with contextlib.suppress(ActionLogError):
                 self._record(approval_id, "expired", None)
         self._approving.clear()
+        # An approved call still running is given the halt's time, then cut (its effect
+        # unknown, told so); then the notifications get as long.
+        if self._approved:
+            await asyncio.wait(set(self._approved), timeout=HALT_WAIT_S)
+            for task in list(self._approved):
+                task.cancel()
+            await asyncio.gather(*self._approved, return_exceptions=True)
+        if self._notifying:
+            await asyncio.wait(set(self._notifying), timeout=HALT_WAIT_S)
         if self._services is not None:
             hooks, self._services.on_stop[:] = list(self._services.on_stop), []
             for hook in hooks:
@@ -1241,8 +1252,13 @@ class ToolRegistry:
             return Answered(True, "denied")
         task = asyncio.ensure_future(self._run_approved(approval_id, call, tool, profile_id))
         self._approved.add(task)
-        task.add_done_callback(self._approved.discard)
+        task.add_done_callback(self._ran_approved)
         return Answered(True, "allowed")
+
+    def _ran_approved(self, task: asyncio.Task[None]) -> None:
+        self._approved.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.warning("approvals: an approved call failed (%s)", type(exc).__name__)
 
     async def _run_approved(
         self, approval_id: str, call: ToolCall, tool: _Tool, parent: str
@@ -1252,20 +1268,25 @@ class ToolRegistry:
         it is: never "allowed" to the phones when nothing could run."""
         lang = call.lang
         try:
+            # The grant first: "stop everything" since the press refuses it, recorded so.
+            self._policy.grant(call, "approval", given_by=parent)
+        except GrantRefused:
+            with contextlib.suppress(ActionLogError):
+                self._record(approval_id, "denied", None)
+            self._refused(call, tool, STOPPED, f"; approved by {parent}")
+            outcome = _failed(STOPPED, t("confirm.not_done", lang))
+            self._closed(approval_id, ApprovalEnd("stopped", parent), call, outcome)
+            return
+        try:
             # Run only once written, and only if this answer came first there too: a row
-            # gone (an erasure), or expired by another start, refuses it.
+            # gone (an erasure), or expired by another start, refuses it. Its grant stays
+            # unused, bound to a call no one holds any more.
             if not self._record(approval_id, "allowed", parent):
                 raise ActionLogError("the approval no longer waits in the database")
-            self._policy.grant(call, "approval", given_by=parent)
         except ActionLogError:
             self._refused(call, tool, "not run: its approval could not be recorded")
             outcome = _failed(LOG_UNAVAILABLE, t("tool.failed", lang))
             self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
-            return
-        except GrantRefused:  # "stop everything" came first
-            self._refused(call, tool, STOPPED, f"; approved by {parent}")
-            outcome = _failed(STOPPED, t("confirm.not_done", lang))
-            self._closed(approval_id, ApprovalEnd("stopped", parent), call, outcome)
             return
         outcome = _failed("not run", t("tool.failed", lang))
         try:
@@ -1276,6 +1297,13 @@ class ToolRegistry:
             else:  # a yes gone, or asked again: never restated nor asked twice
                 self._refused(call, tool, f"not run: {decision.decision.value} after approval")
                 outcome = _failed(decision.reason, t("tool.failed", lang))
+        except asyncio.CancelledError:  # Jarvis stopping: it may have acted (rule 8)
+            outcome = ToolOutcome(
+                ToolStatus.UNVERIFIED,
+                "cancelled: its effect is unknown",
+                speech=t("tool.interrupted", lang),
+            )
+            raise
         finally:  # told even when Jarvis stops while it runs
             end = ApprovalEnd("allowed", parent, outcome.status)
             self._closed(approval_id, end, call, outcome)
