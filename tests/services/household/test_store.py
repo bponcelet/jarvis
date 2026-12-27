@@ -9,11 +9,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from jarvis.services.household import schema
-from jarvis.services.household.store import Household, ProfileError
+from jarvis.services.household.store import Household, ProfileError, local_minute
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.shared.events import Decision, ToolCall
@@ -379,6 +379,36 @@ def test_an_unreadable_pause_counts_as_paused(tmp_path: Path) -> None:
         assert pause.paused() and pause.since() is None
     finally:
         home.close()
+
+
+def damage_the_pause(home: Household, value: str) -> None:
+    home.pause()
+    with home.engine.begin() as connection:
+        connection.execute(update(schema.household).values(paused_since=value))
+
+
+def test_a_damaged_empty_pause_time_is_paused_its_time_unknown() -> None:
+    # Review of M3-07 PR 3c: "" is not "not paused"; the console and the voice agree.
+    home = household()
+    damage_the_pause(home, "")
+    pause = home.pause_state()
+    assert pause.paused() and local_minute(pause.since() or "", "Europe/Brussels") == (
+        "an unknown time"
+    )
+
+
+def test_a_pause_over_a_damaged_time_writes_a_readable_one_and_holds() -> None:
+    home = household()
+    damage_the_pause(home, "")
+    since = home.pause(now=datetime(2026, 12, 26, 8, 0, tzinfo=UTC))
+    assert since == home.paused_since() == "2026-12-26T08:00:00+00:00"
+    assert home.pause_state().paused()
+
+
+def test_a_damaged_moment_reads_as_an_unknown_time() -> None:
+    for moment in ("", "?", "not a time", "9999-12-31T23:59:59+00:00"):
+        assert local_minute(moment, "Europe/Brussels") == "an unknown time"
+    assert local_minute("2026-12-26T07:30:00", "Europe/Brussels") == "2026-12-26 08:30"
 
 
 def test_this_process_s_own_pause_is_seen_at_once() -> None:

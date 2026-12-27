@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
+from jarvis.services.scheduler.alarms import spoken_since
 from jarvis.shared.events import ProactiveCandidate
+from jarvis.shared.i18n import t
 
 log = logging.getLogger(__name__)
 
@@ -41,3 +45,23 @@ class Initiatives:
             return False
         await self._deliver(candidate)
         return True
+
+
+def pause_announcement(since: str | None, *, now: datetime, zone: ZoneInfo, lang: str) -> str:
+    """What Jarvis says at start while "stop everything" pauses it (M3-07): since when,
+    in the household's time; `since` (UTC, ISO 8601) None or unreadable: a pause whose
+    time is unknown, which still pauses."""
+    try:
+        parsed = datetime.fromisoformat(since) if since else None
+        if parsed is not None and parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        moment = parsed.astimezone(zone) if parsed is not None else None
+    except (ValueError, OverflowError, TypeError):
+        moment = None
+    if moment is None or moment > now:  # in the future: a clock set back
+        return t("pause.startup_unknown", lang)
+    today = now.astimezone(zone).date()
+    when = spoken_since(moment, today, lang)
+    if when is None:
+        return t("pause.startup_days", lang, days=(today - moment.date()).days)
+    return t("pause.startup", lang, when=when)

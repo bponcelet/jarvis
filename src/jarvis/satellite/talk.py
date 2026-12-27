@@ -66,6 +66,7 @@ from jarvis.services.orchestrator.turn_log import (
     TurnRecord,
     utc_now,
 )
+from jarvis.services.scheduler.initiatives import pause_announcement
 from jarvis.services.tool_hub.control import HALT
 from jarvis.services.tool_hub.plugin import PluginEvent, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -104,6 +105,14 @@ MAX_STOPPED = 256  # ring ids remembered as stopped
 LAPSED_S = 60.0
 
 TARGET_FIRST_AUDIO_MS = 1800
+
+
+class PauseView(Protocol):
+    """The household's "stop everything" pause, as `LivePause` reads it (M3-07)."""
+
+    def paused(self) -> bool: ...
+
+    def since(self) -> str | None: ...
 
 
 class Playback(Protocol):
@@ -374,6 +383,18 @@ class Talk:
         self._listening = False
         self._pardon_opened = False  # the window closed unused: the next start is fresh
         self._expire_later()
+
+    def announce(self, text: str, lang: str) -> None:
+        """Say `text` on its own, nobody having asked (the pause at start, M3-07); a press
+        cuts it like an answer."""
+        self._print(f"jarvis: {text}")
+
+        async def say() -> TurnTimings | None:
+            await self._say(text, lang)
+            return None
+
+        self._reply = asyncio.ensure_future(say())
+        self._reply.add_done_callback(_log_announce_failure)
 
     def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
         """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
@@ -852,7 +873,9 @@ class Talk:
         except asyncio.CancelledError:
             ended = work.done() and not work.cancelled() and work.exception() is None
             known = work.result()[0] if ended else None
-            halting = known is not None or (not work.done() and registry is not None)
+            halting = known is not None or (
+                not work.done() and registry is not None and registry.can_stop_everything
+            )
             self._log_halt(heard, known, "", halting=halting, interrupted=True)
             work.add_done_callback(lambda done: self._tell_later(done, lang))
             raise
@@ -939,20 +962,22 @@ class Talk:
         """A ring that would not stop, its halt's words cut: never a silent failure
         (fourth review of M3-07 PR 3b). Its own words were for the moment; the note
         says it plainly, after the next answer."""
-        if stopping.cancelled():
+        if self._closed or stopping.cancelled():
             return  # Jarvis is stopping
         if stopping.exception() is None and not stopping.result():
             return
+        if len(self._notes) >= MAX_NOTES:
+            log.warning('"stop everything": a ring was not stopped, and too much waits to say it')
+            return
         log.warning('"stop everything": a ring was not stopped, told after the next answer')
-        if len(self._notes) < MAX_NOTES:
-            self._notes.append(
-                PluginEvent(
-                    event_id=f"halt_{uuid.uuid4().hex[:12]}",
-                    kind="message",
-                    message="halt.ring_not_stopped",
-                    lang=lang,
-                )
+        self._notes.append(
+            PluginEvent(
+                event_id=f"halt_{uuid.uuid4().hex[:12]}",
+                kind="message",
+                message="halt.ring_not_stopped",
+                lang=lang,
             )
+        )
 
     def _keep(self, task: asyncio.Future[Any]) -> None:
         """Keep "arrête tout"'s own work to its end, whatever happens to its turn; Jarvis
@@ -1415,6 +1440,11 @@ def _log_failure(task: asyncio.Task[TurnTimings | None]) -> None:
         log.error("reply to the name failed", exc_info=exc)
 
 
+def _log_announce_failure(task: asyncio.Task[TurnTimings | None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.error("unprompted speech failed", exc_info=exc)
+
+
 def _log_work_failure(task: asyncio.Future[Any]) -> None:
     if not task.cancelled() and (exc := task.exception()) is not None:
         log.error('"stop everything" failed', exc_info=exc)
@@ -1451,8 +1481,13 @@ async def run_talk(
     speaker_settings: SpeakerIdSettings | None = None,
     names: Callable[[], Mapping[str, str]] | None = None,
     identify: Callable[[AudioChunk], Awaitable[Identity]] | None = None,
+    pause: PauseView | None = None,
+    clock: Callable[[], datetime] = utc_now,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
+
+    `pause`: "stop everything"'s, kept across a restart: said at start (M3-07).
+    `clock`: the current time (UTC), for the questions and the pause's sentence.
 
     `detector`: ends questions in `audio.mode: voice` (M1-06).
     `wake_word`: the name opens a question as a tap does (M1-07), with `wake_settings`.
@@ -1514,6 +1549,7 @@ async def run_talk(
             follow_up_s=settings.follow_up_s,
             speaker_settings=speaker_settings,
             names=names,
+            clock=clock,
         )
         if tools is not None:
             talk.registry = tools()
@@ -1579,6 +1615,10 @@ async def run_talk(
                 # microphone, not 15 s of silence before it (review of M1-15).
                 loop = asyncio.get_running_loop()
                 device.on_played = EchoReference(echo, output_device.sample_rate, loop).played
+            if pause is not None and pause.paused():  # once ready, before any question
+                zone = ZoneInfo(timezone) if timezone else ZoneInfo("UTC")
+                said = pause_announcement(pause.since(), now=clock(), zone=zone, lang=languages[0])
+                talk.announce(said, languages[0])
             microphone = Microphone(input_device, open_input=open_input, echo=echo)
             async for recording in utterances(microphone, keys, capture):
                 if live.shown:

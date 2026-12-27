@@ -87,6 +87,22 @@ def spoken_clock(hour: int, minute: int, lang: str) -> str:
     return t("alarm.clock", lang, hour=hour, minute=f"{minute:02d}")
 
 
+def spoken_since(moment: datetime, today: date, lang: str) -> str | None:
+    """A local moment of the last six days: "8 h 30" (today), "hier à 22 h", "lundi à
+    9 h" (M3-07). None for older days (a weekday would be ambiguous) and for later days;
+    a later time of today is the caller's to refuse (it knows the time, not only the day)."""
+    offset = (today - moment.date()).days
+    clock = spoken_clock(moment.hour, moment.minute, lang)
+    if offset == 0:
+        return t("pause.when_today", lang, time=clock)
+    if offset == 1:
+        return t("pause.when_yesterday", lang, time=clock)
+    if 2 <= offset <= 6:
+        weekday = t("alarm.weekdays", lang).split("|")[moment.weekday()].strip()
+        return t("pause.when_weekday", lang, day=weekday, time=clock)
+    return None
+
+
 def spoken_day(day: date, today: date, lang: str) -> str:
     """ "aujourd'hui", "demain", the weekday ("jeudi"), or "jeudi prochain" a week ahead."""
     offset = (day - today).days

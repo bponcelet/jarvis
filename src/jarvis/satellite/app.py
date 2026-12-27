@@ -189,6 +189,7 @@ async def run_jarvis(
     return await run_talk(
         config.audio,
         audio.table,
+        pause=ready.household.pause_state(),  # said at start while paused (M3-07)
         keys=audio.keys,
         transcriber=engines.transcriber,
         llm=engines.llm,

@@ -11,12 +11,13 @@ import asyncio
 import io
 import json
 from collections.abc import AsyncIterator, Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from sqlalchemy import update
 
 from jarvis.backends.fake import (
     FakeEchoCanceller,
@@ -25,6 +26,7 @@ from jarvis.backends.fake import (
     FakeVoiceActivityDetector,
 )
 from jarvis.satellite.app import AudioIO, Engines, prepared, run_jarvis
+from jarvis.services.household import schema
 from jarvis.services.household.action_log import ActionLog
 from jarvis.services.household.store import Household
 from jarvis.services.policy.policy import Policy
@@ -338,3 +340,55 @@ def test_a_pause_is_told_at_start_until_resumed(tmp_path: Path) -> None:
         "Paused since 2026-12-26 08:30 (Europe/Brussels): Jarvis's own initiatives wait; "
         "a parent lifts it (jarvis resume)" in out.getvalue()
     )
+
+
+async def test_a_pause_kept_across_a_restart_is_said_aloud_at_start(tmp_path: Path) -> None:
+    # M3-07 PR 3c: "stop everything" paused Jarvis; started again, it says so, unasked.
+    config = configuration(tmp_path)
+    with prepared(config) as ready:
+        ready.household.pause(now=datetime.now(UTC) - timedelta(hours=1))
+    keys, microphone, speaker = FakeKeys(), FakeInput(), FakeOutput()
+    synthesizer, out = Synthesizer(), io.StringIO()
+    engines = Engines(transcriber=Transcriber([]), synthesizer=synthesizer, llm=Model())
+    audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
+    with prepared(config, out=out) as ready:
+        task = asyncio.ensure_future(
+            run_jarvis(config, ready, engines, audio, out=out, warm_up=False)
+        )
+        for _ in range(2000):  # the speaker opens once Jarvis is ready
+            if speaker.stream.started:
+                break
+            await asyncio.sleep(0.001)
+        await until(lambda: bool(synthesizer.spoken), speaker)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    opening = t("pause.startup", "fr", when="").split(":")[0].strip()  # "Je suis en pause depuis"
+    (said,) = synthesizer.spoken
+    assert said.startswith(opening) and "jarvis: " + opening in out.getvalue()
+
+
+async def test_a_damaged_pause_time_still_starts_and_is_said_as_unknown(tmp_path: Path) -> None:
+    # Review of M3-07 PR 3c: a stored time that cannot be read neither stops Jarvis from
+    # starting nor lifts the pause: it is told in the console and said as unknown.
+    config = configuration(tmp_path)
+    with prepared(config) as ready:
+        ready.household.pause()
+        with ready.household.engine.begin() as connection:
+            connection.execute(update(schema.household).values(paused_since="not a time"))
+    keys, microphone, speaker = FakeKeys(), FakeInput(), FakeOutput()
+    synthesizer, out = Synthesizer(), io.StringIO()
+    engines = Engines(transcriber=Transcriber([]), synthesizer=synthesizer, llm=Model())
+    audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
+    with prepared(config, out=out) as ready:
+        task = asyncio.ensure_future(
+            run_jarvis(config, ready, engines, audio, out=out, warm_up=False)
+        )
+        for _ in range(2000):
+            if speaker.stream.started:
+                break
+            await asyncio.sleep(0.001)
+        await until(lambda: bool(synthesizer.spoken), speaker)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert "Paused since an unknown time" in out.getvalue()
+    assert "jarvis: " + t("pause.startup_unknown", "fr") in out.getvalue()

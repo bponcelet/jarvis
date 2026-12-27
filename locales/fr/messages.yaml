@@ -51,6 +51,13 @@ halt.not_saved: "Je n'ai pas pu enregistrer la pause : elle tient jusqu'à mon r
 halt.unavailable: "Je ne peux pas tout arrêter pour l'instant."
 # After the next answer, when "arrête tout" was cut before a ring that would not stop was said.
 halt.ring_not_stopped: "Tout à l'heure, je n'ai pas réussi à arrêter une sonnerie."
+# Said at start while "stop everything" pauses Jarvis (M3-07); {when}: pause.when_*.
+pause.startup: "Je suis en pause depuis {when} : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
+pause.startup_days: "Je suis en pause depuis {days} jours : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
+pause.startup_unknown: "Je ne sais pas depuis quand je suis en pause : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
+pause.when_today: "{time}"
+pause.when_yesterday: "hier à {time}"
+pause.when_weekday: "{day} à {time}"
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."

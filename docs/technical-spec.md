@@ -207,7 +207,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 
 | Table | Main fields | Purpose |
 | --- | --- | --- |
-| `household` | id, created at, since when "stop everything" paused Jarvis's own initiatives (none: not paused; kept across a restart and told in the console at start, M3-07); name, time zone, address, quiet hours, enabled languages and assistant name stay in the configuration and `.env` until the console edits them (M6) | The household |
+| `household` | id, created at, since when "stop everything" paused Jarvis's own initiatives (none: not paused; kept across a restart and told at start, in the console and aloud: "je suis en pause depuis hier à 22 h", the day named within six days, else counted, M3-07); name, time zone, address, quiet hours, enabled languages and assistant name stay in the configuration and `.env` until the console edits them (M6) | The household |
 | `profile` | id (`prf_` + ULID), household\_id, first name (none once erased), role (parent, adult, teen, child, guest), language, status (active, erased); age band and preferred style come with the ticket that uses them | A family member |
 | `voiceprint` | id, profile\_id, vector (float32, never audio), dimension (192 for ECAPA-TDNN), duration, quality (speech over the room's level, in dB), created at (the enrolment date), model (the encoder's ONNX sha256 and front-end version: voiceprints of another model are never compared, [ADR 0020](adr/0020-speaker-embeddings-from-wespeaker.md)) | Voice embeddings, 5 to 10 per person (`jarvis enrol`, M3-03) |
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
