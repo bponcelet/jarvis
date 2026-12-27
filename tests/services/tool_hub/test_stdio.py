@@ -208,9 +208,10 @@ async def test_a_child_s_call_asks_for_strict_safe_search_only_where_the_manifes
 
 
 async def test_a_plugin_from_elsewhere_never_learns_a_call_is_a_child_s(
-    plugins: Path, tmp_path: Path
+    plugins: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # M3-09 review: as speech and events, the child's filter is for repository plugins.
+    caplog.set_level(logging.WARNING)
     server = tmp_path / "server.yaml"
     (plugins / "probe" / "manifest.yaml").write_text(
         manifest_text(server, *DECLARED, events=True, safe_search=True), encoding="utf-8"
@@ -226,20 +227,21 @@ async def test_a_plugin_from_elsewhere_never_learns_a_call_is_a_child_s(
             request, conversation_id="c_1", profile_id="p_kid", lang="fr", role=None
         )
         assert outcome.data["safe_search"] is None
+        assert "plugin probe asks for safe_search: ignored" in caplog.text
     finally:
         await close(tools)
 
 
 def test_a_call_s_meta_holds_jarvis_s_keys_and_never_the_role() -> None:
     child = ToolContext("c1", "c_1", "p_kid", "fr", safe_search="strict")
-    assert call_meta(child) == {
+    assert call_meta(child, safe_search=True) == {
         "jarvis/profile_id": "p_kid",
         "jarvis/lang": "fr",
         "jarvis/conversation_id": "c_1",
         "jarvis/safe_search": "strict",
     }
     assert "jarvis/safe_search" not in call_meta(child, safe_search=False)
-    assert set(call_meta(ToolContext("c1", "c_1", None, "en"))) == {
+    assert set(call_meta(ToolContext("c1", "c_1", None, "en"), safe_search=True)) == {
         "jarvis/lang",
         "jarvis/conversation_id",
     }

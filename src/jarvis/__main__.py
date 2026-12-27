@@ -86,6 +86,11 @@ def main(argv: list[str] | None = None) -> int:
         "--cases", help="eval: the cases or requests file (default: the French suite)"
     )
     parser.add_argument(
+        "--answers",
+        action="store_true",
+        help="eval tools: print every answer, to read them (M3-09: --only child)",
+    )
+    parser.add_argument(
         "--all", action="store_true", help="devices: list every host API, not only audio.host_api"
     )
     parser.add_argument("--role", help="profile add: parent, adult, teen, child or guest")
@@ -411,7 +416,7 @@ async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
 
         used = await ollama.gpu_memory(str(config.llm.base_url), config.llm.model, http_get_json)
         run.gpu_memory_gb = used / 1e9 if used is not None else None
-    print(tools.report(run))
+    print(tools.report(run, answers=args.answers))
     print(f"Results: {tools.save(run)}")
     return 0
 
