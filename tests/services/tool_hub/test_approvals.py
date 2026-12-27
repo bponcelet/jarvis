@@ -89,10 +89,13 @@ class Desk:
         self.results: list[ApprovalResult] = []
 
         self.gate: asyncio.Event | None = None  # set: the call waits for it, then ends
+        self.fail = False  # the shop answers `failed`, having added nothing
 
         async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             if self.gate is not None:
                 await self.gate.wait()
+            if self.fail:
+                return ToolOutcome(ToolStatus.FAILED, "the shop is closed")
             self.ran.append(arguments)
             return ToolOutcome(ToolStatus.DONE, "added", speech="C'est noté.")
 
