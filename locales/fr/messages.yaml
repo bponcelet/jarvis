@@ -429,6 +429,8 @@ telegram.ended_done: "Autorisé par {by} : c'est fait."
 telegram.ended_unverified: "Autorisé par {by} : c'est lancé, sans confirmation que c'est fait."
 telegram.ended_failed: "Autorisé par {by}, mais l'action a échoué : rien n'a été fait."
 telegram.ended_not_run: "Autorisé par {by}, mais je n'ai rien pu faire."
+# What the action acts on changed since this message (PR 5b): nothing was run.
+telegram.ended_changed: "Autorisé par {by}, mais ce que je devais faire a changé depuis ce message : rien n'a été fait."
 telegram.ended_denied: "Refusé par {by}."
 telegram.ended_expired: "Personne n'a répondu à temps : refusé."
 telegram.ended_stopped: "Tout a été arrêté : rien n'a été fait."

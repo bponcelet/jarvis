@@ -19,8 +19,10 @@ from jarvis.shared.events import ToolCall, ToolStatus
 __all__ = ["Answered", "ApprovalEnd", "ApprovalRequest", "ApprovalResult", "Approver"]
 
 # How an approval ended: a parent's answer, the time, "stop everything", or an "Allow"
-# that could not be used (not recorded: nothing ran).
-Ending = Literal["allowed", "denied", "expired", "stopped", "failed"]
+# that could not be used ("failed": not recorded, or its target not read again; nothing
+# ran). "changed": allowed, but what it acts on changed since that parent's message
+# (PR 5b); recorded `allowed`, the action log saying nothing ran.
+Ending = Literal["allowed", "denied", "expired", "stopped", "failed", "changed"]
 
 
 @dataclass(frozen=True)

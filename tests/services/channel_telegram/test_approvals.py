@@ -41,9 +41,18 @@ MANIFEST = {
          "parameters": {"type": "object",
                         "properties": {"list": {"type": "string"}, "item": {"type": "string"}},
                         "required": ["list", "item"]}},
+        {"name": "shop.drop", "description": "Drop a list.", "category": "lists",
+         "side_effect": "reversible", "ask": "list.ask_clear", "resolve": "shop.find",
+         "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
+                        "required": ["list"]}},
+        {"name": "shop.find", "description": "Find a list.", "category": "lists",
+         "side_effect": "none", "hidden": True,
+         "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
+                        "required": ["list"]}},
     ],
 }  # fmt: skip
 ADD = ToolCallRequest(id="a1", name="shop_add", arguments={"list": "courses", "item": "bonbons"})
+DROP = ToolCallRequest(id="d1", name="shop_drop", arguments={"list": "la liste"})
 ALPHA, BETA, TEEN, STRANGER = "111", "222", "333", "999"
 _FOLDER: list[Path] = []  # the test's own folder: a database file, as Jarvis has
 
@@ -107,17 +116,37 @@ class House:
         )
         self.ran: list[dict[str, Any]] = []
         self.results: list[ApprovalResult] = []
+        self.target = "courses"  # the list "la liste" names (shop.find)
+        self.read_by: list[str | None] = []
+        self.reading = self.most_at_once = 0  # reads under way, and the most at once
 
         async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             self.ran.append(arguments)
             return ToolOutcome(ToolStatus.DONE, "added", speech="C'est noté.")
+
+        async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.read_by.append(context.profile_id)
+            self.reading += 1
+            self.most_at_once = max(self.most_at_once, self.reading)
+            await asyncio.sleep(0.01)
+            self.reading -= 1
+            return ToolOutcome(ToolStatus.DONE, "found", data={"list": self.target})
+
+        async def drop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.ran.append(arguments)
+            return ToolOutcome(ToolStatus.DONE, "dropped", speech="C'est vidé.")
 
         async def told(result: ApprovalResult) -> None:
             self.results.append(result)
 
         self.tools = ToolRegistry(
             policy,
-            [(PluginManifest.model_validate(MANIFEST), {"shop.add": add})],
+            [
+                (
+                    PluginManifest.model_validate(MANIFEST),
+                    {"shop.add": add, "shop.drop": drop, "shop.find": find},
+                )
+            ],
             action_log=self.home.action_log(),
             approval_s=approval_s,
         )
@@ -132,10 +161,16 @@ class House:
         code = self.home.link_code(profile.id).code
         assert self.home.use_link_code(code, "telegram", account) == profile.id
 
-    async def ask(self, profile_id: str | None = None) -> ToolOutcome:
+    async def ask(
+        self, profile_id: str | None = None, request: ToolCallRequest = ADD
+    ) -> ToolOutcome:
         await self.approver.refresh()
         _, outcome = await self.tools.run(
-            ADD, conversation_id="c", profile_id=profile_id or self.kid.id, lang="fr", role=None
+            request,
+            conversation_id="c",
+            profile_id=profile_id or self.kid.id,
+            lang="fr",
+            role=None,
         )
         return outcome
 
@@ -210,6 +245,89 @@ async def test_allow_runs_it_once_and_every_parent_s_message_says_who_answered()
     assert sorted(message_id for _, message_id, _ in house.bot.edits) == [101, 102]
     (result,) = house.results
     assert result.status == "allowed" and house.statuses() == ["allowed"]
+
+
+async def test_each_parent_s_message_shows_the_target_read_as_their_own_read() -> None:
+    # PR 5b, rule 3: the read is each parent's, in their language, logged as theirs.
+    house = House()
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 2)
+    texts = {chat: text for chat, text, _ in house.bot.sent}
+    for chat, lang in ((int(ALPHA), "fr"), (int(BETA), "en")):
+        action = t("list.ask_clear", lang, list="courses")
+        assert texts[chat] == t("telegram.approval_ask", lang, who="Iota", action=action)
+    assert sorted(map(str, house.read_by)) == sorted([house.alpha.id, house.beta.id])
+    finds = [line for line in house.home.action_log().lines() if line.tool == "shop.find"]
+    reads = [line for line in finds if line.status == "done"]
+    decided = [line for line in finds if line.status == "decided"]
+    assert sorted((line.profile_id or "", line.summary) for line in decided) == sorted(
+        [(house.alpha.id, "lists for parent"), (house.beta.id, "lists for parent")]
+    )
+    assert house.most_at_once == 2  # read side by side: neither waits for the other
+    assert sorted(line.profile_id or "" for line in reads) == sorted(
+        [house.alpha.id, house.beta.id]
+    )
+
+
+async def test_a_parent_with_two_phones_is_read_once_and_both_show_it() -> None:
+    house = House()
+    house.link(house.alpha, "444")
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 3)
+    texts = {chat: text for chat, text, _ in house.bot.sent}
+    assert texts[int(ALPHA)] == texts[444]
+    assert sorted(map(str, house.read_by)) == sorted([house.alpha.id, house.beta.id])
+
+
+async def test_a_read_cut_by_something_else_never_stops_the_other_parents() -> None:
+    house = House()
+    real = house.tools.approval_text
+
+    async def cut(request: Any, profile_id: str, lang: str) -> str:
+        if profile_id == house.alpha.id:
+            raise asyncio.CancelledError  # a plugin host closing, not the request
+        return await real(request, profile_id, lang)
+
+    house.tools.approval_text = cut  # type: ignore[method-assign]
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 2)
+    texts = {chat: text for chat, text, _ in house.bot.sent}
+    general = t("approval.action", "fr", tool="shop.drop")
+    assert texts[int(ALPHA)] == t("telegram.approval_ask", "fr", who="Iota", action=general)
+    action = t("list.ask_clear", "en", list="courses")
+    assert texts[int(BETA)] == t("telegram.approval_ask", "en", who="Iota", action=action)
+
+
+async def test_a_target_changed_since_the_message_runs_nothing_and_every_phone_says_so() -> None:
+    house = House()
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 2)
+    house.target = "bricolage"
+    await house.press(ALPHA, ALLOW + house.approval_id())
+    await until(lambda: len(house.bot.edits) == 2)
+    assert house.ran == []
+    edits = {chat: text for chat, _, text in house.bot.edits}
+    assert edits[int(ALPHA)].endswith(ending("changed", "fr", by="Alpha"))
+    assert edits[int(BETA)].endswith(ending("changed", "en", by="Alpha"))
+    (result,) = house.results
+    assert result.outcome.speech == t("confirm.changed", "fr")
+
+
+async def test_a_registry_error_on_a_message_falls_back_to_the_general_sentence(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    house = House()
+
+    async def broken(*_: Any) -> str:
+        raise RuntimeError("the database is gone")
+
+    house.tools.approval_text = broken  # type: ignore[method-assign]
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 2)
+    texts = {chat: text for chat, text, _ in house.bot.sent}
+    action = t("approval.action", "fr", tool="shop.drop")
+    assert texts[int(ALPHA)] == t("telegram.approval_ask", "fr", who="Iota", action=action)
+    assert "RuntimeError" in caplog.text and "the database is gone" not in caplog.text
 
 
 async def test_deny_runs_nothing_and_says_who_said_no() -> None:
