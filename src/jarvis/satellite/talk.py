@@ -850,9 +850,11 @@ class Talk:
         try:
             outcome, stopping = await asyncio.shield(work)
         except asyncio.CancelledError:
-            known = work.result()[0] if work.done() and not work.cancelled() else None
-            halting = known is not None or (registry is not None and not work.done())
+            ended = work.done() and not work.cancelled() and work.exception() is None
+            known = work.result()[0] if ended else None
+            halting = known is not None or (not work.done() and registry is not None)
             self._log_halt(heard, known, "", halting=halting, interrupted=True)
+            work.add_done_callback(lambda done: self._tell_later(done, lang))
             raise
         halting = outcome is not None  # None: not built in (no household pause)
         text = (
@@ -877,6 +879,8 @@ class Talk:
             return chunks()
 
         interrupted = False  # speech that fails is not cut: the halt was still done
+        speaking = True  # what a press cuts: the words, or the silent wait for the rings
+        told = False  # a ring that would not stop was said
         try:
             with contextlib.suppress(EngineUnavailableError):
                 async with self._speaking:
@@ -884,22 +888,24 @@ class Talk:
                     interrupted = not await self._speaker.play(aloud(sentences))
             # Then, not speaking (the wake word is heard again, and no voice barges in),
             # the rings' stop: a ring that would not stop is said after.
+            speaking = interrupted
             try:
                 failed = await asyncio.shield(stopping)
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # its calls answer `failed` themselves: not expected
-                log.exception("the rings' stop failed")
+            except Exception:  # its calls answer `failed` themselves; logged by `_keep`
                 failed = {t("tool.failed", lang): lang}
             if failed:
                 for failure in failed:
                     self._print(f"        {failure}")
+                speaking = True
                 with contextlib.suppress(EngineUnavailableError):
                     async with self._speaking:  # a press cuts it by cancelling this turn
                         await self._speaker.play(aloud(list(failed.items())))
                         said.extend(failed)
+                        told = True
         except asyncio.CancelledError:
-            self._log_halt(heard, outcome, " ".join(said), halting=halting, interrupted=True)
+            self._log_halt(heard, outcome, " ".join(said), halting=halting, interrupted=speaking)
+            if not told:  # a ring that would not stop is said after the next answer
+                stopping.add_done_callback(lambda done: self._note_failed_stop(done, lang))
             raise
         self._log_halt(heard, outcome, " ".join(said), halting=halting, interrupted=interrupted)
         self._print(timings.line())
@@ -921,6 +927,32 @@ class Talk:
         stopping = asyncio.ensure_future(self._stop_rings(ringing, lang, quiet=True))
         self._keep(stopping)
         return outcome, stopping
+
+    def _tell_later(self, work: asyncio.Future[Any], lang: str) -> None:
+        """The halt's turn was cut before the rings' stop began: a ring that would not
+        stop is said after the next answer."""
+        if not work.cancelled() and work.exception() is None:
+            _, stopping = work.result()
+            stopping.add_done_callback(lambda done: self._note_failed_stop(done, lang))
+
+    def _note_failed_stop(self, stopping: asyncio.Future[dict[str, str]], lang: str) -> None:
+        """A ring that would not stop, its halt's words cut: never a silent failure
+        (fourth review of M3-07 PR 3b). Its own words were for the moment; the note
+        says it plainly, after the next answer."""
+        if stopping.cancelled():
+            return  # Jarvis is stopping
+        if stopping.exception() is None and not stopping.result():
+            return
+        log.warning('"stop everything": a ring was not stopped, told after the next answer')
+        if len(self._notes) < MAX_NOTES:
+            self._notes.append(
+                PluginEvent(
+                    event_id=f"halt_{uuid.uuid4().hex[:12]}",
+                    kind="message",
+                    message="halt.ring_not_stopped",
+                    lang=lang,
+                )
+            )
 
     def _keep(self, task: asyncio.Future[Any]) -> None:
         """Keep "arrête tout"'s own work to its end, whatever happens to its turn; Jarvis

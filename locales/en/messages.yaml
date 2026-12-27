@@ -49,6 +49,8 @@ halt.paused: "I won't take any initiative until a parent allows it again. Alarms
 halt.not_saved: "I couldn't save the pause: it holds until I restart."
 # Said when the control tool is not loaded (a registry without the household).
 halt.unavailable: "I can't stop everything right now."
+# After the next answer, when "stop everything" was cut before a ring that would not stop was said.
+halt.ring_not_stopped: "Earlier, I couldn't stop a ring."
 tool.needs_approval: "I need a parent's approval before doing that."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."

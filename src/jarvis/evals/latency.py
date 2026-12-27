@@ -264,6 +264,7 @@ class Suite:
             await talk.close()
             if talk.registry is not None:
                 vars(talk.registry).pop("run", None)  # the reset is not the turn's
+                vars(talk.registry).pop("stop_everything", None)
                 await self.plugins.reset(talk.registry)
                 await talk.registry.aclose()
         return conversation, talk, session, calls

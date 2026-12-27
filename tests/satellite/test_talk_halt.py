@@ -62,6 +62,19 @@ def spoken(harness: Harness) -> list[str]:
     return [text for text, _ in harness.synthesizer.spoken]
 
 
+def watched(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """When Jarvis starts and stops speaking, as the barge-in by voice sees it."""
+    speaking: list[bool] = []
+
+    class Watched(talk_module.WatchedPlayback):
+        def __init__(self, playback: Any) -> None:
+            super().__init__(playback)
+            self.on_speaking = speaking.append
+
+    monkeypatch.setattr(talk_module, "WatchedPlayback", Watched)
+    return speaking
+
+
 async def until(harness: Harness, done: Any, steps: int = 1000) -> None:
     """Play until `done()`, however slow the machine (CI)."""
     for _ in range(steps):
@@ -228,14 +241,7 @@ async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(
     # Reviews of PR 3b: the rings' stop calls (up to 4 s) come after the halt and its
     # words; Jarvis is not speaking while it waits for them (the wake word is heard, no
     # voice barges in); a press meanwhile cuts the turn, which is still logged.
-    speaking: list[bool] = []
-
-    class Watched(talk_module.WatchedPlayback):
-        def __init__(self, playback: Any) -> None:
-            super().__init__(playback)
-            self.on_speaking = speaking.append
-
-    monkeypatch.setattr(talk_module, "WatchedPlayback", Watched)
+    speaking = watched(monkeypatch)
     keeper = Keeper()
     harness = Harness(tools=halting(keeper), turn_log=TurnLog(tmp_path / "turns.jsonl"))
     await asyncio.sleep(0)
@@ -282,7 +288,8 @@ async def test_a_ring_plugin_that_hangs_neither_holds_nor_loses_the_halt(
     await harness.quit()
     assert cut == [True]  # Jarvis stopping stops its plugins' calls too
     (line,) = [line for line in logged(tmp_path / "turns.jsonl") if line["kind"] == "halt"]
-    assert line["interrupted"] and line["fast_intent"] == "control.halt"
+    assert not line["interrupted"]  # its words were heard: the press cut the silent wait
+    assert line["fast_intent"] == "control.halt"
     assert [(call["name"], call["status"]) for call in line["tools"]] == [("control.halt", "done")]
 
 
@@ -431,7 +438,7 @@ async def test_a_press_while_it_halts_still_stops_the_rings() -> None:
 
     async def stop(*args: Any, **kwargs: Any) -> ToolOutcome:
         stops.append(args)
-        return ToolOutcome(ToolStatus.DONE, "stopped")
+        return ToolOutcome(ToolStatus.FAILED, "the plugin is not running")
 
     registry.stop_everything = slow_halt  # type: ignore[method-assign]
     registry.stop = stop  # type: ignore[method-assign]
@@ -448,8 +455,11 @@ async def test_a_press_while_it_halts_still_stops_the_rings() -> None:
     await harness.play(10, sleep=0.005)
     gate.set()
     await harness.play(30, sleep=0.005)
-    await harness.quit()
     assert keeper.steps == ["hold", "pause"] and len(stops) == 1
+    harness.transcriber.text = "Quelle heure est-il ?"  # the failure, told after it
+    await harness.ask()
+    await until(harness, lambda: t("halt.ring_not_stopped", "fr") in spoken(harness))
+    await harness.quit()
 
 
 async def test_a_ring_stop_that_raises_is_said_failed_and_logged(tmp_path: Path) -> None:
@@ -472,3 +482,52 @@ async def test_a_ring_stop_that_raises_is_said_failed_and_logged(tmp_path: Path)
     assert spoken(harness)[-1] == t("tool.failed", "fr")
     (line,) = [line for line in logged(tmp_path / "turns.jsonl") if line["kind"] == "halt"]
     assert line["answer"].endswith(t("tool.failed", "fr")) and not line["interrupted"]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_a_ring_not_stopped_is_told_after_the_next_answer(
+    monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    # Fourth review of PR 3b: a press during the silent wait cuts the halt's turn; the
+    # ring that would not stop is never a silent failure (one that stopped is not told).
+    speaking = watched(monkeypatch)
+    harness = Harness(tools=halting(Keeper()))
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+    released = asyncio.Event()
+
+    async def slow_and_failing(*args: Any, **kwargs: Any) -> ToolOutcome:
+        await released.wait()
+        if stopped:
+            return ToolOutcome(ToolStatus.DONE, "stopped")
+        return ToolOutcome(ToolStatus.FAILED, "the plugin is not running")
+
+    harness.registry.stop = slow_and_failing  # type: ignore[method-assign]
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    await until(harness, lambda: spoken(harness)[-len(HALTED) :] == HALTED)
+    await until(harness, lambda: speaking[-1:] == [False])  # waiting for the rings
+    harness.keys.press()  # "Jarvis…" during the wait
+    await asyncio.sleep(0)
+    harness.keys.release()
+    await harness.play(10, sleep=0.005)
+    released.set()  # the stop fails, its turn gone
+    await harness.play(10, sleep=0.005)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    answers = harness.printed.count("first audio")
+    await harness.ask()
+    late = t("halt.ring_not_stopped", "fr")
+    if stopped:  # the time said and played to its end: nothing came after it
+        await until(harness, lambda: harness.printed.count("first audio") > answers)
+        await harness.play(50, sleep=0.005)
+    else:
+        await until(harness, lambda: late in spoken(harness))
+    await harness.quit()
+    if stopped:
+        assert spoken(harness)[-1].startswith("Il est") and late not in spoken(harness)
+    else:
+        *_, answer, note = spoken(harness)
+        assert answer.startswith("Il est") and note == late  # the time, then this
+        assert spoken(harness).count(late) == 1

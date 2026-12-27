@@ -49,6 +49,8 @@ halt.paused: "Je ne prendrai plus d'initiative tant qu'un parent ne me l'aura pa
 halt.not_saved: "Je n'ai pas pu enregistrer la pause : elle tient jusqu'à mon redémarrage."
 # Said when the control tool is not loaded (a registry without the household).
 halt.unavailable: "Je ne peux pas tout arrêter pour l'instant."
+# After the next answer, when "arrête tout" was cut before a ring that would not stop was said.
+halt.ring_not_stopped: "Tout à l'heure, je n'ai pas réussi à arrêter une sonnerie."
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."
