@@ -87,6 +87,16 @@ class LinkCode:
 
 
 @dataclass(frozen=True)
+class LinkedAccount:
+    """A parent's account on a channel, for an approval (M3-08): where to ask, whom."""
+
+    external_id: str
+    profile_id: str
+    name: str
+    lang: str
+
+
+@dataclass(frozen=True)
 class Profile:
     id: str
     name: str | None  # None once erased (a tombstone)
@@ -667,6 +677,23 @@ class Household:
                 )
             ).scalar()
         return cast(str | None, found)
+
+    def parent_accounts(self, channel: str) -> list[LinkedAccount]:
+        """The accounts linked on `channel` to profiles that are active parents now: the
+        phones an approval is asked of (M3-08). A role changed since is seen here."""
+        links, profile = schema.channel_link, schema.profile
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(links.c.external_id, profile.c.id, profile.c.name, profile.c.lang)
+                .join(profile, profile.c.id == links.c.profile_id)
+                .where(
+                    links.c.channel == channel,
+                    profile.c.status == "active",
+                    profile.c.role == "parent",
+                )
+                .order_by(links.c.external_id)
+            ).all()
+        return [LinkedAccount(row[0], row[1], row[2] or "", row[3]) for row in rows]
 
     def _active(self, name_or_id: str) -> Profile:
         found = self.find(name_or_id)

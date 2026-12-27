@@ -73,6 +73,20 @@ approval.rest_later: "I didn't do the rest: ask me again after the parent's answ
 approval.allowed: "A parent approved your request."
 approval.denied: "A parent said no to your request: I did nothing."
 approval.expired: "No parent answered in time: I did nothing."
+# What a parent's phone shows of a call waiting for their approval (M3-08), after
+# "{who} asks to:" (telegram.approval_ask). One per tool that acts (manifest `ask`).
+approval.action: "an action that needs your approval ({tool})"
+list.ask_add: "add \"{item}\" to the {list} list"
+list.ask_remove: "remove \"{item}\" from the {list} list"
+list.ask_clear: "empty the whole {list} list"
+memory.ask_remember: "remember \"{fact}\""
+memory.ask_forget: "forget \"{fact}\""
+reminder.ask_set: "set the reminder \"{text}\""
+reminder.ask_cancel: "cancel the reminder \"{about}\""
+timer.ask_start: "start the \"{label}\" timer for {minutes} minutes"
+timer.ask_cancel: "stop the \"{label}\" timer"
+alarm.ask_set: "set an alarm for {time}"
+alarm.ask_cancel: "cancel the {time} alarm"
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."
 # Before an irreversible action (M3-06): the tool's manifest names its own sentence
@@ -396,3 +410,23 @@ telegram.link_wrong: "That code matches no pending link."
 telegram.link_failed: "I could not link this account just now: please try again in a moment."
 # A linked member writes to the bot: in M3 it only carries the parents' approvals.
 telegram.not_yet: "For now, I only write here to ask for a parent's approval."
+# A parent's approval (M3-08): the request, with its two buttons, then how it ended,
+# added under it for every parent; {action} is approval.action or a tool's `ask`.
+telegram.approval_ask: "{who} asks to: {action}. Do you allow it?"
+telegram.someone: "Someone"
+telegram.a_parent: "a parent"
+telegram.allow: "Allow"
+telegram.deny: "Deny"
+telegram.ended_done: "Allowed by {by}: done."
+telegram.ended_unverified: "Allowed by {by}: started, with no confirmation that it is done."
+telegram.ended_failed: "Allowed by {by}, but the action failed: nothing was done."
+telegram.ended_not_run: "Allowed by {by}, but I could do nothing."
+telegram.ended_denied: "Denied by {by}."
+telegram.ended_expired: "Nobody answered in time: denied."
+telegram.ended_stopped: "Everything was stopped: nothing was done."
+# What the phone shows the parent who pressed a button.
+telegram.pressed_allowed: "Allowed."
+telegram.pressed_denied: "Denied."
+telegram.pressed_gone: "This request no longer waits for an answer."
+telegram.pressed_not_parent: "Only a parent can answer this request."
+telegram.pressed_failed: "I could not take your answer: please try again in a moment."

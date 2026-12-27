@@ -24,6 +24,7 @@ from jarvis.satellite import streams
 from jarvis.satellite.devices import DeviceTable
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.talk import TurnTimings, run_talk
+from jarvis.services.channel_telegram.approvals import TelegramApprover
 from jarvis.services.channel_telegram.bot import BotApi
 from jarvis.services.channel_telegram.channel import TelegramChannel, telegram_channel
 from jarvis.services.household.database import where
@@ -174,12 +175,14 @@ async def run_jarvis(
 ) -> list[TurnTimings]:
     """Run the voice loop until cancelled; returns the timings of each answer."""
 
+    phones: list[TelegramApprover] = []  # the parents' approvals, with a bot (M3-08)
+
     def tools() -> ToolRegistry:
         # Every plugin runs in its own process (ADR 0018); the timers and the memory too.
         services = PluginServices(config=config)
         # The roles come from the household database; a change made from the keyboard
         # is used at the next decision (M3-01).
-        return ToolRegistry.load(
+        registry = ToolRegistry.load(
             services,
             policy=Policy(roles=ready.household.roles(), overrides=ready.household.permissions()),
             embedder=engines.embedder,
@@ -187,6 +190,10 @@ async def run_jarvis(
             action_log=ready.household.action_log(),
             pause=ready.household,  # Jarvis's own "stop everything" (M3-07)
         )
+        for approver in phones:  # without a bot, a call that needs approval says so
+            registry.approver = approver
+            approver.registry = registry
+        return registry
 
     identify = None
     if engines.speaker_encoder is not None and engines.speech_detector is not None:
@@ -195,7 +202,9 @@ async def run_jarvis(
         )
         identify = TurnSpeaker(identifier, engines.speech_detector, config.audio.vad_threshold)
 
-    async with _telegram(config, ready.household, out) as _channel:
+    async with _telegram(config, ready.household, out) as channel:
+        if channel is not None and channel.approver is not None:
+            phones.append(channel.approver)
         return await _run_talk(config, ready, engines, audio, tools, identify, out, warm_up)
 
 
@@ -208,7 +217,11 @@ def _telegram(
     if token is None:
         return contextlib.nullcontext(None)
     bot = BotApi(token.get_secret_value(), poll_timeout_s=config.telegram.poll_timeout_s)
-    print("Telegram: reading the household's bot (linking accounts)", file=out, flush=True)
+    print(
+        "Telegram: reading the household's bot (linking accounts, parents' approvals)",
+        file=out,
+        flush=True,
+    )
     return telegram_channel(bot, household, lang=config.languages[0])
 
 

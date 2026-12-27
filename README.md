@@ -110,7 +110,7 @@ Parental approvals reach the parents on Telegram, through the household's own pr
 
 1. In Telegram, ask @BotFather for a new bot (`/newbot`) and copy its token.
 2. Add the token to `.env` (never commit it): `JARVIS__TELEGRAM__TOKEN=<token>`.
-3. Start Jarvis: it prints `Telegram: reading the household's bot (linking accounts)`.
+3. Start Jarvis: it prints `Telegram: reading the household's bot (linking accounts, parents' approvals)`.
 
 A parent then links each member's Telegram account. The code is valid for 5 minutes, and Jarvis must be running to read it:
 
@@ -118,6 +118,8 @@ A parent then links each member's Telegram account. The code is valid for 5 minu
 uv run jarvis telegram link Camille                 # shows the code to send as /link <code>
 uv run jarvis telegram unlink Camille               # a lost phone: remove the member's accounts
 ```
+
+No tool needs a parent's approval by default. To try it, set a category to approval for a role, for example `uv run jarvis permission set child lists approval`: a child's request then reaches every linked parent, restated, with "Autoriser" and "Refuser"; the first parent who answers decides, the other parents' messages say who did, and Jarvis tells the child the result. With no answer within 10 minutes, it is refused.
 
 "Stop everything" (`control`) cannot be changed, and a ringing alarm's "stop" is never refused. Restart Jarvis after closing a category for everyone, or opening one for a member: what Jarvis says it can do is written at start-up.
 

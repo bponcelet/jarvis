@@ -19,6 +19,7 @@ tools:
       en: [Add milk to the shopping list, Put bread on the list]
     category: lists
     side_effect: reversible # list.remove undoes it
+    ask: list.ask_add   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
@@ -59,6 +60,7 @@ tools:
       en: [Take milk off the list, Remove the batteries from the shopping list]
     category: lists
     side_effect: reversible # list.add puts it back
+    ask: list.ask_remove   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
@@ -81,6 +83,7 @@ tools:
       en: [Empty the shopping list, Clear the whole to-do list]
     category: lists
     side_effect: irreversible   # the items are gone: `policy` asks for a confirmation
+    ask: list.ask_clear   # a parent's approval, read on their phone (M3-08)
     confirm: list.confirm_clear
     resolve: list.find          # restated with the list's own name, not the model's words
     egress: []

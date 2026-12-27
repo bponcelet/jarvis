@@ -73,6 +73,20 @@ approval.rest_later: "Je n'ai pas fait le reste : redemandez-le-moi après la r�
 approval.allowed: "Un parent a accepté votre demande."
 approval.denied: "Un parent a refusé votre demande : je n'ai rien fait."
 approval.expired: "Aucun parent n'a répondu à temps : je n'ai rien fait."
+# What a parent's phone shows of a call waiting for their approval (M3-08), after
+# "{who} demande :" (telegram.approval_ask). One per tool that acts (manifest `ask`).
+approval.action: "une action qui demande votre accord ({tool})"
+list.ask_add: "ajouter « {item} » à la liste {list}"
+list.ask_remove: "retirer « {item} » de la liste {list}"
+list.ask_clear: "vider toute la liste {list}"
+memory.ask_remember: "retenir « {fact} »"
+memory.ask_forget: "oublier « {fact} »"
+reminder.ask_set: "programmer le rappel « {text} »"
+reminder.ask_cancel: "annuler le rappel « {about} »"
+timer.ask_start: "lancer le minuteur « {label} » de {minutes} minutes"
+timer.ask_cancel: "arrêter le minuteur « {label} »"
+alarm.ask_set: "régler une alarme à {time}"
+alarm.ask_cancel: "annuler l'alarme de {time}"
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."
 # Before an irreversible action (M3-06): the tool's manifest names its own sentence
@@ -401,3 +415,23 @@ telegram.link_wrong: "Ce code ne correspond à aucune demande en cours."
 telegram.link_failed: "Je n'ai pas pu lier ce compte pour l'instant : réessayez dans un moment."
 # A linked member writes to the bot: in M3 it only carries the parents' approvals.
 telegram.not_yet: "Pour l'instant, je n'écris ici que pour demander l'accord d'un parent."
+# A parent's approval (M3-08): the request, with its two buttons, then how it ended,
+# added under it for every parent; {action} is approval.action or a tool's `ask`.
+telegram.approval_ask: "{who} demande : {action}. Vous autorisez ?"
+telegram.someone: "Quelqu'un"
+telegram.a_parent: "un parent"
+telegram.allow: "Autoriser"
+telegram.deny: "Refuser"
+telegram.ended_done: "Autorisé par {by} : c'est fait."
+telegram.ended_unverified: "Autorisé par {by} : c'est lancé, sans confirmation que c'est fait."
+telegram.ended_failed: "Autorisé par {by}, mais l'action a échoué : rien n'a été fait."
+telegram.ended_not_run: "Autorisé par {by}, mais je n'ai rien pu faire."
+telegram.ended_denied: "Refusé par {by}."
+telegram.ended_expired: "Personne n'a répondu à temps : refusé."
+telegram.ended_stopped: "Tout a été arrêté : rien n'a été fait."
+# What the phone shows the parent who pressed a button.
+telegram.pressed_allowed: "C'est autorisé."
+telegram.pressed_denied: "C'est refusé."
+telegram.pressed_gone: "Cette demande n'attend plus de réponse."
+telegram.pressed_not_parent: "Seul un parent peut répondre à cette demande."
+telegram.pressed_failed: "Je n'ai pas pu prendre votre réponse : réessayez dans un moment."

@@ -450,13 +450,21 @@ async def test_jarvis_reads_the_household_s_bot_while_it_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # M3-08 PR 4b: with a token, the channel links an account while Jarvis runs, and
-    # stops with it; the network is a fake Bot API.
+    # stops with it; the network is a fake Bot API. PR 5: the registry asks its parents.
     from jarvis.satellite import app as app_module
     from jarvis.services.channel_telegram.bot import BotApi
     from jarvis.services.household import store
     from jarvis.shared.config import TelegramSettings
 
     monkeypatch.setattr(store.secrets, "randbelow", lambda _: 123456)
+    made: list[ToolRegistry] = []
+    load = ToolRegistry.load
+
+    def loaded(*args: Any, **kwargs: Any) -> ToolRegistry:
+        made.append(load(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(ToolRegistry, "load", loaded)
     served: list[str] = []
     closed: list[bool] = []
 
@@ -509,3 +517,6 @@ async def test_jarvis_reads_the_household_s_bot_while_it_runs(
     assert "Telegram: reading the household's bot" in printed
     assert "sendMessage" in served and closed == [True]
     assert "SECRET" not in printed
+    (registry,) = made
+    assert registry.approver is not None
+    assert registry.approver.registry is registry  # type: ignore[attr-defined]
