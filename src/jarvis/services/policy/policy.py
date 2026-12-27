@@ -88,9 +88,8 @@ DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
     "home": _adults_only(),
     "email": _adults_only(),  # one's own (V2); a teen's, if a parent enables it: V2
     "purchases": _row(_APPROVAL, _APPROVAL, _DENY, _DENY, _DENY),  # money, security: on the phone
-    # "Stop everything", whoever speaks (M3-07). Lifting the pause is a parent's: M3-07
-    # gives it its row.
-    "control": _all_allowed(),
+    "control": _all_allowed(),  # "stop everything", whoever speaks (M3-07)
+    "resume": _row(_ALLOW, _DENY, _DENY, _DENY, _DENY),  # lifting its pause: a parent's
 }
 
 # Irreversible actions of these categories need no confirmation. Forgetting a memory
@@ -98,9 +97,9 @@ DEFAULT_PERMISSIONS: dict[str, dict[Role, Decision]] = {
 # (technical spec, section 7; ticket P-06).
 NO_CONFIRMATION = frozenset({"memory"})
 
-# Rows no parent changes: "stop everything" is never refused (M3-07). The rings' own
-# "stop" is a hidden tool, decided on the table alone.
-FIXED_CATEGORIES = frozenset({"control"})
+# Rows no parent changes: "stop everything" is never refused, and lifting its pause stays
+# a parent's (M3-07). The rings' own "stop" is a hidden tool, decided on the table alone.
+FIXED_CATEGORIES = frozenset({"control", "resume"})
 
 # A yes, or a parent's approval, holds this long for the call it was given for (M3-06).
 GRANT_TTL_S = 60.0

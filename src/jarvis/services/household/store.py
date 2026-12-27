@@ -464,13 +464,14 @@ class Household:
         self._pause.release()  # written, and read again: the database says it from now on
         return cast(str, since)
 
-    def resume(self, *, logged: bool) -> str | None:
+    def resume(self, *, logged: bool, wait_ms: int | None = None) -> str | None:
         """Lift the pause; returns since when it was paused, None if it was not (nothing
         changed). `logged`: from the keyboard (`jarvis resume`), one line in the change's
-        own transaction; by voice the registry logs the call (store docstring of `_log`)."""
+        own transaction; by voice the registry logs the call (store docstring of `_log`).
+        `wait_ms`: how long to wait for the write lock, as `pause`."""
         held = self._pause.held
         self._pause.release()
-        with self._writing() as connection:
+        with self._writing(wait_ms) as connection:
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()

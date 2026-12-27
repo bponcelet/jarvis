@@ -67,7 +67,7 @@ from jarvis.services.orchestrator.turn_log import (
     utc_now,
 )
 from jarvis.services.scheduler.initiatives import pause_announcement
-from jarvis.services.tool_hub.control import HALT
+from jarvis.services.tool_hub.control import HALT, RESUME
 from jarvis.services.tool_hub.plugin import PluginEvent, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import Identity, Outcome, named
@@ -229,11 +229,14 @@ class Talk:
         follow_up_s: float = 0.0,
         speaker_settings: SpeakerIdSettings | None = None,
         names: Callable[[], Mapping[str, str]] | None = None,
+        pause: PauseView | None = None,
     ) -> None:
         """`identify`: who spoke a turn, from its audio (M3-04); without it, every turn is
         the household's, as before M3. `follow_up_s`: a turn started that soon after an
-        answer heard to the end is a follow-up, which gets the exchange just heard."""
+        answer heard to the end is a follow-up, which gets the exchange just heard.
+        `pause`: "stop everything"'s; while it holds, "reprends" lifts it (M3-07)."""
         self._llm = llm
+        self._pause = pause
         self._identify = identify
         self._follow_up_s = follow_up_s
         # When the last exchange was heard to the end, on the capture's clock; reset by
@@ -565,10 +568,10 @@ class Talk:
             or (self._ringing() and is_command(question, "intent.stop_ringing", lang, self._name))
             or (self._answerable() and is_command(question, "reminder.ack_words", lang, self._name))
         ):
-            said, failed = await self._stop(lang)
             waiting = pending or (asked.pending if asked is not None else None)
             if waiting is not None:  # "stop" answered the question: a later yes was not late
-                self._lapse(waiting, "confirm.not_done")
+                self._lapse(waiting, "confirm.not_done")  # first: a press may cut the stop
+            said, failed = await self._stop(lang)
             self._log(heard.model_copy(update={"kind": "stop", "answer": " ".join(said)}))
 
             async def confirmations() -> AsyncIterator[AudioChunk]:
@@ -676,6 +679,14 @@ class Talk:
             self._log(heard.model_copy(update={"kind": "who", "answer": ""}))
             question, lang = asked.question, asked.lang
             heard = heard.model_copy(update={"question": question, "lang": lang})
+        # "Reprends" (M3-07), only while paused: else a request for the model. After the
+        # voice is known, and after "qui me parle ?", which it may ask.
+        # The words first: the pause is read from the database only for them.
+        if is_command(question, "intent.resume", lang, self._name) and self._paused():
+            if pending is not None:  # "reprends" answered the question: no later yes
+                self._lapse(pending, "confirm.not_done")
+            await self._resume(heard, identity)
+            return None
         self._last_turn = time.monotonic()
         self._lapsed = None  # this turn reaches the model: its history moves on
         follow_up = within and asked is None
@@ -940,6 +951,52 @@ class Talk:
         self._print(timings.line())
         return timings
 
+    def _paused(self) -> bool:
+        return self._pause is not None and self._pause.paused()
+
+    async def _resume(self, heard: TurnRecord, identity: Identity | None) -> None:
+        """Lift the pause through `policy` (a parent's, M3-07). A voice not identified is
+        asked "qui me parle ?": the request runs again as the member who answers, whose
+        voice must be recognised as theirs (never asked twice: that voice is identified);
+        anyone else is told only a parent may."""
+        lang = heard.lang
+        registry = self._registry
+        outcome = None
+        if registry is not None:
+            outcome = await registry.resume(
+                conversation_id=self._conversation_id,
+                lang=lang,
+                profile_id=identity.profile_id if identity is not None else None,
+                role=identity.role if identity is not None else None,
+            )
+        asking = False
+        if outcome is None:  # not built in: nothing lifts the pause by voice
+            reply = t("tool.failed", lang)
+        elif outcome.denied:
+            asking = self._can_ask_who and _unidentified(identity)
+            reply = t("speaker.who" if asking else "resume.parent_only", lang)
+        else:
+            reply = outcome.speech or t(f"tool.{outcome.status}", lang)
+        tools = (
+            ()
+            if outcome is None
+            else (
+                ToolCallRecord(
+                    name=RESUME,
+                    arguments={"what": "initiatives"},
+                    status=str(outcome.status),
+                    summary=outcome.summary,
+                    data=dict(outcome.data),
+                ),
+            )
+        )
+        self._log(heard.model_copy(update={"kind": "resume", "answer": reply, "tools": tools}))
+        self._print(f"jarvis: {reply}")
+        self._exchanged = asking  # the window opens for the answer, once it is heard
+        self._played_all = await self._say(reply, lang)
+        if asking and self._played_all and identity is not None:
+            self._who = _Asked(heard.question, lang, identity.vector, identity.close)
+
     async def _halt_then_stop(
         self, lang: str, cut_since: float | None
     ) -> tuple[ToolOutcome | None, asyncio.Future[dict[str, str]]]:
@@ -1058,6 +1115,8 @@ class Talk:
         return {speech: lang for speech, _ in outcomes}, any(bad for _, bad in outcomes)
 
     async def _silence_then_stop(self, lang: str) -> list[tuple[str, bool]]:
+        """The silence, then the plugins' stop calls, in one kept task: a press during the
+        silence must not keep the plugins from being told (review of M3-07 PR 3d)."""
         return await self._ring_stops(await self._silence_rings(), lang)
 
     async def _silence_rings(self) -> dict[str, set[str]]:
@@ -1590,6 +1649,7 @@ async def run_talk(
             speaker_settings=speaker_settings,
             names=names,
             clock=clock,
+            pause=pause,
         )
         if tools is not None:
             talk.registry = tools()

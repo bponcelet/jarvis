@@ -40,7 +40,7 @@ from jarvis.services.tool_hub.audit import (
     ActionRecorder,
     logged_arguments,
 )
-from jarvis.services.tool_hub.control import CONTROL, HALT, PAUSE_WAIT_MS, PauseKeeper
+from jarvis.services.tool_hub.control import CONTROL, HALT, PAUSE_WAIT_MS, RESUME, PauseKeeper
 from jarvis.services.tool_hub.manifest import (
     PLUGINS_DIR,
     ManifestError,
@@ -142,8 +142,11 @@ class ToolRegistry:
         # said after the wake word reports them, as it reports the calls it cuts itself.
         self._cut: list[tuple[str, str, float]] = []
         self._shielded: set[asyncio.Task[tuple[ToolManifest | None, ToolOutcome]]] = set()
+        # The halts' own handlers still running: a resume waits for their pause's write.
+        self._pausing: set[asyncio.Task[Any]] = set()
         if pause is not None:
-            plugins = [*plugins, (CONTROL, {HALT: self._halting_handler(pause)})]
+            own = {HALT: self._halting_handler(pause), RESUME: self._resuming_handler(pause)}
+            plugins = [*plugins, (CONTROL, own)]
         for plugin, handlers in plugins:
             names = {tool.name for tool in plugin.tools}
             missing, extra = names - handlers.keys(), handlers.keys() - names
@@ -416,6 +419,10 @@ class ToolRegistry:
 
     def _halting_handler(self, keeper: PauseKeeper) -> Handler:
         async def halt(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            task = asyncio.current_task()
+            if task is not None:
+                self._pausing.add(task)
+                task.add_done_callback(self._pausing.discard)
             now = datetime.now(UTC)
             keeper.hold_pause(now)  # at once: no initiative from now, written or not
             halted = await self.halt(lang=context.lang, cut_since=_CUT_SINCE.get())
@@ -441,6 +448,54 @@ class ToolRegistry:
             return ToolOutcome(ToolStatus.DONE, "halted and paused", data, " ".join(sentences))
 
         return halt
+
+    async def resume(
+        self,
+        *,
+        conversation_id: str,
+        lang: str,
+        profile_id: str | None = None,
+        role: Role | None = None,
+    ) -> ToolOutcome | None:
+        """ "Reprends" (M3-07 PR 4): lift the pause, through `policy` (a parent's) and the
+        action log like any call. None when it is not built in (no `pause`)."""
+        if not self.can_stop_everything:
+            return None
+        request = ToolCallRequest(
+            id=f"resume_{uuid.uuid4().hex[:12]}",
+            name=RESUME.replace(".", "_"),
+            arguments={"what": "initiatives"},
+        )
+        _, outcome = await self._run(
+            request, conversation_id=conversation_id, profile_id=profile_id, lang=lang, role=role
+        )
+        return outcome
+
+    def _resuming_handler(self, keeper: PauseKeeper) -> Handler:
+        async def resume(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            # A halt still waiting for its calls to stop writes its pause after: lifted
+            # once written, never written again after "reprends".
+            pausing = [task for task in self._pausing if not task.done()]
+            if pausing:
+                await asyncio.wait(pausing)
+            try:
+                since = keeper.resume(logged=False, wait_ms=PAUSE_WAIT_MS)
+            except Exception as exc:  # the database: still paused, said
+                log.warning("resume: the pause was not lifted (%s)", type(exc).__name__)
+                summary = f"still paused ({type(exc).__name__})"
+                return ToolOutcome(
+                    ToolStatus.FAILED, summary, speech=t("resume.not_saved", context.lang)
+                )
+            if since is None:
+                return ToolOutcome(
+                    ToolStatus.DONE, "not paused", speech=t("resume.not_paused", context.lang)
+                )
+            data = {"paused_since": since}
+            return ToolOutcome(
+                ToolStatus.DONE, "resumed", data, speech=t("resume.done", context.lang)
+            )
+
+        return resume
 
     def export_tools(self) -> dict[str, str]:
         """Each loaded plugin's hidden tool that exports a person's data (ADR 0018)."""
@@ -1121,8 +1176,9 @@ class _Held:
 def _logged_first(tool: ToolManifest) -> bool:
     """Whether the tool runs only once its line is in the action log: every tool but
     Jarvis's own (stop, export: hidden), which must run anyway. An erasure, hidden but
-    irreversible, waits for the log: the command is run again (M3-06)."""
-    return not tool.hidden or tool.side_effect == "irreversible"
+    irreversible, waits for the log: the command is run again (M3-06); so does lifting
+    the pause, a parent's act (M3-07)."""
+    return not tool.hidden or tool.side_effect == "irreversible" or tool.category == "resume"
 
 
 def _sayable(value: object) -> bool:

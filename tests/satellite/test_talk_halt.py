@@ -110,6 +110,21 @@ async def test_it_stops_a_ringing_timer_without_saying_it_stopped() -> None:
     assert spoken(harness)[-len(HALTED) :] == HALTED and "Minuteur arrêté." not in spoken(harness)
 
 
+async def test_a_timer_set_before_still_rings_during_the_pause() -> None:
+    # Ben's decision: what the family asked for keeps ringing; only Jarvis's own
+    # initiatives wait for a parent.
+    keeper = Keeper()
+    harness = Harness(heard="Jarvis, arrête tout.", tools=halting(keeper))
+    await harness.ask()
+    await until(harness, lambda: spoken(harness)[-len(HALTED) :] == HALTED)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event(ring_id="timer_b"))
+    ring = t("timer.done", "fr", name="pâtes")
+    await until(harness, lambda: ring in spoken(harness))
+    await harness.quit()
+    assert keeper.steps == ["hold", "pause"]
+
+
 async def test_it_is_obeyed_when_whisper_is_unsure() -> None:
     keeper = Keeper()
     harness = Harness(

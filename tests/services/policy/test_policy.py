@@ -92,7 +92,8 @@ def test_the_table_has_a_row_for_every_category_and_no_other() -> None:
 
 
 def test_the_spec_s_table_is_read_whole() -> None:
-    assert len(SPEC_TABLE) == 14 and "control" in SPEC_TABLE and "memory" in SPEC_TABLE
+    assert len(SPEC_TABLE) == 15 and "control" in SPEC_TABLE and "memory" in SPEC_TABLE
+    assert "resume" in SPEC_TABLE
 
 
 def test_every_bundled_tool_finds_its_row_and_is_offered() -> None:
@@ -216,6 +217,17 @@ def test_a_cell_stored_for_a_fixed_category_is_ignored() -> None:
     for profile_id in ("prf_one", "kid"):
         expected = DEFAULT_PERMISSIONS["control"][policy.role(profile_id)]
         assert policy.decide(call(profile_id), tool("control")).decision is expected
+
+
+def test_no_cell_lets_anyone_but_a_parent_lift_the_pause() -> None:
+    # "Reprends" is a parent's (M3-07): a cell opening it to a child changes nothing.
+    cells = Overrides(
+        roles={("child", "resume"): Decision.ALLOWED, ("guest", "resume"): Decision.ALLOWED},
+        profiles={("kid", "resume"): Decision.ALLOWED},
+    )
+    policy = Policy(roles={"kid": "child", "mum": "parent"}, overrides=lambda: cells)
+    assert policy.decide(call("kid"), tool("resume")).decision is Decision.DENIED
+    assert policy.decide(call("mum"), tool("resume")).decision is Decision.ALLOWED
 
 
 def test_a_fixed_category_stays_offered_whatever_the_cells() -> None:

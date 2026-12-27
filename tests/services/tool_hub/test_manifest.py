@@ -347,11 +347,18 @@ def test_a_plugin_cannot_declare_a_control_tool(tmp_path: Path) -> None:
 def test_the_control_tools_are_hidden_built_in_and_never_irreversible() -> None:
     assert CONTROL.transport == "builtin" and CONTROL.command is None and CONTROL.entry is None
     for tool in CONTROL.tools:
-        assert tool.hidden and tool.category == "control" and tool.side_effect != "irreversible"
+        assert tool.hidden and tool.side_effect != "irreversible"
+    assert {tool.category for tool in CONTROL.tools} == {"control", "resume"}
 
 
 @pytest.mark.parametrize(
-    ("old", "new"), [("id: kitchen", "id: control"), ("name: kitchen.timer", "name: control.halt")]
+    ("old", "new"),
+    [
+        ("id: kitchen", "id: control"),
+        ("name: kitchen.timer", "name: control.halt"),
+        ("category: timers", "category: control"),
+        ("category: timers", "category: resume"),
+    ],
 )
 def test_the_control_names_are_jarvis_s_own(tmp_path: Path, old: str, new: str) -> None:
     with pytest.raises(ManifestError, match="control"):

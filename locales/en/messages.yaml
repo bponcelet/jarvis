@@ -51,6 +51,11 @@ halt.not_saved: "I couldn't save the pause: it holds until I restart."
 halt.unavailable: "I can't stop everything right now."
 # After the next answer, when "stop" or "stop everything" was cut before a ring that would not stop was said.
 halt.ring_not_stopped: "Earlier, I couldn't stop a ring."
+# "Resume" (M3-07): lifting the pause of "stop everything", a parent's.
+resume.done: "Resuming: I may take initiatives again."
+resume.not_paused: "I'm not paused."
+resume.not_saved: "I couldn't lift the pause: I'm still paused. Try again in a moment."
+resume.parent_only: "Only a parent can lift the pause."
 # Said at start while "stop everything" pauses Jarvis (M3-07); {when}: pause.when_*.
 pause.startup: "I've been paused since {when}: I take no initiative until a parent lifts the pause."
 pause.startup_days: "I've been paused for {days} days: I take no initiative until a parent lifts the pause."
@@ -259,6 +264,8 @@ intent.yes: "yes|yeah|yes please|sure|ok|okay|go ahead|of course|please do|yes t
 intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence|ok thanks|thanks|thank you"
 # "Stop everything" (M3-07): a whole utterance, never a phrase of intent.stop.
 intent.stop_all: "stop everything|stop it all|stop all|stop all of it"
+# "Resume" (M3-07): a whole utterance, heard as such only while Jarvis is paused.
+intent.resume: "resume|you can resume|you may resume|end the pause|lift the pause|end of the pause"
 # Also "stop", but only while something rings: otherwise "turn off the alarm" means cancel
 # it (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
 intent.stop_ringing: "stop the alarm|turn off the alarm|turn the alarm off|switch off the alarm"
