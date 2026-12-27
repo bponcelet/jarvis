@@ -22,7 +22,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -943,11 +943,34 @@ class ToolRegistry:
         found = self._tools.get(call.tool.replace(".", "_"))
         key = found.manifest.ask if found is not None else None
         if found is not None and key is not None and found.manifest.resolve is None:
-            needed = placeholders(template(key, lang) or "")
-            values = {name: call.arguments.get(name) for name in needed}
-            if all(_sayable(value) for value in values.values()):
-                return t(key, lang, **{name: _cut(_shown(v)) for name, v in values.items()})
+            filled = _filled(key, call.arguments, lang)
+            if filled is not None:
+                return filled
         return t("approval.action", lang, tool=call.tool)
+
+    async def approval_text(self, request: ApprovalRequest, profile_id: str, lang: str) -> str:
+        """What `profile_id`'s phone shows of a call waiting for approval (PR 5b). A tool
+        with `resolve` reads its target for that message, decided by `policy` as that
+        parent's own read (their profile, their cells: rule 3) and logged so; what it
+        found is kept, to be read again at their "Allow". Anything but a read allowed
+        that found something sayable, or an approval no longer waiting, gives
+        `approval_action`'s sentence, which names the tool."""
+        call = request.call
+        found = self._tools.get(call.tool.replace(".", "_"))
+        general = self.approval_action(call, lang)
+        if found is None or found.manifest.resolve is None or found.manifest.ask is None:
+            return general
+        if request.id not in self._approving:  # answered, expired, or Jarvis stopping
+            return general
+        resolved, _ = await self._resolve(found.manifest.resolve, call, reader=profile_id)
+        if resolved is APPROVAL_FIRST or resolved.status is not ToolStatus.DONE:
+            return general
+        text = _filled(found.manifest.ask, resolved.data, lang)
+        waiting = self._approving.get(request.id)
+        if text is None or waiting is None:
+            return general
+        waiting.shown[profile_id] = dict(resolved.data)
+        return text
 
     async def execute(self, call: ToolCall, decision: ActionDecision, *, lang: str) -> ToolOutcome:
         """Run `call` if `decision` allows that very call and `policy` still does. The
@@ -1171,7 +1194,9 @@ class ToolRegistry:
                 del self._awaiting[next(iter(self._awaiting))]
         return tool.manifest, outcome
 
-    async def _resolve(self, name: str, call: ToolCall) -> tuple[ToolOutcome, ActionDecision]:
+    async def _resolve(
+        self, name: str, call: ToolCall, *, reader: str | None = None
+    ) -> tuple[ToolOutcome, ActionDecision]:
         """What the plugin finds the waiting call would act on, through `policy` like any
         call: its hidden tool `name`, given the same arguments (M3-06). It reads for the
         call it serves, so it is decided as that call is, with the household's cells: a
@@ -1179,12 +1204,13 @@ class ToolRegistry:
         approval resolves nothing (the general sentence), so that the approval is asked
         for the call itself, after its yes. Anything else but `done` is a failure:
         nothing waits, and nothing ran. With `policy`'s decision on the reading, which
-        tells a permission withdrawn from a list gone."""
+        tells a permission withdrawn from a list gone. `reader`: a parent whose message
+        shows the target (PR 5b): decided and logged as that parent's read instead."""
         resolver = self._tools[name.replace(".", "_")]
         reading = ToolCall(
             conversation_id=call.conversation_id,
-            profile_id=call.profile_id,
-            role=call.role,
+            profile_id=call.profile_id if reader is None else reader,
+            role=call.role if reader is None else None,
             tool=resolver.manifest.name,
             arguments=dict(call.arguments),
             lang=call.lang,
@@ -1278,6 +1304,7 @@ class ToolRegistry:
             return Answered(False, "not a parent")
         del self._approving[approval_id]
         waiting.timer.cancel()
+        shown = waiting.shown.get(profile_id)
         if not allow:
             with contextlib.suppress(ActionLogError):
                 self._record(approval_id, "denied", profile_id)
@@ -1285,7 +1312,7 @@ class ToolRegistry:
             outcome = _failed("denied by a parent", t("approval.denied", call.lang))
             self._closed(approval_id, ApprovalEnd("denied", profile_id), call, outcome)
             return Answered(True, "denied")
-        task = asyncio.ensure_future(self._run_approved(approval_id, call, tool, profile_id))
+        task = asyncio.ensure_future(self._run_approved(approval_id, call, tool, profile_id, shown))
         self._approved.add(task)
         task.add_done_callback(self._ran_approved)
         return Answered(True, "allowed")
@@ -1296,11 +1323,18 @@ class ToolRegistry:
             log.warning("approvals: an approved call failed (%s)", type(exc).__name__)
 
     async def _run_approved(
-        self, approval_id: str, call: ToolCall, tool: _Tool, parent: str
+        self,
+        approval_id: str,
+        call: ToolCall,
+        tool: _Tool,
+        parent: str,
+        shown: Mapping[str, Any] | None = None,
     ) -> None:
         """Run a call a parent allowed: recorded first (the record decides, ADR 0021),
         then `policy`'s grant, decided again, and run once. Each way it ends is told as
-        it is: never "allowed" to the phones when nothing could run."""
+        it is: never "allowed" to the phones when nothing could run. `shown`: the target
+        that parent's message showed (PR 5b), read again as theirs: changed, nothing
+        runs."""
         lang = call.lang
         try:
             # The grant first: "stop everything" since the press refuses it, recorded so.
@@ -1323,6 +1357,23 @@ class ToolRegistry:
             outcome = _failed(LOG_UNAVAILABLE, t("tool.failed", lang))
             self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
             return
+        if shown is not None and tool.manifest.resolve is not None:
+            again, _ = await self._resolve(tool.manifest.resolve, call, reader=parent)
+            if again.summary == STOPPED_RUNNING:  # "stop everything" while it was read
+                self._refused(call, tool, STOPPED, f"; approved by {parent}")
+                outcome = _failed(STOPPED, t("confirm.not_done", lang))
+                self._closed(approval_id, ApprovalEnd("stopped", parent), call, outcome)
+                return
+            if (
+                again is APPROVAL_FIRST
+                or again.status is not ToolStatus.DONE
+                or dict(again.data) != dict(shown)
+            ):
+                why = "not run: what it acts on changed since the parent's message"
+                self._refused(call, tool, why, f"; approved by {parent}")
+                outcome = _failed(why, t("confirm.changed", lang))
+                self._closed(approval_id, ApprovalEnd("changed", parent), call, outcome)
+                return
         outcome = _failed("not run", t("tool.failed", lang))
         try:
             decision = self._decided(call, tool, lang, yes=f"approved by {parent}")
@@ -1437,10 +1488,12 @@ class Halted:
 
 @dataclass(frozen=True)
 class _Approval:
-    """A call that waits for a parent's approval, and the timer that expires it."""
+    """A call that waits for a parent's approval, and the timer that expires it.
+    `shown`: what each parent's message showed of its target (PR 5b), by profile id."""
 
     call: ToolCall
     timer: asyncio.TimerHandle
+    shown: dict[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1459,6 +1512,16 @@ def _logged_first(tool: ToolManifest) -> bool:
     irreversible, waits for the log: the command is run again (M3-06); so does lifting
     the pause, a parent's act (M3-07)."""
     return not tool.hidden or tool.side_effect == "irreversible" or tool.category == "resume"
+
+
+def _filled(key: str, values: Mapping[str, Any], lang: str) -> str | None:
+    """The locale sentence `key` filled with `values` (a long one cut, a whole number
+    without its decimal), or None when a value it needs is missing or unsayable."""
+    needed = placeholders(template(key, lang) or "")
+    found = {name: values.get(name) for name in needed}
+    if not all(_sayable(value) for value in found.values()):
+        return None
+    return t(key, lang, **{name: _cut(_shown(value)) for name, value in found.items()})
 
 
 def _sayable(value: object) -> bool:

@@ -1,7 +1,8 @@
 """What a parent's phone shows of a call that waits for their approval (ticket M3-08,
 PR 5): the manifest's `ask` sentence filled with the call's arguments, from the locales
 and never in the model's words; a general sentence when there is none, or when the tool
-reads its target (`resolve`, PR 5b)."""
+reads its target (`resolve`: each parent's message reads it as theirs, PR 5b, in
+test_approvals)."""
 
 from __future__ import annotations
 

@@ -424,6 +424,8 @@ telegram.ended_done: "Allowed by {by}: done."
 telegram.ended_unverified: "Allowed by {by}: started, with no confirmation that it is done."
 telegram.ended_failed: "Allowed by {by}, but the action failed: nothing was done."
 telegram.ended_not_run: "Allowed by {by}, but I could do nothing."
+# What the action acts on changed since this message (PR 5b): nothing was run.
+telegram.ended_changed: "Allowed by {by}, but what I was to do changed since this message: nothing was done."
 telegram.ended_denied: "Denied by {by}."
 telegram.ended_expired: "Nobody answered in time: denied."
 telegram.ended_stopped: "Everything was stopped: nothing was done."

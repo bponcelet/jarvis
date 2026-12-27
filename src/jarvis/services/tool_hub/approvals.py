@@ -20,7 +20,8 @@ __all__ = ["Answered", "ApprovalEnd", "ApprovalRequest", "ApprovalResult", "Appr
 
 # How an approval ended: a parent's answer, the time, "stop everything", or an "Allow"
 # that could not be used (not recorded: nothing ran).
-Ending = Literal["allowed", "denied", "expired", "stopped", "failed"]
+# "changed": allowed, but what it acts on changed since that parent's message (PR 5b).
+Ending = Literal["allowed", "denied", "expired", "stopped", "failed", "changed"]
 
 
 @dataclass(frozen=True)

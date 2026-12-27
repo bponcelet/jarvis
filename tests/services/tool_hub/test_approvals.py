@@ -40,11 +40,20 @@ MANIFEST = {
          "side_effect": "irreversible", "confirm": "list.confirm_clear",
          "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
                         "required": ["list"]}},
+        {"name": "shop.drop", "description": "Drop a list.", "category": "lists",
+         "side_effect": "reversible", "ask": "list.ask_clear", "resolve": "shop.find",
+         "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
+                        "required": ["list"]}},
+        {"name": "shop.find", "description": "Find a list.", "category": "lists",
+         "side_effect": "none", "hidden": True,
+         "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
+                        "required": ["list"]}},
     ],
 }  # fmt: skip
 
 KID, TEEN, MUM, DAD = "prf_kid", "prf_teen", "prf_mum", "prf_dad"
 ADD = ToolCallRequest(id="a1", name="shop_add", arguments={"item": "bonbons"})
+DROP = ToolCallRequest(id="d1", name="shop_drop", arguments={"list": "la liste"})
 ASKED, NOBODY = t("approval.asked", "fr"), t("approval.nobody", "fr")
 DENIED, EXPIRED = t("approval.denied", "fr"), t("approval.expired", "fr")
 
@@ -112,7 +121,29 @@ class Desk:
         async def prices(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             return ToolOutcome(ToolStatus.DONE, "priced", data={"price": "2 euros"})
 
-        handlers = {"shop.add": add, "shop.read": read, "shop.clear": clear, "shop.prices": prices}
+        self.target = "courses"
+        self.found = ToolStatus.DONE  # how shop.find ends
+        self.find_gate: asyncio.Event | None = None  # the list `shop.find` finds (PR 5b)
+        self.read_by: list[str | None] = []
+
+        async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.read_by.append(context.profile_id)
+            if self.find_gate is not None and len(self.read_by) > 1:  # the re-read waits
+                await self.find_gate.wait()
+            return ToolOutcome(self.found, "found", data={"list": self.target})
+
+        async def drop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            self.ran.append(arguments)
+            return ToolOutcome(ToolStatus.DONE, "dropped")
+
+        handlers = {
+            "shop.add": add,
+            "shop.read": read,
+            "shop.clear": clear,
+            "shop.prices": prices,
+            "shop.find": find,
+            "shop.drop": drop,
+        }
         self.tools = ToolRegistry(
             self.policy,
             [(PluginManifest.model_validate(MANIFEST), handlers)],
@@ -470,3 +501,117 @@ async def test_stop_everything_after_the_allow_before_it_runs_is_recorded_denied
     await settle()
     assert desk.ran == [] and desk.statuses() == ["denied"]
     assert desk.phones.closed[-1][1] == ApprovalEnd("stopped", MUM)  # type: ignore[union-attr]
+
+
+# --- PR 5b: the parent's message reads the target, as that parent's own read ------------
+
+
+async def test_a_parent_s_message_shows_the_target_read_as_their_own_read() -> None:
+    desk = Desk(phones=Phones())
+    assert (await desk.ask(DROP)).speech == ASKED
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    text = await desk.tools.approval_text(request, MUM, "fr")
+    assert text == t("list.ask_clear", "fr", list="courses")
+    assert desk.read_by == [MUM]  # read for this parent, as their read (rule 3)
+    assert ("shop.find", "allowed", "done") in desk.lines()
+    assert desk.ran == []  # a read only: the call itself still waits
+
+
+async def test_a_parent_whose_cell_denies_the_read_gets_the_general_sentence() -> None:
+    desk = Desk(phones=Phones())
+    desk.cells[("parent", "lists")] = Decision.DENIED
+    await desk.ask(DROP)
+    text = await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    assert text == t("approval.action", "fr", tool="shop.drop")
+    assert desk.read_by == []
+
+
+async def test_a_tool_without_resolve_reads_nothing_for_the_message() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(ADD)
+    text = await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    assert text == desk.tools.approval_action(desk.phones.asked[-1].call, "fr")  # type: ignore[union-attr]
+    assert desk.read_by == []
+
+
+async def test_the_parent_s_read_is_decided_for_their_role_not_the_requester_s() -> None:
+    # The child's voice said "child" (M3-09): the parent who reads is still a parent.
+    desk = Desk(phones=Phones())
+    await desk.tools.run(DROP, conversation_id="c", profile_id=KID, lang="fr", role="child")
+    await settle()
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    assert await desk.tools.approval_text(request, MUM, "fr") == t(
+        "list.ask_clear", "fr", list="courses"
+    )
+
+
+async def test_a_read_that_did_not_end_done_shows_nothing_of_what_it_returned() -> None:
+    desk = Desk(phones=Phones())
+    desk.found = ToolStatus.UNVERIFIED
+    await desk.ask(DROP)
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    assert await desk.tools.approval_text(request, MUM, "fr") == t(
+        "approval.action", "fr", tool="shop.drop"
+    )
+
+
+async def test_an_approval_gone_reads_nothing() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    await desk.answer(DAD, allow=False)
+    assert await desk.tools.approval_text(request, MUM, "fr") == t(
+        "approval.action", "fr", tool="shop.drop"
+    )
+    assert desk.read_by == []
+
+
+async def test_the_target_is_read_again_at_allow_and_nothing_runs_if_it_changed() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    desk.target = "bricolage"  # "la liste" names another list now
+    await desk.answer(MUM)
+    assert desk.ran == []
+    assert desk.read_by == [MUM, MUM]  # read again as the parent who pressed
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end.status == "changed" and end.by == MUM
+    (result,) = desk.results
+    assert result.outcome.status is ToolStatus.FAILED
+    assert result.outcome.speech == t("confirm.changed", "fr")
+
+
+async def test_stop_everything_while_the_target_is_read_again_runs_nothing() -> None:
+    desk = Desk(phones=Phones())
+    desk.find_gate = asyncio.Event()
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    await desk.answer(MUM)  # the re-read now waits
+    await desk.tools.halt(lang="fr")
+    await settle()
+    assert desk.ran == []
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end == ApprovalEnd("stopped", MUM)
+    (result,) = desk.results
+    assert result.outcome.speech == t("confirm.not_done", "fr")
+
+
+async def test_an_unchanged_target_runs_at_allow() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    await desk.answer(MUM)
+    await settle()  # the re-read adds steps before the phones are told
+    assert desk.ran == [{"list": "la liste"}]
+    assert desk.phones.closed[-1][1].status == "allowed"  # type: ignore[union-attr]
+
+
+async def test_a_parent_who_saw_no_target_is_held_to_none() -> None:
+    # Another parent read it; the one who pressed saw the general sentence (no read).
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    desk.target = "bricolage"
+    await desk.answer(DAD)
+    assert desk.ran == [{"list": "la liste"}]  # what DAD allowed named the tool only
+    assert desk.read_by == [MUM]

@@ -1,7 +1,8 @@
 """A parent's approval on Telegram (ticket M3-08, PR 5; ADR 0021).
 
 The registry's `Approver`: each parent's linked account gets the call restated from the
-locales (`ToolRegistry.approval_action`, never the model's words), with "Allow" and
+locales (`ToolRegistry.approval_text`, never the model's words: a tool that reads its
+target first reads it as that parent's own read, PR 5b), with "Allow" and
 "Deny" buttons whose data is the approval's id and nothing else. A press is handed to
 the registry (`answer_approval`), which checks it as it arrives (a parent now, the
 approval still waiting) and lets the first valid one decide. When the approval ends,
@@ -137,7 +138,7 @@ class TelegramApprover:
                     "telegram.approval_ask",
                     lang,
                     who=who or t("telegram.someone", lang),
-                    action=self._action(request, lang),
+                    action=await self._action(request, account),
                 )
                 buttons = [
                     Button(t("telegram.allow", lang), ALLOW + approval_id),
@@ -189,10 +190,20 @@ class TelegramApprover:
             key = _PRESSED.get(answered.reason, key)
         await self._bot.answer_callback(callback_id, t(key, lang))
 
-    def _action(self, request: ApprovalRequest, lang: str) -> str:
+    async def _action(self, request: ApprovalRequest, account: LinkedAccount) -> str:
+        """The call as `account`'s parent reads it; the sentence naming the tool when the
+        registry cannot say more (an error is logged by type, never stops the others)."""
+        lang = account.lang
         if self.registry is None:
             return t("approval.action", lang, tool=request.call.tool)
-        return self.registry.approval_action(request.call, lang)
+        try:
+            return await self.registry.approval_text(request, account.profile_id, lang)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            kind = type(exc).__name__
+            log.warning("telegram: an approval's target could not be read (%s)", kind)
+            return self.registry.approval_action(request.call, lang)
 
     async def _edit(self, sent: list[_Sent], end: ApprovalEnd) -> None:
         by = None
@@ -235,6 +246,8 @@ def _ending(end: ApprovalEnd, lang: str, by: str) -> str:
         return t("telegram.ended_failed", lang, **values)
     if end.status == "failed":
         return t("telegram.ended_not_run", lang, **values)
+    if end.status == "changed":
+        return t("telegram.ended_changed", lang, **values)
     if end.status == "denied":
         return t("telegram.ended_denied", lang, **values)
     if end.status == "stopped":
