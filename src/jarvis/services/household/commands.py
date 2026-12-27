@@ -55,7 +55,7 @@ PERMISSION_USAGE = (
 def held_elsewhere(lang: str) -> str:
     """`jarvis resume` runs in a process of its own: it cannot see a pause a running
     Jarvis holds in memory only. The hint names the household's own word for it."""
-    word = t("intent.resume", lang).split("|")[0]
+    word = t("intent.resume", lang).split("|")[0].strip()
     return (
         "Jarvis is not paused. If a running Jarvis could not save its pause, a parent "
         f'lifts it by voice ("{word}"), or it ends when Jarvis restarts.'

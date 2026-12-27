@@ -266,6 +266,7 @@ intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|ar
 # "Stop everything" (M3-07): a whole utterance, never a phrase of intent.stop.
 intent.stop_all: "arrête tout|arrête-tout|arrêtez tout|arrêtez-tout|stop tout|stoppe tout|on arrête tout|tu arrêtes tout|arrête tout maintenant"
 # "Reprends" (M3-07): a whole utterance, heard as such only while Jarvis is paused.
+# The first phrase is the one `jarvis resume` names: keep it first.
 intent.resume: "reprends|reprend|tu peux reprendre|vous pouvez reprendre|reprends tes initiatives|fin de la pause|lève la pause|on reprend"
 # Also "stop", but only while something rings: otherwise "coupe le réveil" means cancel it
 # (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
