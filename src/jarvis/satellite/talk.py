@@ -565,7 +565,7 @@ class Talk:
             or (self._ringing() and is_command(question, "intent.stop_ringing", lang, self._name))
             or (self._answerable() and is_command(question, "reminder.ack_words", lang, self._name))
         ):
-            said = await self._stop(lang)
+            said, failed = await self._stop(lang)
             waiting = pending or (asked.pending if asked is not None else None)
             if waiting is not None:  # "stop" answered the question: a later yes was not late
                 self._lapse(waiting, "confirm.not_done")
@@ -580,10 +580,16 @@ class Talk:
                                 timings.first_audio = since_release()
                             yield chunk
 
-            with contextlib.suppress(EngineUnavailableError):
-                async with self._speaking:
-                    # Nothing to confirm (no timer was ringing): nothing to follow up.
-                    self._played_all = bool(said) and await self._speaker.play(confirmations())
+            played = False
+            try:
+                with contextlib.suppress(EngineUnavailableError):
+                    async with self._speaking:
+                        played = await self._speaker.play(confirmations()) if said else True
+                        # Nothing to confirm (no timer was ringing): nothing to follow up.
+                        self._played_all = bool(said) and played
+            finally:
+                if failed and not played:  # its words cut: said after the next answer
+                    self._note_ring_not_stopped(lang)
             self._print(timings.line())
             return timings
         if self._trial_log is not None and is_trial(question, lang, self._name):
@@ -958,18 +964,27 @@ class Talk:
             _, stopping = work.result()
             stopping.add_done_callback(lambda done: self._note_failed_stop(done, lang))
 
-    def _note_failed_stop(self, stopping: asyncio.Future[dict[str, str]], lang: str) -> None:
-        """A ring that would not stop, its halt's words cut: never a silent failure
-        (fourth review of M3-07 PR 3b). Its own words were for the moment; the note
-        says it plainly, after the next answer."""
+    def _note_failed_stop(
+        self, stopping: asyncio.Future[Any], lang: str, failed: Callable[[Any], bool] = bool
+    ) -> None:
+        """A ring that would not stop, its words cut ("stop" or "arrête tout"): never a
+        silent failure (fourth review of M3-07 PR 3b). Its own words were for the moment;
+        the note says it plainly, after the next answer. `failed`: whether the stop's
+        result holds a failure (the halt's holds only failures)."""
         if self._closed or stopping.cancelled():
             return  # Jarvis is stopping
-        if stopping.exception() is None and not stopping.result():
+        if stopping.exception() is None and not failed(stopping.result()):
+            return
+        self._note_ring_not_stopped(lang)
+
+    def _note_ring_not_stopped(self, lang: str) -> None:
+        """Say after the next answer that a ring would not stop (none once Jarvis stops)."""
+        if self._closed:
             return
         if len(self._notes) >= MAX_NOTES:
-            log.warning('"stop everything": a ring was not stopped, and too much waits to say it')
+            log.warning("a ring was not stopped, and too much waits to say it")
             return
-        log.warning('"stop everything": a ring was not stopped, told after the next answer')
+        log.warning("a ring was not stopped, told after the next answer")
         self._notes.append(
             PluginEvent(
                 event_id=f"halt_{uuid.uuid4().hex[:12]}",
@@ -980,8 +995,8 @@ class Talk:
         )
 
     def _keep(self, task: asyncio.Future[Any]) -> None:
-        """Keep "arrête tout"'s own work to its end, whatever happens to its turn; Jarvis
-        stopping cancels it (`close`)."""
+        """Keep a stop's own work ("stop", "arrête tout") to its end, whatever happens to
+        its turn; Jarvis stopping cancels it (`close`)."""
         self._stopping.add(task)
         task.add_done_callback(self._stopping.discard)
         task.add_done_callback(_log_work_failure)
@@ -1018,13 +1033,32 @@ class Talk:
         }
         self._log(heard.model_copy(update=update))
 
-    async def _stop(self, lang: str) -> dict[str, str]:
-        """ "Stop" without the model (ADR 0018): the speech is already cut and the local
-        ring silenced; each ringing plugin's stop tool runs through `policy`.
+    async def _stop(self, lang: str) -> tuple[dict[str, str], bool]:
+        """ "Stop" without the model (ADR 0018): the speech is already cut; the local
+        rings are silenced, then each ringing plugin's stop tool runs through `policy`.
 
-        Returns what to say, with its language."""
+        Returns what to say, with its language, and whether a ring would not stop."""
         self._print("(stop)")
-        return await self._stop_rings(await self._silence_rings(), lang)
+        # Kept to its end, the silence included (the plugins are told only after it): a
+        # press cuts the turn, not the stop (M3-07 PR 3d); a ring that would not stop is
+        # then said later.
+        stopping = asyncio.ensure_future(self._silence_then_stop(lang))
+        self._keep(stopping)
+        try:
+            outcomes = await asyncio.shield(stopping)
+        except asyncio.CancelledError:
+            stopping.add_done_callback(
+                lambda done: self._note_failed_stop(
+                    done, lang, failed=lambda said: any(bad for _, bad in said)
+                )
+            )
+            raise
+        except Exception:  # its calls answer `failed` themselves; logged by `_keep`
+            return {t("tool.failed", lang): lang}, True
+        return {speech: lang for speech, _ in outcomes}, any(bad for _, bad in outcomes)
+
+    async def _silence_then_stop(self, lang: str) -> list[tuple[str, bool]]:
+        return await self._ring_stops(await self._silence_rings(), lang)
 
     async def _silence_rings(self) -> dict[str, set[str]]:
         """Silence what rings, here and at once; returns the rings to stop, by plugin."""
@@ -1054,9 +1088,15 @@ class Talk:
     ) -> dict[str, str]:
         """Each ringing plugin's stop tool, through `policy`; returns what to say, with its
         language. `quiet` ("arrête tout"): only failures."""
+        outcomes = await self._ring_stops(ringing, lang)
+        return {speech: lang for speech, failed in outcomes if failed or not quiet}
+
+    async def _ring_stops(self, ringing: dict[str, set[str]], lang: str) -> list[tuple[str, bool]]:
+        """Each ringing plugin's stop tool, through `policy`: what to say of each, and
+        whether it failed."""
         registry = self._registry
         if registry is None or not ringing:
-            return {}
+            return []
         outcomes = await asyncio.gather(
             *(
                 registry.stop(
@@ -1072,15 +1112,15 @@ class Talk:
                 for plugin_id, ring_ids in ringing.items()
             )
         )
-        said: dict[str, str] = {}
+        said: list[tuple[str, bool]] = []
         for outcome in outcomes:
             if outcome is None:
                 continue
             if outcome.status is ToolStatus.DONE:
-                if outcome.speech and not quiet:
-                    said[outcome.speech] = lang
+                if outcome.speech:
+                    said.append((outcome.speech, False))
             else:  # the plugin is down, or `policy` said no: never a silent failure
-                said[outcome.speech or t("tool.failed", lang)] = lang
+                said.append((outcome.speech or t("tool.failed", lang), True))
         return said
 
     async def _ring(self, event: PluginEvent, ring_id: str) -> None:
@@ -1447,7 +1487,7 @@ def _log_announce_failure(task: asyncio.Task[TurnTimings | None]) -> None:
 
 def _log_work_failure(task: asyncio.Future[Any]) -> None:
     if not task.cancelled() and (exc := task.exception()) is not None:
-        log.error('"stop everything" failed', exc_info=exc)
+        log.error("a stop failed", exc_info=exc)
 
 
 async def run_talk(

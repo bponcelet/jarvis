@@ -381,7 +381,7 @@ def test_an_unreadable_pause_counts_as_paused(tmp_path: Path) -> None:
         home.close()
 
 
-def damage_the_pause(home: Household, value: str) -> None:
+def damage_the_pause(home: Household, value: str | bytes) -> None:
     home.pause()
     with home.engine.begin() as connection:
         connection.execute(update(schema.household).values(paused_since=value))
@@ -392,9 +392,17 @@ def test_a_damaged_empty_pause_time_is_paused_its_time_unknown() -> None:
     home = household()
     damage_the_pause(home, "")
     pause = home.pause_state()
-    assert pause.paused() and local_minute(pause.since() or "", "Europe/Brussels") == (
-        "an unknown time"
-    )
+    assert pause.paused() and pause.since() == "?"
+    assert local_minute("?", "Europe/Brussels") == "an unknown time"
+
+
+def test_a_pause_stored_as_bytes_is_paused_and_lifted_from_the_keyboard() -> None:
+    # Only a hand edit writes bytes: still a pause, and `jarvis resume` lifts it.
+    home = household()
+    damage_the_pause(home, b"x")
+    assert home.pause_state().since() == "?"
+    assert home.resume(logged=True) == "?"
+    assert home.paused_since() is None and not home.pause_state().paused()
 
 
 def test_a_pause_over_a_damaged_time_writes_a_readable_one_and_holds() -> None:

@@ -481,17 +481,20 @@ class Household:
                 .where(schema.household.c.id == HOUSEHOLD_ID)
                 .values(paused_since=None)
             )
+            since = _readable(since)
             if logged:
                 self._log("resume", {"paused_since": since}, connection)
         self._changed()
-        return cast(str, since)
+        return since
 
     def paused_since(self) -> str | None:
-        """Since when Jarvis is paused (UTC, ISO 8601); None if it is not."""
+        """Since when Jarvis is paused (UTC, ISO 8601; "?" when damaged); None if it is
+        not."""
         with self.engine.connect() as connection:
-            return connection.execute(
+            since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
+        return None if since is None else _readable(since)
 
     def pause_state(self) -> LivePause:
         """The pause, read often (each proposed initiative); a resume by another process
@@ -665,7 +668,7 @@ class LivePause(_Live[str]):
             select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
         ).scalar()
         # "" is "not paused" here: a damaged empty time is paused, its time unknown.
-        return "" if since is None else (since or "?")
+        return "" if since is None else _readable(since)
 
     def paused(self) -> bool:
         held = self._held  # read first: a write releases it only once it can be read
@@ -673,9 +676,16 @@ class LivePause(_Live[str]):
         return held is not None or since is None or since != ""
 
     def since(self) -> str | None:
-        """Since when (UTC, ISO 8601): written, else held; None if not paused, or
-        unreadable and not held. Check `paused()` first."""
+        """Since when (UTC, ISO 8601): written, else held; "?" when what is written is
+        damaged (empty, not text); None if not paused, or unreadable and not held. Check
+        `paused()` first."""
         return self._fresh() or self._held
+
+
+def _readable(since: Any) -> str:
+    """A pause's stored time as text: "?" when it is damaged (empty, or not text, which
+    only a hand edit writes); still a pause (M3-07)."""
+    return since if isinstance(since, str) and since else "?"
 
 
 def _stamp(moment: datetime) -> str:

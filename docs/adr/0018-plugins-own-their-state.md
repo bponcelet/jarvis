@@ -49,6 +49,7 @@ Out of process, internal plugins lose what they had for free. A timer rang throu
 - It then calls the stop tool of every plugin that is ringing, through `policy`, with the ring ids.
 - That tool is allowed for every role, guests included, and is never offered to the model.
 - A ring that arrives after "stop" is ignored.
+- The local silence and the stop calls run to their end (M3-07): a press cuts the turn, not the stop. A ring that would not stop, its words not said to the end (cut while it waited for the plugin, or during the words), is said after the next answer (`halt.ring_not_stopped`). "Stop everything" never cuts a stop call, and never reports one as an action under way.
 
 **Hidden tools**
 - A manifest field marks tools that are never offered to the model: stop, `export`, `erase`.
