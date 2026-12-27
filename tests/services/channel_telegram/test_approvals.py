@@ -544,3 +544,47 @@ async def test_the_channel_comes_with_its_approvals() -> None:
     async with telegram_channel(Closing(), home, lang="fr") as channel:  # type: ignore[arg-type]
         assert isinstance(channel.approver, TelegramApprover)
         await until(channel.approver.reachable)  # the parents are read beside the polling
+
+
+async def test_an_error_while_reading_the_parents_never_stops_the_reading(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Re-review of PR 102: an error other than the database's would end the task silently.
+    monkeypatch.setattr(approvals_module, "PARENTS_EVERY_S", 0.01)
+    house = House()
+    real, failures = house.home.parent_accounts, [ValueError("bug")]
+
+    def flaky(channel: str) -> Any:
+        if failures:
+            raise failures.pop()
+        return real(channel)
+
+    monkeypatch.setattr(house.home, "parent_accounts", flaky)
+    task = asyncio.create_task(house.approver.watch())
+    try:
+        await until(house.approver.reachable)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert "telegram: the parents could not be read (ValueError)" in caplog.text
+
+
+async def test_an_older_read_that_ends_later_never_undoes_a_newer_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    house = House()
+    real, slow = house.home.parent_accounts, threading.Event()
+
+    def reading(channel: str) -> Any:
+        if not slow.is_set():  # the first read: it saw no parent, and ends last
+            slow.set()
+            time.sleep(0.2)
+            return []
+        return real(channel)
+
+    monkeypatch.setattr(house.home, "parent_accounts", reading)
+    older = asyncio.create_task(house.approver.refresh())
+    await until(slow.is_set)
+    await house.approver.refresh()  # a link was just written
+    await older
+    assert house.approver.reachable()

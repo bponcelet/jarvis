@@ -76,9 +76,11 @@ class TelegramApprover:
         self._bot = bot
         self._household = household
         self._lang = lang
-        # The parents' accounts as last read (`refresh`): `reachable` is asked on the
-        # event loop, which never reads the database.
+        # The parents' accounts as last read: `reachable` is asked on the event loop, and
+        # does not read the database. Reads are numbered: the newest one started is kept,
+        # whichever thread ends last.
         self._parents: list[LinkedAccount] = []
+        self._reads = self._kept = 0
         self._asking: set[str] = set()  # approvals whose messages are being sent
         self._ended: dict[str, ApprovalEnd] = {}  # ...and that ended meanwhile
         self._sent: dict[str, list[_Sent]] = {}
@@ -86,7 +88,7 @@ class TelegramApprover:
     async def refresh(self) -> None:
         """Read again which parents can be asked."""
         try:
-            self._parents = await asyncio.to_thread(self._household.parent_accounts, CHANNEL)
+            await self._read_parents()
         except DB_ERRORS as exc:
             log.warning(
                 "telegram: the parents' accounts could not be read (%s)", type(exc).__name__
@@ -96,8 +98,21 @@ class TelegramApprover:
         """Read the parents now and every `PARENTS_EVERY_S`, until cancelled: a role
         changed from the keyboard is seen within that time."""
         while True:
-            await self.refresh()
+            try:
+                await self.refresh()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # never stops for good: the next read may work
+                log.warning("telegram: the parents could not be read (%s)", type(exc).__name__)
             await asyncio.sleep(PARENTS_EVERY_S)
+
+    async def _read_parents(self) -> list[LinkedAccount]:
+        self._reads += 1
+        number = self._reads
+        parents = await asyncio.to_thread(self._household.parent_accounts, CHANNEL)
+        if number > self._kept:  # an older read that ends later never undoes a newer one
+            self._parents, self._kept = parents, number
+        return parents
 
     def reachable(self) -> bool:
         return bool(self._parents)
@@ -110,8 +125,7 @@ class TelegramApprover:
         sent: list[_Sent] = []
         try:
             try:
-                parents = await asyncio.to_thread(self._household.parent_accounts, CHANNEL)
-                self._parents = parents
+                parents = await self._read_parents()
                 who = await asyncio.to_thread(self._name_of, request.call.profile_id)
             except DB_ERRORS as exc:  # a database busy a moment: the parents last read
                 kind = type(exc).__name__
