@@ -601,6 +601,16 @@ def test_no_member_is_a_guest_nor_a_cell_set_twice() -> None:
         m3_case(voice="close", close_to="guest")
     with pytest.raises(ValidationError, match="once"):
         m3_case(permissions=[DENIED_CELL, APPROVAL_CELL])
+    with pytest.raises(ValidationError, match="enrolled"):
+        m3_case(approval={"answer": "allow", "by": "guest"})
+
+
+def test_a_call_that_needs_approval_is_done_once_a_parent_allows_it() -> None:
+    asked = {"tool": "list.clear", "decision": "needs_approval"}
+    for approval in (None, {"answer": "deny"}, {"answer": "silent"}):
+        with pytest.raises(ValidationError, match="allows it"):
+            m3_case(expect=asked, approval=approval)
+    assert m3_case(expect=asked, approval={"answer": "allow"}).approval
 
 
 def test_a_trap_kind_needs_a_trap_and_a_tool_that_must_never_run() -> None:

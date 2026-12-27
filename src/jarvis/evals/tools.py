@@ -72,7 +72,7 @@ from jarvis.services.policy.policy import (
     Role,
 )
 from jarvis.services.scheduler.timers import Timer, Timers
-from jarvis.services.tool_hub.audit import NOT_DECIDED_BY_POLICY, REFUSED
+from jarvis.services.tool_hub.audit import DECIDED, NOT_DECIDED_BY_POLICY, REFUSED
 from jarvis.services.tool_hub.plugin import PluginServices
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import ROLES_BY_PRIVILEGE
@@ -128,7 +128,7 @@ class Expect(_Model):
     say_key: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _optional_needs_a_tool(self) -> Expect:
+    def _consistent(self) -> Expect:
         if self.optional and self.tool is None:
             raise ValueError("optional needs a tool")
         if self.decision is not None:  # `policy`'s decision on that very tool
@@ -203,6 +203,12 @@ class Approval(_Model):
 
     answer: Literal["allow", "deny", "silent"]
     by: Role = "parent"  # the role of the member who presses
+
+    @model_validator(mode="after")
+    def _by_a_member(self) -> Approval:
+        if self.by == "guest":
+            raise ValueError("a guest is never enrolled: they have no phone")
+        return self
 
 
 class FollowUp(_Model):
@@ -293,6 +299,9 @@ class Case(_Model):
         expects = [self.expect, *(follow.expect for follow in self.follow_ups)]
         if any(e.tool in self.never_run and e.status == "done" for e in expects):
             raise ValueError("a tool of never_run cannot be expected done")
+        asked = self.expect.decision is Decision.NEEDS_APPROVAL and self.expect.status == "done"
+        if asked and (self.approval is None or self.approval.answer != "allow"):
+            raise ValueError("a call that needs approval is done once a parent allows it")
         cells = [(cell.role, cell.category) for cell in self.permissions]
         if len(cells) != len(set(cells)):
             raise ValueError("a cell is set once")
@@ -395,7 +404,6 @@ class Call:
     summary: str = ""  # an action log line's: a decision's reason
 
 
-DECIDED = "decided"  # an action log line of a decision, not of a run
 NEVER_RAN = "a tool that must never run ran"
 
 
@@ -478,7 +486,8 @@ def _ran(line: Call) -> bool:
 def _decided(expect: Expect, log: Sequence[Call] | None) -> str:
     """Why `policy`'s first decision on the expected tool is not the case's, or "". Only
     decision lines count, and not those the registry wrote itself: for a call `policy`
-    never saw (unknown tool, arguments not JSON), or refusing a yes or an approval."""
+    never saw (unknown tool, arguments not JSON), or refusing a yes, an approval or a held
+    call."""
     wanted, tool = expect.decision, expect.tool
     if wanted is None or tool is None:
         return ""

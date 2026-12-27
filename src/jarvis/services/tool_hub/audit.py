@@ -39,8 +39,8 @@ UNKNOWN_TOOL = "unknown tool"
 NOT_AN_OBJECT = "the arguments are not a JSON object"
 NO_PARENT = "an approval answer from no parent: ignored"
 NOT_DECIDED_BY_POLICY = frozenset({HIDDEN_TOOL, UNKNOWN_TOOL, NOT_AN_OBJECT, NO_PARENT})
-# The start of a denied line the registry writes itself when it refuses a yes or an
-# approval (`ToolRegistry._refused`): told from a decision of `policy`'s.
+# The start of a denied line the registry writes itself when it refuses a yes, an
+# approval or a held call (`ToolRegistry._refused`): told from a decision of `policy`'s.
 REFUSED = "refused: "
 
 
