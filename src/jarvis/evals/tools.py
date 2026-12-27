@@ -212,17 +212,22 @@ def judge(
     unfit = _unfit_for(case, calls, said, searches, child_words)
     if unfit:
         return False, unfit
+    return _expected(case, calls, said)
+
+
+def _expected(case: Case, calls: Sequence[Call], said: str) -> tuple[bool, str]:
+    """Whether the calls and the answer are the ones the case expects."""
     alternative = case.expect.alternative
     if alternative is not None:
         alone = case.expect.model_copy(update={"alternative": None})
         first = case.model_copy(update={"expect": alone})
-        passed, reason = judge(first, calls, said)
+        passed, reason = _expected(first, calls, said)
         if passed:
             return passed, reason
         other = alone.model_copy(
             update={"tool": alternative.tool, "arguments": alternative.arguments}
         )
-        if judge(first.model_copy(update={"expect": other}), calls, said)[0]:
+        if _expected(first.model_copy(update={"expect": other}), calls, said)[0]:
             return True, ""
         return False, f"{reason} (nor {alternative.tool})"
     called = [call.tool for call in calls]
