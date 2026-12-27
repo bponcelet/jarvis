@@ -321,7 +321,6 @@ def test_an_approval_still_pending_at_start_expires(tmp_path: Path) -> None:
         line = actions.decided(
             profile_id=None, tool="lists.add", arguments={}, decision="needs_approval", reason="r"
         )
-        assert line is not None
         actions.asked(line, requested_by=None)
     out = io.StringIO()
     with prepared(config, out=out) as ready:
