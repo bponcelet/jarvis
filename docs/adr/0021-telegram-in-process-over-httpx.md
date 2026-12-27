@@ -1,0 +1,43 @@
+# 0021. Telegram in the Jarvis process, over the raw Bot API with httpx
+
+- Status: Accepted
+- Date: 2026-12-27
+
+## Context
+
+M3-08 sends an action that needs a parent's approval to the parents' phones, through Telegram (technical spec, sections 7 and 11). The spec planned `channel-telegram` as a service of its own (section 4), built on `python-telegram-bot` (section 3).
+
+Three things changed the picture:
+
+- **There is no transport between services yet.** In M3, Jarvis is one process: `jarvis talk` holds the registry, `policy`, the household database and the conversation. The gateway and the services' event bus come with M6. A separate Telegram process would need its own way to reach the registry's held call, which does not exist.
+- **The call waits in the registry.** An approval is bound to one call held in memory (tool, a hash of its arguments, profile id, as a confirmation is in M3-06), and `policy` decides again when it runs. Whoever receives "Allow" must hand it to that very registry.
+- **The library's licence.** `python-telegram-bot` is LGPL-3.0. It would be allowed as a separate, unmodified dependency, but it brings a framework (its own application loop, persistence, handlers) for the four Bot API methods M3-08 needs.
+
+Ben decided on 2026-12-26 (M3-08's questions): Telegram runs in the Jarvis process, over the raw Bot API with `httpx`.
+
+## Decision
+
+- **In-process.** The Telegram channel is an asyncio task of the Jarvis process, started beside the conversation, with its own module (`services/channel_telegram/`). It reaches the registry's approvals through a narrow interface (ask, answer), never the database or `policy` directly. When the gateway exists (M6), the channel moves behind it; nothing else in Jarvis imports it.
+- **Transport: the Bot API over `httpx`.** `httpx` (BSD-3-Clause) is already a dependency. The channel uses long polling (`getUpdates`, with a server-side timeout), `sendMessage` with an inline keyboard, `answerCallbackQuery` and `editMessageText`. No webhook: no port is opened. `python-telegram-bot` leaves the `server` extra; it was never imported.
+- **A slow Telegram never holds the voice.** The channel has its own task and bounded timeouts; a network error is retried with a growing delay, and is never raised into the conversation.
+- **The token.** One private bot per household, created by Ben with BotFather. Its token is `JARVIS__TELEGRAM__TOKEN` in `.env`, a `SecretStr`, never in the repository. The Bot API puts the token in the URL, and `httpx` logs URLs at INFO and puts them in its exceptions, so:
+  - the `httpx` and `httpcore` loggers are set to WARNING;
+  - the token is removed from any exception text before it is logged;
+  - Telegram user ids, usernames and update payloads are never logged.
+- **Approvals live in memory, with a record in the database.** The registry holds the call (10 minutes) and `policy` holds the grants, both in memory. Each step is written to the `approval` table (`pending`, then `allowed`, `denied` or `expired`, with who answered) beside the action log's lines. **A restart refuses them**: at start, the rows still `pending` become `expired`, and an answer to an approval the running Jarvis does not hold is refused. A grant is never rebuilt from the database.
+- **Linking.** `jarvis telegram link <name>` (a parent, at the server's keyboard) writes a 6-digit code to the database, valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis checks it and writes the `channel_link` row. So linking works only while Jarvis runs: the bot is polled by the running Jarvis, not by the command.
+
+## Consequences
+
+- One process holds a network client, and its failures are its own: the channel can be down while the voice works, and a pending approval then times out (denied).
+- A restart loses the approvals under way. The requester's call is refused, which is the safe side; the parent who answers late is told the request is no longer valid.
+- What leaves the house is the restated action, the requester's first name and the first name of the parent who answered. It goes through Telegram's servers, which the spec accepts for V1 (ADR 0003, section 12); the family is told.
+- Moving to a separate service later is a change of wiring, not of the channel's code: it already reaches the approvals through one interface.
+
+## Licences
+
+| Item | Licence | Note |
+| --- | --- | --- |
+| `httpx` | BSD-3-Clause | Already a dependency (allowlist). |
+| `python-telegram-bot` | LGPL-3.0 | Removed from the `server` extra; never imported. |
+| Telegram Bot API | Telegram's terms of service | A remote API, nothing shipped. |

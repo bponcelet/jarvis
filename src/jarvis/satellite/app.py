@@ -120,10 +120,16 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
         try:
             interrupted = actions.interrupt()
             removed = actions.expire(config.database.action_log_days)
+            # An approval still pending waited in the memory of the Jarvis that stopped:
+            # no answer can run its call any more (M3-08, ADR 0021).
+            expired = actions.expire_approvals()
             swept = (
                 f"{len(actions)} lines ({interrupted} interrupted, {removed} removed, "
                 f"older than {config.database.action_log_days} days)"
             )
+            if expired:
+                plural = "s" if expired > 1 else ""
+                swept += f"; {expired} approval{plural} expired: Jarvis restarted while it waited"
         except (ActionLogError, SQLAlchemyError) as exc:
             swept = f"not swept ({type(exc).__name__}): run Jarvis again once it is free"
         print(f"Action log: {swept}", file=out, flush=True)

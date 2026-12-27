@@ -58,6 +58,24 @@ class ActionLine:
     summary: str
 
 
+# The answers an approval ends with (M3-08): a parent's, or the 10 minutes, or a restart.
+ANSWERS = ("allowed", "denied", "expired")
+
+
+@dataclass(frozen=True)
+class ApprovalLine:
+    """A parental approval asked (M3-08): `pending` until a parent answers, the time is
+    up, or Jarvis restarts (`expired`, ADR 0021)."""
+
+    id: str
+    action_log_id: str  # the decision line that asked for it
+    requested_by: str | None  # the profile the action is for
+    answered_by: str | None  # the parent who answered; "erased" once erased
+    status: str
+    created_at: str
+    answered_at: str | None
+
+
 class ActionLog:
     """The `action_log` table. Writes are short transactions (WAL on SQLite, M3-01):
     a line costs no wait for the disk."""
@@ -77,15 +95,58 @@ class ActionLog:
         arguments: dict[str, Any],
         decision: str,
         reason: str,
-    ) -> None:
+    ) -> str:
         """A decision of `policy` (`tool_hub.audit.ActionRecorder`): its reason is the
-        line's summary."""
+        line's summary. Its line id, which an approval refers to (M3-08)."""
+        line_id = _new_id()
         self.write(
             ActionLine(
-                _new_id(), self.now(), profile_id, tool, arguments, decision, DECIDED,
+                line_id, self.now(), profile_id, tool, arguments, decision, DECIDED,
                 cut(reason),
             )
         )  # fmt: skip
+        return line_id
+
+    def asked(self, action_log_id: str, *, requested_by: str | None) -> str:
+        """A parent's approval asked for the call decided on line `action_log_id`
+        (M3-08), written `pending`: its id, opaque, which the parents' buttons carry."""
+        values = {
+            "id": f"apv_{ULID()}",
+            "action_log_id": action_log_id,
+            "requested_by": requested_by,
+            "status": "pending",
+            "created_at": self.now(),
+        }
+        self._run(lambda c: c.execute(schema.approval.insert().values(**values)), "ask")
+        return str(values["id"])
+
+    def answered(self, approval_id: str, *, status: str, answered_by: str | None) -> bool:
+        """How a pending approval ended (`ANSWERS`): True if this answer decided, False
+        if another came first, or there is no such approval."""
+        if status not in ANSWERS:
+            raise ValueError(f"an approval cannot end {status!r}")
+        table = schema.approval
+        change = (
+            update(table)
+            .where(table.c.id == approval_id, table.c.status == "pending")
+            .values(status=status, answered_by=answered_by, answered_at=self.now())
+        )
+        return bool(self._run(lambda c: c.execute(change).rowcount, "answer"))
+
+    def expire_approvals(self) -> int:
+        """At start: the approvals still pending expire. Their calls were held in the
+        memory of the Jarvis that stopped, so no answer can run them (ADR 0021)."""
+        table = schema.approval
+        change = update(table).where(table.c.status == "pending").values(status="expired")
+        return int(self._run(lambda c: c.execute(change).rowcount, "expire approvals"))
+
+    def approvals(self, *, limit: int = 500) -> list[ApprovalLine]:
+        """The latest approvals, oldest first."""
+        table = schema.approval
+        query = select(table).order_by(table.c.created_at.desc(), table.c.id.desc()).limit(limit)
+        with self._engine.connect() as connection:
+            rows = connection.execute(query).mappings().all()
+        return [ApprovalLine(**row) for row in rows[::-1]]
 
     def started(
         self,

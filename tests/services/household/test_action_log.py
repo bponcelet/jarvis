@@ -227,3 +227,88 @@ def test_a_wildcard_name_matches_no_other_line() -> None:
     found = home.add("Camille", "teen", "fr")
     assert home.action_log().lines(profile_id="prf_%", about=True) == []
     assert len(home.action_log().lines(profile_id=found.id, about=True)) == 1
+
+
+# Parental approvals (M3-08, ADR 0021): one row per approval asked, beside the decision
+# line that asked it; held in memory by the running Jarvis, refused after a restart.
+
+
+def asked(home: Household, moment: datetime = NOW) -> tuple[ActionLog, str]:
+    log = at(moment, home)
+    line = log.decided(
+        profile_id="prf_kid", tool="lists.add", arguments={}, decision="needs_approval", reason="r"
+    )
+    return log, log.asked(line, requested_by="prf_kid")
+
+
+def test_a_decision_returns_its_line_id() -> None:
+    home = household()
+    line = home.action_log().decided(
+        profile_id=None, tool="t.x", arguments={}, decision="allowed", reason="r"
+    )
+    assert [one.id for one in home.action_log().lines()] == [line]
+
+
+def test_an_approval_asked_is_pending_beside_its_decision() -> None:
+    home = household()
+    _, approval = asked(home)
+    (row,) = home.action_log().approvals()
+    decision = home.action_log().lines()[0]
+    assert approval.startswith("apv_") and row.id == approval
+    assert (row.action_log_id, row.requested_by, row.status) == (decision.id, "prf_kid", "pending")
+    assert row.created_at == NOW.isoformat(timespec="milliseconds") and row.answered_at is None
+
+
+def test_the_first_answer_decides_and_a_later_one_changes_nothing() -> None:
+    home = household()
+    _, approval = asked(home)
+    later = NOW + timedelta(minutes=2)
+    assert at(later, home).answered(approval, status="allowed", answered_by="prf_mum")
+    assert not at(later, home).answered(approval, status="denied", answered_by="prf_dad")
+    (row,) = home.action_log().approvals()
+    assert (row.status, row.answered_by) == ("allowed", "prf_mum")
+    assert row.answered_at == later.isoformat(timespec="milliseconds")
+
+
+def test_a_timeout_is_expired_with_nobody_answering() -> None:
+    home = household()
+    log, approval = asked(home)
+    assert log.answered(approval, status="expired", answered_by=None)
+    (row,) = home.action_log().approvals()
+    assert (row.status, row.answered_by) == ("expired", None)
+
+
+def test_an_answer_is_never_pending_and_an_unknown_approval_changes_nothing() -> None:
+    home = household()
+    log, approval = asked(home)
+    with pytest.raises(ValueError):
+        log.answered(approval, status="pending", answered_by="prf_mum")
+    assert not log.answered("apv_unknown", status="allowed", answered_by="prf_mum")
+
+
+def test_at_start_the_approvals_still_pending_expire() -> None:
+    # A restart refuses them: their calls were held in memory only (ADR 0021).
+    home = household()
+    log, waiting = asked(home)
+    _, answered = asked(home)
+    log.answered(answered, status="denied", answered_by="prf_mum")
+    assert at(NOW + timedelta(hours=1), home).expire_approvals() == 1
+    rows = {row.id: row for row in home.action_log().approvals()}
+    assert rows[waiting].status == "expired" and rows[answered].status == "denied"
+    assert rows[waiting].answered_at is None and rows[waiting].answered_by is None
+
+
+def test_an_approval_that_cannot_be_written_is_an_action_log_error(tmp_path: Path) -> None:
+    home = household(tmp_path)
+    log = home.action_log()
+    line = log.decided(
+        profile_id=None, tool="t.x", arguments={}, decision="needs_approval", reason="r"
+    )
+    holder = sqlite3.connect(tmp_path / "h.sqlite3", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")  # a `jarvis` command writing
+    try:
+        with pytest.raises(ActionLogError):
+            log.asked(line, requested_by=None)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()

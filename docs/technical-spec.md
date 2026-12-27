@@ -90,7 +90,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | API and orchestrator | FastAPI + Pydantic | MIT | — | REST and WebSocket |
 | Tools | Model Context Protocol (Python SDK) | MIT | — | Each plugin is an MCP server |
 | Satellite ↔ server link | Wyoming protocol | MIT | Custom WebSocket | Compatible with the Home Assistant ecosystem |
-| Remote channel | python-telegram-bot | LGPL-3.0 | aiogram (MIT) | The server polls Telegram, no open port |
+| Remote channel | The Telegram Bot API over httpx, in the Jarvis process ([ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) | BSD-3-Clause (httpx) | python-telegram-bot (LGPL-3.0), aiogram (MIT) | The server polls Telegram, no open port |
 
 Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.com/best-ollama-models), [MCP tool-calling tests](https://www.promptquorum.com/power-local-llm/best-local-models-tool-calling-2026), [openWakeWord model license](https://huggingface.co/davidscripka/openwakeword), [Piper and Kokoro compared](https://www.promptquorum.com/fr/power-local-llm/piper-vs-kokoro-tts).
 
@@ -126,7 +126,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
 | `tool-hub` | Starts the MCP plugins (one process each), routes calls, subscribes to their events, tags results as untrusted | Validated tool requests | Tool results with status, plugin events | Internal |
 | `memory` | Fact extraction, retrieval, gradual forgetting, personality | End of conversation, nightly job | Facts and personalised context | Internal |
 | `scheduler` | Routines, event rules, quiet hours, the usefulness filter; timers and alarms ring from their plugin's events ([ADR 0018](adr/0018-plugins-own-their-state.md)) | Clock, plugin events | Proactive triggers, notifications | Internal |
-| `channel-telegram` | Telegram bridge: text, voice notes, approval buttons | Telegram API (outbound polling) | Messages to the orchestrator; replies | No open port |
+| `channel-telegram` | Telegram bridge: text, voice notes, approval buttons; an asyncio task of the Jarvis process until the gateway exists ([ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) | Telegram API (outbound polling) | Messages to the orchestrator; replies; parents' answers to the registry's approvals | No open port |
 
 **Infrastructure services**: `ollama` (LLM, GPU), `postgres` with pgvector, `valkey`, `searxng`, `kiwix`. Transcription and speech synthesis run inside `voice-hub`.
 
@@ -407,9 +407,9 @@ All channels talk to the orchestrator with the same request format; only input a
 ### Telegram
 
 - One private bot per household, created by Ben. The server polls the Telegram API; no port is opened to the internet.
-- **Linking**: the person sends `/link` to the bot; a code appears in the console, a parent confirms, and the Telegram account is linked to the profile.
+- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void. Messages from unlinked accounts get one line saying the bot is private.
 - **Voice notes**: downloaded, transcribed by the same Whisper, handled as a request from the linked profile. Text reply, plus a voice reply if the request was spoken.
-- **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes.
+- **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes. Held in memory, recorded in `approval`: a restart refuses them (ADR 0021).
 - **Notifications**: departure reminders, timers started remotely, messages from the family.
 - **Limitation**: messages go through Telegram's servers. This is accepted for V1 and disclosed to the family; the private mobile app will replace it.
 

@@ -455,7 +455,7 @@ class JarvisConfig(BaseSettings):
         env_nested_delimiter="__",
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
-        # "ignore" so .env can hold other variables (TELEGRAM_BOT_TOKEN, JARVIS_CONFIG...);
+        # "ignore" so .env can hold other variables (JARVIS_CONFIG...);
         # unknown top-level YAML keys are rejected by load_config, sections forbid extras.
         extra="ignore",
         frozen=True,

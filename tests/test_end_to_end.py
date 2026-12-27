@@ -313,6 +313,23 @@ async def test_with_echo_cancellation_the_speaker_and_the_microphone_go_through_
     assert echo.heard >= 7_000  # the 0.5 s question, at 16 kHz
 
 
+def test_an_approval_still_pending_at_start_expires(tmp_path: Path) -> None:
+    # M3-08, ADR 0021: its call was held in memory by the Jarvis that stopped.
+    config = configuration(tmp_path)
+    with prepared(config, out=io.StringIO()) as ready:
+        actions = ready.household.action_log()
+        line = actions.decided(
+            profile_id=None, tool="lists.add", arguments={}, decision="needs_approval", reason="r"
+        )
+        assert line is not None
+        actions.asked(line, requested_by=None)
+    out = io.StringIO()
+    with prepared(config, out=out) as ready:
+        (approval,) = ready.household.action_log().approvals()
+    assert approval.status == "expired"
+    assert "1 approval expired: Jarvis restarted while it waited" in out.getvalue()
+
+
 def test_a_log_that_cannot_be_swept_at_start_is_told_not_fatal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -24,6 +24,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0018](0018-plugins-own-their-state.md) | Plugins own their state and tell Jarvis about events through MCP (completes 0004) | Accepted |
 | [0019](0019-sqlite-now-postgresql-later.md) | The household database: SQLite now, PostgreSQL later (amends 0008) | Accepted |
 | [0020](0020-speaker-embeddings-from-wespeaker.md) | Speaker embeddings from WeSpeaker's ECAPA-TDNN, pretrained on VoxCeleb (amends 0009's speaker step) | Accepted |
+| [0021](0021-telegram-in-process-over-httpx.md) | Telegram in the Jarvis process, over the raw Bot API with httpx | Accepted |
 
 Template for a new ADR:
 
