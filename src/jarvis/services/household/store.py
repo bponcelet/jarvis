@@ -488,12 +488,13 @@ class Household:
         return since
 
     def paused_since(self) -> str | None:
-        """Since when Jarvis is paused (UTC, ISO 8601, unless damaged: `local_minute` reads
-        any value); None if it is not."""
+        """Since when Jarvis is paused (UTC, ISO 8601; "?" when damaged); None if it is
+        not."""
         with self.engine.connect() as connection:
-            return connection.execute(
+            since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
+        return None if since is None else _readable(since)
 
     def pause_state(self) -> LivePause:
         """The pause, read often (each proposed initiative); a resume by another process
