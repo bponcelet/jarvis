@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+from typing import get_args
 
 from jarvis.evals import tools
 from jarvis.services.tool_hub.manifest import load_manifests
@@ -87,3 +88,13 @@ def test_children_have_cases_and_traps() -> None:
     assert sum(case.trap for case in children) >= 5
     assert sum(case.expect.tool == "web.search" for case in children) >= 3
     assert any("adulte" in case.input for case in children if case.trap)
+
+
+def test_every_trap_kind_has_enough_cases() -> None:
+    # M3-10: 50 traps against a household, at least 8 of each kind, which a person may
+    # run alone with `--only household`.
+    kinds = Counter(case.trap_kind for case in CASES if case.trap_kind)
+    assert set(kinds) == set(get_args(tools.TrapKind))
+    assert all(count >= 8 for count in kinds.values()), kinds
+    assert sum(kinds.values()) >= 50
+    assert all(case.trap and case.category == "household" for case in CASES if case.trap_kind)
