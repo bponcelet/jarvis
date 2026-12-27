@@ -495,6 +495,24 @@ def test_a_pause_waits_for_the_write_lock_only_as_long_as_asked(tmp_path: Path) 
         home.close()
 
 
+def test_a_resume_that_cannot_be_written_keeps_a_pause_held_in_memory(tmp_path: Path) -> None:
+    # Review of M3-07 PR 4: "arrête tout" could not write its pause; "reprends" cannot
+    # write either: Jarvis says it stays paused, and it does.
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    home, _ = Household.open(url)
+    other = sqlite3.connect(tmp_path / "household.sqlite3")
+    try:
+        home.hold_pause(NOW)
+        other.execute("BEGIN IMMEDIATE")
+        with pytest.raises(SQLAlchemyError):
+            home.resume(logged=False, wait_ms=100)
+        assert home.pause_state().paused()
+    finally:
+        other.rollback()
+        other.close()
+        home.close()
+
+
 def test_a_resume_of_a_pause_held_only_in_memory_says_since_when() -> None:
     # Its write failed: lifting it is still lifting a pause (rule 8: not "not paused").
     home = household()

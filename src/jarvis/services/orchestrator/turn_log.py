@@ -53,7 +53,8 @@ class TurnRecord(BaseModel):
     profile_id: str | None = None
     lang: str
     # unsure: Whisper was too unsure, Jarvis asked again (M1-14). confirm: an answer to
-    # "je confirme ?", and the call it ran (M3-06). halt: "arrête tout" (M3-07).
+    # "je confirme ?", and the call it ran (M3-06). halt: "arrête tout"; resume:
+    # "reprends", and its call (M3-07).
     kind: Literal["answer", "stop", "trial", "unsure", "who", "confirm", "halt", "resume"] = (
         "answer"
     )

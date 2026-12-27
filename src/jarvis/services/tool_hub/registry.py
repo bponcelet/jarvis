@@ -474,7 +474,9 @@ class ToolRegistry:
     def _resuming_handler(self, keeper: PauseKeeper) -> Handler:
         async def resume(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             # A halt still waiting for its calls to stop writes its pause after: lifted
-            # once written, never written again after "reprends".
+            # once written, never written again after "reprends". A halt that starts
+            # while this waits spares it (a control tool): with one Talk, its press has
+            # already cut this turn; a second input (a satellite, M6) would need it cut.
             pausing = [task for task in self._pausing if not task.done()]
             if pausing:
                 await asyncio.wait(pausing)

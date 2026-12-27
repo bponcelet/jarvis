@@ -27,6 +27,10 @@ CHILD = Identity(Outcome.RECOGNISED, "prf_b", "child", 0.8, vector=voice(1), spe
 ADULT = Identity(Outcome.RECOGNISED, "prf_c", "adult", 0.8, vector=voice(2), speech_s=2.0)
 STRANGER = Identity(Outcome.UNKNOWN, None, "guest", 0.3, vector=voice(0), speech_s=2.5)
 SHORT = Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=0.4)
+UNAVAILABLE = Identity(Outcome.UNAVAILABLE, None, "guest", 0.0, speech_s=2.0)
+CLOSE = Identity(
+    Outcome.CLOSE, None, "child", 0.8, vector=voice(0), speech_s=2.0, close=("prf_a", "prf_b")
+)
 DONE, PARENT_ONLY = t("resume.done", "fr"), t("resume.parent_only", "fr")
 WHO, NOT_RECOGNISED = t("speaker.who", "fr"), t("speaker.not_recognised", "fr")
 
@@ -127,3 +131,14 @@ async def test_it_is_in_the_turn_log(tmp_path: Path) -> None:
     assert line["answer"] == DONE and line["profile_id"] == "prf_a"
     assert [tool["name"] for tool in line["tools"]] == ["control.resume"]
     assert line["tools"][0]["status"] == "done"
+
+
+async def test_a_voice_that_cannot_be_identified_is_not_told_it_is_no_parent() -> None:
+    # Review of PR 4: identification failed (a speaker-model change): maybe a parent.
+    harness, keeper = await resuming(UNAVAILABLE)
+    assert spoken(harness)[-1] == NOT_RECOGNISED and "resume" not in keeper.steps
+
+
+async def test_a_parent_close_to_a_child_is_asked_who_and_lifts_it() -> None:
+    harness, keeper = await resuming(CLOSE, PARENT, answers=("C'est Camille.",))
+    assert spoken(harness)[-2:] == [WHO, DONE] and keeper.steps == ["pause", "resume"]

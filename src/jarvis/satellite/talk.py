@@ -974,7 +974,14 @@ class Talk:
             reply = t("tool.failed", lang)
         elif outcome.denied:
             asking = self._can_ask_who and _unidentified(identity)
-            reply = t("speaker.who" if asking else "resume.parent_only", lang)
+            if asking:
+                reply = t("speaker.who", lang)
+            elif identity is not None and identity.outcome is not Outcome.RECOGNISED:
+                # Maybe a parent whose voice was not told (identification failed, no way
+                # to ask): never "only a parent may" to a parent.
+                reply = t("speaker.not_recognised", lang)
+            else:
+                reply = t("resume.parent_only", lang)
         else:
             reply = outcome.speech or t(f"tool.{outcome.status}", lang)
         tools = (
