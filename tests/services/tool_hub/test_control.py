@@ -381,3 +381,36 @@ async def test_a_ring_stop_under_way_is_not_cut_by_a_halt() -> None:
     released.set()
     stopped = await stopping
     assert stopped is not None and stopped.status is ToolStatus.DONE
+
+
+async def test_a_ring_stop_cancelled_is_not_reported_by_a_later_halt() -> None:
+    # M3-07 PR 3d: a ring stop is itself a stop; one cancelled (Jarvis stopping) is not
+    # an action under way that a later "arrête tout" would say unknown.
+    ring_stop_tool = {
+        "name": "pantry.ring_stop", "description": "Stop rings.", "category": "lists",
+        "side_effect": "reversible", "hidden": True,
+        "parameters": {"type": "object", "properties": {"ring_ids": {"type": "array"}},
+                       "required": ["ring_ids"]},
+    }  # fmt: skip
+    manifest = dict(MANIFEST, stop="pantry.ring_stop", events=True, tools=[ring_stop_tool])
+    started = asyncio.Event()
+
+    async def ring_stop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    tools = ToolRegistry(
+        Policy(),
+        [(PluginManifest.model_validate(manifest), {"pantry.ring_stop": ring_stop})],
+        pause=Keeper(),
+    )
+    before = time.monotonic()
+    stopping = asyncio.ensure_future(
+        tools.stop("pantry", {"r1"}, conversation_id="c", profile_id=None, lang="fr", role=None)
+    )
+    await started.wait()
+    stopping.cancel()
+    await asyncio.gather(stopping, return_exceptions=True)
+    outcome = await tools.stop_everything(conversation_id="c", lang="fr", cut_since=before)
+    assert outcome is not None and outcome.speech == said("halt.done", "halt.paused")

@@ -415,12 +415,13 @@ def test_resume_lifts_the_pause_and_is_logged_as_the_keyboard(tmp_path: Path) ->
         home.close()
 
 
-def test_resume_lifts_a_pause_whose_time_is_damaged(tmp_path: Path) -> None:
+@pytest.mark.parametrize("damaged", ["not a time", ""])
+def test_resume_lifts_a_pause_whose_time_is_damaged(tmp_path: Path, damaged: str) -> None:
     config = configuration(tmp_path)
     home, _ = Household.open(config.database.url.get_secret_value())
     home.pause()
     with home.engine.begin() as connection:
-        connection.execute(update(schema.household).values(paused_since="not a time"))
+        connection.execute(update(schema.household).values(paused_since=damaged))
     home.close()
     out = io.StringIO()
     assert commands.resume_command(config, out=out) == 0

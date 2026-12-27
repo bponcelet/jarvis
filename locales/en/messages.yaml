@@ -49,7 +49,7 @@ halt.paused: "I won't take any initiative until a parent allows it again. Alarms
 halt.not_saved: "I couldn't save the pause: it holds until I restart."
 # Said when the control tool is not loaded (a registry without the household).
 halt.unavailable: "I can't stop everything right now."
-# After the next answer, when "stop everything" was cut before a ring that would not stop was said.
+# After the next answer, when "stop" or "stop everything" was cut before a ring that would not stop was said.
 halt.ring_not_stopped: "Earlier, I couldn't stop a ring."
 # Said at start while "stop everything" pauses Jarvis (M3-07); {when}: pause.when_*.
 pause.startup: "I've been paused since {when}: I take no initiative until a parent lifts the pause."

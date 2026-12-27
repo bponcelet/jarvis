@@ -859,9 +859,12 @@ class ToolRegistry:
                 self._finished(line, call, tool.manifest, outcome, status=INTERRUPTED)
                 return outcome
             # A barge-in, a key press, or Jarvis stopping: the tool may have acted.
-            if handler not in self._halting and call.tool not in (self._resolvers | CONTROL_TOOLS):
-                # A reading, or a halt, is no action under way; a call a halt cut is that
-                # halt's to tell.
+            stops = set(self.stop_tools().values())
+            if handler not in self._halting and call.tool not in (
+                self._resolvers | CONTROL_TOOLS | stops
+            ):
+                # A reading, a halt, or a ring stop (itself a stop, M3-07) is no action
+                # under way; a call a halt cut is that halt's to tell.
                 cut = (call.id, call.tool, time.monotonic())
                 self._cut = [*self._cut[-(MAX_AWAITING - 1) :], cut]
             cancelled = ToolOutcome(ToolStatus.UNVERIFIED, "cancelled: its effect is unknown")
