@@ -50,6 +50,9 @@ PERMISSION_USAGE = (
     "`permission reset <role|name> <category>` or `permission list`"
 )
 
+# `jarvis resume` runs in a process of its own: it cannot see a pause held in memory only.
+HELD_ELSEWHERE = 'a pause a running Jarvis could not save is lifted by voice: "reprends"'
+
 Plugins = Callable[
     [JarvisConfig, ActionRecorder | None], AbstractAsyncContextManager[ToolRegistry | None]
 ]
@@ -336,7 +339,8 @@ def resume_command(config: JarvisConfig, *, out: TextIO | None = None) -> int:
     finally:
         home.close()
     if since is None:
-        print("Jarvis is not paused.", file=out)
+        # A running Jarvis whose pause could not be written holds it in its own memory.
+        print(f"Jarvis is not paused ({HELD_ELSEWHERE}).", file=out)
         return 0
     local = local_minute(since, config.household.timezone)
     print(f"Resumed: paused since {local} ({config.household.timezone}).", file=out)

@@ -484,6 +484,8 @@ class Household:
                 since = _readable(since)
                 if logged:
                     self._log("resume", {"paused_since": since}, connection)
+            elif held is not None and logged:  # held in memory only: lifted, and logged
+                self._log("resume", {"paused_since": held}, connection)
         self._pause.release()  # committed: neither the row nor the hold pauses any more
         if since is None:
             return held  # a pause held in memory only (not written) was lifted too

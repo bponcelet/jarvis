@@ -437,7 +437,7 @@ def test_resume_when_not_paused_changes_nothing_and_logs_nothing(tmp_path: Path)
     config = configuration(tmp_path)
     out = io.StringIO()
     assert commands.resume_command(config, out=out) == 0
-    assert out.getvalue() == "Jarvis is not paused.\n"
+    assert out.getvalue() == f"Jarvis is not paused ({commands.HELD_ELSEWHERE}).\n"
     home, _ = Household.open(config.database.url.get_secret_value())
     try:
         assert home.action_log().lines() == []

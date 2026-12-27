@@ -683,8 +683,9 @@ class Talk:
         # voice is known, and after "qui me parle ?", which it may ask.
         # The words first: the pause is read from the database only for them.
         if is_command(question, "intent.resume", lang, self._name) and self._paused():
-            if pending is not None:  # "reprends" answered the question: no later yes
-                self._lapse(pending, "confirm.not_done")
+            waiting = pending or confirming  # the call behind "qui me parle ?" too
+            if waiting is not None:  # "reprends" answered the question: no later yes
+                self._lapse(waiting, "confirm.not_done")
             await self._resume(heard, identity)
             return None
         self._last_turn = time.monotonic()
@@ -957,8 +958,9 @@ class Talk:
     async def _resume(self, heard: TurnRecord, identity: Identity | None) -> None:
         """Lift the pause through `policy` (a parent's, M3-07). A voice not identified is
         asked "qui me parle ?": the request runs again as the member who answers, whose
-        voice must be recognised as theirs (never asked twice: that voice is identified);
-        anyone else is told only a parent may."""
+        voice must be recognised as theirs (never asked twice: that voice is identified).
+        A recognised member who is no parent is told only a parent may; a voice that
+        cannot be identified, with no way to ask, that it was not recognised."""
         lang = heard.lang
         registry = self._registry
         outcome = None
