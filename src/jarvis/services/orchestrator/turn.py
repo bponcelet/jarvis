@@ -61,7 +61,7 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.manifest import ToolManifest
 from jarvis.services.tool_hub.plugin import ToolOutcome
-from jarvis.services.tool_hub.registry import STOPPED, ToolRegistry
+from jarvis.services.tool_hub.registry import APPROVAL_ASKED, STOPPED, ToolRegistry
 from jarvis.shared.clock import local_time
 from jarvis.shared.engines import ChatMessage, LLMClient, ToolCallRequest, ToolSpec
 from jarvis.shared.events import Role, ToolCall, ToolStatus
@@ -336,6 +336,7 @@ CLAIM_DRAIN_CHARS = 200
 
 # The summary of a call not run because a call before it in the round waits for its yes.
 WAITS_FOR_A_YES = "not run: a call before it waits for its confirmation"
+WAITS_FOR_A_PARENT = "not run: a call before it waits for a parent's approval"
 
 
 class Turn:
@@ -568,6 +569,10 @@ class Turn:
                     # yes would then undo it ("vide la liste et ajoute du lait", M3-06).
                     tool = registry.tool(request.name)
                     outcome = ToolOutcome(ToolStatus.FAILED, WAITS_FOR_A_YES)
+                elif any(o.summary == APPROVAL_ASKED for _, o in ran):
+                    # After a call asked of the parents (M3-08): not run before it either.
+                    tool = registry.tool(request.name)
+                    outcome = ToolOutcome(ToolStatus.FAILED, WAITS_FOR_A_PARENT)
                 else:
                     tool, outcome = await registry.run(
                         request,
@@ -596,15 +601,19 @@ class Turn:
                 return
             restated: list[str] = []  # said last: the question that waits for the answer
             later = read = done = skipped = False
+            # A call asked of the parents (M3-08): no model after, which could say it done.
+            asked_parent = any(o.summary == APPROVAL_ASKED for _, o in ran)
             # No model after: a call done without its own message is said done, once.
             # (A halt is checked again after the results, and before each restatement.)
-            waits = registry.halts != halts or (
-                self._confirm and any(o.awaiting is not None for _, o in ran)
+            waits = (
+                registry.halts != halts
+                or asked_parent
+                or (self._confirm and any(o.awaiting is not None for _, o in ran))
             )
             for (tool, outcome), request in zip(ran, requests, strict=True):
                 if outcome.awaiting is not None:
                     restated.append(self._restated(request, outcome))
-                elif outcome.summary == WAITS_FOR_A_YES:
+                elif outcome.summary in (WAITS_FOR_A_YES, WAITS_FOR_A_PARENT):
                     later = True
                 elif outcome.summary == STOPPED:
                     skipped = True  # not run: said once, after the rest
@@ -629,7 +638,11 @@ class Turn:
                 if skipped or restated or later or needs_model:
                     yield self._say(self._apart(t("tool.stopped_rest", lang)))
                 return
-            if later or (read and self._awaiting is not None):
+            if asked_parent and (later or read):
+                # Not done, or data the model would have said: asked again once a parent
+                # answered (M3-08).
+                yield self._say(self._apart(t("approval.rest_later", lang)))
+            elif later or (read and self._awaiting is not None):
                 # Not done yet, or data the model would have said: asked again after. A call
                 # done without its own message was done: it is not to be asked again.
                 yield self._say(self._apart(t("confirm.rest_later", lang)))
@@ -639,8 +652,9 @@ class Turn:
                     yield self._say(self._apart(t("tool.stopped_rest", lang)))
                     return
                 yield self._say(self._apart(sentence))
-            if not needs_model or self._awaiting is not None:
-                return  # waiting for the yes: the model would say "c'est fait" (M3-06)
+            if not needs_model or self._awaiting is not None or asked_parent:
+                # Waiting for the yes, or a parent: the model would say "c'est fait".
+                return
 
     def _set_aside(
         self, requests: list[ToolCallRequest], offered: list[ToolSpec]

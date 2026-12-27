@@ -406,3 +406,30 @@ def test_a_call_waiting_at_the_halt_is_refused_whatever_the_clock_says() -> None
     policy.halt()
     with pytest.raises(GrantRefused, match="stop everything"):
         policy.grant(asked, "confirmation")
+
+
+def test_renew_makes_a_yes_last_through_a_parent_s_wait() -> None:
+    # M3-08: a yes that waits for a parent's approval lasts as long as that wait.
+    now = [0.0]
+    policy = Policy(clock=lambda: now[0])
+    first, other = call(), call()
+    grant = policy.grant(first, "confirmation")
+    kept = policy.grant(other, "confirmation")
+    assert policy.renew(first, "confirmation", ttl_s=600.0)
+    now[0] = 300.0
+    assert policy.usable([grant.id]) and not policy.usable([kept.id])  # only that call's
+    assert not policy.renew(first, "approval", ttl_s=600.0)  # no grant of that step
+
+
+def test_renew_finds_nothing_used_expired_or_halted() -> None:
+    now = [0.0]
+    policy = Policy(clock=lambda: now[0])
+    used, expired, halted = call(), call(), call()
+    policy.use([policy.grant(used, "confirmation").id])
+    policy.grant(expired, "confirmation")
+    now[0] = 61.0
+    assert not policy.renew(used, "confirmation", ttl_s=600.0)
+    assert not policy.renew(expired, "confirmation", ttl_s=600.0)
+    policy.grant(halted, "confirmation")
+    policy.halt()
+    assert not policy.renew(halted, "confirmation", ttl_s=600.0)

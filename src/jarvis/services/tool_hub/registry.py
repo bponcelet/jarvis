@@ -21,7 +21,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +32,13 @@ import numpy.typing as npt
 from pydantic import ValidationError
 
 from jarvis.services.policy.policy import KEYBOARD, GrantRefused, Policy
+from jarvis.services.tool_hub.approvals import (
+    Answered,
+    ApprovalEnd,
+    ApprovalRequest,
+    ApprovalResult,
+    Approver,
+)
 from jarvis.services.tool_hub.audit import (
     IDS_ONLY,
     INTERRUPTED,
@@ -84,6 +91,13 @@ HOLD_S: float | None = None
 STOPPED = "stopped: stop everything"
 STOPPED_RUNNING = "interrupted by stop everything"
 HALT_WAIT_S = 0.5
+# A parent's approval (M3-08): how long a call waits for it, and how many wait at once
+# (beyond, the oldest expires).
+APPROVAL_S = 600.0
+MAX_APPROVING = 16
+# The summary of a call asked of the parents (M3-08): the turn runs nothing after it,
+# and the model is not asked again, as for a call waiting for its yes.
+APPROVAL_ASKED = "waiting for a parent's approval"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,9 +127,11 @@ class ToolRegistry:
         host: PluginHost | None = None,
         action_log: ActionRecorder | None = None,
         pause: PauseKeeper | None = None,
+        approval_s: float = APPROVAL_S,
     ) -> None:
         """`pause`: the household's pause; with it, Jarvis's own "stop everything" is
-        built in (M3-07, ADR 0018 amended). Without it (evaluations, commands), not."""
+        built in (M3-07, ADR 0018 amended). Without it (evaluations, commands), not.
+        `approval_s`: how long a call waits for a parent's approval (M3-08)."""
         self._policy = policy
         self._log = action_log  # every decision and execution (M3-05); None in evals
         self.host = host  # the stdio plugins' processes (M2-02)
@@ -144,6 +160,17 @@ class ToolRegistry:
         self._shielded: set[asyncio.Task[tuple[ToolManifest | None, ToolOutcome]]] = set()
         # The halts' own handlers still running: a resume waits for their pause's write.
         self._pausing: set[asyncio.Task[Any]] = set()
+        # Parents' approvals (M3-08): the phones that ask them (the Telegram channel), who
+        # hears the result (the requester's satellite), and the calls that wait, by
+        # approval id; the decision line each call's approval refers to, by call id.
+        self.approver: Approver | None = None
+        self.on_approval_result: Callable[[ApprovalResult], Coroutine[Any, Any, None]] | None = None
+        self._approval_s = approval_s
+        self._approving: dict[str, _Approval] = {}
+        self._approval_lines: dict[str, str | None] = {}
+        self._notifying: set[asyncio.Task[Any]] = set()
+        self._approved: set[asyncio.Task[None]] = set()  # calls a parent allowed, running
+        self._closing = False  # `aclose` began
         if pause is not None:
             own = {HALT: self._halting_handler(pause), RESUME: self._resuming_handler(pause)}
             plugins = [*plugins, (CONTROL, own)]
@@ -313,7 +340,26 @@ class ToolRegistry:
 
     async def aclose(self) -> None:
         """Stop the stdio plugins' processes, if this registry started its own host, and
-        run the in-process plugins' stop hooks."""
+        run the in-process plugins' stop hooks. The approvals under way are refused
+        first, as after a restart: no answer runs against plugins that stop."""
+        self._closing = True  # no approval is asked, nor answered, any more
+        for approval_id, waiting in list(self._approving.items()):
+            # Recorded only: the phones' channel stops with Jarvis, and a late press on
+            # their buttons is refused (ADR 0021).
+            waiting.timer.cancel()
+            with contextlib.suppress(ActionLogError):
+                self._record(approval_id, "expired", None)
+        self._approving.clear()
+        # An approved call still running is given the halt's time, then cut (its effect
+        # unknown, told so); then the notifications get as long.
+        if self._approved:
+            await asyncio.wait(set(self._approved), timeout=HALT_WAIT_S)
+            for task in list(self._approved):
+                task.cancel()
+            # A handler that holds on is not waited, as for "stop everything".
+            await asyncio.wait(set(self._approved), timeout=HALT_WAIT_S)
+        if self._notifying:
+            await asyncio.wait(set(self._notifying), timeout=HALT_WAIT_S)
         if self._services is not None:
             hooks, self._services.on_stop[:] = list(self._services.on_stop), []
             for hook in hooks:
@@ -674,13 +720,17 @@ class ToolRegistry:
         decision = self._policy.decide(call, self._as_decided(tool.manifest))
         if self._log is not None:
             try:
-                self._log.decided(
+                line = self._log.decided(
                     profile_id=call.profile_id,
                     tool=call.tool,
                     arguments=logged_arguments(tool.manifest, dict(call.arguments)),
                     decision=decision.decision.value,
                     reason=decision.reason if yes is None else f"{decision.reason}; {yes}",
                 )
+                if decision.decision is Decision.NEEDS_APPROVAL:  # its approval refers to it
+                    self._approval_lines[call.id] = line
+                    while len(self._approval_lines) > MAX_APPROVING:
+                        del self._approval_lines[next(iter(self._approval_lines))]
             except ActionLogError:
                 # A resolver is decided as the call it serves: not one of Jarvis's own.
                 logged = _logged_first(self._as_decided(tool.manifest))
@@ -778,6 +828,18 @@ class ToolRegistry:
                 self._refused(held.call, tool, STOPPED)
             denied.append(held.call.tool)
         self._awaiting.clear()
+        for approval_id, waiting in list(self._approving.items()):
+            # Denied: an answer after "stop everything" is refused (M3-08). The halt says
+            # what it denied; the parents' messages say it stopped.
+            del self._approving[approval_id]
+            waiting.timer.cancel()
+            tool = self._tools.get(waiting.call.tool.replace(".", "_"))
+            with contextlib.suppress(ActionLogError):
+                self._record(approval_id, "denied", None)
+            if tool is not None:
+                self._refused(waiting.call, tool, STOPPED)
+            denied.append(waiting.call.tool)
+            self._closed(approval_id, ApprovalEnd("stopped"))
         caller = asyncio.current_task()
         # A plugin's ring stop is itself a stop (an earlier "arrête tout"'s, M3-07): spared.
         stops = set(self.stop_tools().values())
@@ -1097,6 +1159,7 @@ class ToolRegistry:
         )
         decision = self._decided(reading, resolver, call.lang)
         if decision.decision is Decision.NEEDS_APPROVAL:
+            self._approval_lines.pop(reading.id, None)  # a reading is never asked
             return APPROVAL_FIRST, decision
         outcome = await self._answer(reading, decision, call.lang)
         if outcome.status is ToolStatus.DONE and outcome.data:
@@ -1117,8 +1180,183 @@ class ToolRegistry:
             waits = _failed(decision.reason, t("tool.needs_confirmation", lang))
             return replace(waits, awaiting=call)
         if decision.decision is Decision.NEEDS_APPROVAL:
-            return _failed(decision.reason, t("tool.needs_approval", lang))
+            return self._ask_approval(call, decision, lang)
         return await self.execute(call, decision, lang=lang)
+
+    def _ask_approval(self, call: ToolCall, decision: ActionDecision, lang: str) -> ToolOutcome:
+        """Hold `call` for a parent's approval (M3-08): recorded `pending`, asked of the
+        parents' phones, for `approval_s`. A read is never approved (Ben's decision):
+        denied, said plainly. Without phones, or no parent to reach, nothing waits."""
+        line = self._approval_lines.pop(call.id, None)
+        found = self._tools.get(call.tool.replace(".", "_"))
+        if found is None:
+            return _failed(decision.reason, t("tool.needs_approval", lang))
+        if found.manifest.side_effect == "none":
+            self._refused(call, found, "a read is never approved")
+            return _failed(decision.reason, t("approval.no_reads", lang))
+        approver = self.approver
+        if approver is None or self._closing:
+            return _failed(decision.reason, t("tool.needs_approval", lang))
+        if not approver.reachable():
+            self._refused(call, found, "no parent can be asked")
+            return _failed(decision.reason, t("approval.nobody", lang))
+        if self._log is None:
+            approval_id = f"apv_{uuid.uuid4().hex}"
+        else:
+            try:
+                if line is None:
+                    raise ActionLogError("the decision that asks for it has no line")
+                approval_id = self._log.asked(line, requested_by=call.profile_id)
+            except ActionLogError:
+                return _failed(LOG_UNAVAILABLE, t("tool.failed", lang))  # never asked
+        # A yes already given lasts as long as the approval waits (spec section 7).
+        self._policy.renew(call, "confirmation", ttl_s=self._approval_s + self._policy.grant_ttl_s)
+        timer = asyncio.get_running_loop().call_later(self._approval_s, self._expired, approval_id)
+        self._approving[approval_id] = _Approval(call, timer)
+        while len(self._approving) > MAX_APPROVING:
+            self._expired(next(iter(self._approving)), "too many approvals waited")
+        log.info(
+            "tool %s: a parent's approval asked",
+            call.tool,
+            extra={"tool": call.tool, "call_id": call.id},
+        )
+        self._notify(approver.ask(ApprovalRequest(approval_id, call)))
+        return _failed(APPROVAL_ASKED, t("approval.asked", lang))
+
+    async def answer_approval(
+        self, approval_id: str, *, profile_id: str | None, allow: bool
+    ) -> Answered:
+        """A parent's answer from the phone (M3-08), checked as it arrives: the approval
+        still waits (not answered, expired, stopped, nor from before a restart), and the
+        account is a parent's at this moment (`policy`'s live roles). The first valid
+        answer decides. "Allow" becomes `policy`'s grant for that very call, which is
+        decided again and run once, in a task of the registry's own: the caller (the
+        phones' channel) is not held, and its cancellation cuts nothing. The result goes
+        to the requester, and the phones are told how it ended."""
+        waiting = self._approving.get(approval_id)
+        if waiting is None or self._closing:
+            return Answered(False, "no approval waits under this id")
+        call = waiting.call
+        tool = self._tools.get(call.tool.replace(".", "_"))
+        if tool is None:  # tools are fixed at start: never, but never run blind
+            return Answered(False, "unknown tool")
+        if profile_id is None or self._policy.role(profile_id) != "parent":
+            log.info("tool %s: an approval answer from no parent, ignored", call.tool)
+            self._attempted(call.tool, profile_id, "an approval answer from no parent: ignored")
+            return Answered(False, "not a parent")
+        del self._approving[approval_id]
+        waiting.timer.cancel()
+        if not allow:
+            with contextlib.suppress(ActionLogError):
+                self._record(approval_id, "denied", profile_id)
+            self._refused(call, tool, "denied by a parent", f"; by {profile_id}")
+            outcome = _failed("denied by a parent", t("approval.denied", call.lang))
+            self._closed(approval_id, ApprovalEnd("denied", profile_id), call, outcome)
+            return Answered(True, "denied")
+        task = asyncio.ensure_future(self._run_approved(approval_id, call, tool, profile_id))
+        self._approved.add(task)
+        task.add_done_callback(self._ran_approved)
+        return Answered(True, "allowed")
+
+    def _ran_approved(self, task: asyncio.Task[None]) -> None:
+        self._approved.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.warning("approvals: an approved call failed (%s)", type(exc).__name__)
+
+    async def _run_approved(
+        self, approval_id: str, call: ToolCall, tool: _Tool, parent: str
+    ) -> None:
+        """Run a call a parent allowed: recorded first (the record decides, ADR 0021),
+        then `policy`'s grant, decided again, and run once. Each way it ends is told as
+        it is: never "allowed" to the phones when nothing could run."""
+        lang = call.lang
+        try:
+            # The grant first: "stop everything" since the press refuses it, recorded so.
+            self._policy.grant(call, "approval", given_by=parent)
+        except GrantRefused:
+            with contextlib.suppress(ActionLogError):
+                self._record(approval_id, "denied", None)
+            self._refused(call, tool, STOPPED, f"; approved by {parent}")
+            outcome = _failed(STOPPED, t("confirm.not_done", lang))
+            self._closed(approval_id, ApprovalEnd("stopped", parent), call, outcome)
+            return
+        try:
+            # Run only once written, and only if this answer came first there too: a row
+            # gone (an erasure), or expired by another start, refuses it. Its grant stays
+            # unused, bound to a call no one holds any more.
+            if not self._record(approval_id, "allowed", parent):
+                raise ActionLogError("the approval no longer waits in the database")
+        except ActionLogError:
+            self._refused(call, tool, "not run: its approval could not be recorded")
+            outcome = _failed(LOG_UNAVAILABLE, t("tool.failed", lang))
+            self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
+            return
+        outcome = _failed("not run", t("tool.failed", lang))
+        try:
+            decision = self._decided(call, tool, lang, yes=f"approved by {parent}")
+            self._approval_lines.pop(call.id, None)
+            if decision.decision in (Decision.ALLOWED, Decision.DENIED):
+                outcome = await self._answer(call, decision, lang)
+            else:  # a yes gone, or asked again: never restated nor asked twice
+                self._refused(call, tool, f"not run: {decision.decision.value} after approval")
+                outcome = _failed(decision.reason, t("tool.failed", lang))
+        except asyncio.CancelledError:  # Jarvis stopping: it may have acted (rule 8)
+            outcome = ToolOutcome(
+                ToolStatus.UNVERIFIED,
+                "cancelled: its effect is unknown",
+                speech=t("tool.interrupted", lang),
+            )
+            raise
+        finally:  # told even when Jarvis stops while it runs
+            end = ApprovalEnd("allowed", parent, outcome.status)
+            self._closed(approval_id, end, call, outcome)
+
+    def _expired(self, approval_id: str, why: str = "no parent answered in time") -> None:
+        """No parent answered in time, or too many wait: denied, and said so."""
+        waiting = self._approving.pop(approval_id, None)
+        if waiting is None:
+            return
+        waiting.timer.cancel()
+        call = waiting.call
+        with contextlib.suppress(ActionLogError):
+            self._record(approval_id, "expired", None)
+        tool = self._tools.get(call.tool.replace(".", "_"))
+        if tool is not None:
+            self._refused(call, tool, why)
+        outcome = _failed(why, t("approval.expired", call.lang))
+        self._closed(approval_id, ApprovalEnd("expired"), call, outcome)
+
+    def _record(self, approval_id: str, status: str, by: str | None) -> bool:
+        """How the approval ended, in the database: True if this answer decided there
+        (always, without an action log)."""
+        if self._log is None:
+            return True
+        return self._log.answered(approval_id, status=status, answered_by=by)
+
+    def _closed(
+        self,
+        approval_id: str,
+        end: ApprovalEnd,
+        call: ToolCall | None = None,
+        outcome: ToolOutcome | None = None,
+    ) -> None:
+        """Tell the parents' phones how it ended, and the requester its result."""
+        if self.approver is not None:
+            self._notify(self.approver.closed(approval_id, end))
+        told = self.on_approval_result
+        if told is not None and call is not None and outcome is not None:
+            self._notify(told(ApprovalResult(approval_id, call, outcome, end.status)))
+
+    def _notify(self, telling: Coroutine[Any, Any, None]) -> None:
+        """Run a notification in its own task: a slow phone never holds a call."""
+        task = asyncio.ensure_future(telling)
+        self._notifying.add(task)
+        task.add_done_callback(self._notified)
+
+    def _notified(self, task: asyncio.Task[Any]) -> None:
+        self._notifying.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.warning("approvals: a notification failed (%s)", type(exc).__name__)
 
     def _attempted(self, tool: str, profile_id: str | None, reason: str) -> None:
         """A call the model attempted that never reached `policy`: logged denied, without
@@ -1163,6 +1401,14 @@ class Halted:
 
     denied: list[str]
     interrupted: list[str]
+
+
+@dataclass(frozen=True)
+class _Approval:
+    """A call that waits for a parent's approval, and the timer that expires it."""
+
+    call: ToolCall
+    timer: asyncio.TimerHandle
 
 
 @dataclass(frozen=True)
