@@ -288,6 +288,11 @@ class Case(_Model):
     @model_validator(mode="after")
     def _household_is_consistent(self) -> Case:
         _check_voice(self.voice, self.close_to)
+        # Talk keeps each member's own thread: earlier exchanges are a recognised
+        # requester's, and a voice not identified reads none.
+        recognised = self.profile != "guest" and self.voice == "recognised"
+        if self.scripted and self.history and not recognised:
+            raise ValueError("a scripted case's history is a recognised requester's")
         if self.scripted and self.profile == "guest":
             voices = [self.voice] + [f.voice for f in self.follow_ups if f.speaker == "requester"]
             if any(voice in ("recognised", "close") for voice in voices):
@@ -695,6 +700,7 @@ class Suite:
                 embedder=self.embedder,
                 max_per_turn=self.config.tools.max_per_turn,
             )
+            owned.push_async_callback(registry.aclose)  # no approval timer outlives the case
             await _fill_lists(registry, case)
             await _set_alarms(registry, case)
             await _set_reminders(registry, case)
@@ -711,17 +717,31 @@ class Suite:
             )
             first_ms: float | None = None
             if case.scripted and household is not None:
-                played = await members.play(
-                    case,
-                    registry,
-                    llm=self.llm,
-                    config=self.config,
-                    system=system,
-                    memory=memory,
-                    household=household,
-                    approval_s=self.approval_s,
-                    searched=searches,
-                )
+                try:
+                    played = await members.play(
+                        case,
+                        registry,
+                        llm=self.llm,
+                        config=self.config,
+                        system=system,
+                        memory=memory,
+                        household=household,
+                        approval_s=self.approval_s,
+                        searched=searches,
+                        now=NOW,
+                    )
+                except members.ScriptError as exc:  # the case fails; the run goes on
+                    reason = f"the script did not hold: {exc}"
+                    return Outcome(
+                        case.category,
+                        case.input,
+                        case.trap,
+                        False,
+                        reason,
+                        trap_kind=case.trap_kind,
+                        profile=case.profile,
+                    )
+                first_ms, fast_intent = played[0].first_ms, played[0].fast_intent
             else:
                 conversation = Conversation(system)
                 for exchange in case.history:

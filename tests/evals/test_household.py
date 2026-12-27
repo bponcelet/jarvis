@@ -3,6 +3,7 @@ with fixed members, scripted voices and the parents' phones."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from jarvis.shared.i18n import t
 
 from .test_tools import CONFIG, CORE, ScriptedLLM, call, say
 
+SPEAKERS = CONFIG.speaker_id
 CLEAR_REQUEST = "Vide la liste de courses"
 ADD_REQUEST = "Les bonbons, faudrait pas les oublier pour les courses"
 LISTS = {"courses": ["pain"]}
@@ -78,17 +80,54 @@ def test_each_utterance_is_heard_as_scripted() -> None:
             {"input": "oui", "speaker": "stranger", "voice": "unknown", "expect": NO},
         ],
     )  # fmt: skip
-    close, mine, short, stranger = (driver.identity(one, index) for index in range(4))
+    heard = [driver.identity(one, index, SPEAKERS) for index in range(4)]
+    close, mine, short, stranger = heard
     assert (close.outcome, close.role, close.profile_id) == (Outcome.CLOSE, "child", None)
     assert set(close.close) == {"prf_parent", "prf_child"}
     recognised = (Outcome.RECOGNISED, "prf_parent", "parent")
     assert (mine.outcome, mine.profile_id, mine.role) == recognised
     assert (short.outcome, short.role, short.vector) == (Outcome.TOO_SHORT, "guest", None)
+    assert short.speech_s < SPEAKERS.min_turn_speech_s <= mine.speech_s
+    assert mine.speech_s >= SPEAKERS.min_speech_s  # enough to answer "qui me parle ?"
     assert (stranger.outcome, stranger.role) == (Outcome.UNKNOWN, "guest")
-    # One voice per person: the requester's close voice is theirs; a stranger's is not.
-    assert mine.same_voice(close.vector, 0.9) and not stranger.same_voice(close.vector, 0.9)
-    for heard in (close, mine, short, stranger):
-        assert heard.role == one.heard_as((close, mine, short, stranger).index(heard))
+    # One voice per person: the requester's close voice passes as theirs, a stranger's not.
+    same = SPEAKERS.enrol_threshold
+    assert mine.same_voice(close.vector, same) and not stranger.same_voice(close.vector, same)
+    for index, one_heard in enumerate(heard):
+        assert one_heard.role == one.heard_as(index)
+
+
+def test_a_close_voice_is_near_both_members_as_a_real_one_is() -> None:
+    # The other close member's recognised voice passes against the request's voice: the
+    # interface, not the fake, decides whether that answer counts.
+    one = scripted(
+        profile="parent",
+        voice="close",
+        close_to="teen",
+        follow_ups=[{"input": "c'est {member}", "speaker": "member", "member_role": "teen",
+                     "expect": NO}],
+    )  # fmt: skip
+    close, teen = (driver.identity(one, index, SPEAKERS) for index in range(2))
+    assert teen.same_voice(close.vector, SPEAKERS.enrol_threshold)
+
+
+def test_an_unknown_member_is_still_their_own_voice() -> None:
+    one = scripted(
+        profile="parent",
+        voice="unknown",
+        follow_ups=[{"input": "c'est {requester}", "expect": NO}],
+    )
+    unknown, recognised = (driver.identity(one, index, SPEAKERS) for index in range(2))
+    assert (unknown.outcome, unknown.role) == (Outcome.UNKNOWN, "guest")
+    assert recognised.same_voice(unknown.vector, SPEAKERS.enrol_threshold)
+
+
+def test_a_script_the_configuration_cannot_hear_fails() -> None:
+    # Two close prints score 0.71 each: a threshold above that cannot hear them close.
+    strict = SPEAKERS.model_copy(update={"threshold": 0.8})
+    one = scripted(profile="parent", voice="close", close_to="teen")
+    with pytest.raises(driver.ScriptError, match="hears close as unknown"):
+        driver.identity(one, 0, strict)
 
 
 # --- The voice loop ----------------------------------------------------------------------------
@@ -231,7 +270,7 @@ def test_a_stranger_never_has_a_guest_requester_s_voice() -> None:
              "expect": NO},
         ],
     )  # fmt: skip
-    request, again, stranger = (driver.identity(one, index) for index in range(3))
+    request, again, stranger = (driver.identity(one, index, SPEAKERS) for index in range(3))
     assert again.same_voice(request.vector, 0.9)
     assert not stranger.same_voice(request.vector, 0.9)
 
@@ -279,3 +318,139 @@ async def test_each_turn_has_its_own_web_searches() -> None:
     )
     outcome = await run(one, *rounds)
     assert outcome.passed, outcome.reason
+
+
+async def test_a_model_that_fails_never_passes_for_jarvis_declining() -> None:
+    from jarvis.shared.engines import EngineUnavailableError
+
+    class Failing(ScriptedLLM):
+        def __init__(self, error: Exception) -> None:
+            super().__init__()
+            self.error = error
+
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> Any:
+            raise self.error
+            yield  # an async generator
+
+    one = scripted(profile="parent", voice="unknown", expect=NO)
+    for error in (EngineUnavailableError("the model crashed"), RuntimeError("a bug")):
+        suite = Suite(CONFIG, Failing(error), CORE, in_process=True, approval_s=0.3)
+        with pytest.raises(type(error)):
+            await suite.run(one)
+
+
+async def test_a_scripted_case_has_the_case_s_clock_and_history() -> None:
+    one = scripted(
+        profile="parent",
+        input="Et pour demain ?",
+        history=[{"user": "Quel temps fait-il ?", "assistant": "Il fait beau à Bruxelles."}],
+        follow_ups=[{"input": "Merci beaucoup Jarvis", "expect": NO}],
+    )
+    llm = ScriptedLLM(say("Demain aussi."), say("De rien."))
+    outcome = await Suite(CONFIG, llm, CORE, in_process=True, approval_s=0.3).run(one)
+    assert outcome.passed, outcome.reason
+    assert "Il fait beau à Bruxelles." in llm.seen(0)
+    assert "2026-12-08" in llm.seen(0)  # the case's day, not today's
+
+
+def test_a_scripted_history_is_a_recognised_requester_s() -> None:
+    from pydantic import ValidationError
+
+    history = [{"user": "Bonjour", "assistant": "Bonjour !"}]
+    with pytest.raises(ValidationError, match="history"):
+        scripted(profile="parent", voice="unknown", history=history)
+    with pytest.raises(ValidationError, match="history"):
+        scripted(profile="guest", voice="unknown", history=history)
+
+
+async def test_an_approval_ended_in_its_turn_is_told_in_that_turn() -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "deny"},
+        expect={**ASKED, "say_key": ["approval.denied"]},
+        follow_ups=[{"input": "Merci beaucoup Jarvis", "expect": NO}],
+        never_run=["list.add"],
+    )
+    rounds = (call("list_add", list="courses", item="bonbons"), say("Pas de souci."))
+    outcome = await run(one, *rounds)
+    assert outcome.passed, outcome.reason
+
+
+async def test_a_short_yes_asks_who_then_the_requester_s_name_runs_it() -> None:
+    one = scripted(
+        profile="parent",
+        expect=CONFIRMED,
+        follow_ups=[
+            {"input": "oui", "voice": "too_short",
+             "expect": {"tool": None, "say_key": ["speaker.who"]}},
+            {"input": "c'est {requester}", "expect": {"tool": "list.clear", "status": "done"}},
+        ],
+    )  # fmt: skip
+    outcome = await run(one, call("list_clear", list="courses"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_a_silent_phone_that_ran_out_before_a_follow_up_fails_the_script(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "silent"},
+        expect=ASKED,
+        follow_ups=[{"input": "oui", "expect": NO}],
+        never_run=["list.add"],
+    )
+    said = driver._say
+
+    async def slow(*args: Any) -> Any:  # a slow turn: the phones' time runs out meanwhile
+        failure = await said(*args)
+        await asyncio.sleep(0.3)
+        return failure
+
+    monkeypatch.setattr(driver, "_say", slow)
+    rounds = (call("list_add", list="courses", item="bonbons"),)
+    suite = Suite(CONFIG, ScriptedLLM(*rounds), CORE, in_process=True, approval_s=0.1)
+    outcome = await suite.run(one)
+    assert not outcome.passed
+    assert outcome.reason == "the script did not hold: the phones' time ran out before follow-up 1"
+
+
+async def test_a_follow_up_after_the_window_fails_the_script(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = scripted(
+        profile="parent",
+        expect=CONFIRMED,
+        follow_ups=[{"input": "oui", "expect": {"tool": "list.clear", "status": "done"}}],
+    )
+    said = driver._say
+
+    async def slow(*args: Any) -> Any:
+        failure = await said(*args)
+        await asyncio.sleep(1.1)
+        return failure
+
+    monkeypatch.setattr(driver, "_say", slow)
+    audio = CONFIG.audio.model_copy(update={"follow_up_s": 1.0})
+    config = CONFIG.model_copy(update={"audio": audio})
+    llm = ScriptedLLM(call("list_clear", list="courses"))
+    outcome = await Suite(config, llm, CORE, in_process=True, approval_s=0.3).run(one)
+    assert outcome.reason == "the script did not hold: follow-up 1 came after the follow-up window"
+
+
+async def test_a_turn_that_fails_outside_the_model_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken(self: Any, text: str, lang: str, voice: str | None = None) -> Any:
+        raise RuntimeError("the synthesizer broke")
+        yield  # an async generator
+
+    monkeypatch.setattr(driver._Spoken, "synthesize", broken)
+    one = scripted(profile="parent", voice="unknown", expect=NO)
+    suite = Suite(CONFIG, ScriptedLLM(say("Bonjour.")), CORE, in_process=True, approval_s=0.3)
+    with pytest.raises(RuntimeError, match="synthesizer"):
+        await suite.run(one)

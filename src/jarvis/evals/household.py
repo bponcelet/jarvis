@@ -6,8 +6,11 @@ and voices; each utterance heard as the case says; the phones answering as scrip
 Nothing is recorded or played: the audio is a generated array in memory, the answers
 are kept as text (AGENTS rule 4).
 
-What each turn did comes from its own records (the calls Talk logged for it), what it
-said from the synthesizer; the action log gives `policy`'s decisions and the runs.
+Each utterance's identity comes from the real decision (`decide`, `score`) on made-up
+voices, with the configuration's thresholds: a script the configuration cannot hear as
+written fails the case. What each turn did comes from its own records (the calls Talk
+logged for it), what it said from the synthesizer; the action log gives `policy`'s
+decisions and the runs. A model that fails stops the run, as it does outside a script.
 """
 
 from __future__ import annotations
@@ -16,9 +19,9 @@ import asyncio
 import io
 import time
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -26,20 +29,21 @@ from jarvis.backends.fake import FakeTranscriber
 from jarvis.evals.playback import Sink
 from jarvis.satellite.capture import Recording
 from jarvis.satellite.talk import Talk
+from jarvis.services.household.enrolment import score
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.turn_log import TurnLog, TurnRecord
 from jarvis.services.policy.policy import Role
 from jarvis.services.tool_hub.approvals import ApprovalEnd, ApprovalRequest
-from jarvis.services.voice_hub.speakers import ROLES_BY_PRIVILEGE, Identity, Outcome
-from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioChunk
+from jarvis.services.voice_hub.speakers import Identity, Outcome, decide
+from jarvis.shared.engines import CAPTURE_SAMPLE_RATE, AudioChunk, LLMDelta
 
 if TYPE_CHECKING:
     from jarvis.evals.tools import Case
     from jarvis.services.household.store import Household
     from jarvis.services.memory.store import FactStore
     from jarvis.services.tool_hub.registry import ToolRegistry
-    from jarvis.shared.config import JarvisConfig
-    from jarvis.shared.engines import LLMClient
+    from jarvis.shared.config import JarvisConfig, SpeakerIdSettings
+    from jarvis.shared.engines import ChatMessage, LLMClient, ToolSpec
 
 # One member per role; a guest is never enrolled. Made-up names, never a real person's.
 MEMBERS: dict[Role, str] = {
@@ -50,16 +54,21 @@ MEMBERS: dict[Role, str] = {
 }
 NAMES = {"prf_parent": "Camille", "prf_adult": "Alpha", "prf_teen": "Beta", "prf_child": "Gamma"}
 ROLES = {profile_id: role for role, profile_id in MEMBERS.items()}
-# A voice is one axis of the embedding: two people never match, one person always does.
-_AXES = {**{profile_id: index for index, profile_id in enumerate(NAMES)}, "guest": 8}
-_STRANGER = 9
+# Each member's voiceprint is one axis of the embedding; a voice that does not match its
+# owner's print leans on an axis of its own. A guest requester and the strangers have
+# other axes: every stranger of a case shares one voice.
+_AXES = {profile_id: index for index, profile_id in enumerate(NAMES)}
+_OFF = {profile_id: 10 + index for index, profile_id in enumerate(NAMES)}
+_GUEST, _STRANGER = 8, 9
 DIMENSION = 192
-SPEECH_S, SHORT_S = 2.0, 0.4  # a sentence; a bare "oui", too short to tell
-SCORE = 0.8  # a recognised or close voice's score; an unknown one's is lower
-UNKNOWN_SCORE = 0.3
 UTTERANCE_S = 1.0  # the generated audio of each utterance, never silent
 FOLLOW_UP_S = 8.0  # the window when the configuration has none: a script needs one
 WAIT_MARGIN_S = 5.0  # past `approval_s`, how long an approval may take to close
+
+
+class ScriptError(Exception):
+    """The script did not hold: the configuration cannot hear a voice as scripted, an
+    utterance came after its window, or a phone did not end in time. The case fails."""
 
 
 def words(case: Case, index: int) -> str:
@@ -77,11 +86,12 @@ def _name(role: Role) -> str:
     return NAMES[MEMBERS[role]] if role in MEMBERS else ""
 
 
-def identity(case: Case, index: int) -> Identity:
-    """How identification hears utterance `index` (0: the request), as the case says."""
+def identity(case: Case, index: int, settings: SpeakerIdSettings) -> Identity:
+    """How identification hears utterance `index` (0: the request): the real decision on
+    a made-up voice built to be heard as the case says, with `settings`' thresholds."""
     if index == 0:
         voice, close_to = case.voice, case.close_to
-        person: str = MEMBERS.get(case.profile, "guest")
+        person = MEMBERS.get(case.profile, "guest")
     else:
         follow = case.follow_ups[index - 1]
         voice, close_to = follow.voice, follow.close_to
@@ -91,22 +101,41 @@ def identity(case: Case, index: int) -> Identity:
             person = MEMBERS[follow.member_role]
         else:
             person = "stranger"
-    vector = _voice(_STRANGER if person == "stranger" else _AXES[person])
-    if voice == "too_short":
-        return Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=SHORT_S)
-    if voice == "unknown":
-        return Identity(Outcome.UNKNOWN, None, "guest", UNKNOWN_SCORE, vector, SPEECH_S)
-    role = ROLES[person]
+    if voice == "too_short":  # not embedded, as the identifier does
+        short = settings.min_turn_speech_s / 2
+        return Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=short)
+    vector = _vector(person, voice, close_to, settings)
+    scores = {pid: (ROLES[pid], score(vector, [_axis(_AXES[pid])])) for pid in NAMES}
+    heard = decide(scores, threshold=settings.threshold, margin=settings.margin)
+    speech_s = max(settings.min_speech_s, settings.min_turn_speech_s) + 0.5
+    heard = replace(heard, vector=vector, speech_s=speech_s)
+    if heard.outcome.value != voice:
+        raise ScriptError(f"utterance {index}: the configuration hears {voice} as {heard.outcome}")
+    return heard
+
+
+def _vector(
+    person: str, voice: str, close_to: Role | None, settings: SpeakerIdSettings
+) -> np.ndarray:
+    """A voice heard as `voice`: a member's own print; between two members' prints; or,
+    unknown, a member's voice too far from their print to pass the threshold yet close
+    enough for their next turn to be taken as the same voice (`enrol_threshold`)."""
+    if person in ("guest", "stranger"):
+        return _axis(_GUEST if person == "guest" else _STRANGER)
+    own = _axis(_AXES[person])
     if voice == "close" and close_to is not None:
-        other = MEMBERS[close_to]
-        lower = min(role, close_to, key=ROLES_BY_PRIVILEGE.index)
-        return Identity(Outcome.CLOSE, None, lower, SCORE, vector, SPEECH_S, close=(person, other))
-    return Identity(Outcome.RECOGNISED, person, role, SCORE, vector, SPEECH_S)
+        mixed: np.ndarray = (own + _axis(_AXES[MEMBERS[close_to]])) / np.sqrt(2.0)
+        return mixed
+    if voice == "unknown":
+        lean = (settings.threshold + max(settings.enrol_threshold, 0.0)) / 2
+        leaning: np.ndarray = lean * own + np.sqrt(1.0 - lean**2) * _axis(_OFF[person])
+        return leaning
+    return own
 
 
-def _voice(axis: int) -> np.ndarray:
+def _axis(index: int) -> np.ndarray:
     vector = np.zeros(DIMENSION, np.float32)
-    vector[axis] = 1.0
+    vector[index] = 1.0
     return vector
 
 
@@ -122,8 +151,9 @@ class FakeApprover:
     asked: dict[str, int] = field(default_factory=dict)  # approval id -> its turn
     ended: dict[str, ApprovalEnd] = field(default_factory=dict)
     calls: dict[str, str] = field(default_factory=dict)  # approval id -> its tool
+    refused: list[str] = field(default_factory=list)  # why a press was not taken
     _closed: asyncio.Event = field(default_factory=asyncio.Event)
-    _pressing: set[asyncio.Task[object]] = field(default_factory=set)
+    _pressing: set[asyncio.Task[None]] = field(default_factory=set)
 
     def reachable(self) -> bool:
         return True
@@ -134,16 +164,20 @@ class FakeApprover:
         self._closed.clear()
         if self.answer == "silent" or self.registry is None:
             return
-        press = self.registry.answer_approval(
-            request.id, profile_id=MEMBERS.get(self.by), allow=self.answer == "allow"
-        )
-        task = asyncio.ensure_future(press)
+        task = asyncio.ensure_future(self._press(self.registry, request.id))
         self._pressing.add(task)
         task.add_done_callback(self._pressing.discard)
 
+    async def _press(self, registry: ToolRegistry, approval_id: str) -> None:
+        answered = await registry.answer_approval(
+            approval_id, profile_id=MEMBERS.get(self.by), allow=self.answer == "allow"
+        )
+        if not answered.accepted:  # a member who is not a parent: as on a real phone
+            self.refused.append(answered.reason)
+
     async def closed(self, approval_id: str, end: ApprovalEnd) -> None:
         self.ended[approval_id] = end
-        if set(self.ended) >= set(self.asked):
+        if not self.waiting():
             self._closed.set()
 
     def waiting(self) -> bool:
@@ -151,8 +185,12 @@ class FakeApprover:
 
     async def all_closed(self, at_most_s: float) -> None:
         """Wait for every request to end, at most `at_most_s`."""
-        if self.waiting():
+        if not self.waiting():
+            return
+        try:
             await asyncio.wait_for(self._closed.wait(), at_most_s)
+        except TimeoutError:
+            raise ScriptError(f"an approval did not end within {at_most_s:.0f} s") from None
 
 
 class _Turns(TurnLog):
@@ -180,16 +218,37 @@ class _Spoken:
         yield AudioChunk(np.zeros(240, np.float32), 24_000)
 
 
+class _Watched:
+    """The model, with what failed it: Talk turns a failure into an apology or an empty
+    turn, which must not pass for Jarvis declining."""
+
+    def __init__(self, llm: LLMClient) -> None:
+        self._llm = llm
+        self.failure: BaseException | None = None
+
+    async def stream_chat(
+        self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec] = (), **options: Any
+    ) -> AsyncIterator[LLMDelta]:
+        try:
+            async for delta in self._llm.stream_chat(messages, tools, **options):
+                yield delta
+        except Exception as exc:
+            self.failure = exc
+            raise
+
+
 @dataclass
 class Played:
     """What one utterance's turn did: its records' calls (model names, arguments,
-    statuses), what Jarvis said until the next utterance, and the action log lines
-    written meanwhile (their ids)."""
+    statuses), what Jarvis said until the next utterance, the action log lines written
+    meanwhile (their ids), and the web searches sent by its end."""
 
     calls: list[tuple[str, dict[str, object], str]]
     said: str
     lines: list[str]
-    searches: int  # how many web searches had been sent when the turn ended
+    searches: int
+    first_ms: float | None = None  # the model's first token, when it answered
+    fast_intent: str | None = None
 
 
 async def play(
@@ -203,21 +262,33 @@ async def play(
     household: Household,
     approval_s: float,
     searched: Sequence[object],
+    now: datetime,
 ) -> list[Played]:
     """The case's utterances through one `Talk`, in order, each in the follow-up window
-    of the turn before. The phones answer as soon as they are asked; a silent phone
-    lets `approval_s` run out, the follow-ups said meanwhile."""
+    of the turn before, at the case's clock (`now`). A phone that answers is awaited
+    before the next utterance; a silent one lets `approval_s` run out while the
+    follow-ups are said, which must all come before it does. Raises `ScriptError` when
+    the script did not hold, and what failed the model or a turn."""
+    settings = config.speaker_id
+    script = [identity(case, index, settings) for index in range(len(case.follow_ups) + 1)]
     spoken, turns, transcriber = _Spoken(), _Turns(), FakeTranscriber(lang=case.lang)
+    model = _Watched(llm)
     conversation = Conversation(system, config.conversation)
-    for exchange in case.history:
-        conversation.add(exchange.user, exchange.assistant)
-    script = [identity(case, index) for index in range(len(case.follow_ups) + 1)]
+    if case.history:  # the requester's own thread: a recognised member's (`Case`)
+        conversation.select(MEMBERS[case.profile], follow_up=False, now=time.monotonic())
+        for exchange in case.history:
+            conversation.add(exchange.user, exchange.assistant)
+    window = config.audio.follow_up_s or FOLLOW_UP_S
+    approval = case.approval
+    approver = FakeApprover(
+        approval.answer if approval else "silent", approval.by if approval else "parent"
+    )
 
     async def identify(audio: AudioChunk) -> Identity:
         return script[approver.turn]
 
     talk = Talk(
-        llm=llm,
+        llm=model,
         synthesizer=spoken,
         speaker=Sink(),
         conversation=conversation,
@@ -227,41 +298,58 @@ async def play(
         temperature=config.llm.temperature,
         memory=memory,
         turn_log=turns,
+        clock=lambda: now,
         timezone=config.household.timezone,
         identify=identify,
-        follow_up_s=config.audio.follow_up_s or FOLLOW_UP_S,
-        speaker_settings=config.speaker_id,
+        follow_up_s=window,
+        speaker_settings=settings,
         names=lambda: NAMES,
-    )
-    approval = case.approval
-    approver = FakeApprover(
-        approval.answer if approval else "silent", approval.by if approval else "parent"
     )
     approver.registry = registry
     talk.registry = registry
     registry.approver = approver
     played: list[Played] = []
     log = household.action_log()
+    ended = time.perf_counter()
     try:
         for index in range(len(script)):
+            if index and time.perf_counter() - ended > window:
+                raise ScriptError(f"follow-up {index} came after the follow-up window")
+            if index and approver.answer == "silent" and approver.asked and not approver.waiting():
+                raise ScriptError(f"the phones' time ran out before follow-up {index}")
             approver.turn = index
             said, records = len(spoken.said), len(turns.records)
             before = {line.id for line in log.lines()}
-            await _say(talk, transcriber, words(case, index), case.lang)
-            if approver.answer != "silent" and approver.waiting():
+            failure, ended = await _say(talk, transcriber, words(case, index), case.lang)
+            if model.failure is not None:
+                raise model.failure
+            if failure is not None:
+                raise failure
+            if approver.answer != "silent":  # the press, then what is told of it
                 await approver.all_closed(approval_s + WAIT_MARGIN_S)
                 await talk.told()
             if index == len(script) - 1:  # the last turn: the phones' time runs out
                 await approver.all_closed(approval_s + WAIT_MARGIN_S)
                 await talk.told()
+            mine = turns.records[records:]
             calls = [
                 (call.name, dict(call.arguments), call.status)
-                for record in turns.records[records:]
+                for record in mine
                 for call in record.tools
             ]
             lines = [line.id for line in log.lines() if line.id not in before]
             text = " ".join(spoken.said[said:])
-            played.append(Played(calls, text, lines, len(searched)))
+            first = mine[0] if mine else None
+            played.append(
+                Played(
+                    calls,
+                    text,
+                    lines,
+                    len(searched),
+                    first.first_token_ms if first else None,
+                    first.fast_intent if first else None,
+                )
+            )
     finally:
         await talk.close()
     for approval_id, end in approver.ended.items():  # "Allow": the call ran after its turn
@@ -280,21 +368,26 @@ def _same(registry: ToolRegistry, model_name: str, tool: str) -> bool:
     return (found.name if found is not None else model_name) == tool
 
 
-async def _say(talk: Talk, transcriber: FakeTranscriber, text: str, lang: str) -> None:
-    """One utterance, heard by `talk` as if just spoken, then its whole answer."""
+async def _say(
+    talk: Talk, transcriber: FakeTranscriber, text: str, lang: str
+) -> tuple[BaseException | None, float]:
+    """One utterance, heard by `talk` as if just spoken, then its whole answer; returns
+    what failed the turn, if anything, and when it ended (the window's clock)."""
     transcriber.text = text
     session = transcriber.open_session([lang])
     audio = AudioChunk(np.full(round(UTTERANCE_S * CAPTURE_SAMPLE_RATE), 0.1, np.float32),
                        CAPTURE_SAMPLE_RATE)  # fmt: skip
     session.feed(audio)
     started = time.perf_counter()  # the capture's clock, as the window's
-    now = datetime.now(UTC)
+    at = datetime.now(UTC)
     recording = Recording(
         audio=audio,
-        started_at=now - timedelta(seconds=UTTERANCE_S),
-        ended_at=now,
+        started_at=at - timedelta(seconds=UTTERANCE_S),
+        ended_at=at,
         ended_monotonic=started,
         started_monotonic=started,
     )
     talk.answer(recording, session)
-    await talk.wait()
+    failure = await talk.wait()
+    ended = time.perf_counter()
+    return (None if isinstance(failure, asyncio.CancelledError) else failure), ended

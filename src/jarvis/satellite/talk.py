@@ -539,9 +539,13 @@ class Talk:
         self._reply.add_done_callback(self._record)
         self._reply.add_done_callback(self._finished)
 
-    async def wait(self) -> None:
-        if self._reply is not None:
-            await asyncio.gather(self._reply, return_exceptions=True)
+    async def wait(self) -> BaseException | None:
+        """Wait for the turn under way; returns what failed it, if anything (the
+        evaluations tell a failed turn from one that declined)."""
+        if self._reply is None:
+            return None
+        (result,) = await asyncio.gather(self._reply, return_exceptions=True)
+        return result if isinstance(result, BaseException) else None
 
     async def _speaker_of(
         self, speaker: asyncio.Future[Identity] | None, timings: TurnTimings
