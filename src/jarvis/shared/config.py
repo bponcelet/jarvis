@@ -449,6 +449,24 @@ class DatabaseSettings(_Section):
     action_log_days: int = Field(default=365, ge=1, le=3650)
 
 
+def _empty_is_none(value: Any) -> Any:
+    """`JARVIS__TELEGRAM__TOKEN=` left empty in `.env`: no bot, not a bot at `/bot/`.
+    Never a check of the token's format: an error would print the value."""
+    if isinstance(value, str):  # pasted with spaces: trimmed
+        return value.strip() or None
+    return value
+
+
+class TelegramSettings(_Section):
+    """The household's private Telegram bot (M3-08, ADR 0021): it links accounts and
+    carries the parents' approvals. Without a token, Jarvis runs without it. The token
+    is `JARVIS__TELEGRAM__TOKEN` in `.env`, a secret: never in the repository or a log."""
+
+    token: Annotated[SecretStr | None, BeforeValidator(_empty_is_none)] = None
+    # How long Telegram holds a long poll open when nothing comes (`getUpdates`).
+    poll_timeout_s: int = Field(default=30, ge=1, le=50)
+
+
 class JarvisConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="JARVIS__",
@@ -478,6 +496,7 @@ class JarvisConfig(BaseSettings):
     memory: MemorySettings = Field(default_factory=MemorySettings)
     conversation: ConversationSettings = Field(default_factory=ConversationSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    telegram: TelegramSettings = Field(default_factory=TelegramSettings)
     personality: PersonalitySettings = Field(default_factory=PersonalitySettings)
     turn_log: TurnLogSettings = Field(default_factory=TurnLogSettings)
     trial_log: TrialLogSettings = Field(default_factory=TrialLogSettings)

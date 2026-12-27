@@ -408,7 +408,7 @@ All channels talk to the orchestrator with the same request format; only input a
 ### Telegram
 
 - One private bot per household, created by Ben. The server polls the Telegram API; no port is opened to the internet.
-- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void (a try is six digits, spaces aside; other words count for neither). Messages from unlinked accounts get one line saying the bot is private. `jarvis telegram unlink <name>` removes a profile's linked accounts and its code waiting, and `jarvis profile list` shows how many each has.
+- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void (a try is six digits, spaces aside; other words count for neither). Messages from unlinked accounts get one line saying the bot is private, at most once an hour per account. Messages sent while Jarvis is stopped get no reply after the restart (ADR 0021). `jarvis telegram unlink <name>` removes a profile's linked accounts and its code waiting, and `jarvis profile list` shows how many each has.
 - **Voice notes**: downloaded, transcribed by the same Whisper, handled as a request from the linked profile. Text reply, plus a voice reply if the request was spoken.
 - **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes. Held in memory, recorded in `approval`: a restart refuses them (ADR 0021).
 - **Notifications**: departure reminders, timers started remotely, messages from the family.
@@ -446,7 +446,7 @@ Each requirement has a numeric target and a way to measure it; the evaluation su
 
 - **Audio**: never written to disk, cleared from memory as soon as transcription ends. Nothing is sent before the wake word.
 - **Text**: conversation turns kept 30 days, then deleted.
-- **What leaves the house**: only what each plugin's manifest declares, listed in the console; and, through Telegram's servers, a parent's approval request (the restated action, the requester's first name) and the first name of the parent who answered (M3-08, ADR 0003, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)). The family is told.
+- **What leaves the house**: only what each plugin's manifest declares, listed in the console; and, through Telegram's servers, a parent's approval request (the restated action, the requester's first name), the first name of the parent who answered, and the linking confirmation (the profile's first name) (M3-08, ADR 0003, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)). The family is told.
 - **Personal rights**: everyone can view, export and erase their data; parents manage their children's.
 - **Children**: no advertising profiling, no external accounts by default, age-based content filtering.
 

@@ -474,4 +474,10 @@ def telegram_command(
         "Jarvis must be running: it reads the bot, this command does not.",
         file=out,
     )
+    if config.telegram.token is None:
+        print(
+            "JARVIS__TELEGRAM__TOKEN is not set: the bot is not read, and nothing will "
+            "read the code. Add the token to .env, then start Jarvis.",
+            file=out,
+        )
     return 0

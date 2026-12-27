@@ -25,6 +25,7 @@ from jarvis.shared.config import (
     JarvisConfig,
     LLMSettings,
     MemorySettings,
+    TelegramSettings,
     TrialLogSettings,
     TurnLogSettings,
 )
@@ -518,3 +519,17 @@ async def test_profile_list_counts_accounts_and_unlink_of_an_unknown_name_says_s
     assert "Camille  (voice: not enrolled; Telegram: 2 accounts)" in (await run(config, "list"))[1]
     assert commands.telegram_command(config, ["unlink", "nobody"]) == 1
     assert "no such profile" in capsys.readouterr().err
+
+
+def test_telegram_link_without_a_token_says_nothing_will_read_the_code(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    home.add("Camille", "parent", "fr")
+    home.close()
+    out = io.StringIO()
+    assert commands.telegram_command(config, ["link", "camille"], out=out) == 0
+    assert "JARVIS__TELEGRAM__TOKEN is not set" in out.getvalue()
+    with_token = config.model_copy(update={"telegram": TelegramSettings(token="42:x")})  # type: ignore[arg-type]
+    out = io.StringIO()
+    assert commands.telegram_command(with_token, ["link", "camille"], out=out) == 0
+    assert "JARVIS__TELEGRAM__TOKEN" not in out.getvalue()

@@ -392,3 +392,12 @@ wake_session.background: "À présent, {minutes} minutes sans dire « {word} » 
 wake_session.left: "  encore {minutes} min"
 wake_session.false_wake: "  → déclenché sans le mot à {at} (score {score})"
 wake_session.interrupted: "Séance interrompue : aucun score n'a été gardé."
+# The household's Telegram bot (M3-08). One line to an account no profile is linked to.
+telegram.private: "Ce robot est privé : il ne répond qu'aux membres de la famille."
+# `/link` without a 6-digit code.
+telegram.link_usage: "Envoyez /link suivi du code à 6 chiffres que la commande « jarvis telegram link » affiche."
+telegram.linked: "C'est fait : ce compte Telegram est lié au profil de {name}."
+telegram.link_wrong: "Ce code ne correspond à aucune demande en cours."
+telegram.link_failed: "Je n'ai pas pu lier ce compte pour l'instant : réessayez dans un moment."
+# A linked member writes to the bot: in M3 it only carries the parents' approvals.
+telegram.not_yet: "Pour l'instant, je n'écris ici que pour demander l'accord d'un parent."

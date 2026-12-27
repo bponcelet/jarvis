@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 from sqlalchemy import update
@@ -443,3 +444,68 @@ async def test_a_damaged_pause_time_still_starts_and_is_said_as_unknown(tmp_path
         await asyncio.gather(task, return_exceptions=True)
     assert "Paused since an unknown time" in out.getvalue()
     assert "jarvis: " + t("pause.startup_unknown", "fr") in out.getvalue()
+
+
+async def test_jarvis_reads_the_household_s_bot_while_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # M3-08 PR 4b: with a token, the channel links an account while Jarvis runs, and
+    # stops with it; the network is a fake Bot API.
+    from jarvis.satellite import app as app_module
+    from jarvis.services.channel_telegram.bot import BotApi
+    from jarvis.services.household import store
+    from jarvis.shared.config import TelegramSettings
+
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: 123456)
+    served: list[str] = []
+    closed: list[bool] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[1]
+        served.append(method)
+        update = {
+            "update_id": 1,
+            "message": {"from": {"id": 555}, "chat": {"id": 555, "type": "private"},
+                        "text": "/link 123456"},
+        }  # fmt: skip
+        result: object = [update] if served.count("getUpdates") == 1 else []
+        if method != "getUpdates":
+            result = {"message_id": 1}
+        return httpx.Response(200, json={"ok": True, "result": result})
+
+    class Recorded(BotApi):
+        async def aclose(self) -> None:
+            closed.append(True)
+            await super().aclose()
+
+    monkeypatch.setattr(
+        app_module,
+        "BotApi",
+        lambda token, **kw: Recorded(token, transport=httpx.MockTransport(handler), **kw),
+    )
+    config = configuration(tmp_path).model_copy(
+        update={"telegram": TelegramSettings(token="42:SECRET", poll_timeout_s=1)}  # type: ignore[arg-type]
+    )
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.add("Camille", "parent", "fr")
+    home.link_code(camille.id)
+    home.close()
+
+    class Waiting(Model):  # answers once the bot has replied: the order is certain
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> AsyncIterator[LLMDelta]:
+            for _ in range(500):
+                if "sendMessage" in served:
+                    break
+                await asyncio.sleep(0.01)
+            async for delta in super().stream_chat(*args, **kwargs):
+                yield delta
+
+    _, printed = await session(config, ["Quelle heure est-il ?"], Waiting())
+    home, _ = Household.open(config.database.url.get_secret_value())
+    try:
+        assert home.linked("telegram", "555") == camille.id
+    finally:
+        home.close()
+    assert "Telegram: reading the household's bot" in printed
+    assert "sendMessage" in served and closed == [True]
+    assert "SECRET" not in printed

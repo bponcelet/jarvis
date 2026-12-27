@@ -10,9 +10,10 @@ Messages printed here are for the operator (English), not for the family.
 
 from __future__ import annotations
 
+import contextlib
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import TextIO
 
@@ -23,6 +24,8 @@ from jarvis.satellite import streams
 from jarvis.satellite.devices import DeviceTable
 from jarvis.satellite.keys import KeyListener
 from jarvis.satellite.talk import TurnTimings, run_talk
+from jarvis.services.channel_telegram.bot import BotApi
+from jarvis.services.channel_telegram.channel import TelegramChannel, telegram_channel
 from jarvis.services.household.database import where
 from jarvis.services.household.store import Household, local_minute
 from jarvis.services.memory.personality import load_core
@@ -192,6 +195,33 @@ async def run_jarvis(
         )
         identify = TurnSpeaker(identifier, engines.speech_detector, config.audio.vad_threshold)
 
+    async with _telegram(config, ready.household, out) as _channel:
+        return await _run_talk(config, ready, engines, audio, tools, identify, out, warm_up)
+
+
+def _telegram(
+    config: JarvisConfig, household: Household, out: TextIO
+) -> AbstractAsyncContextManager[TelegramChannel | None]:
+    """The household's bot, read beside the voice while Jarvis runs (M3-08, ADR 0021);
+    nothing without a token."""
+    token = config.telegram.token
+    if token is None:
+        return contextlib.nullcontext(None)
+    bot = BotApi(token.get_secret_value(), poll_timeout_s=config.telegram.poll_timeout_s)
+    print("Telegram: reading the household's bot (linking accounts)", file=out, flush=True)
+    return telegram_channel(bot, household, lang=config.languages[0])
+
+
+async def _run_talk(
+    config: JarvisConfig,
+    ready: Prepared,
+    engines: Engines,
+    audio: AudioIO,
+    tools: Callable[[], ToolRegistry],
+    identify: TurnSpeaker | None,
+    out: TextIO,
+    warm_up: bool,
+) -> list[TurnTimings]:
     return await run_talk(
         config.audio,
         audio.table,

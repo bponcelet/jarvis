@@ -426,3 +426,30 @@ def test_the_wake_word_can_be_turned_on(isolated: Path) -> None:
     text = MINIMAL + "audio: {mode: voice}\nwake_word: {enabled: true, threshold: 0.99}\n"
     config = load_config(_write(isolated, text))
     assert config.wake_word.enabled and config.wake_word.threshold == 0.99
+
+
+def test_the_telegram_token_comes_from_the_environment_and_is_never_shown(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # M3-08, ADR 0021: one private bot per household, its token in `.env`.
+    assert load_config(_write(isolated, MINIMAL)).telegram.token is None
+    monkeypatch.setenv("JARVIS__TELEGRAM__TOKEN", "42:SECRET")
+    cfg = load_config(_write(isolated, MINIMAL))
+    assert cfg.telegram.token is not None
+    assert cfg.telegram.token.get_secret_value() == "42:SECRET"
+    assert "SECRET" not in repr(cfg) and cfg.telegram.poll_timeout_s == 30
+
+
+def test_an_empty_telegram_token_is_no_token(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__TELEGRAM__TOKEN", "")
+    assert load_config(_write(isolated, MINIMAL)).telegram.token is None
+
+
+def test_a_telegram_token_pasted_with_spaces_is_trimmed(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__TELEGRAM__TOKEN", "  42:SECRET \n")
+    token = load_config(_write(isolated, MINIMAL)).telegram.token
+    assert token is not None and token.get_secret_value() == "42:SECRET"

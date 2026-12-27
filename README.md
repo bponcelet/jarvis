@@ -106,7 +106,13 @@ uv run jarvis log --name guest                      # the calls of voices no pro
 uv run jarvis resume                                # lift the pause from the keyboard
 ```
 
-A parent links a member's Telegram account to the household's bot, which carries the parental approvals (M3-08). The code is valid for 5 minutes, and Jarvis must be running to read it (the bot itself comes with the next part of M3-08; until then nothing reads the code):
+Parental approvals reach the parents on Telegram, through the household's own private bot (M3-08). To set it up once:
+
+1. In Telegram, ask @BotFather for a new bot (`/newbot`) and copy its token.
+2. Add the token to `.env` (never commit it): `JARVIS__TELEGRAM__TOKEN=<token>`.
+3. Start Jarvis: it prints `Telegram: reading the household's bot (linking accounts)`.
+
+A parent then links each member's Telegram account. The code is valid for 5 minutes, and Jarvis must be running to read it:
 
 ```powershell
 uv run jarvis telegram link Camille                 # shows the code to send as /link <code>
