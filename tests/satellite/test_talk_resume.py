@@ -8,17 +8,21 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from jarvis.backends.fake import FakeLLM
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.turn_log import TurnLog
 from jarvis.services.policy.policy import Policy
-from jarvis.services.tool_hub.plugin import PluginServices
+from jarvis.services.tool_hub.manifest import PluginManifest
+from jarvis.services.tool_hub.plugin import PluginServices, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.voice_hub.speakers import Identity, Outcome
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.i18n import t
+from tests.services.tool_hub.test_confirmation import CLEARED, MANIFEST
 from tests.services.tool_hub.test_control import Keeper
 
-from .test_talk import FAST_RINGS, NAMES, Harness, logged, speakers, voice
+from .test_talk import FAST_RINGS, NAMES, Harness, logged, said, speakers, voice
+from .test_talk_confirm import CLEAR
 from .test_talk_halt import spoken, until
 
 ROLES = {"prf_a": "parent", "prf_b": "child", "prf_c": "adult"}
@@ -32,6 +36,7 @@ CLOSE = Identity(
     Outcome.CLOSE, None, "child", 0.8, vector=voice(0), speech_s=2.0, close=("prf_a", "prf_b")
 )
 DONE, PARENT_ONLY = t("resume.done", "fr"), t("resume.parent_only", "fr")
+NOT_DONE = t("confirm.not_done", "fr")
 WHO, NOT_RECOGNISED = t("speaker.who", "fr"), t("speaker.not_recognised", "fr")
 
 
@@ -142,3 +147,53 @@ async def test_a_voice_that_cannot_be_identified_is_not_told_it_is_no_parent() -
 async def test_a_parent_close_to_a_child_is_asked_who_and_lifts_it() -> None:
     harness, keeper = await resuming(CLOSE, PARENT, answers=("C'est Camille.",))
     assert spoken(harness)[-2:] == [WHO, DONE] and keeper.steps == ["pause", "resume"]
+
+
+async def lapsing(*voices: Identity, answers: tuple[str, ...]) -> tuple[Harness, Keeper, list[Any]]:
+    """Paused, the model asks to empty the list (which waits for its yes), then each of
+    `answers` is a turn of its own."""
+    keeper = Keeper()
+    keeper.pause()
+    cleared: list[Any] = []
+
+    async def clear(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        cleared.append(arguments)
+        return CLEARED
+
+    policy = Policy(roles=ROLES)  # type: ignore[arg-type]
+    plugin = (PluginManifest.model_validate(MANIFEST), {"pantry.clear": clear})
+    tools = ToolRegistry(policy, [plugin], pause=keeper)
+    llm = FakeLLM("Il est dix heures.", tool_calls=[CLEAR])
+    harness = Harness(
+        llm=llm,
+        heard="Vide la liste de courses.",
+        tools=lambda: tools,
+        identify=speakers(*voices),
+        names=lambda: NAMES,
+        pause=View(keeper),
+    )
+    await harness.ask()
+    await harness.play(300)
+    llm.tool_calls = ()
+    for text in answers:
+        harness.transcriber.text = text
+        await harness.ask()
+        await harness.play(300)
+    await harness.quit()
+    return harness, keeper, cleared
+
+
+async def test_reprends_instead_of_the_yes_drops_the_call() -> None:
+    # The call waited for its yes: "reprends" is no yes, and a later "oui" runs nothing.
+    harness, keeper, cleared = await lapsing(PARENT, PARENT, PARENT, answers=("Reprends.", "Oui."))
+    assert cleared == [] and keeper.since is None
+    assert said(harness).endswith(NOT_DONE)
+
+
+async def test_reprends_answering_who_after_a_short_yes_drops_the_call_too() -> None:
+    # PR 96: the call behind "qui me parle ?" (a short "oui") is dropped as well.
+    harness, keeper, cleared = await lapsing(
+        PARENT, SHORT, PARENT, PARENT, answers=("Oui.", "Reprends.", "Oui.")
+    )
+    assert WHO in said(harness) and cleared == [] and keeper.since is None
+    assert said(harness).endswith(NOT_DONE)

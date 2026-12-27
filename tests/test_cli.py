@@ -10,6 +10,7 @@ import pytest
 from jarvis import check
 from jarvis.__main__ import main
 from jarvis.satellite import devices
+from jarvis.services.household.commands import held_elsewhere
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.i18n import t
 
@@ -380,6 +381,6 @@ def test_resume_is_a_command(  # type: ignore[no-untyped-def]
 ) -> None:
     _llm_config(isolated, monkeypatch)
     assert main(["resume"]) == 0
-    assert capsys.readouterr().out == "Jarvis is not paused.\n"
+    assert capsys.readouterr().out == held_elsewhere("fr") + "\n"
     assert main(["resume", "now"]) == 2
     assert "use `resume`" in capsys.readouterr().err

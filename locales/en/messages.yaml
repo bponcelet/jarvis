@@ -46,7 +46,7 @@ tool.stopped_rest: "Everything stopped: the rest was not done."
 halt.done: "Stopping everything."
 halt.interrupted_many: "{count} actions were under way: I don't know whether they were done."
 halt.paused: "I won't take any initiative until a parent allows it again. Alarms and reminders will still ring."
-halt.not_saved: "I couldn't save the pause: it holds until I restart."
+halt.not_saved: "I couldn't save the pause: it holds until I restart, or until a parent tells me to resume."
 # Said when the control tool is not loaded (a registry without the household).
 halt.unavailable: "I can't stop everything right now."
 # After the next answer, when "stop" or "stop everything" was cut before a ring that would not stop was said.

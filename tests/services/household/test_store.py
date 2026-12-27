@@ -518,6 +518,17 @@ def test_a_resume_of_a_pause_held_only_in_memory_says_since_when() -> None:
     home = household()
     home.hold_pause(NOW)
     assert home.resume(logged=False) == "2026-12-26T08:00:00+00:00"
+    assert home.action_log().lines() == []  # by voice: the registry logs its own lines
+
+
+def test_a_pause_held_only_in_memory_lifted_from_the_keyboard_is_logged() -> None:
+    # Review of M3-07 PR 4: an in-process console (M6) lifting it writes its line too.
+    home = household()
+    home.hold_pause(NOW)
+    assert home.resume(logged=True) == "2026-12-26T08:00:00+00:00"
+    lines = [(line.tool, line.arguments) for line in home.action_log().lines()]
+    assert lines == [("command.resume", {"paused_since": "2026-12-26T08:00:00+00:00"})]
+    assert not home.pause_state().paused()
 
 
 def test_a_pause_written_after_it_was_held_keeps_the_held_time() -> None:
