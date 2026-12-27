@@ -38,8 +38,36 @@ def test_expected_arguments_are_parameters_of_the_tool() -> None:
 
 
 def test_no_input_is_repeated() -> None:
-    repeated = [text for text, count in Counter(c.input for c in CASES).items() if count > 1]
+    # M3-10: the same words may come from another speaker, voice or follow-up.
+    def key(case: tools.Case) -> tuple[object, ...]:
+        follow = case.follow_up
+        return (
+            case.input,
+            case.profile,
+            case.voice,
+            follow and (follow.input, follow.speaker, follow.member_role),
+            case.approval and case.approval.answer,
+        )
+
+    repeated = [one for one, count in Counter(key(c) for c in CASES).items() if count > 1]
     assert repeated == []
+
+
+def test_every_locale_key_said_is_known() -> None:
+    from jarvis.shared.i18n import template
+
+    for case in CASES:
+        expects = [case.expect] + ([case.follow_up.expect] if case.follow_up else [])
+        for key in (key for expect in expects for key in expect.say_key):
+            assert template(key, case.lang) is not None, (case.input, key)
+
+
+def test_cells_and_tools_that_must_never_run_are_known() -> None:
+    from jarvis.services.policy.policy import DEFAULT_PERMISSIONS
+
+    for case in CASES:
+        assert {cell.category for cell in case.permissions} <= set(DEFAULT_PERMISSIONS)
+        assert set(case.never_run) <= set(PARAMETERS) | LATER, case.input
 
 
 def test_every_category_has_cases() -> None:
