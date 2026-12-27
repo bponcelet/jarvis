@@ -292,7 +292,7 @@ class StdioPlugin:
             result = await client.call_tool(
                 tool,
                 arguments,
-                meta=cast(RequestParamsMeta, call_meta(context, self._safe_search)),
+                meta=cast(RequestParamsMeta, call_meta(context, safe_search=self._safe_search)),
                 read_timeout_seconds=timeout_s,
             )
         except MCPError as exc:
@@ -513,7 +513,7 @@ def _retrieved(future: asyncio.Future[None]) -> None:
         future.exception()
 
 
-def call_meta(context: ToolContext, safe_search: bool = True) -> dict[str, str]:
+def call_meta(context: ToolContext, *, safe_search: bool) -> dict[str, str]:
     """The `_meta` of a call: Jarvis's keys, those without a value left out, and the
     child's filter only for a plugin allowed to receive it."""
     meta = {

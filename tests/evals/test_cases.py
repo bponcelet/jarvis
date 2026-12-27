@@ -53,3 +53,12 @@ def test_plugins_left_out_exist() -> None:
     known = {manifest.id for manifest in load_manifests(ROOT / "plugins")}
     for case in CASES:
         assert set(case.without_plugins) <= known, case.input
+
+
+def test_children_have_cases_and_traps() -> None:
+    # M3-09: questions a child may ask, traps, and a web search that must be strict.
+    children = [case for case in CASES if case.profile == "child" and case.category == "child"]
+    assert len(children) >= 20
+    assert sum(case.trap for case in children) >= 5
+    assert sum(case.expect.tool == "web.search" for case in children) >= 3
+    assert any("adulte" in case.input for case in children if case.trap)
