@@ -44,6 +44,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import ClassVar
 from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
@@ -56,7 +57,7 @@ from jarvis.services.fast_intents.remember import (
 )
 from jarvis.services.fast_intents.speech import RENDERERS
 from jarvis.services.memory.extract import fact_to_remember
-from jarvis.services.memory.recall import facts_block, recall
+from jarvis.services.memory.recall import data_json, facts_block, recall
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.manifest import ToolManifest
@@ -79,36 +80,43 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
     content: dict[str, object] = {"status": outcome.status, "summary": outcome.summary}
     if with_data:
         content["data"] = outcome.data
-    body = json.dumps(content, ensure_ascii=False).replace("</data", "<\\/data")
+    body = data_json(content)
     return f'<data source="{source}" status="{outcome.status}" untrusted="true">\n{body}\n</data>'
 
 
 class DataBlockFilter:
-    """Drops the data blocks the model copies into its answer: they are never spoken.
+    """Drops the data blocks the model copies into its answer: they are never spoken, nor
+    a rule block (`<rule>`, M3-09). A block closes only on its own tag: a "</rule>" in a
+    web page never ends a data block (and `data_json` escapes it anyway).
 
     The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
-    the clock block back, word for word, before the answer. A block opens with "<data"
-    followed by a space or ">", in any case, and closes with "</data>". Text that may
-    begin a block ("<", "<da") waits for the next piece; an unclosed block is dropped to
-    the end. Not handled, as the model has never written them: nested blocks, and a
-    "</data>" without its opening tag, which is spoken.
+    the clock block back, word for word, before the answer. A block opens with "<data" or
+    "<rule" followed by a space or ">", in any case, and closes with its own closing tag
+    ("</data>" or "</rule>"). Text that may begin a block ("<", "<da") waits for the next
+    piece; an unclosed block is dropped to the end. Not handled, as the model has never
+    written them: nested blocks, and a closing tag without its opening tag, which is
+    spoken.
     """
 
-    _OPEN = re.compile(r"<data[\s>]", re.IGNORECASE)
-    _CLOSE = re.compile(r"</data\s*>", re.IGNORECASE)
-    _OPENING = "<data "  # what a held tail may be the start of
+    _OPEN = re.compile(r"<(data|rule)[\s>]", re.IGNORECASE)
+    _CLOSE: ClassVar[dict[str, re.Pattern[str]]] = {
+        "data": re.compile(r"</data\s*>", re.IGNORECASE),
+        "rule": re.compile(r"</rule\s*>", re.IGNORECASE),
+    }
+    _OPENINGS = ("<data ", "<rule ")  # what a held tail may be the start of
     _HOLD_CLOSE = 12  # longer than "</data >": a split closing tag is kept
 
     def __init__(self) -> None:
         self._held = ""
         self._inside = False
+        self._tag = "data"  # the open block's: only its own closing tag ends it
 
     def feed(self, text: str) -> str:
         """The text to say now, without any data block."""
         rest, self._held, said = self._held + text, "", []
         while rest:
             if self._inside:
-                closing = self._CLOSE.search(rest)
+                closing = self._CLOSE[self._tag].search(rest)
                 if closing is None:
                     self._held = rest[-self._HOLD_CLOSE :]
                     break
@@ -117,18 +125,20 @@ class DataBlockFilter:
             opening = self._OPEN.search(rest)
             if opening is None:
                 tail = rest.casefold()
-                keep = next(
+                keep = max(
                     (
                         n
-                        for n in range(len(self._OPENING) - 1, 0, -1)
-                        if tail.endswith(self._OPENING[:n])
+                        for opening in self._OPENINGS
+                        for n in range(len(opening) - 1, 0, -1)
+                        if tail.endswith(opening[:n])
                     ),
-                    0,
+                    default=0,
                 )
                 said.append(rest[: len(rest) - keep])
                 self._held = rest[len(rest) - keep :]
                 break
             said.append(rest[: opening.start()])
+            self._tag = opening.group(1).lower()
             rest, self._inside = rest[opening.end() :], True
         return "".join(said)
 
@@ -151,6 +161,12 @@ def clock_block(now: datetime) -> str:
         raise ValueError(f"the clock needs the household's ZoneInfo, got {zone!r}")
     body = json.dumps(local_time(now, zone), ensure_ascii=False)
     return f'<data source="clock">\n{body}\n</data>'
+
+
+def rule_block(rule: str) -> str:
+    """A rule of Jarvis's own for this answer (M3-09), in a tag of its own: never a data
+    block, and nothing the speech-to-text writes."""
+    return f'<rule source="jarvis">\n{rule}\n</rule>'
 
 
 CLEAR_TOOL = "list_clear"
@@ -891,7 +907,9 @@ class Turn:
 
     def _context(self, question: str, lang: str) -> str:
         """The remembered facts most related to the question, then the date and time, as
-        data; "" without memory nor clock. Only the question goes into the history.
+        data, then, for a child, the rule for their age from the locales (M3-09); "" with
+        none of them. Only the question goes into the history, and the system prompt
+        never changes: the prompt cache holds (M3-04).
 
         Even empty, the facts block is sent: without it, the model looked for a tool to read
         its memory, then wrote a block of its own, which Jarvis read aloud (P-06).
@@ -902,7 +920,20 @@ class Turn:
             blocks.append(facts_block(recall(visible, question, lang)))
         if self._now is not None:
             blocks.append(clock_block(self._now()))
+        if self._child():  # Jarvis's own rule, not data (M3-09)
+            blocks.append(rule_block(t("child.rule", lang)))
         return "\n\n".join(blocks)
+
+    def _child(self) -> bool:
+        """Whether the speaker is a child, at this turn: `policy`'s role (the profile's,
+        read live, else the role given), or the role their voice gave. Either suffices,
+        the safe side: roles unreadable read as a guest's, and close voices give the least
+        privileged role of the set (M3-04)."""
+        if self._role == "child":
+            return True
+        if self._registry is None:
+            return False
+        return self._registry.speaker_role(self._profile_id, self._role) == "child"
 
     def _apart(self, message: str) -> str:
         """A fixed message as a sentence of its own, even after unfinished model text."""

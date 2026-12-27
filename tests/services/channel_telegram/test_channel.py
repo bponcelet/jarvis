@@ -9,6 +9,7 @@ import json
 import logging
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -70,8 +71,10 @@ def message(
     }
 
 
-def home_with_code(monkeypatch: pytest.MonkeyPatch, role: str = "parent") -> tuple[Household, str]:
-    home, _ = Household.open("sqlite:///:memory:")
+def home_with_code(
+    monkeypatch: pytest.MonkeyPatch, role: str = "parent", url: str = "sqlite:///:memory:"
+) -> tuple[Household, str]:
+    home, _ = Household.open(url)
     camille = home.add("Camille", role, "fr")
     monkeypatch.setattr(store.secrets, "randbelow", lambda _: 123456)
     home.link_code(camille.id)
@@ -202,10 +205,12 @@ async def test_a_database_that_cannot_link_says_so(monkeypatch: pytest.MonkeyPat
 
 
 async def test_the_channel_runs_beside_jarvis_over_the_real_client(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    home, camille = home_with_code(monkeypatch)
+    # A file, as Jarvis runs: the parents' reading and the link are written from two
+    # threads, which one in-memory connection cannot serve (a flaky OperationalError).
+    home, camille = home_with_code(monkeypatch, url=f"sqlite:///{tmp_path / 'home.db'}")
     token = "42:SECRET"
     sent: list[dict[str, Any]] = []
     served = [False]
