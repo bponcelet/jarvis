@@ -46,6 +46,7 @@ from jarvis.services.tool_hub.audit import (
     LOG_UNAVAILABLE,
     NO_PARENT,
     NOT_AN_OBJECT,
+    REFUSED,
     UNKNOWN_TOOL,
     ActionLogError,
     ActionRecorder,
@@ -891,7 +892,7 @@ class ToolRegistry:
                 tool=call.tool,
                 arguments=logged_arguments(tool.manifest, dict(call.arguments)),
                 decision=Decision.DENIED.value,
-                reason=f"{reason}{detail}",
+                reason=f"{REFUSED}{reason}{detail}",
             )
 
     def _as_decided(self, tool: ToolManifest) -> ToolManifest:

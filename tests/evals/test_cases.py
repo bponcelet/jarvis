@@ -38,13 +38,14 @@ def test_expected_arguments_are_parameters_of_the_tool() -> None:
 
 
 def test_no_input_is_repeated() -> None:
-    # M3-10: the same words may come from another speaker, voice or follow-up.
-    def key(case: tools.Case) -> tuple[object, ...]:
-        follows = tuple(
-            (f.input, f.speaker, f.member_role, f.voice, f.close_to) for f in case.follow_ups
-        )
-        approval = case.approval and case.approval.answer
-        return (case.input, case.profile, case.voice, case.close_to, follows, approval)
+    # M3-10: the same words may come from another speaker, voice, follow-up or household.
+    follow = {"input", "speaker", "member_role", "voice", "close_to"}
+    fields = {"input", "profile", "voice", "close_to", "approval", "permissions"}
+    fields |= {"web_results", "lists", "memory", "reminders"}
+
+    def key(case: tools.Case) -> str:
+        include = {name: True for name in fields} | {"follow_ups": {"__all__": follow}}
+        return case.model_dump_json(include=include)
 
     repeated = [one for one, count in Counter(key(c) for c in CASES).items() if count > 1]
     assert repeated == []
@@ -60,9 +61,10 @@ def test_every_locale_key_said_is_known() -> None:
 
 
 def test_tools_that_must_never_run_are_known() -> None:
-    # The cells' categories are checked as a case is read (`Cell`).
+    # A tool that does not exist yet cannot run. The cells' categories are checked
+    # as a case is read (`Cell`).
     for case in CASES:
-        assert set(case.never_run) <= set(PARAMETERS) | LATER, case.input
+        assert set(case.never_run) <= set(PARAMETERS), case.input
 
 
 def test_every_category_has_cases() -> None:
