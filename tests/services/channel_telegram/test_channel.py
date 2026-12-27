@@ -51,6 +51,9 @@ class FakeBot:
         self.sent.append((chat_id, text))
         return len(self.sent)
 
+    async def answer_callback(self, callback_id: str, text: str | None = None) -> None:
+        self.sent.append((0, f"answer {callback_id}: {text}"))
+
 
 def message(
     update_id: int, account: int, text: str, chat_type: str = "private", date: float | None = None
@@ -376,6 +379,19 @@ async def test_the_backlog_is_read_without_waiting_then_the_bot_long_polls(
     bot = FakeBot([[], []])
     await run(TelegramChannel(bot, home, lang="fr"), bot)
     assert bot.waits[:3] == [False, True, True]
+
+
+async def test_a_failed_first_poll_still_reads_the_backlog_without_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Re-review 3 of PR 101: a failure is no read; what comes next is still the backlog.
+    monkeypatch.setattr(channel_module, "RETRY_S", (0.001,))
+    home, _ = home_with_code(monkeypatch)
+    bot = FakeBot([[message(1, 555, "/link 123456", date=time.time() - 120)]])
+    bot.failures.append(BotError("HTTP 502"))
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert bot.waits[:2] == [False, False]
+    assert bot.sent == [] and home.linked("telegram", "555") is None
 
 
 async def test_a_full_first_batch_leaves_the_next_one_in_the_backlog(

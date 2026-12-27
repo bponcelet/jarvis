@@ -19,6 +19,7 @@ tools:
       rappeler ce soir de…", "rappelle-moi demain de…"): that is a reminder.
     category: memory
     side_effect: reversible   # memory.forget undoes it
+    ask: memory.ask_remember   # a parent's approval, read on their phone (M3-08)
     egress: []
     # Offered only when the request asks to remember: the model stored plain news on its
     # own ("Mon frère arrive demain soir.") 5 times out of 5 despite the prompt (P-06).
@@ -48,6 +49,7 @@ tools:
       ("oublie que…", "efface…"): it is the only way to forget, saying so is not enough.
     category: memory
     side_effect: irreversible # no confirmation for memory: technical spec, section 7
+    ask: memory.ask_forget   # a parent's approval, read on their phone (M3-08)
     egress: []
     # "Oublie que…" about a known fact never reaches the model (fast_intents/forget.py);
     # the model only gets this tool for the other requests to forget.

@@ -26,6 +26,7 @@ tools:
       en: [Remind me tomorrow at 9 to call the garage, Remind me in an hour to take the laundry out]
     category: reminders
     side_effect: reversible
+    ask: reminder.ask_set   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
@@ -78,6 +79,7 @@ tools:
       en: [Cancel the garage reminder]
     category: reminders
     side_effect: reversible
+    ask: reminder.ask_cancel   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object

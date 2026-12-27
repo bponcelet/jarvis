@@ -923,6 +923,21 @@ class ToolRegistry:
                 return t(key, lang, **{name: _cut(str(v)) for name, v in values.items()})
         return t("tool.confirm", lang)
 
+    def approval_action(self, call: ToolCall, lang: str) -> str:
+        """What a parent's phone shows of `call`, waiting for their approval (M3-08): the
+        manifest's sentence (`ask`) filled with the call's arguments, a long one cut with
+        "…", a whole number without its decimal; the general one, naming the tool,
+        without it, when a value it needs is missing or not text nor a number, or when the
+        tool reads its target first (`resolve`: the model's words may not name it)."""
+        found = self._tools.get(call.tool.replace(".", "_"))
+        key = found.manifest.ask if found is not None else None
+        if found is not None and key is not None and found.manifest.resolve is None:
+            needed = placeholders(template(key, lang) or "")
+            values = {name: call.arguments.get(name) for name in needed}
+            if all(_sayable(value) for value in values.values()):
+                return t(key, lang, **{name: _cut(_shown(v)) for name, v in values.items()})
+        return t("approval.action", lang, tool=call.tool)
+
     async def execute(self, call: ToolCall, decision: ActionDecision, *, lang: str) -> ToolOutcome:
         """Run `call` if `decision` allows that very call and `policy` still does. The
         grants it rests on (a yes, an approval: M3-06) are used up as it runs, once."""
@@ -1432,6 +1447,13 @@ def _logged_first(tool: ToolManifest) -> bool:
 def _sayable(value: object) -> bool:
     """Whether an argument can be restated as it is: text, or a number."""
     return isinstance(value, str | int | float) and not isinstance(value, bool)
+
+
+def _shown(value: object) -> str:
+    """An argument as a parent reads it: 10.0 minutes reads "10"."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 def _cut(text: str) -> str:

@@ -665,6 +665,37 @@ def test_an_account_linked_again_moves_to_the_new_profile() -> None:
     assert home.export(alpha.id)["channel_link"] == []
 
 
+def test_the_parents_accounts_are_those_of_active_parents_now() -> None:
+    home = household()
+    alpha = home.add("Alpha", "parent", "fr")
+    beta = home.add("Beta", "parent", "en")
+    gamma = home.add("Gamma", "teen", "fr")
+    for profile, account in ((alpha, "111"), (alpha, "112"), (beta, "222"), (gamma, "333")):
+        home.use_link_code(home.link_code(profile.id, now=AT).code, "telegram", account, now=AT)
+    found = home.parent_accounts("telegram")
+    assert found == [
+        store.LinkedAccount("111", alpha.id, "Alpha", "fr"),
+        store.LinkedAccount("112", alpha.id, "Alpha", "fr"),
+        store.LinkedAccount("222", beta.id, "Beta", "en"),
+    ]
+    assert home.parent_accounts("other") == []
+    home.set_role(beta.id, "teen")  # no longer a parent: no longer asked
+    home.erase(alpha.id, tombstone=True)
+    home.set_role(gamma.id, "parent")
+    assert home.parent_accounts("telegram") == [store.LinkedAccount("333", gamma.id, "Gamma", "fr")]
+    with home.engine.begin() as connection:  # a link left to an erased parent, by hand
+        connection.execute(
+            insert(schema.channel_link).values(
+                id="chl_left",
+                profile_id=alpha.id,
+                channel="telegram",
+                external_id="444",
+                created_at="2026-12-27T09:00:00+00:00",
+            )
+        )
+    assert [account.external_id for account in home.parent_accounts("telegram")] == ["333"]
+
+
 def test_an_erased_profile_s_link_and_code_are_gone_and_its_account_unlinked() -> None:
     home = household()
     camille = home.add("Camille", "parent", "fr")

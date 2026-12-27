@@ -81,6 +81,10 @@ class ToolManifest(_Strict):
     # action, filled with its arguments: "Je vide toute la liste {list} : je confirme ?"
     # (M3-06). Never the model's words; without it, `tool.confirm`.
     confirm: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
+    # The message key of what a parent's phone shows of the call when it waits for their
+    # approval, filled with its arguments: "ajouter « {item} » à la liste {list}" (M3-08).
+    # Never the model's words; without it, `approval.action` names the tool.
+    ask: str | None = Field(default=None, pattern=r"^[a-z_]+(\.[a-z_]+)+$")
     # A hidden tool of the same plugin that only reads, called with the same arguments
     # before the restatement: its data fills the sentence ("courses", the list's own name,
     # not the model's words), and its failure is said instead of asking ("no such list").

@@ -1,6 +1,6 @@
 """The Telegram channel in the Jarvis process (ticket M3-08, ADR 0021): it long-polls
-the household's private bot and, for now, links accounts (`/link <code>`). The parents'
-approvals come in PR 5.
+the household's private bot: it links accounts (`/link <code>`) and hands the parents'
+presses on "Allow" and "Deny" to their approvals (`approvals.TelegramApprover`, PR 5).
 
 What is logged: the error's type, never a payload, a Telegram id, a name or a code. A
 slow or failing Telegram never reaches the voice: the channel is a task of its own and
@@ -19,13 +19,13 @@ from typing import Any, Protocol
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from jarvis.services.channel_telegram.approvals import CHANNEL, TelegramApprover
 from jarvis.services.channel_telegram.bot import BotApi, BotError, Button
 from jarvis.services.household.store import Household, Profile, link_code_words
 from jarvis.shared.i18n import t
 
 log = logging.getLogger(__name__)
 
-CHANNEL = "telegram"  # `channel_link.channel`
 ACCOUNT_WRONG_MAX = 5  # wrong codes from one account before it is ignored
 IGNORED_S = 3600.0  # how long such an account is ignored
 PRIVATE_EVERY_S = 3600.0  # a stranger is told the bot is private, or how to link, this often
@@ -36,7 +36,8 @@ RETRY_S = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)  # after a failed poll, growing
 EMPTY_POLL_S = 1.0
 # In the first batch after the start (the backlog), a message dated this much before
 # the start was sent before it: the last batch before a restart comes back unconfirmed,
-# and is not handled twice. Live messages are never compared with the local clock.
+# and is not handled twice. Once the first read has succeeded, messages are never
+# compared with the local clock.
 START_MARGIN_S = 5.0
 BATCH_MAX = 100  # Telegram's most updates in one answer: a full one, more may wait
 ACCOUNTS_MAX = 1000  # above this many accounts remembered, the expired ones are dropped
@@ -49,6 +50,8 @@ class Bot(Protocol):
         self, chat_id: int, text: str, buttons: list[Button] | None = None
     ) -> int: ...
 
+    async def answer_callback(self, callback_id: str, text: str | None = None) -> None: ...
+
 
 class TelegramChannel:
     """Reads the bot's updates and answers them. `lang`: the household's first language,
@@ -60,9 +63,11 @@ class TelegramChannel:
         household: Household,
         *,
         lang: str,
+        approver: TelegramApprover | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
+        self.approver = approver
         self._bot = bot
         self._household = household
         self._lang = lang
@@ -126,9 +131,25 @@ class TelegramChannel:
                 del self._wrong[account]
 
     async def _handle(self, update: dict[str, Any]) -> None:
-        message = update.get("message")
+        message, pressed = update.get("message"), update.get("callback_query")
         if isinstance(message, dict):
             await self._message(message)
+        elif isinstance(pressed, dict):
+            await self._pressed(pressed)
+
+    async def _pressed(self, pressed: dict[str, Any]) -> None:
+        """A button under an approval's message: never ignored for wrong codes (a parent
+        who mistyped a code still answers); the registry checks who pressed."""
+        callback_id, sender, data = pressed.get("id"), pressed.get("from"), pressed.get("data")
+        if not isinstance(callback_id, str):
+            return
+        if not isinstance(sender, dict) or not isinstance(sender.get("id"), int):
+            return
+        if self.approver is None:
+            await self._bot.answer_callback(callback_id, t("telegram.pressed_gone", self._lang))
+            return
+        account = str(sender["id"])
+        await self.approver.pressed(callback_id, account, data if isinstance(data, str) else "")
 
     async def _message(self, message: dict[str, Any]) -> None:
         chat, sender = message.get("chat"), message.get("from")
@@ -191,6 +212,8 @@ class TelegramChannel:
             await self._bot.send_message(chat_id, t("telegram.link_wrong", self._lang))
             return
         self._wrong.pop(account, None)
+        if self.approver is not None:  # a parent linked now can be asked now
+            await self.approver.refresh()
         found = await asyncio.to_thread(self._household.find, profile_id)
         name = found.name if found is not None and found.name else ""
         await self._bot.send_message(chat_id, t("telegram.linked", self._lang_of(found), name=name))
@@ -203,15 +226,22 @@ class TelegramChannel:
 async def telegram_channel(
     bot: BotApi, household: Household, *, lang: str
 ) -> AsyncIterator[TelegramChannel]:
-    """The channel as a task beside Jarvis, until the block ends; the client is closed."""
-    channel = TelegramChannel(bot, household, lang=lang)
-    task = asyncio.create_task(channel.run(), name="telegram")
+    """The channel as a task beside Jarvis, with the parents' approvals (`approver`, for
+    the registry), until the block ends; the client is closed."""
+    approver = TelegramApprover(bot, household, lang=lang)
+    channel = TelegramChannel(bot, household, lang=lang, approver=approver)
+    tasks = [
+        asyncio.create_task(channel.run(), name="telegram"),
+        # Beside the polling: a long poll never delays reading a role changed meanwhile.
+        asyncio.create_task(approver.watch(), name="telegram-parents"),
+    ]
     try:
         yield channel
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
         try:
-            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
         finally:  # closed even when the shutdown is itself cancelled
             await bot.aclose()
 

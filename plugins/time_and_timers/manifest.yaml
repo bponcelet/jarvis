@@ -35,6 +35,7 @@ tools:
       en: [Set a timer for five minutes, Let me know in an hour]
     category: timers
     side_effect: reversible
+    ask: timer.ask_start   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
@@ -58,6 +59,7 @@ tools:
       en: [Cancel the egg timer, I don't need the timer any more]
     category: timers
     side_effect: reversible
+    ask: timer.ask_cancel   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
@@ -92,6 +94,7 @@ tools:
       en: [Wake me up at 7, Set an alarm for 6:30 tomorrow]
     category: alarms
     side_effect: reversible
+    ask: alarm.ask_set   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
@@ -140,6 +143,7 @@ tools:
       en: [Cancel tomorrow's alarm, Turn off my 7 o'clock alarm]
     category: alarms
     side_effect: reversible
+    ask: alarm.ask_cancel   # a parent's approval, read on their phone (M3-08)
     egress: []
     parameters:
       type: object
