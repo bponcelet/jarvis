@@ -113,10 +113,21 @@ def test_export_holds_the_profile_s_rows_and_erase_removes_them() -> None:
                 created_at="2026-12-11T10:00:00+00:00",
             )
         )
+        connection.execute(  # asked by one of its own lines, without a requester
+            insert(schema.approval).values(
+                id="apr_2",
+                action_log_id="act_1",
+                answered_by=kept.id,
+                status="denied",
+                created_at="2026-12-11T10:00:00+00:00",
+            )
+        )
     exported = home.export(gone.id)
     assert exported["profile"][0]["name"] == "Iota"
     assert exported["voiceprint"][0]["vector"][:2] == [1.0, 1.0]
     assert [row["id"] for row in exported["action_log"]] == ["act_1"]
+    # The one it answered, and the one its own line asked for.
+    assert sorted(row["id"] for row in exported["approval"]) == ["apr_1", "apr_2"]
 
     home.erase(gone.id, tombstone=False)
     assert home.find(gone.id) is None

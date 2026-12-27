@@ -265,6 +265,7 @@ intent.stop: "stop|ok stop|okay stop|enough|that's enough|quiet|be quiet|silence
 # "Stop everything" (M3-07): a whole utterance, never a phrase of intent.stop.
 intent.stop_all: "stop everything|stop it all|stop all|stop all of it"
 # "Resume" (M3-07): a whole utterance, heard as such only while Jarvis is paused.
+# The first phrase is the one `jarvis resume` names: keep it first.
 intent.resume: "resume|you can resume|you may resume|end the pause|lift the pause|end of the pause"
 # Also "stop", but only while something rings: otherwise "turn off the alarm" means cancel
 # it (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).

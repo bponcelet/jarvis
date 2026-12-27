@@ -187,7 +187,7 @@ async def test_reprends_instead_of_the_yes_drops_the_call() -> None:
     # The call waited for its yes: "reprends" is no yes, and a later "oui" runs nothing.
     harness, keeper, cleared = await lapsing(PARENT, PARENT, PARENT, answers=("Reprends.", "Oui."))
     assert cleared == [] and keeper.since is None
-    assert said(harness).endswith(NOT_DONE)
+    assert spoken(harness)[-2:] == [DONE, NOT_DONE]  # lifted, then the late yes
 
 
 async def test_reprends_answering_who_after_a_short_yes_drops_the_call_too() -> None:
@@ -196,4 +196,4 @@ async def test_reprends_answering_who_after_a_short_yes_drops_the_call_too() -> 
         PARENT, SHORT, PARENT, PARENT, answers=("Oui.", "Reprends.", "Oui.")
     )
     assert WHO in said(harness) and cleared == [] and keeper.since is None
-    assert said(harness).endswith(NOT_DONE)
+    assert spoken(harness)[-2:] == [DONE, NOT_DONE]  # lifted, then the late yes

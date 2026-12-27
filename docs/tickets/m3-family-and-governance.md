@@ -417,7 +417,7 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - The spec's section 3 table changes.
 - **The token never reaches a log.**
   - The Bot API puts it in the URL, and `httpx` logs URLs at INFO and puts them in its exceptions.
-  - The `httpx` and `httpcore` loggers are set to WARNING, and the token is removed from any exception before it is logged.
+  - The `httpx` and `httpcore` loggers are set to WARNING, and an error is logged as its type only, never its text, traceback or cause (ADR 0021).
   - Telegram user ids, usernames and update payloads are never logged.
 - **Linking.**
   - A parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes. The person sends `/link <code>` to the bot, and the account goes in `channel_link`.
@@ -430,10 +430,14 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - The first valid answer decides, and the other parents' messages are edited to say who answered. An answer that comes after "stop everything" or after the 10 minutes is refused.
   - An approval is bound to one call, as a confirmation is (M3-06): the tool, a hash of its arguments, and the profile id. It is used once, and `policy` decides again when the call runs.
   - Every step is logged in `approval` and `action_log`.
-  - Grants live in memory and approvals in the database. An approval answered after a restart is refused: its call was marked `interrupted`.
+  - Grants live in memory and approvals in the database. An approval answered after a restart is refused: its row expired at start (ADR 0021).
   - **The result reaches the requester.** It is said from the envelope's status (AGENTS rule 8): on the satellite at once if they spoke in the last 2 minutes, otherwise after their next turn. A denial or a timeout is said the same way.
 - **First user.** No tool needs approval by default yet: the calendar comes with M4, and purchases later. So the trial and M3-10's trap set a category to approval for one role, for example `jarvis permission set child lists approval`.
 - **What leaves the house.** The restated action, the requester's first name and the first name of the parent who answered go through Telegram's servers. The spec accepts this for V1. The family is told, and it is listed with what leaves the house (technical spec, section 12).
+
+**Plan** (Ben's decisions of 2026-12-26: in the Jarvis process, ADR 0021; a read tool in an approval cell is denied; the parent's message reads the resolver's target, and a parent may approve their own request): PR 1, ADR 0021 and the approval records; PR 2, the registry holds a call for a parent's approval (10 minutes, `policy`'s grant, refused after "stop everything" or a restart); PR 3, the result reaches the requester through Talk; PR 4, the Telegram transport over `httpx` and `jarvis telegram link`; PR 5, the approvals on Telegram.
+
+**Progress**: PR 1: ADR 0021 (Telegram in-process, the raw Bot API over `httpx`; `python-telegram-bot` leaves the `server` extra); the action log returns a decision's line id, and writes an approval `pending` beside it, then how it ended (`allowed`, `denied`, `expired`; the first answer decides); at start, the approvals still pending expire, and the console says so.
 
 **Acceptance criteria**
 - [ ] Tests with a fake Bot API (`httpx.MockTransport`) cover:

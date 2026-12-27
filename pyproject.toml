@@ -66,7 +66,6 @@ server = [
     "asyncpg",
     "valkey",
     "wyoming",
-    "python-telegram-bot",
     "structlog",
     "opentelemetry-sdk",
 ]

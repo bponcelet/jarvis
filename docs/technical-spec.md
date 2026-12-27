@@ -90,7 +90,7 @@ The whole server is Python 3.12, asyncio-based, split into services. Two license
 | API and orchestrator | FastAPI + Pydantic | MIT | — | REST and WebSocket |
 | Tools | Model Context Protocol (Python SDK) | MIT | — | Each plugin is an MCP server |
 | Satellite ↔ server link | Wyoming protocol | MIT | Custom WebSocket | Compatible with the Home Assistant ecosystem |
-| Remote channel | python-telegram-bot | LGPL-3.0 | aiogram (MIT) | The server polls Telegram, no open port |
+| Remote channel | The Telegram Bot API over httpx, in the Jarvis process ([ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) | BSD-3-Clause (httpx) | python-telegram-bot (LGPL-3.0), aiogram (MIT) | The server polls Telegram, no open port |
 
 Sources: [Ollama models ranked by memory, November 2026](https://www.morphllm.com/best-ollama-models), [MCP tool-calling tests](https://www.promptquorum.com/power-local-llm/best-local-models-tool-calling-2026), [openWakeWord model license](https://huggingface.co/davidscripka/openwakeword), [Piper and Kokoro compared](https://www.promptquorum.com/fr/power-local-llm/piper-vs-kokoro-tts).
 
@@ -126,7 +126,7 @@ The server is a single Python monorepo, run as several processes. Services talk 
 | `tool-hub` | Starts the MCP plugins (one process each), routes calls, subscribes to their events, tags results as untrusted | Validated tool requests | Tool results with status, plugin events | Internal |
 | `memory` | Fact extraction, retrieval, gradual forgetting, personality | End of conversation, nightly job | Facts and personalised context | Internal |
 | `scheduler` | Routines, event rules, quiet hours, the usefulness filter; timers and alarms ring from their plugin's events ([ADR 0018](adr/0018-plugins-own-their-state.md)) | Clock, plugin events | Proactive triggers, notifications | Internal |
-| `channel-telegram` | Telegram bridge: text, voice notes, approval buttons | Telegram API (outbound polling) | Messages to the orchestrator; replies | No open port |
+| `channel-telegram` | Telegram bridge: text, voice notes, approval buttons; an asyncio task of the Jarvis process until the gateway exists ([ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) | Telegram API (outbound polling) | Messages to the orchestrator; replies; parents' answers to the registry's approvals | No open port |
 
 **Infrastructure services**: `ollama` (LLM, GPU), `postgres` with pgvector, `valkey`, `searxng`, `kiwix`. Transcription and speech synthesis run inside `voice-hub`.
 
@@ -212,6 +212,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 | `voiceprint` | id, profile\_id, vector (float32, never audio), dimension (192 for ECAPA-TDNN), duration, quality (speech over the room's level, in dB), created at (the enrolment date), model (the encoder's ONNX sha256 and front-end version: voiceprints of another model are never compared, [ADR 0020](adr/0020-speaker-embeddings-from-wespeaker.md)) | Voice embeddings, 5 to 10 per person (`jarvis enrol`, M3-03) |
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
 | `channel_link` | id, profile\_id, channel (telegram), external id, created at | Links a Telegram account to a profile |
+| `link_code` | id, profile\_id, code, expires at, wrong codes tried | A pending link (`jarvis telegram link`, 5 minutes; M3-08 PR 4, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) |
 | `account_link` | id, profile\_id or household, provider (Google, Microsoft, Apple), encrypted token, scopes | Connected accounts |
 | `permission` | id, role or profile\_id, tool category, level (allowed, needs approval, denied; a confirmation is not a level: every irreversible action needs one) | Permissions per tool category, not per tool |
 | `conversation` | id, device\_id or channel, start, end | An exchange session |
@@ -223,7 +224,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 | `timer` / `alarm` | id, profile\_id, name, due time or recurrence, device\_id | Timers and alarms, in the timers plugin's own file (ADR 0018) |
 | `routine` | id, scope, trigger (time, event), condition, action, active | Routines and proactive rules |
 | `action_log` | id, timestamp, profile\_id, tool, arguments, decision, status (`decided`, `running`, `done`, `unverified`, `failed`, `interrupted`), summarised result | Log of everything Jarvis did or attempted |
-| `approval` | id, action\_log\_id, requested by (the profile the action is for), answered by (the parent; `erased` once erased), status, created at, answered at | Parental approvals |
+| `approval` | id, action\_log\_id, requested by (the profile the action is for), answered by (the parent; `erased` once erased), status (`pending`, `allowed`, `denied`, `expired`), created at, answered at | Parental approvals; the rows still pending expire at start ([ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) |
 
 **Retention**: conversation turns are kept 30 days, then deleted once memories have been extracted. The action log is kept 1 year (`database.action_log_days`), its older lines removed at start. Each profile can export or erase its data (`jarvis profile export` and `erase`, M3-01): the household tables, the turn log, the trial log, the memory and each plugin's data. A plugin's data is erased through its hidden `erase` tool, irreversible: the command's own yes/no prompt is the confirmation grant, given by the keyboard (M3-06). Each tool erases the person's own records; records without an owner (added before anyone was recognised) are the household's and stay, though everyone's export shows them. The command may run beside Jarvis: a running Jarvis forgets an erased timer, alarm or reminder before it next reads or rings its timers, without saying it, and never writes it back. An alarm, reminder or list item two recognised members asked for is the household's (ADR 0018, amendment of 2026-12-26). An erased profile whose plugin data could not all be erased (a plugin not running, an erasure that failed, the person's records in a plugin without an `erase` tool) stays as a tombstone (its id and an `erased` status, no name) until the command, run again, finishes.
 
@@ -407,9 +408,9 @@ All channels talk to the orchestrator with the same request format; only input a
 ### Telegram
 
 - One private bot per household, created by Ben. The server polls the Telegram API; no port is opened to the internet.
-- **Linking**: the person sends `/link` to the bot; a code appears in the console, a parent confirms, and the Telegram account is linked to the profile.
+- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void. Messages from unlinked accounts get one line saying the bot is private.
 - **Voice notes**: downloaded, transcribed by the same Whisper, handled as a request from the linked profile. Text reply, plus a voice reply if the request was spoken.
-- **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes.
+- **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes. Held in memory, recorded in `approval`: a restart refuses them (ADR 0021).
 - **Notifications**: departure reminders, timers started remotely, messages from the family.
 - **Limitation**: messages go through Telegram's servers. This is accepted for V1 and disclosed to the family; the private mobile app will replace it.
 
@@ -445,7 +446,7 @@ Each requirement has a numeric target and a way to measure it; the evaluation su
 
 - **Audio**: never written to disk, cleared from memory as soon as transcription ends. Nothing is sent before the wake word.
 - **Text**: conversation turns kept 30 days, then deleted.
-- **What leaves the house**: only what each plugin's manifest declares, listed in the console.
+- **What leaves the house**: only what each plugin's manifest declares, listed in the console; and, through Telegram's servers, a parent's approval request (the restated action, the requester's first name) and the first name of the parent who answered (M3-08, ADR 0003, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)). The family is told.
 - **Personal rights**: everyone can view, export and erase their data; parents manage their children's.
 - **Children**: no advertising profiling, no external accounts by default, age-based content filtering.
 
@@ -669,7 +670,7 @@ First concrete task: install uv, Ollama for Windows and Docker Desktop on the la
 - [ ] Commercial product name (each family already chooses its assistant's name, "Jarvis" by default).
 - [ ] Routing provider with traffic: TomTom or Google, depending on terms of use and cost.
 - [ ] Jarvis's voice: which Kokoro voice for each language, or a custom voice later? Which local voice for Dutch?
-- [ ] Is it acceptable in V1 that Telegram messages go through Telegram's servers?
+- [x] Is it acceptable in V1 that Telegram messages go through Telegram's servers? Yes, disclosed to the family (ADR 0003).
 
 Settled: about 30 hours a week of Ben's time; development directly on Windows, with code independent of the OS and the GPU.
 

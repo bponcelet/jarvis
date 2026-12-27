@@ -44,8 +44,9 @@ class ActionRecorder(Protocol):
         arguments: dict[str, Any],
         decision: str,
         reason: str,
-    ) -> None:
-        """A decision of `policy`. `ActionLogError` if the line cannot be written."""
+    ) -> str:
+        """A decision of `policy`: its line id, which an approval refers to (M3-08).
+        `ActionLogError` if the line cannot be written."""
 
     def started(
         self,
