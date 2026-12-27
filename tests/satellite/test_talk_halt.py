@@ -484,9 +484,9 @@ async def test_a_ring_stop_that_raises_is_said_failed_and_logged(tmp_path: Path)
     assert line["answer"].endswith(t("tool.failed", "fr")) and not line["interrupted"]
 
 
-@pytest.mark.parametrize("stopped", [False, True])
+@pytest.mark.parametrize("ending", ["failed", "stopped", "raised"])
 async def test_a_ring_not_stopped_is_told_after_the_next_answer(
-    monkeypatch: pytest.MonkeyPatch, stopped: bool
+    monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
     # Fourth review of PR 3b: a press during the silent wait cuts the halt's turn; the
     # ring that would not stop is never a silent failure (one that stopped is not told).
@@ -500,7 +500,9 @@ async def test_a_ring_not_stopped_is_told_after_the_next_answer(
 
     async def slow_and_failing(*args: Any, **kwargs: Any) -> ToolOutcome:
         await released.wait()
-        if stopped:
+        if ending == "raised":
+            raise RuntimeError("not expected")
+        if ending == "stopped":
             return ToolOutcome(ToolStatus.DONE, "stopped")
         return ToolOutcome(ToolStatus.FAILED, "the plugin is not running")
 
@@ -519,15 +521,42 @@ async def test_a_ring_not_stopped_is_told_after_the_next_answer(
     answers = harness.printed.count("first audio")
     await harness.ask()
     late = t("halt.ring_not_stopped", "fr")
-    if stopped:  # the time said and played to its end: nothing came after it
+    if ending == "stopped":  # the time said and played to its end: nothing came after it
         await until(harness, lambda: harness.printed.count("first audio") > answers)
         await harness.play(50, sleep=0.005)
     else:
         await until(harness, lambda: late in spoken(harness))
     await harness.quit()
-    if stopped:
+    if ending == "stopped":
         assert spoken(harness)[-1].startswith("Il est") and late not in spoken(harness)
     else:
         *_, answer, note = spoken(harness)
         assert answer.startswith("Il est") and note == late  # the time, then this
         assert spoken(harness).count(late) == 1
+
+
+async def test_a_failure_cut_while_it_is_said_is_told_again_once() -> None:
+    harness = Harness(tools=halting(Keeper()))
+    await asyncio.sleep(0)
+    assert harness.registry is not None and harness.registry.on_event is not None
+    await harness.registry.on_event("time_and_timers", event())
+    await harness.play(100, sleep=0.002)
+
+    async def plugin_down(*args: Any, **kwargs: Any) -> ToolOutcome:
+        return ToolOutcome(ToolStatus.FAILED, "the plugin is not running")
+
+    harness.registry.stop = plugin_down  # type: ignore[method-assign]
+    harness.transcriber.text = "Arrête tout."
+    await harness.ask()
+    failed = t("tool.failed", "fr")
+    await until(harness, lambda: failed in spoken(harness))  # being said
+    harness.keys.press()  # cuts it
+    await asyncio.sleep(0)
+    harness.keys.release()
+    await harness.play(10, sleep=0.005)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    late = t("halt.ring_not_stopped", "fr")
+    await until(harness, lambda: late in spoken(harness))
+    await harness.quit()
+    assert spoken(harness).count(late) == 1

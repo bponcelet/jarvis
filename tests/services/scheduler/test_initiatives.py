@@ -4,9 +4,11 @@ a fake rule stands for them; what the family asked for (rings) never passes here
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
-from jarvis.services.scheduler.initiatives import ASKED_FOR, Initiatives
+from jarvis.services.scheduler.initiatives import ASKED_FOR, Initiatives, pause_announcement
 from jarvis.shared.events import Priority, ProactiveCandidate
+from jarvis.shared.i18n import t
 
 
 def candidate(rule: str = "fake.briefing") -> ProactiveCandidate:
@@ -52,3 +54,42 @@ async def test_what_the_family_asked_for_passes_during_the_pause() -> None:
     for rule in sorted(ASKED_FOR):
         assert await initiatives.propose(candidate(rule))
     assert delivered.rules == sorted(ASKED_FOR) and {"timer", "alarm", "reminder"} <= ASKED_FOR
+
+
+# --- What Jarvis says at start while paused (M3-07) -------------------------------------
+
+BRUSSELS = ZoneInfo("Europe/Brussels")
+NOW = datetime(2026, 12, 26, 18, 0, tzinfo=UTC)  # 19:00 in Brussels, a Saturday
+
+
+def test_a_pause_since_today_is_said_with_its_time_in_the_household_s_zone() -> None:
+    said = pause_announcement("2026-12-26T07:30:00+00:00", now=NOW, zone=BRUSSELS, lang="fr")
+    assert said == t("pause.startup", "fr", when="aujourd'hui à 8 h 30")
+
+
+def test_a_pause_of_a_previous_day_names_that_day() -> None:
+    said = pause_announcement("2026-12-24T20:00:00+00:00", now=NOW, zone=BRUSSELS, lang="fr")
+    assert said == t("pause.startup", "fr", when="jeudi à 21 h")
+
+
+def test_a_pause_of_more_than_six_days_counts_them() -> None:
+    said = pause_announcement("2026-12-10T08:00:00+00:00", now=NOW, zone=BRUSSELS, lang="fr")
+    assert said == t("pause.startup_days", "fr", days=16)
+
+
+def test_a_pause_whose_time_is_unknown_is_still_said() -> None:
+    for since in (None, "not a time"):
+        said = pause_announcement(since, now=NOW, zone=BRUSSELS, lang="fr")
+        assert said == t("pause.startup_unknown", "fr")
+
+
+def test_it_is_said_in_english_too() -> None:
+    said = pause_announcement("2026-12-25T21:30:00+00:00", now=NOW, zone=BRUSSELS, lang="en")
+    assert said == t("pause.startup", "en", when="10:30 PM yesterday")
+
+
+def test_a_pause_set_in_the_future_reads_as_unknown() -> None:
+    """A clock set back: the pause holds, but no negative count of days is said."""
+    for since in ("2026-12-26T19:00:00+00:00", "2026-12-28T08:00:00+00:00"):
+        said = pause_announcement(since, now=NOW, zone=BRUSSELS, lang="fr")
+        assert said == t("pause.startup_unknown", "fr")

@@ -143,6 +143,7 @@ class Harness:
         min_confidence: float = 0.0,
         identify: Any = None,
         names: Any = None,
+        pause: Any = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -179,6 +180,7 @@ class Harness:
                 min_confidence=min_confidence,
                 identify=identify,
                 names=names,
+                pause=pause,
             )
         )
         self.played: list[np.ndarray] = []

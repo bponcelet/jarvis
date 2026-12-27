@@ -11,7 +11,7 @@ import asyncio
 import io
 import json
 from collections.abc import AsyncIterator, Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -338,3 +338,28 @@ def test_a_pause_is_told_at_start_until_resumed(tmp_path: Path) -> None:
         "Paused since 2026-12-26 08:30 (Europe/Brussels): Jarvis's own initiatives wait; "
         "a parent lifts it (jarvis resume)" in out.getvalue()
     )
+
+
+async def test_a_pause_kept_across_a_restart_is_said_aloud_at_start(tmp_path: Path) -> None:
+    # M3-07 PR 3c: "stop everything" paused Jarvis; started again, it says so, unasked.
+    config = configuration(tmp_path)
+    with prepared(config) as ready:
+        ready.household.pause(now=datetime.now(UTC) - timedelta(hours=1))
+    keys, microphone, speaker = FakeKeys(), FakeInput(), FakeOutput()
+    synthesizer, out = Synthesizer(), io.StringIO()
+    engines = Engines(transcriber=Transcriber([]), synthesizer=synthesizer, llm=Model())
+    audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
+    with prepared(config, out=out) as ready:
+        task = asyncio.ensure_future(
+            run_jarvis(config, ready, engines, audio, out=out, warm_up=False)
+        )
+        for _ in range(2000):  # the speaker opens once Jarvis is ready
+            if speaker.stream.started:
+                break
+            await asyncio.sleep(0.001)
+        await until(lambda: bool(synthesizer.spoken), speaker)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    opening = t("pause.startup", "fr", when="").split(":")[0].strip()  # "Je suis en pause depuis"
+    (said,) = synthesizer.spoken
+    assert said.startswith(opening) and "jarvis: " + opening in out.getvalue()

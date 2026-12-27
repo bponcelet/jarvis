@@ -51,6 +51,13 @@ halt.not_saved: "I couldn't save the pause: it holds until I restart."
 halt.unavailable: "I can't stop everything right now."
 # After the next answer, when "stop everything" was cut before a ring that would not stop was said.
 halt.ring_not_stopped: "Earlier, I couldn't stop a ring."
+# Said at start while "stop everything" pauses Jarvis (M3-07); {when}: pause.when_*.
+pause.startup: "I've been paused since {when}: I take no initiative until a parent lifts the pause."
+pause.startup_days: "I've been paused for {days} days: I take no initiative until a parent lifts the pause."
+pause.startup_unknown: "I don't know since when I've been paused: I take no initiative until a parent lifts the pause."
+pause.when_today: "{time} today"
+pause.when_yesterday: "{time} yesterday"
+pause.when_weekday: "{day} at {time}"
 tool.needs_approval: "I need a parent's approval before doing that."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."
