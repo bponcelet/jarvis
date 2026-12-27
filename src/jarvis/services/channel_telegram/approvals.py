@@ -132,13 +132,20 @@ class TelegramApprover:
                 kind = type(exc).__name__
                 log.warning("telegram: an approval went to the parents last read (%s)", kind)
                 parents, who = list(self._parents), None
+            # One read per parent, all at once: a parent's phones show one target, and
+            # a slow read never holds up the other parents' messages (PR 5b).
+            firsts = {account.profile_id: account for account in reversed(parents)}
+            actions = await asyncio.gather(
+                *(self._action(request, account) for account in firsts.values())
+            )
+            action_of = dict(zip(firsts, actions, strict=True))
             for account in parents:
                 lang = account.lang
                 text = t(
                     "telegram.approval_ask",
                     lang,
                     who=who or t("telegram.someone", lang),
-                    action=await self._action(request, account),
+                    action=action_of[account.profile_id],
                 )
                 buttons = [
                     Button(t("telegram.allow", lang), ALLOW + approval_id),

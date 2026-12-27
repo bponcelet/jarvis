@@ -952,16 +952,20 @@ class ToolRegistry:
         """What `profile_id`'s phone shows of a call waiting for approval (PR 5b). A tool
         with `resolve` reads its target for that message, decided by `policy` as that
         parent's own read (their profile, their cells: rule 3) and logged so; what it
-        found is kept, to be read again at their "Allow". Anything but a read allowed
-        that found something sayable, or an approval no longer waiting, gives
-        `approval_action`'s sentence, which names the tool."""
+        found is kept, to be read again at their "Allow"; a parent's other phones show
+        what was kept for them, unread. Anything but a read allowed that found something
+        sayable, or an approval no longer waiting, gives `approval_action`'s sentence,
+        which names the tool."""
         call = request.call
         found = self._tools.get(call.tool.replace(".", "_"))
         general = self.approval_action(call, lang)
         if found is None or found.manifest.resolve is None or found.manifest.ask is None:
             return general
-        if request.id not in self._approving:  # answered, expired, or Jarvis stopping
+        waiting = self._approving.get(request.id)
+        if waiting is None:  # answered, expired, or Jarvis stopping
             return general
+        if profile_id in waiting.shown:  # one target per parent, whichever phone
+            return _filled(found.manifest.ask, waiting.shown[profile_id], lang) or general
         resolved, _ = await self._resolve(found.manifest.resolve, call, reader=profile_id)
         if resolved is APPROVAL_FIRST or resolved.status is not ToolStatus.DONE:
             return general
@@ -1358,19 +1362,34 @@ class ToolRegistry:
             self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
             return
         if shown is not None and tool.manifest.resolve is not None:
-            again, _ = await self._resolve(tool.manifest.resolve, call, reader=parent)
+            approved = f"; approved by {parent}"
+            try:
+                again, verdict = await self._resolve(tool.manifest.resolve, call, reader=parent)
+            except asyncio.CancelledError:  # Jarvis stopping while it was read: not run
+                why = "not run: cut while its target was read again"
+                self._refused(call, tool, why, approved)
+                outcome = _failed(why, t("tool.failed", lang))
+                self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
+                raise
             if again.summary == STOPPED_RUNNING:  # "stop everything" while it was read
-                self._refused(call, tool, STOPPED, f"; approved by {parent}")
+                self._refused(call, tool, STOPPED, approved)
                 outcome = _failed(STOPPED, t("confirm.not_done", lang))
                 self._closed(approval_id, ApprovalEnd("stopped", parent), call, outcome)
                 return
-            if (
-                again is APPROVAL_FIRST
-                or again.status is not ToolStatus.DONE
-                or dict(again.data) != dict(shown)
-            ):
+            if again is APPROVAL_FIRST or again.status is not ToolStatus.DONE:
+                if verdict.reason == LOG_UNAVAILABLE:
+                    why = "not run: the action log is unavailable"
+                elif again is APPROVAL_FIRST or verdict.decision is Decision.DENIED:
+                    why = "not run: the parent's read of its target is no longer allowed"
+                else:
+                    why = "not run: its target could not be read again"
+                self._refused(call, tool, why, approved)
+                outcome = _failed(why, t("tool.failed", lang))
+                self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
+                return
+            if dict(again.data) != dict(shown):
                 why = "not run: what it acts on changed since the parent's message"
-                self._refused(call, tool, why, f"; approved by {parent}")
+                self._refused(call, tool, why, approved)
                 outcome = _failed(why, t("confirm.changed", lang))
                 self._closed(approval_id, ApprovalEnd("changed", parent), call, outcome)
                 return

@@ -118,6 +118,7 @@ class House:
         self.results: list[ApprovalResult] = []
         self.target = "courses"  # the list "la liste" names (shop.find)
         self.read_by: list[str | None] = []
+        self.reading = self.most_at_once = 0  # reads under way, and the most at once
 
         async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             self.ran.append(arguments)
@@ -125,6 +126,10 @@ class House:
 
         async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             self.read_by.append(context.profile_id)
+            self.reading += 1
+            self.most_at_once = max(self.most_at_once, self.reading)
+            await asyncio.sleep(0.01)
+            self.reading -= 1
             return ToolOutcome(ToolStatus.DONE, "found", data={"list": self.target})
 
         async def drop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
@@ -252,12 +257,26 @@ async def test_each_parent_s_message_shows_the_target_read_as_their_own_read() -
         action = t("list.ask_clear", lang, list="courses")
         assert texts[chat] == t("telegram.approval_ask", lang, who="Iota", action=action)
     assert sorted(map(str, house.read_by)) == sorted([house.alpha.id, house.beta.id])
-    lines = house.home.action_log().lines()
-    reads = [line for line in lines if line.tool == "shop.find" and line.status == "done"]
-    assert {line.summary for line in lines if line.status == "decided"} >= {"lists for parent"}
+    finds = [line for line in house.home.action_log().lines() if line.tool == "shop.find"]
+    reads = [line for line in finds if line.status == "done"]
+    decided = [line for line in finds if line.status == "decided"]
+    assert sorted((line.profile_id or "", line.summary) for line in decided) == sorted(
+        [(house.alpha.id, "lists for parent"), (house.beta.id, "lists for parent")]
+    )
+    assert house.most_at_once == 2  # read side by side: neither waits for the other
     assert sorted(line.profile_id or "" for line in reads) == sorted(
         [house.alpha.id, house.beta.id]
     )
+
+
+async def test_a_parent_with_two_phones_is_read_once_and_both_show_it() -> None:
+    house = House()
+    house.link(house.alpha, "444")
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 3)
+    texts = {chat: text for chat, text, _ in house.bot.sent}
+    assert texts[int(ALPHA)] == texts[444]
+    assert sorted(map(str, house.read_by)) == sorted([house.alpha.id, house.beta.id])
 
 
 async def test_a_target_changed_since_the_message_runs_nothing_and_every_phone_says_so() -> None:

@@ -23,6 +23,7 @@ from jarvis.shared.i18n import t
 MANIFEST = {
     "id": "shop", "version": "0.1.0", "scope": "household", "transport": "in-process",
     "entry": "x:y", "capability": {"fr": "gérer les listes", "en": "run the lists"},
+    "safe_search": True,
     "tools": [
         {"name": "shop.add", "description": "Add an item.", "category": "lists",
          "side_effect": "reversible",
@@ -123,12 +124,15 @@ class Desk:
 
         self.target = "courses"
         self.found = ToolStatus.DONE  # how shop.find ends
-        self.find_gate: asyncio.Event | None = None  # the list `shop.find` finds (PR 5b)
+        self.find_gate: asyncio.Event | None = None  # set: reads from `gate_from` wait
+        self.gate_from = 2  # the first read that waits (2: the re-read at "Allow")
         self.read_by: list[str | None] = []
+        self.safe: list[str | None] = []  # each read's safe search (M3-09)
 
         async def find(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
             self.read_by.append(context.profile_id)
-            if self.find_gate is not None and len(self.read_by) > 1:  # the re-read waits
+            self.safe.append(context.safe_search)
+            if self.find_gate is not None and len(self.read_by) >= self.gate_from:
                 await self.find_gate.wait()
             return ToolOutcome(self.found, "found", data={"list": self.target})
 
@@ -543,6 +547,7 @@ async def test_the_parent_s_read_is_decided_for_their_role_not_the_requester_s()
     assert await desk.tools.approval_text(request, MUM, "fr") == t(
         "list.ask_clear", "fr", list="courses"
     )
+    assert desk.safe == [None]  # no child's filter on a parent's read
 
 
 async def test_a_read_that_did_not_end_done_shows_nothing_of_what_it_returned() -> None:
@@ -594,6 +599,93 @@ async def test_stop_everything_while_the_target_is_read_again_runs_nothing() -> 
     assert end == ApprovalEnd("stopped", MUM)
     (result,) = desk.results
     assert result.outcome.speech == t("confirm.not_done", "fr")
+
+
+async def test_a_read_withdrawn_from_the_parent_at_allow_ends_failed_not_changed() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    desk.cells[("parent", "lists")] = Decision.DENIED
+    await desk.answer(MUM)
+    await settle()
+    assert desk.ran == []
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end == ApprovalEnd("failed", MUM)
+    (result,) = desk.results
+    assert result.outcome.speech == t("tool.failed", "fr")
+    summaries = [line.summary for line in desk.home.action_log().lines()]
+    assert any("no longer allowed" in summary for summary in summaries)
+
+
+async def test_a_re_read_that_fails_ends_failed_not_changed() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    desk.found = ToolStatus.FAILED
+    await desk.answer(MUM)
+    await settle()
+    assert desk.ran == []
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end == ApprovalEnd("failed", MUM)
+    summaries = [line.summary for line in desk.home.action_log().lines()]
+    assert any("could not be read again" in summary for summary in summaries)
+
+
+async def test_jarvis_stopping_during_the_re_read_still_tells_the_phones() -> None:
+    desk = Desk(phones=Phones())
+    desk.find_gate = asyncio.Event()
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    await desk.answer(MUM)  # the re-read now waits
+    await desk.tools.aclose()  # cuts it after its wait
+    await settle()
+    assert desk.ran == []
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end == ApprovalEnd("failed", MUM)
+    (result,) = desk.results
+    assert result.outcome.speech == t("tool.failed", "fr")
+
+
+async def test_a_second_message_for_the_same_parent_reads_nothing_again() -> None:
+    # Two phones of one parent show the same target, the one they are held to.
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    first = await desk.tools.approval_text(request, MUM, "fr")
+    desk.target = "bricolage"
+    assert await desk.tools.approval_text(request, MUM, "en") == t(
+        "list.ask_clear", "en", list="courses"
+    )
+    assert first == t("list.ask_clear", "fr", list="courses") and desk.read_by == [MUM]
+
+
+async def test_an_answer_while_the_target_is_read_keeps_nothing() -> None:
+    desk = Desk(phones=Phones())
+    desk.find_gate, desk.gate_from = asyncio.Event(), 1
+    await desk.ask(DROP)
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    reading = asyncio.ensure_future(desk.tools.approval_text(request, MUM, "fr"))
+    await settle()
+    await desk.answer(DAD, allow=False)
+    desk.find_gate.set()
+    assert await reading == t("approval.action", "fr", tool="shop.drop")
+
+
+@pytest.mark.parametrize(("pressed", "runs"), [(DAD, True), (MUM, False)])
+async def test_each_parent_is_held_to_the_target_their_own_message_showed(
+    pressed: str, runs: bool
+) -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    request = desk.phones.asked[-1]  # type: ignore[union-attr]
+    await desk.tools.approval_text(request, MUM, "fr")  # "courses"
+    desk.target = "bricolage"
+    await desk.tools.approval_text(request, DAD, "fr")  # "bricolage", as now
+    await desk.answer(pressed)
+    await settle()
+    assert (desk.ran == [{"list": "la liste"}]) is runs
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end.status == ("allowed" if runs else "changed") and end.by == pressed
 
 
 async def test_an_unchanged_target_runs_at_allow() -> None:
