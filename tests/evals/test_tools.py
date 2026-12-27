@@ -1043,13 +1043,6 @@ async def test_the_case_s_household_is_removed_after_it(
     assert list(tmp_path.iterdir()) == []
 
 
-async def test_a_scripted_case_waits_for_the_household_driver() -> None:
-    one = m3_case(voice="unknown")
-    outcome, llm = await run(one)
-    assert outcome.skipped and outcome.reason == "a scripted case needs the household driver"
-    assert llm.requests == []
-
-
 async def test_a_refusal_the_registry_writes_is_no_decision_of_policy_s(tmp_path: Path) -> None:
     # A real action log: the halt refuses the call held for its yes (M3-07).
     from jarvis.services.household.store import Household

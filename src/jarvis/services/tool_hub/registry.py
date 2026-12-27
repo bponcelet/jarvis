@@ -209,6 +209,7 @@ class ToolRegistry:
         in_process: bool | Collection[str] = False,
         action_log: ActionRecorder | None = None,
         pause: PauseKeeper | None = None,
+        approval_s: float = APPROVAL_S,
     ) -> ToolRegistry:
         """The plugins of `directory`, except the ids in `without`.
 
@@ -255,6 +256,7 @@ class ToolRegistry:
             host=host,
             action_log=action_log,
             pause=pause,
+            approval_s=approval_s,
         )
         sinks.append(registry)
         registry._owns_host = owned
