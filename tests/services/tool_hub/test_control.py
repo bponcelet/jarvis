@@ -343,3 +343,41 @@ async def test_a_call_one_halt_reported_is_not_reported_by_the_next() -> None:
     second = await home.stop_everything(cut_since=second_words)
     assert first is not None and first.data["interrupted"] == 1
     assert second is not None and second.data["interrupted"] == 0
+
+
+async def test_a_ring_stop_under_way_is_not_cut_by_a_halt() -> None:
+    # Fourth review of M3-07 PR 3b: an earlier "arrête tout"'s ring stop, slow to answer,
+    # is itself a stop: a second halt neither cuts it nor reports it unknown.
+    ring_stop_tool = {
+        "name": "pantry.ring_stop", "description": "Stop rings.", "category": "lists",
+        "side_effect": "reversible", "hidden": True,
+        "parameters": {"type": "object", "properties": {"ring_ids": {"type": "array"}},
+                       "required": ["ring_ids"]},
+    }  # fmt: skip
+    manifest = dict(MANIFEST, stop="pantry.ring_stop", events=True, tools=[ring_stop_tool])
+    started, released, cut = asyncio.Event(), asyncio.Event(), []
+
+    async def ring_stop(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+        started.set()
+        try:
+            await released.wait()
+        except asyncio.CancelledError:
+            cut.append(True)
+            raise
+        return ToolOutcome(ToolStatus.DONE, "stopped")
+
+    tools = ToolRegistry(
+        Policy(),
+        [(PluginManifest.model_validate(manifest), {"pantry.ring_stop": ring_stop})],
+        pause=Keeper(),
+    )
+    stopping = asyncio.ensure_future(
+        tools.stop("pantry", {"r1"}, conversation_id="c", profile_id=None, lang="fr", role=None)
+    )
+    await started.wait()
+    outcome = await tools.stop_everything(conversation_id="c", lang="fr")
+    assert outcome is not None and outcome.speech == said("halt.done", "halt.paused")
+    assert cut == []
+    released.set()
+    stopped = await stopping
+    assert stopped is not None and stopped.status is ToolStatus.DONE

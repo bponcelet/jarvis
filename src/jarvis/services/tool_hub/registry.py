@@ -366,6 +366,12 @@ class ToolRegistry:
         )
         return outcome
 
+    @property
+    def can_stop_everything(self) -> bool:
+        """Jarvis's own "stop everything" is built in (the household's pause was given)."""
+        found = self._tools.get(HALT.replace(".", "_"))
+        return found is not None and found.plugin is CONTROL
+
     async def stop_everything(
         self,
         *,
@@ -383,8 +389,7 @@ class ToolRegistry:
 
         Shielded: a barge-in while it halts (a second "Jarvis") cancels the caller, not
         the halt, whose pause is still written."""
-        found = self._tools.get(HALT.replace(".", "_"))
-        if found is None or found.plugin is not CONTROL:
+        if not self.can_stop_everything:
             return None
         request = ToolCallRequest(
             id=f"halt_{uuid.uuid4().hex[:12]}",
@@ -717,11 +722,14 @@ class ToolRegistry:
             denied.append(held.call.tool)
         self._awaiting.clear()
         caller = asyncio.current_task()
+        # A plugin's ring stop is itself a stop (an earlier "arrête tout"'s, M3-07): spared.
+        stops = set(self.stop_tools().values())
         running = []
         for call, task in list(self._running.values()):
             # A handler already returned is done, not cut: it is not cancelled any more.
             # Another halt's (or its own) is spared; one another halt cuts is its to tell.
-            if call.tool in CONTROL_TOOLS or task is caller or task in self._halting:
+            spared = call.tool in CONTROL_TOOLS or call.tool in stops
+            if spared or task is caller or task in self._halting:
                 continue
             if task.cancel():
                 self._halting.add(task)

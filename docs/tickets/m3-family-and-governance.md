@@ -390,7 +390,7 @@ _From M3-06's review: pending confirmations and approvals become denied by revok
 - **Lifting the pause:** a parent says "Jarvis, reprends". The voice must be identified as a parent's. A short "reprends" goes through "qui me parle ?" (M3-04), and is refused unless the answer is a parent's voice. `jarvis resume` on the keyboard also works.
 - **The pause is kept in the `household` row,** so it survives a restart, and Jarvis says so at start-up ("je suis en pause depuis…").
 
-**Progress**: PR 1 keeps the pause in the `household` row (migration 0004), told in the console at start, lifted by `jarvis resume` (logged as the keyboard), and gates Jarvis's own initiatives (`scheduler.initiatives`, tested with a fake rule; timers, alarms and reminders pass). PR 2 (`Policy.halt`, `ToolRegistry.halt`): `policy` revokes every grant and refuses one for a call made before the halt; the calls waiting for their yes are logged denied; a running call, run in its own task, is cancelled, logged `interrupted` and answered `unverified` (`tool.interrupted`), while the turn goes on, unless the turn itself was cancelled. PR 2 also ends a turn on a halt, a call cut or not (`tool.stopped_rest`). PR 3a (Ben's decision: built into the registry, ADR 0018 amended): the hidden `control.halt` tool (`transport: builtin`), decided and logged like any call, never refused; it holds the pause in memory, halts, then writes the pause with a bounded wait (a failed write is said); a call the barge-in cut since the words began is said unknown. PR 3b: "arrête tout" by voice, the start-up sentence and the latency cases. PR 4: "reprends" by voice.
+**Progress**: PR 1 keeps the pause in the `household` row (migration 0004), told in the console at start, lifted by `jarvis resume` (logged as the keyboard), and gates Jarvis's own initiatives (`scheduler.initiatives`, tested with a fake rule; timers, alarms and reminders pass). PR 2 (`Policy.halt`, `ToolRegistry.halt`): `policy` revokes every grant and refuses one for a call made before the halt; the calls waiting for their yes are logged denied; a running call, run in its own task, is cancelled, logged `interrupted` and answered `unverified` (`tool.interrupted`), while the turn goes on, unless the turn itself was cancelled. PR 2 also ends a turn on a halt, a call cut or not (`tool.stopped_rest`). PR 3a (Ben's decision: built into the registry, ADR 0018 amended): the hidden `control.halt` tool (`transport: builtin`), decided and logged like any call, never refused; it holds the pause in memory, halts, then writes the pause with a bounded wait (a failed write is said); a call the barge-in cut since the words began is said unknown. PR 3b: "arrête tout" by voice (`intent.stop_all`, a whole utterance; obeyed when unsure and before the speaker is known; a yes awaited is dropped; no follow-up window) and its latency cases, each request with a household of its own. PR 3c: the start-up sentence. PR 4: "reprends" by voice.
 
 **Acceptance criteria**
 - [ ] Tests cover:
@@ -398,7 +398,7 @@ _From M3-06's review: pending confirmations and approvals become denied by revok
   - an alarm still ringing during the pause;
   - the restart;
   - a resume refused to a child, to a guest, and to a short "reprends" whose "qui me parle ?" answer is not a parent's voice.
-- [ ] The latency suite's `fast` kind includes "arrête tout".
+- [x] The latency suite's `fast` kind includes "arrête tout". (PR 3b: "Jarvis, arrête tout." and "On arrête tout.", group `halt`.)
 
 ## M3-08 — Approvals on a parent's phone (Telegram)
 
