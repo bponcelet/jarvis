@@ -44,6 +44,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import ClassVar
 from zoneinfo import ZoneInfo
 
 from jarvis.services.fast_intents.forget import FORGET_TOOL, forget_request
@@ -56,7 +57,7 @@ from jarvis.services.fast_intents.remember import (
 )
 from jarvis.services.fast_intents.speech import RENDERERS
 from jarvis.services.memory.extract import fact_to_remember
-from jarvis.services.memory.recall import facts_block, recall
+from jarvis.services.memory.recall import data_json, facts_block, recall
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.tool_hub.manifest import ToolManifest
@@ -79,13 +80,14 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
     content: dict[str, object] = {"status": outcome.status, "summary": outcome.summary}
     if with_data:
         content["data"] = outcome.data
-    body = json.dumps(content, ensure_ascii=False).replace("</data", "<\\/data")
+    body = data_json(content)
     return f'<data source="{source}" status="{outcome.status}" untrusted="true">\n{body}\n</data>'
 
 
 class DataBlockFilter:
     """Drops the data blocks the model copies into its answer: they are never spoken, nor
-    a rule block (`<rule>`, M3-09).
+    a rule block (`<rule>`, M3-09). A block closes only on its own tag: a "</rule>" in a
+    web page never ends a data block (and `data_json` escapes it anyway).
 
     The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
     the clock block back, word for word, before the answer. A block opens with "<data"
@@ -95,21 +97,25 @@ class DataBlockFilter:
     "</data>" without its opening tag, which is spoken.
     """
 
-    _OPEN = re.compile(r"<(?:data|rule)[\s>]", re.IGNORECASE)
-    _CLOSE = re.compile(r"</(?:data|rule)\s*>", re.IGNORECASE)
+    _OPEN = re.compile(r"<(data|rule)[\s>]", re.IGNORECASE)
+    _CLOSE: ClassVar[dict[str, re.Pattern[str]]] = {
+        "data": re.compile(r"</data\s*>", re.IGNORECASE),
+        "rule": re.compile(r"</rule\s*>", re.IGNORECASE),
+    }
     _OPENINGS = ("<data ", "<rule ")  # what a held tail may be the start of
     _HOLD_CLOSE = 12  # longer than "</data >": a split closing tag is kept
 
     def __init__(self) -> None:
         self._held = ""
         self._inside = False
+        self._tag = "data"  # the open block's: only its own closing tag ends it
 
     def feed(self, text: str) -> str:
         """The text to say now, without any data block."""
         rest, self._held, said = self._held + text, "", []
         while rest:
             if self._inside:
-                closing = self._CLOSE.search(rest)
+                closing = self._CLOSE[self._tag].search(rest)
                 if closing is None:
                     self._held = rest[-self._HOLD_CLOSE :]
                     break
@@ -131,6 +137,7 @@ class DataBlockFilter:
                 self._held = rest[len(rest) - keep :]
                 break
             said.append(rest[: opening.start()])
+            self._tag = opening.group(1).lower()
             rest, self._inside = rest[opening.end() :], True
         return "".join(said)
 

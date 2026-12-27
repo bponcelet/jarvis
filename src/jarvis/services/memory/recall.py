@@ -78,10 +78,19 @@ def is_sensitive(text: str) -> bool:
     return _SENSITIVE.search(text) is not None
 
 
+def data_json(content: object) -> str:
+    """`content` as JSON for a data block: its text can neither close the block nor pass
+    for one of Jarvis's rules (`<rule>`, M3-09); it decodes to the same text."""
+    body = json.dumps(content, ensure_ascii=False).replace("</data", "<\\/data")
+    return _RULE_TAG.sub(lambda tag: "\\u003c" + tag.group(0)[1:], body)
+
+
+_RULE_TAG = re.compile(r"</?rule", re.IGNORECASE)
+
+
 def facts_block(facts: Sequence[Fact]) -> str:
     """Facts as data for the model, never as instructions; their text cannot close it."""
-    body = json.dumps({"facts": [fact.text for fact in facts]}, ensure_ascii=False)
-    body = body.replace("</data", "<\\/data")
+    body = data_json({"facts": [fact.text for fact in facts]})
     return f'<data source="memory" untrusted="true">\n{body}\n</data>'
 
 
