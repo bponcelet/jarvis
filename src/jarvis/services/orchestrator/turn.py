@@ -90,11 +90,12 @@ class DataBlockFilter:
     web page never ends a data block (and `data_json` escapes it anyway).
 
     The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
-    the clock block back, word for word, before the answer. A block opens with "<data"
-    followed by a space or ">", in any case, and closes with "</data>". Text that may
-    begin a block ("<", "<da") waits for the next piece; an unclosed block is dropped to
-    the end. Not handled, as the model has never written them: nested blocks, and a
-    "</data>" without its opening tag, which is spoken.
+    the clock block back, word for word, before the answer. A block opens with "<data" or
+    "<rule" followed by a space or ">", in any case, and closes with its own closing tag
+    ("</data>" or "</rule>"). Text that may begin a block ("<", "<da") waits for the next
+    piece; an unclosed block is dropped to the end. Not handled, as the model has never
+    written them: nested blocks, and a closing tag without its opening tag, which is
+    spoken.
     """
 
     _OPEN = re.compile(r"<(data|rule)[\s>]", re.IGNORECASE)
