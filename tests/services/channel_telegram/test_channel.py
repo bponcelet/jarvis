@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+import time
 from typing import Any
 
 import httpx
@@ -48,10 +50,13 @@ class FakeBot:
         return len(self.sent)
 
 
-def message(update_id: int, account: int, text: str, chat_type: str = "private") -> dict[str, Any]:
+def message(
+    update_id: int, account: int, text: str, chat_type: str = "private", date: float | None = None
+) -> dict[str, Any]:
     return {
         "update_id": update_id,
         "message": {
+            "date": int(time.time() if date is None else date),
             "message_id": update_id,
             "from": {"id": account, "first_name": "X"},
             "chat": {"id": account, "type": chat_type},
@@ -95,9 +100,9 @@ async def test_an_unlinked_account_hears_that_the_bot_is_private_and_nothing_els
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     home, _ = home_with_code(monkeypatch)
-    bot = FakeBot([[message(1, 777, "Bonjour"), message(2, 777, "/start")]])
+    bot = FakeBot([[message(1, 777, "Bonjour"), message(2, 777, "/start"), message(3, 778, "?")]])
     await run(TelegramChannel(bot, home, lang="fr"), bot)
-    assert bot.sent == [(777, PRIVATE), (777, PRIVATE)]
+    assert bot.sent == [(777, PRIVATE), (778, PRIVATE)]  # once per account: never a flood
 
 
 async def test_a_linked_member_hears_what_the_bot_does_for_now(
@@ -260,3 +265,89 @@ async def test_a_link_clears_the_account_s_wrong_codes(monkeypatch: pytest.Monke
     bot.batches = [[message(6, 555, "/link 000000"), message(7, 555, "/link 654321")]]
     await run(channel, bot)  # one wrong code after the link: not the fifth
     assert home.linked("telegram", "555") == beta.id
+
+
+async def test_the_offset_follows_telegram_even_when_its_ids_start_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of PR 101: after a quiet week, Telegram may pick a lower update id.
+    home, _ = home_with_code(monkeypatch)
+    bot = FakeBot([[message(100, 777, "a")], [message(5, 778, "b")]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert bot.offsets[:3] == [0, 101, 6]
+
+
+async def test_a_batch_without_ids_does_not_make_the_loop_spin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, _ = home_with_code(monkeypatch)
+    nameless = [{"message": {"text": "x"}}]
+    bot = FakeBot([nameless, nameless, nameless])
+    task = asyncio.create_task(TelegramChannel(bot, home, lang="fr").run())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert len(bot.offsets) == 1
+
+
+async def test_any_polling_error_is_retried_and_logged_by_type(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(channel_module, "RETRY_S", (0.001,))
+    home, camille = home_with_code(monkeypatch)
+    bot = FakeBot([[message(1, 555, "/link 123456")]])
+    bot.failures = [RuntimeError("client closed")]
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert home.linked("telegram", "555") == camille
+    assert "telegram: polling failed (RuntimeError)" in caplog.text
+
+
+async def test_the_database_is_never_read_on_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, _ = home_with_code(monkeypatch)
+    loop_thread = threading.current_thread()
+    on_loop: list[str] = []
+    for name in ("find", "linked", "use_link_code"):
+        real = getattr(home, name)
+
+        def watched(*args: Any, _real: Any = real, _name: str = name, **kwargs: Any) -> Any:
+            if threading.current_thread() is loop_thread:
+                on_loop.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(home, name, watched)
+    bot = FakeBot([[message(1, 555, "/link 123456"), message(2, 555, "Bonjour")]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert bot.sent[-1] == (555, NOT_YET) and on_loop == []
+
+
+async def test_a_command_on_two_lines_is_still_a_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    home, camille = home_with_code(monkeypatch)
+    bot = FakeBot([[message(1, 555, "/link\n123456")]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert home.linked("telegram", "555") == camille
+
+
+async def test_old_wrong_codes_are_forgotten_after_an_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    home, camille = home_with_code(monkeypatch)
+    now = [1000.0]
+    channel = TelegramChannel(FakeBot(), home, lang="fr", clock=lambda: now[0])
+    bot = FakeBot([[message(n, 666, "/link 000000") for n in range(1, 5)]])
+    channel._bot = bot
+    await run(channel, bot)
+    now[0] += 3601
+    bot.batches = [[message(5, 666, "/link 000000"), message(6, 666, "/link 123456")]]
+    await run(channel, bot)  # the fifth is the first of a new hour: not ignored
+    assert home.linked("telegram", "666") == camille
+
+
+async def test_a_message_from_before_the_start_is_not_handled_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of PR 101: the last batch before a restart comes back, unconfirmed.
+    home, _ = home_with_code(monkeypatch)
+    old = message(1, 555, "/link 123456", date=time.time() - 120)
+    bot = FakeBot([[old]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert bot.sent == [] and home.linked("telegram", "555") is None

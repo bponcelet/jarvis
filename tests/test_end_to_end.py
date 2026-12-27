@@ -490,7 +490,17 @@ async def test_jarvis_reads_the_household_s_bot_while_it_runs(
     camille = home.add("Camille", "parent", "fr")
     home.link_code(camille.id)
     home.close()
-    _, printed = await session(config, ["Quelle heure est-il ?"], Model())
+
+    class Waiting(Model):  # answers once the bot has replied: the order is certain
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> AsyncIterator[LLMDelta]:
+            for _ in range(500):
+                if "sendMessage" in served:
+                    break
+                await asyncio.sleep(0.01)
+            async for delta in super().stream_chat(*args, **kwargs):
+                yield delta
+
+    _, printed = await session(config, ["Quelle heure est-il ?"], Waiting())
     home, _ = Household.open(config.database.url.get_secret_value())
     try:
         assert home.linked("telegram", "555") == camille.id

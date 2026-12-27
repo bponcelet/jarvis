@@ -438,3 +438,10 @@ def test_the_telegram_token_comes_from_the_environment_and_is_never_shown(
     assert cfg.telegram.token is not None
     assert cfg.telegram.token.get_secret_value() == "42:SECRET"
     assert "SECRET" not in repr(cfg) and cfg.telegram.poll_timeout_s == 30
+
+
+def test_an_empty_telegram_token_is_no_token(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__TELEGRAM__TOKEN", "")
+    assert load_config(_write(isolated, MINIMAL)).telegram.token is None

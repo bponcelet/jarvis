@@ -208,7 +208,7 @@ def _telegram(
     if token is None:
         return contextlib.nullcontext(None)
     bot = BotApi(token.get_secret_value(), poll_timeout_s=config.telegram.poll_timeout_s)
-    print("Telegram: reading the household's bot (linking accounts)", file=out)
+    print("Telegram: reading the household's bot (linking accounts)", file=out, flush=True)
     return telegram_channel(bot, household, lang=config.languages[0])
 
 

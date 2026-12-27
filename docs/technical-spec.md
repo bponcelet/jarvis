@@ -446,7 +446,7 @@ Each requirement has a numeric target and a way to measure it; the evaluation su
 
 - **Audio**: never written to disk, cleared from memory as soon as transcription ends. Nothing is sent before the wake word.
 - **Text**: conversation turns kept 30 days, then deleted.
-- **What leaves the house**: only what each plugin's manifest declares, listed in the console; and, through Telegram's servers, a parent's approval request (the restated action, the requester's first name) and the first name of the parent who answered (M3-08, ADR 0003, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)). The family is told.
+- **What leaves the house**: only what each plugin's manifest declares, listed in the console; and, through Telegram's servers, a parent's approval request (the restated action, the requester's first name) and the first name of the parent who answered, and the linking confirmation (the profile's first name) (M3-08, ADR 0003, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)). The family is told.
 - **Personal rights**: everyone can view, export and erase their data; parents manage their children's.
 - **Children**: no advertising profiling, no external accounts by default, age-based content filtering.
 
