@@ -98,3 +98,29 @@ def test_a_damaged_score_shown_reads_n_a_last() -> None:
         lambda k, **kw: said.append((k, kw)),
     )
     assert said == [("speaker_session.closest", {"scores": "Alpha 0.59, prf_a n/a"})]
+
+
+def test_the_exit_share_counts_every_member_request_and_reports_short_ones_apart(
+    tmp_path: Path,
+) -> None:
+    # M3-10: a member taken for a guest or someone else is wrong; a request too short to
+    # identify ("qui me parle ?" first) is wrong too, reported apart; close is not correct.
+    short_guest = LiveTurn(None, 0.5, {"prf_p": 0.10, "prf_c": 0.10})  # a guest's, not counted
+    run = speakers_live.summarise([*turns(), short_guest], ROLES, model="m", settings=SETTINGS)
+    assert (run.short, run.member_short) == (2, 1) and speakers_live.exit_share(run) == (1, 5)
+    text = speakers_live.report(run, {"prf_p": "Camille", "prf_c": "Alpha"})
+    assert "correct 20.0% of 5 members' requests" in text
+    assert "missed 1, someone else 1, close 1, too short 1" in text
+    saved = speakers_live.save(run, tmp_path / "speakers-live.md").read_text("utf-8")
+    assert "| 2 | 4 | 2 | 2 | 1 | 0.65 | 0.10 | 20.0% | 25.0% |" in saved
+
+
+def test_a_results_file_of_the_old_format_gets_a_table_of_its_own(tmp_path: Path) -> None:
+    path = tmp_path / "speakers-live.md"
+    old = "# The family session (M3-04)\n\n| Date (UTC) | Model | Members |\n| --- | --- | --- |\n"
+    path.write_text(old + "| 2026-12-20T20:00 | m | 4 |\n", encoding="utf-8")
+    run = speakers_live.summarise(turns(), ROLES, model="m", settings=SETTINGS)
+    lines = speakers_live.save(run, path).read_text("utf-8").splitlines()
+    assert lines[4] == "| 2026-12-20T20:00 | m | 4 |"  # kept as it was
+    assert sum(line.startswith("| Date (UTC) |") for line in lines) == 2
+    assert "| Correct |" in lines[-3] and lines[-1].endswith("| 0.90 |")

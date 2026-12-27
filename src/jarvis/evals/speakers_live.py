@@ -39,6 +39,13 @@ SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80)
 UNIDENTIFIED = (Outcome.UNKNOWN, Outcome.UNAVAILABLE)  # a guest, as in production
 CLOSEST = 3  # profiles shown after each request, nearest first
 GUEST_NAMES = frozenset({"guest", "invité", "invite"})  # a voice that is not enrolled
+LIVE_HEADER = (
+    "| Date (UTC) | Model | Members | Member turns | Guest turns | Short | Members short "
+    "| Threshold | Margin | Correct | Recognised | Close | Missed | Wrong | Guests taken "
+    "| Highest other |\n"
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
+    "| --- | --- |\n"
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +89,7 @@ class LiveRun:
     min_turn_speech_s: float
     members: int
     short: int  # turns under min_turn_speech_s: guests', not counted below
+    member_short: int  # members' among them: wrong for the exit share (M3-10)
     at_threshold: Point
     sweep: list[Point]
     highest_other: float | None  # the highest score a turn gave a profile not its speaker's
@@ -137,6 +145,10 @@ def summarise(
         min_turn_speech_s=settings.min_turn_speech_s,
         members=len(speakers),
         short=len(turns) - len(long),
+        member_short=sum(
+            turn.speaker is not None and turn.speech_s < settings.min_turn_speech_s
+            for turn in turns
+        ),
         at_threshold=point(long, roles, settings.threshold, settings.margin),
         sweep=[point(long, roles, threshold, settings.margin) for threshold in SWEEP],
         highest_other=max(others, default=None),
@@ -245,6 +257,14 @@ def _rank(value: float) -> float:
     return value if math.isfinite(value) else -math.inf
 
 
+def exit_share(run: LiveRun) -> tuple[int, int]:
+    """M3-10's measure: members recognised as themselves, out of every member's request.
+    Taken for a guest or someone else is wrong; close (a role, no profile) is not correct;
+    a request too short to identify ("qui me parle ?" first) is wrong, reported apart."""
+    at = run.at_threshold
+    return at.recognised, at.member_turns + run.member_short
+
+
 def report(run: LiveRun, names: Mapping[str, str]) -> str:
     """The session's results, for the operator (names come from the household)."""
     at = run.at_threshold
@@ -257,6 +277,9 @@ def report(run: LiveRun, names: Mapping[str, str]) -> str:
         f"missed {_pct(at.missed, at.member_turns)}, "
         f"wrong {_pct(at.wrong, at.member_turns)}; "
         f"guests taken for a member {_pct(at.guests_taken, at.guest_turns)}",
+        f"correct {_pct(*exit_share(run))} of {exit_share(run)[1]} members' requests "
+        f"(M3-10: over 95%); not correct: missed {at.missed}, someone else {at.wrong}, "
+        f"close {at.close}, too short {run.member_short} (reported apart)",
     ]
     for speaker, found in run.per_member.items():
         own = [
@@ -296,21 +319,23 @@ def save(run: LiveRun, path: Path = LIVE_RESULTS) -> Path:
             "# The family session (M3-04)\n\n"
             "`jarvis eval speakers --live`: each member says the requests of "
             "`locales/<lang>/speaker_session.yaml`, identified as a turn is. Only scores are "
-            "kept. Rates over the turns long enough to identify. *Highest other*: the "
-            "highest score a voice gave someone else's profile.\n\n"
-            "| Date (UTC) | Model | Members | Member turns | Guest turns | Short "
-            "| Threshold | Margin | Recognised | Close | Missed | Wrong | Guests taken "
-            "| Highest other |\n"
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- "
-            "| --- |\n",
+            "kept. Rates over the turns long enough to identify, but *Correct* (M3-10): "
+            "members recognised as themselves out of every member's request, a too short "
+            "one counted wrong (*Members short*). *Highest other*: the highest score a "
+            "voice gave someone else's profile.\n\n" + LIVE_HEADER,
             encoding="utf-8",
         )
+    elif LIVE_HEADER not in path.read_text("utf-8"):  # a table of an earlier format
+        with path.open("a", encoding="utf-8") as file:
+            file.write("\n" + LIVE_HEADER)
     now = datetime.now(UTC)
     at = run.at_threshold
     with path.open("a", encoding="utf-8") as file:
         file.write(
             f"| {now:%Y-%m-%dT%H:%M} | {run.model} | {run.members} | {at.member_turns} "
-            f"| {at.guest_turns} | {run.short} | {run.threshold:.2f} | {run.margin:.2f} "
+            f"| {at.guest_turns} | {run.short} | {run.member_short} "
+            f"| {run.threshold:.2f} | {run.margin:.2f} "
+            f"| {_pct(*exit_share(run))} "
             f"| {_pct(at.recognised, at.member_turns)} "
             f"| {_pct(at.close, at.member_turns)} "
             f"| {_pct(at.missed, at.member_turns)} "

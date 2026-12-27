@@ -114,5 +114,6 @@ One line per condition goes to `results/speaker-identification.md`.
 - **What is measured**, at `speaker_id.threshold` and over 0.40 to 0.80:
   - members recognised, close, missed (a guest) or taken for another;
   - guests taken for a member;
-  - the highest score a voice gave someone else's profile.
-- **Where it goes.** Requests under `speaker_id.min_turn_speech_s` are not counted. One line of counts and rates, with no name and no id, goes to `results/speakers-live.md`. The scores, with profile ids, go to `results/speakers-live-<date>.json` (not committed). One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).
+  - the highest score a voice gave someone else's profile;
+  - M3-10's share of correct requests: members recognised as themselves out of every member's request. Taken for a guest or someone else is wrong, close (a role, no profile) is not correct, and a request too short to identify ("qui me parle ?" first) is wrong, reported apart. The target is over 95%.
+- **Where it goes.** Apart from that share, requests under `speaker_id.min_turn_speech_s` are not counted. One line of counts and rates, with no name and no id, goes to `results/speakers-live.md`. The scores, with profile ids, go to `results/speakers-live-<date>.json` (not committed). One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).
