@@ -140,6 +140,10 @@ def blocked_world(blocked: str) -> tuple[SearXNG, Any]:
     [
         ("https://FR.Blocked.Example:8443/page", False),  # case and port
         ("https://blocked.example./", False),  # a final dot
+        ("https://blocked.example\uff0e/x", False),  # a final full-width dot
+        ("https://blocked.example\u3002/x", False),  # a final ideographic dot
+        ("blocked.example/x", False),  # no scheme, so no host: dropped
+        ("", False),  # no URL
         ("https://x@blocked.example/", False),  # userinfo before the blocked host
         ("https://\uff42locked.example/", False),  # a full-width letter, as a browser maps it
         ("http://[oops/x", False),  # a host that cannot be read: dropped, the safe side
@@ -153,6 +157,13 @@ async def test_a_blocked_host_is_read_as_a_browser_reads_it(url: str, kept: bool
     strict = await search({"query": "x"}, STRICT)
     assert strict.status is ToolStatus.DONE
     assert len(strict.data["results"]) == (1 if kept else 0)
+
+
+async def test_a_result_without_a_url_is_kept_for_an_adult() -> None:
+    plain = await search_over([{"title": "Un", "content": "a"}])({"query": "x"}, CONTEXT)
+    assert plain.data["results"][0]["site"] == ""
+    strict = await search_over([{"title": "Un", "content": "a"}])({"query": "x"}, STRICT)
+    assert strict.data["results"] == []
 
 
 async def test_a_malformed_url_never_fails_a_search() -> None:

@@ -131,12 +131,12 @@ The data-rights lines above said that `erase(profile_id)` covers the person's ow
 
 A child's web search must filter what it shows (F10), and a plugin should learn as little as possible about who is asking.
 
-- **Who gets the key.** A plugin's manifest asks for it with `safe_search: true`. Today only web search does, as it shows external content. Then a call made for a child carries `jarvis/safe_search: "strict"` in `_meta`. Any other call, and every call to a plugin that does not ask, carries no such key.
+- **Who gets the key.** A plugin's manifest asks for it with `safe_search: true`. Today only web search does, as it shows external content. Then a call made for a child carries `jarvis/safe_search: "strict"` in `_meta`. Any other call, and every call to a plugin that does not ask, carries no such key. Like speech and events, it is for the repository's plugins only: a plugin from elsewhere that asks is logged and gets no key.
 - **What counts as a child.** "A child" is the role `policy` reads for the profile, or the role the voice gave. Either one is enough, which is the safe side when they disagree.
 - **What the key reveals.** It never carries the role, the name or the age. But a plugin that asks for it also receives `jarvis/profile_id`, so it can tell which profiles' calls are filtered. Plugins that do not ask cannot.
 - **What web search does with it.**
   - It sends `safesearch=2` to SearXNG.
-  - It drops the results whose host is a site in `tools.web_search_blocked`, or a subdomain of one. The host is read as a browser reads it, and a host that cannot be read is dropped.
+  - It drops the results whose host is a site in `tools.web_search_blocked`, or a subdomain of one. The host is read as a browser reads it, and a result without a host, or whose host cannot be read, is dropped.
   - A call without the key leaves SearXNG's own setting.
 - **The blocklist.**
   - It is a short backstop, not a protection on its own.

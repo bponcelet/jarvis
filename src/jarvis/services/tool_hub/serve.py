@@ -7,7 +7,7 @@ This runs in the plugin's own process. A repository plugin's module ends with
 - **Tools.** The server lists the manifest's tools and runs the plugin's handlers. Each
   answer is the normalised envelope, as structured content.
 - **Per call.** `_meta` gives the person, the language, the device, the conversation and,
-  for a child's call, strict safe search (`jarvis/...` keys).
+  for a child's call to a plugin whose manifest asks, strict safe search (`jarvis/...`).
 - **Configuration.** The plugin's settings arrive in `JARVIS_PLUGIN_CONFIG`: only the keys
   its manifest names. No `.env` file or `JARVIS__` variable is read here.
 - **Events.** They are published on the `jarvis://events` resource. Jarvis listens to it

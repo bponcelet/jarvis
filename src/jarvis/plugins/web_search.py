@@ -79,11 +79,13 @@ def _blocked(item: dict[str, Any], blocked: tuple[str, ...]) -> bool:
 
 
 def _host(item: dict[str, Any]) -> str | None:
-    """The result's host as a domain is written (full-width letters and a final dot
-    mapped as a browser does), or None when it cannot be read."""
+    """The result's host as a domain is written (full-width letters and dots, and a final
+    dot, mapped as a browser does), or None when there is none or it cannot be read."""
     try:
         host = urlsplit(str(item.get("url", ""))).hostname or ""
-        return host.rstrip(".").encode("idna").decode("ascii").lower()
+        # Encoded first: IDNA reads the ideographic and full-width dots as dots, a final
+        # one included.
+        return host.encode("idna").decode("ascii").rstrip(".").lower() or None
     except (ValueError, UnicodeError):
         return None
 

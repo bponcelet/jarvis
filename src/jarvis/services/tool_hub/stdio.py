@@ -7,11 +7,11 @@
 schema. A tool the server lists but the manifest does not declare is refused.
 
 **Per call.** `_meta` carries `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id`,
-`jarvis/conversation_id` and, for a child's call only, `jarvis/safe_search` (M3-09), and
-nothing more. The answer must be the normalised envelope;
-anything else is `failed`. `speech` is kept only from the repository's plugins (a
-`python -m jarvis.plugins.` command); from any other plugin, the result goes to the
-model as data.
+`jarvis/conversation_id` and, for a child's call to a repository plugin whose manifest
+asks for it, `jarvis/safe_search` (M3-09), and nothing more. The answer must be the
+normalised envelope; anything else is `failed`. `speech` is kept only from the
+repository's plugins (a `python -m jarvis.plugins.` command); from any other plugin, the
+result goes to the model as data.
 
 **Process.**
 - A plugin starts with Jarvis's interpreter (`python` in `command`).
@@ -155,6 +155,13 @@ class StdioPlugin:
             raise ValueError(f"plugin {manifest.id} has no command")
         self.manifest = manifest
         self.trusted = trusted(manifest)
+        # Which profiles are a child's is told to the repository's plugins only (M3-09),
+        # as speech and events are heard from them only.
+        self._safe_search = manifest.safe_search and self.trusted
+        if manifest.safe_search and not self.trusted:
+            log.warning(
+                "plugin %s asks for safe_search: ignored, not a repository plugin", manifest.id
+            )
         self.on_event = on_event
         self._config = config
         self._data_only = data_only
@@ -285,7 +292,7 @@ class StdioPlugin:
             result = await client.call_tool(
                 tool,
                 arguments,
-                meta=cast(RequestParamsMeta, call_meta(context)),
+                meta=cast(RequestParamsMeta, call_meta(context, self._safe_search)),
                 read_timeout_seconds=timeout_s,
             )
         except MCPError as exc:
@@ -506,15 +513,16 @@ def _retrieved(future: asyncio.Future[None]) -> None:
         future.exception()
 
 
-def call_meta(context: ToolContext) -> dict[str, str]:
-    """The `_meta` of a call: Jarvis's keys, those without a value left out."""
+def call_meta(context: ToolContext, safe_search: bool = True) -> dict[str, str]:
+    """The `_meta` of a call: Jarvis's keys, those without a value left out, and the
+    child's filter only for a plugin allowed to receive it."""
     meta = {
         "jarvis/profile_id": context.profile_id,
         "jarvis/lang": context.lang,
         "jarvis/device_id": context.device_id,
         "jarvis/conversation_id": context.conversation_id,
         # A child's call to a plugin whose manifest asks for it only (M3-09).
-        "jarvis/safe_search": context.safe_search,
+        "jarvis/safe_search": context.safe_search if safe_search else None,
     }
     return {key: value for key, value in meta.items() if value is not None}
 
