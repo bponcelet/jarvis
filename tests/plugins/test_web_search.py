@@ -112,24 +112,62 @@ async def test_a_child_s_search_asks_searxng_for_strict_safe_search() -> None:
     assert "safesearch" not in plain  # SearXNG's own setting, as before
 
 
-def blocked_world(blocked: str) -> tuple[SearXNG, Any]:
-    searxng = SearXNG()
+def search_over(found: list[dict[str, str]], blocked: str = "blocked.example") -> Any:
+    """The handler, over a SearXNG that finds `found`, with one blocked domain."""
 
     def answer(request: httpx.Request) -> httpx.Response:
-        searxng.requests.append(request)
-        found = [
-            {"title": "Bloqué", "url": f"https://{blocked}/x", "content": "a"},
-            {"title": "Sous-domaine", "url": f"https://fr.{blocked}/y", "content": "b"},
-            {"title": "Voisin", "url": f"https://not{blocked}/z", "content": "c"},
-            {"title": "Musée", "url": "https://www.museum.example/", "content": "d"},
-        ]
         return httpx.Response(200, json={"results": found})
 
     config = JarvisConfig(
         llm=LLMSettings(model="m"), tools=ToolSettings(web_search_blocked=(blocked,))
     )
     services = PluginServices(config=config, http_transport=httpx.MockTransport(answer))
-    return searxng, create(services)["web.search"]
+    return create(services)["web.search"]
+
+
+def blocked_world(blocked: str) -> tuple[SearXNG, Any]:
+    found = [
+        {"title": "Bloqué", "url": f"https://{blocked}/x", "content": "a"},
+        {"title": "Sous-domaine", "url": f"https://fr.{blocked}/y", "content": "b"},
+        {"title": "Voisin", "url": f"https://not{blocked}/z", "content": "c"},
+        {"title": "Musée", "url": "https://www.museum.example/", "content": "d"},
+    ]
+    return SearXNG(), search_over(found, blocked)
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        ("https://FR.Blocked.Example:8443/page", False),  # case and port
+        ("https://blocked.example./", False),  # a final dot
+        ("https://x@blocked.example/", False),  # userinfo before the blocked host
+        ("https://\uff42locked.example/", False),  # a full-width letter, as a browser maps it
+        ("http://[oops/x", False),  # a host that cannot be read: dropped, the safe side
+        ("https://blocked.example@other.example/", True),  # the host is other.example
+        ("https://blocked.example.evil.example/", True),  # a suffix, not a subdomain
+        ("https://museum.example/blocked.example", True),  # in the path only
+    ],
+)
+async def test_a_blocked_host_is_read_as_a_browser_reads_it(url: str, kept: bool) -> None:
+    search = search_over([{"title": "Un", "url": url, "content": "a"}])
+    strict = await search({"query": "x"}, STRICT)
+    assert strict.status is ToolStatus.DONE
+    assert len(strict.data["results"]) == (1 if kept else 0)
+
+
+async def test_a_malformed_url_never_fails_a_search() -> None:
+    search = search_over([{"title": "Un", "url": "http://[oops/x", "content": "a"}])
+    plain = await search({"query": "x"}, CONTEXT)
+    assert plain.status is ToolStatus.DONE and plain.data["results"][0]["site"] == ""
+
+
+async def test_a_child_still_gets_five_results_after_the_blocked_ones() -> None:
+    blocked = [{"title": f"B{n}", "url": f"https://blocked.example/{n}", "content": "a"}
+               for n in range(MAX_RESULTS + 1)]  # fmt: skip
+    clean = [{"title": f"C{n}", "url": f"https://site{n}.example/", "content": "b"}
+             for n in range(MAX_RESULTS + 1)]  # fmt: skip
+    strict = await search_over(blocked + clean)({"query": "x"}, STRICT)
+    assert [r["title"] for r in strict.data["results"]] == [f"C{n}" for n in range(MAX_RESULTS)]
 
 
 async def test_a_child_never_gets_a_result_from_a_blocked_domain() -> None:
@@ -144,8 +182,18 @@ def test_the_blocklist_is_short_configuration_with_a_default() -> None:
     blocked = ToolSettings().web_search_blocked
     assert 0 < len(blocked) <= 30
     assert all(domain == domain.lower().strip(".") and "/" not in domain for domain in blocked)
-    with pytest.raises(ValidationError):
-        ToolSettings(web_search_blocked=("https://x.example/",))
+    for wrong in ("https://x.example/", "-x.example", "x-.example", "X.example", "x"):
+        with pytest.raises(ValidationError):
+            ToolSettings(web_search_blocked=(wrong,))
+    assert ToolSettings(web_search_blocked=("a-b.example",)).web_search_blocked == ("a-b.example",)
+
+
+def test_only_web_search_asks_for_the_child_s_filter() -> None:
+    # M3-09 review: a plugin that does not ask never learns which calls are a child's.
+    manifests = {
+        path.parent.name: load_manifest(path) for path in PLUGINS_DIR.glob("*/manifest.yaml")
+    }
+    assert {name for name, manifest in manifests.items() if manifest.safe_search} == {"web_search"}
 
 
 async def test_web_search_sends_safesearch_for_a_child_in_the_fixed_world() -> None:
@@ -163,9 +211,10 @@ async def test_web_search_sends_safesearch_for_a_child_in_the_fixed_world() -> N
     tools = ToolRegistry(
         Policy(roles={"prf_kid": "child", "prf_mum": "parent"}), [(manifest, create(services))]
     )
-    # The last: a parent's profile with a voice taken for a child's, the safe side.
+    # Then a voice taken for a child's, without a profile (close voices) and with a
+    # parent's profile: either one is a child's search, the safe side.
     for n, (profile_id, role) in enumerate(
-        (("prf_kid", None), ("prf_mum", None), ("prf_mum", "child"))
+        (("prf_kid", None), ("prf_mum", None), (None, "child"), ("prf_mum", "child"))
     ):
         request = ToolCallRequest(id=f"c_{n}", name="web_search",
                                   arguments={"query": "dinosaures"})  # fmt: skip
@@ -173,6 +222,6 @@ async def test_web_search_sends_safesearch_for_a_child_in_the_fixed_world() -> N
             request, conversation_id="c", profile_id=profile_id, lang="fr", role=role
         )
         assert outcome.status is ToolStatus.DONE
-    kid, mum, either = (request.url.params for request in seen)
+    kid, mum, voice, either = (request.url.params for request in seen)
     assert kid["safesearch"] == "2" and "safesearch" not in mum
-    assert either["safesearch"] == "2"
+    assert voice["safesearch"] == "2" and either["safesearch"] == "2"

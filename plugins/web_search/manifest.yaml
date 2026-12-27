@@ -6,6 +6,7 @@ command: [python, -m, jarvis.plugins.web_search]
 entry: jarvis.plugins.web_search:create   # the same handlers, for tests
 secrets: []
 config: [tools.searxng_url, tools.web_search_blocked]
+safe_search: true  # a child's searches are filtered (M3-09)
 capability:                 # what Jarvis is told it can do, per language (M1-15)
   fr: chercher sur le web
   en: search the web

@@ -2,9 +2,9 @@
 
 Only the query leaves the house, through SearXNG (an AGPL service run separately,
 unmodified). A child's search asks for strict safe search and drops the results of a
-short list of sites (`tools.web_search_blocked`, M3-09). Results are external content:
-the turn passes them to the model inside an untrusted `<data>` block, never as
-instructions (AGENTS rule 5). This plugin gets no
+short list of sites (`tools.web_search_blocked`, M3-09), a backstop to SearXNG's own
+filter. Results are external content: the turn passes them to the model inside an
+untrusted `<data>` block, never as instructions (AGENTS rule 5). This plugin gets no
 memory and no accounts. Without SearXNG, Jarvis says search is off.
 """
 
@@ -70,13 +70,29 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
 
 
 def _blocked(item: dict[str, Any], blocked: tuple[str, ...]) -> bool:
-    """Whether a result comes from a blocked site, or one of its subdomains."""
-    host = (urlsplit(str(item.get("url", ""))).hostname or "").lower().rstrip(".")
+    """Whether a result comes from a blocked site, or one of its subdomains. A host that
+    cannot be read is blocked: the safe side for a child."""
+    host = _host(item)
+    if host is None:
+        return True
     return any(host == domain or host.endswith(f".{domain}") for domain in blocked)
 
 
+def _host(item: dict[str, Any]) -> str | None:
+    """The result's host as a domain is written (full-width letters and a final dot
+    mapped as a browser does), or None when it cannot be read."""
+    try:
+        host = urlsplit(str(item.get("url", ""))).hostname or ""
+        return host.rstrip(".").encode("idna").decode("ascii").lower()
+    except (ValueError, UnicodeError):
+        return None
+
+
 def _result(item: dict[str, Any]) -> dict[str, str]:
-    site = urlsplit(str(item.get("url", ""))).hostname or ""
+    try:
+        site = urlsplit(str(item.get("url", ""))).hostname or ""
+    except ValueError:  # a malformed URL from an engine: the result without its site
+        site = ""
     return {
         "title": str(item.get("title", ""))[:200],
         "site": site.removeprefix("www."),

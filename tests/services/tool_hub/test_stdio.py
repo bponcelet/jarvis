@@ -28,11 +28,12 @@ from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import Policy
 from jarvis.services.scheduler.timers import Timer, TimerStore
 from jarvis.services.tool_hub.manifest import PLUGINS_DIR, load_manifest, load_manifests
-from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
+from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.services.tool_hub.serve import CONFIG_ENV, DATA_ONLY_ENV, plugin_config
 from jarvis.services.tool_hub.stdio import (
     PluginHost,
+    call_meta,
     error_outcome,
     is_repository_plugin,
     outcome_from,
@@ -65,7 +66,11 @@ def tool(name: str, extra: str = "") -> str:
 
 
 def manifest_text(
-    server: Path, *names: str, events: bool = False, command: str | None = None
+    server: Path,
+    *names: str,
+    events: bool = False,
+    command: str | None = None,
+    safe_search: bool = False,
 ) -> str:
     tools = "".join(tool(name, "\n    timeout_s: 0.5" if name == "sleep" else "") for name in names)
     return f"""
@@ -76,6 +81,7 @@ transport: stdio
 command: {command or f"[python, {json.dumps(str(PROBE))}, {json.dumps(str(server))}]"}
 config: [household.timezone]
 events: {"true" if events else "false"}
+safe_search: {"true" if safe_search else "false"}
 capability: {{fr: sonder, en: probe}}
 tools:{tools}
 """
@@ -176,10 +182,16 @@ async def test_a_call_carries_the_person_the_language_and_the_conversation(
         await close(tools)
 
 
-async def test_a_child_s_call_asks_for_strict_safe_search_and_names_no_role(
-    plugins: Path, tmp_path: Path
+@pytest.mark.parametrize("asks", [True, False])
+async def test_a_child_s_call_asks_for_strict_safe_search_only_where_the_manifest_asks(
+    plugins: Path, tmp_path: Path, asks: bool
 ) -> None:
-    # M3-09: `jarvis/safe_search: strict`, never the role or the name.
+    # M3-09: `jarvis/safe_search: strict` for a plugin whose manifest asks for it; any
+    # other plugin never learns which calls are a child's (review of PR 2).
+    server = tmp_path / "server.yaml"
+    (plugins / "probe" / "manifest.yaml").write_text(
+        manifest_text(server, *DECLARED, events=True, safe_search=asks), encoding="utf-8"
+    )
     host = host_for(tmp_path)
     services = PluginServices(config=config(tmp_path))
     tools = ToolRegistry.load(
@@ -190,10 +202,23 @@ async def test_a_child_s_call_asks_for_strict_safe_search_and_names_no_role(
         _, outcome = await tools.run(
             request, conversation_id="c_1", profile_id="p_kid", lang="fr", role=None
         )
-        assert outcome.data["safe_search"] == "strict"
-        assert "child" not in json.dumps(outcome.data)
+        assert outcome.data["safe_search"] == ("strict" if asks else None)
     finally:
         await close(tools)
+
+
+def test_a_call_s_meta_holds_jarvis_s_keys_and_never_the_role() -> None:
+    child = ToolContext("c1", "c_1", "p_kid", "fr", safe_search="strict")
+    assert call_meta(child) == {
+        "jarvis/profile_id": "p_kid",
+        "jarvis/lang": "fr",
+        "jarvis/conversation_id": "c_1",
+        "jarvis/safe_search": "strict",
+    }
+    assert set(call_meta(ToolContext("c1", "c_1", None, "en"))) == {
+        "jarvis/lang",
+        "jarvis/conversation_id",
+    }
 
 
 async def test_speech_from_another_plugin_is_ignored(plugins: Path, tmp_path: Path) -> None:

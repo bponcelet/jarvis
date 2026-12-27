@@ -281,18 +281,11 @@ class StdioPlugin:
         client, stop = self._client, self._stop  # this process's, not a later one's
         if client is None:
             return _failed("the plugin is not running")
-        meta = {
-            "jarvis/profile_id": context.profile_id,
-            "jarvis/lang": context.lang,
-            "jarvis/device_id": context.device_id,
-            "jarvis/conversation_id": context.conversation_id,
-            "jarvis/safe_search": context.safe_search,  # a child's call only (M3-09)
-        }
         try:
             result = await client.call_tool(
                 tool,
                 arguments,
-                meta=cast(RequestParamsMeta, {k: v for k, v in meta.items() if v is not None}),
+                meta=cast(RequestParamsMeta, call_meta(context)),
                 read_timeout_seconds=timeout_s,
             )
         except MCPError as exc:
@@ -511,6 +504,19 @@ def _stderr_file(path: Path) -> Iterator[TextIO]:
 def _retrieved(future: asyncio.Future[None]) -> None:
     if not future.cancelled():
         future.exception()
+
+
+def call_meta(context: ToolContext) -> dict[str, str]:
+    """The `_meta` of a call: Jarvis's keys, those without a value left out."""
+    meta = {
+        "jarvis/profile_id": context.profile_id,
+        "jarvis/lang": context.lang,
+        "jarvis/device_id": context.device_id,
+        "jarvis/conversation_id": context.conversation_id,
+        # A child's call to a plugin whose manifest asks for it only (M3-09).
+        "jarvis/safe_search": context.safe_search,
+    }
+    return {key: value for key, value in meta.items() if value is not None}
 
 
 def _failed(summary: str) -> ToolOutcome:
