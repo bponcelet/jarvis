@@ -69,6 +69,7 @@ approval.asked: "J'ai demandé l'accord d'un parent : je vous dirai sa réponse.
 approval.nobody: "Il faut l'accord d'un parent, et aucun parent ne peut recevoir ma demande pour l'instant : je n'ai rien fait."
 # A read tool in an approval cell: a parent's approval is never asked for information.
 approval.no_reads: "Il faudrait l'accord d'un parent, et je ne le demande pas pour une simple information : je ne peux pas vous répondre."
+approval.rest_later: "Je n'ai pas fait le reste : redemandez-le-moi après la réponse du parent."
 approval.denied: "Un parent a refusé votre demande : je n'ai rien fait."
 approval.expired: "Aucun parent n'a répondu à temps : je n'ai rien fait."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).

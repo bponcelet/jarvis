@@ -32,6 +32,10 @@ MANIFEST = {
          "side_effect": "none",
          "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
                         "required": ["list"]}},
+        {"name": "shop.prices", "description": "Read prices.", "category": "info",
+         "side_effect": "none",
+         "parameters": {"type": "object", "properties": {"item": {"type": "string"}},
+                        "required": ["item"]}},
         {"name": "shop.clear", "description": "Empty a list.", "category": "lists",
          "side_effect": "irreversible", "confirm": "list.confirm_clear",
          "parameters": {"type": "object", "properties": {"list": {"type": "string"}},
@@ -84,7 +88,11 @@ class Desk:
         self.ran: list[dict[str, Any]] = []
         self.results: list[ApprovalResult] = []
 
+        self.gate: asyncio.Event | None = None  # set: the call waits for it, then ends
+
         async def add(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            if self.gate is not None:
+                await self.gate.wait()
             self.ran.append(arguments)
             return ToolOutcome(ToolStatus.DONE, "added", speech="C'est noté.")
 
@@ -98,7 +106,10 @@ class Desk:
         async def told(result: ApprovalResult) -> None:
             self.results.append(result)
 
-        handlers = {"shop.add": add, "shop.read": read, "shop.clear": clear}
+        async def prices(arguments: dict[str, Any], context: ToolContext) -> ToolOutcome:
+            return ToolOutcome(ToolStatus.DONE, "priced", data={"price": "2 euros"})
+
+        handlers = {"shop.add": add, "shop.read": read, "shop.clear": clear, "shop.prices": prices}
         self.tools = ToolRegistry(
             self.policy,
             [(PluginManifest.model_validate(MANIFEST), handlers)],
@@ -177,7 +188,7 @@ async def test_a_parent_s_allow_runs_it_once_and_the_result_goes_to_the_requeste
     (result,) = desk.results
     assert result.call.profile_id == KID and result.outcome.status is ToolStatus.DONE
     assert result.outcome.speech == "C'est noté."
-    assert desk.phones.closed == [(row.id, ApprovalEnd("allowed", MUM))]  # type: ignore[union-attr]
+    assert desk.phones.closed == [(row.id, ApprovalEnd("allowed", MUM, ToolStatus.DONE))]  # type: ignore[union-attr]
     assert desk.lines()[-2:] == [
         ("shop.add", "allowed", "decided"),
         ("shop.add", "allowed", "done"),
@@ -348,4 +359,79 @@ async def test_an_allow_that_cannot_be_recorded_runs_nothing(
     await desk.answer(MUM)
     assert desk.ran == []
     (result,) = desk.results
-    assert result.outcome.speech == t("tool.failed", "fr")
+    assert result.outcome.speech == t("tool.failed", "fr") and result.status == "failed"
+    assert desk.phones.closed[-1][1] == ApprovalEnd("failed", MUM)  # type: ignore[union-attr]
+
+
+async def test_the_answer_returns_at_once_and_the_call_runs_on_its_own() -> None:
+    # The phones' channel is not held by a slow tool, nor cuts it when it stops.
+    desk = Desk(phones=Phones())
+    desk.gate = asyncio.Event()
+    await desk.ask()
+    answering = asyncio.ensure_future(desk.answer(MUM))
+    answered = await answering
+    assert answered.accepted and desk.ran == [] and desk.results == []
+    desk.gate.set()
+    await settle()
+    assert desk.ran == [{"item": "bonbons"}] and len(desk.results) == 1
+
+
+async def test_stop_everything_while_the_approved_call_runs_is_told_unknown() -> None:
+    desk = Desk(phones=Phones())
+    desk.gate = asyncio.Event()
+    await desk.ask()
+    await desk.answer(MUM)
+    await desk.tools.halt(lang="fr")
+    await settle()
+    (result,) = desk.results
+    assert result.outcome.status is ToolStatus.UNVERIFIED and desk.ran == []
+    end = ApprovalEnd("allowed", MUM, ToolStatus.UNVERIFIED)
+    assert desk.phones.closed[-1][1] == end  # type: ignore[union-attr]
+
+
+async def test_stop_everything_between_the_yes_and_the_allow_refuses_it() -> None:
+    desk = Desk(phones=Phones())
+    clear = ToolCallRequest(id="c1", name="shop_clear", arguments={"list": "courses"})
+    outcome = await desk.ask(clear)
+    assert outcome.awaiting is not None
+    await desk.tools.confirm(outcome.awaiting.id, lang="fr")
+    await settle()
+    await desk.tools.halt(lang="fr")
+    assert not (await desk.answer(MUM)).accepted and desk.ran == []
+    assert desk.statuses() == ["denied"]
+
+
+async def test_beyond_the_limit_the_oldest_approval_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jarvis.services.tool_hub import registry as registry_module
+
+    monkeypatch.setattr(registry_module, "MAX_APPROVING", 1)
+    desk = Desk(phones=Phones())
+    await desk.ask()
+    await desk.ask(ToolCallRequest(id="a2", name="shop_add", arguments={"item": "chips"}))
+    assert desk.statuses() == ["expired", "pending"]
+    (result,) = desk.results
+    assert result.outcome.summary == "too many approvals waited" and result.status == "expired"
+
+
+async def test_an_answer_after_jarvis_stops_is_refused() -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask()
+    await desk.tools.aclose()
+    assert not (await desk.answer(MUM)).accepted and desk.ran == []
+    assert desk.statuses() == ["expired"]
+
+
+async def test_a_phone_that_fails_is_logged_by_its_type_and_the_call_still_waits(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Broken(Phones):
+        async def ask(self, request: ApprovalRequest) -> None:
+            raise RuntimeError("https://api.telegram.org/botSECRET/sendMessage")
+
+    desk = Desk(phones=Broken())
+    with caplog.at_level("WARNING"):
+        await desk.ask()
+    assert desk.statuses() == ["pending"]
+    assert "RuntimeError" in caplog.text and "SECRET" not in caplog.text

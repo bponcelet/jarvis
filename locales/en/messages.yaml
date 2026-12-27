@@ -69,6 +69,7 @@ approval.asked: "I've asked a parent for approval: I'll tell you their answer."
 approval.nobody: "This needs a parent's approval, and no parent can receive my request right now: I did nothing."
 # A read tool in an approval cell: a parent's approval is never asked for information.
 approval.no_reads: "That would need a parent's approval, which I don't ask for a simple piece of information: I can't answer it."
+approval.rest_later: "I didn't do the rest: ask me again after the parent's answer."
 approval.denied: "A parent said no to your request: I did nothing."
 approval.expired: "No parent answered in time: I did nothing."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).

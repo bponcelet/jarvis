@@ -14,19 +14,20 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from jarvis.services.tool_hub.plugin import ToolOutcome
-from jarvis.shared.events import ToolCall
+from jarvis.shared.events import ToolCall, ToolStatus
 
 __all__ = ["Answered", "ApprovalEnd", "ApprovalRequest", "ApprovalResult", "Approver"]
 
-# How an approval ended: a parent's answer, the time, or "stop everything".
-Ending = Literal["allowed", "denied", "expired", "stopped"]
+# How an approval ended: a parent's answer, the time, "stop everything", or an "Allow"
+# that could not be used (not recorded: nothing ran).
+Ending = Literal["allowed", "denied", "expired", "stopped", "failed"]
 
 
 @dataclass(frozen=True)
 class ApprovalRequest:
     """What the parents are asked: `id` is opaque (the buttons carry it, nothing else);
-    `call` is the call that waits, restated from the locales (`ToolRegistry.restatement`),
-    never in the model's words."""
+    `call` is the call that waits. Its restatement for the parents, from the locales and
+    never in the model's words, comes with the phones' messages (PR 5)."""
 
     id: str
     call: ToolCall
@@ -35,20 +36,23 @@ class ApprovalRequest:
 @dataclass(frozen=True)
 class ApprovalEnd:
     """How an approval ended, for the parents' messages: `by` is the parent who answered
-    (a profile id), None for the time or "stop everything"."""
+    (a profile id), None for the time or "stop everything"; `outcome`, after "Allow",
+    what came of the call (AGENTS rule 8: "done" only when it is)."""
 
     status: Ending
     by: str | None = None
+    outcome: ToolStatus | None = None
 
 
 @dataclass(frozen=True)
 class ApprovalResult:
-    """What the requester is told: the call, and its outcome (run, denied, or expired),
-    said from its envelope (AGENTS rule 8)."""
+    """What the requester is told: the call, how its approval ended, and its outcome
+    (run, denied, or expired), said from its envelope (AGENTS rule 8)."""
 
     approval_id: str
     call: ToolCall
     outcome: ToolOutcome
+    status: Ending
 
 
 @dataclass(frozen=True)
