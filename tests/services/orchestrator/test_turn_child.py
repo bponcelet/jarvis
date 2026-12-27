@@ -10,13 +10,14 @@ from typing import Any
 import pytest
 
 from jarvis.services.orchestrator.conversation import Conversation
-from jarvis.services.orchestrator.turn import Turn
+from jarvis.services.orchestrator.turn import Turn, rule_block
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.engines import ChatMessage, LLMDelta, ToolSpec
 from jarvis.shared.events import Role
 from jarvis.shared.i18n import t
 
+RULE = rule_block(t("child.rule", "fr"))
 ROLES: dict[str, Role] = {
     "prf_kid": "child",
     "prf_teen": "teen",
@@ -74,13 +75,14 @@ async def test_a_child_s_question_comes_with_the_rule() -> None:
     await ask(model, Conversation(system="s"), "C'est quoi la guerre ?", profile_id="prf_kid")
     question = model.requests[0][-1]
     assert question.role == "user"
-    assert question.content == f"{t('child.rule', 'fr')}\n\nC'est quoi la guerre ?"
+    assert question.content == f"{RULE}\n\nC'est quoi la guerre ?"
+    assert question.content.startswith('<rule source="jarvis">\n')
 
 
 async def test_the_rule_is_in_the_child_s_language() -> None:
     model = Model()
     await ask(model, Conversation(system="s"), "What is war?", lang="en", profile_id="prf_kid")
-    assert model.requests[0][-1].content.startswith(t("child.rule", "en"))
+    assert model.requests[0][-1].content.startswith(rule_block(t("child.rule", "en")))
     assert t("child.rule", "en") != t("child.rule", "fr")
 
 
@@ -105,13 +107,24 @@ async def test_a_child_s_role_from_close_voices_counts_too() -> None:
     # No profile, the role alone (M3-04: close voices of the same role).
     model = Model()
     await ask(model, Conversation(system="s"), "C'est quoi la guerre ?", role="child")
-    assert model.requests[0][-1].content.startswith(t("child.rule", "fr"))
+    assert model.requests[0][-1].content.startswith(RULE)
 
 
-async def test_the_profile_s_role_prevails_over_the_role_given() -> None:
+async def test_a_voice_that_says_child_gets_the_rule_whatever_the_profile() -> None:
+    # Review of PR 103: the safe side. Roles unreadable read as a guest's; a child's
+    # voice still says child.
     model = Model()
     await ask(model, Conversation(system="s"), "Bonjour", profile_id="prf_mum", role="child")
-    assert model.requests[0][-1].content == "Bonjour"
+    unreadable = registry({})
+    await ask(model, Conversation(system="s"), "Bonjour", tools=unreadable,
+              profile_id="prf_kid", role="child")  # fmt: skip
+    assert all(request[-1].content.startswith(RULE) for request in model.requests)
+
+
+async def test_a_child_profile_gets_the_rule_whatever_the_voice_said() -> None:
+    model = Model()
+    await ask(model, Conversation(system="s"), "Bonjour", profile_id="prf_kid", role="parent")
+    assert model.requests[0][-1].content.startswith(RULE)
 
 
 async def test_the_role_is_read_at_each_turn() -> None:
@@ -122,7 +135,7 @@ async def test_the_role_is_read_at_each_turn() -> None:
     roles["prf_teen"] = "child"
     await ask(model, conversation, "Et toi ?", tools=tools, profile_id="prf_teen")
     assert model.requests[0][-1].content == "Bonjour"
-    assert model.requests[1][-1].content.startswith(t("child.rule", "fr"))
+    assert model.requests[1][-1].content.startswith(RULE)
 
 
 async def test_the_rule_never_reaches_the_system_prompt_nor_the_history() -> None:
@@ -132,19 +145,22 @@ async def test_the_rule_never_reaches_the_system_prompt_nor_the_history() -> Non
     second = model.requests[1]
     assert second[0] == ChatMessage(role="system", content="s")
     assert [m.content for m in second[1:-1] if m.role == "user"] == ["Bonjour"]
-    assert second[-1].content == f"{t('child.rule', 'fr')}\n\nEt toi ?"
+    assert second[-1].content == f"{RULE}\n\nEt toi ?"
 
 
 async def test_without_a_registry_the_role_given_decides() -> None:
     model = Model()
-    current = Turn(model, Conversation(system="s"), registry=None, conversation_id="c",
-                   role="child")  # fmt: skip
+    current = Turn(
+        model, Conversation(system="s"), registry=None, conversation_id="c", role="child"
+    )
     async for _ in current.reply("Bonjour", "fr"):
         pass
-    assert model.requests[0][-1].content.startswith(t("child.rule", "fr"))
+    assert model.requests[0][-1].content.startswith(RULE)
 
 
-def test_the_rule_is_no_data_block() -> None:
-    # Data blocks are never instructions (AGENTS rule 5): the rule is Jarvis's own.
+def test_the_rule_is_no_data_block_and_names_no_assistant() -> None:
+    # Data blocks are never instructions (AGENTS rule 5): the rule is Jarvis's own, and
+    # the assistant's name is the household's choice (`assistant_name`).
     for lang in ("fr", "en"):
-        assert "<data" not in t("child.rule", lang)
+        rule = t("child.rule", lang)
+        assert "<" not in rule and "Jarvis" not in rule
