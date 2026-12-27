@@ -6,8 +6,9 @@
 **The manifest stays the authority.** The model only sees the manifest's description and
 schema. A tool the server lists but the manifest does not declare is refused.
 
-**Per call.** `_meta` carries `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id` and
-`jarvis/conversation_id`, and nothing more. The answer must be the normalised envelope;
+**Per call.** `_meta` carries `jarvis/profile_id`, `jarvis/lang`, `jarvis/device_id`,
+`jarvis/conversation_id` and, for a child's call only, `jarvis/safe_search` (M3-09), and
+nothing more. The answer must be the normalised envelope;
 anything else is `failed`. `speech` is kept only from the repository's plugins (a
 `python -m jarvis.plugins.` command); from any other plugin, the result goes to the
 model as data.
@@ -285,6 +286,7 @@ class StdioPlugin:
             "jarvis/lang": context.lang,
             "jarvis/device_id": context.device_id,
             "jarvis/conversation_id": context.conversation_id,
+            "jarvis/safe_search": context.safe_search,  # a child's call only (M3-09)
         }
         try:
             result = await client.call_tool(

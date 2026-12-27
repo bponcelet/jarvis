@@ -35,6 +35,7 @@ def create(services: PluginServices) -> Mapping[str, Handler]:
             "lang": context.lang,
             "device_id": context.device_id,
             "conversation_id": context.conversation_id,
+            "safe_search": context.safe_search,
         }
         return ToolOutcome(ToolStatus.DONE, "context", data, speech="Fait.")
 

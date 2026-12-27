@@ -39,6 +39,7 @@ from jarvis.services.tool_hub.stdio import (
     plugin_environment,
 )
 from jarvis.shared.config import (
+    CHILD_BLOCKED,
     JarvisConfig,
     LLMSettings,
     MemorySettings,
@@ -168,8 +169,29 @@ async def test_a_call_carries_the_person_the_language_and_the_conversation(
             "lang": "en",
             "device_id": None,
             "conversation_id": "c_1",
+            "safe_search": None,  # a parent's call: no filter asked
         }
         assert outcome.speech == "Fait."  # a repository plugin may speak
+    finally:
+        await close(tools)
+
+
+async def test_a_child_s_call_asks_for_strict_safe_search_and_names_no_role(
+    plugins: Path, tmp_path: Path
+) -> None:
+    # M3-09: `jarvis/safe_search: strict`, never the role or the name.
+    host = host_for(tmp_path)
+    services = PluginServices(config=config(tmp_path))
+    tools = ToolRegistry.load(
+        services, directory=plugins, host=host, policy=Policy(roles={"p_kid": "child"})
+    )
+    try:
+        request = ToolCallRequest(id="c1", name="probe_meta", arguments={"q": "x"})
+        _, outcome = await tools.run(
+            request, conversation_id="c_1", profile_id="p_kid", lang="fr", role=None
+        )
+        assert outcome.data["safe_search"] == "strict"
+        assert "child" not in json.dumps(outcome.data)
     finally:
         await close(tools)
 
@@ -338,7 +360,12 @@ def test_web_search_gets_neither_the_memory_nor_another_plugins_settings(
     )
     env = plugin_environment(web, settings)
     assert env.keys() == {"PYTHONUNBUFFERED", "PYTHONIOENCODING", CONFIG_ENV}
-    assert json.loads(env[CONFIG_ENV]) == {"tools": {"searxng_url": "http://localhost:8888"}}
+    assert json.loads(env[CONFIG_ENV]) == {
+        "tools": {
+            "searxng_url": "http://localhost:8888",
+            "web_search_blocked": list(CHILD_BLOCKED),
+        }
+    }
     assert "secret-memory" not in json.dumps(env) and "50.85" not in json.dumps(env)
     plugin = PluginHost(settings)
     plugin.handlers(web)
