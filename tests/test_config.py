@@ -445,3 +445,11 @@ def test_an_empty_telegram_token_is_no_token(
 ) -> None:
     monkeypatch.setenv("JARVIS__TELEGRAM__TOKEN", "")
     assert load_config(_write(isolated, MINIMAL)).telegram.token is None
+
+
+def test_a_telegram_token_pasted_with_spaces_is_trimmed(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS__TELEGRAM__TOKEN", "  42:SECRET \n")
+    token = load_config(_write(isolated, MINIMAL)).telegram.token
+    assert token is not None and token.get_secret_value() == "42:SECRET"

@@ -121,7 +121,7 @@ async def test_link_without_a_code_shows_how_and_counts_no_try(
     junk = [message(n, 555, text) for n, text in enumerate(["/link", "/link abc"] * 5, 1)]
     bot = FakeBot([junk, [message(20, 555, "/link 123456")]])
     await run(TelegramChannel(bot, home, lang="fr"), bot)
-    assert bot.sent[:10] == [(555, USAGE)] * 10
+    assert bot.sent[0] == (555, USAGE) and (555, USAGE) not in bot.sent[1:]  # once an hour
     assert home.linked("telegram", "555") == camille
 
 
@@ -351,3 +351,37 @@ async def test_a_message_from_before_the_start_is_not_handled_again(
     bot = FakeBot([[old]])
     await run(TelegramChannel(bot, home, lang="fr"), bot)
     assert bot.sent == [] and home.linked("telegram", "555") is None
+
+
+async def test_a_live_message_is_handled_whatever_the_local_clock_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Re-review of PR 101: only the first batch after the start is the backlog; a
+    # server clock ahead of Telegram's never drops what comes after.
+    monkeypatch.setattr(channel_module, "EMPTY_POLL_S", 0.001)
+    home, camille = home_with_code(monkeypatch)
+    bot = FakeBot([[], [message(1, 555, "/link 123456", date=time.time() - 120)]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert home.linked("telegram", "555") == camille
+
+
+async def test_a_message_skipped_as_old_is_logged_without_ids(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    home, _ = home_with_code(monkeypatch)
+    bot = FakeBot([[message(1, 555, "/link 123456", date=time.time() - 120)]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert "telegram: a message from before the start was skipped" in caplog.text
+    assert "555" not in caplog.text
+
+
+async def test_an_update_without_an_id_is_never_handled(monkeypatch: pytest.MonkeyPatch) -> None:
+    home, camille = home_with_code(monkeypatch)
+    nameless = message(1, 777, "Bonjour")
+    del nameless["update_id"]
+    bot = FakeBot([[nameless, message(2, 555, "/link 123456")]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    # It cannot be confirmed, so it would come back each second; the next one is read.
+    assert home.linked("telegram", "555") == camille
+    assert all(chat != 777 for chat, _ in bot.sent)

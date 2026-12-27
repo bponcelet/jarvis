@@ -28,13 +28,15 @@ log = logging.getLogger(__name__)
 CHANNEL = "telegram"  # `channel_link.channel`
 ACCOUNT_WRONG_MAX = 5  # wrong codes from one account before it is ignored
 IGNORED_S = 3600.0  # how long such an account is ignored
+PRIVATE_EVERY_S = 3600.0  # a stranger is told the bot is private, or how to link, this often
 LINK_WAIT_MS = 2000  # how long a link waits for the database's write lock
 RETRY_S = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)  # after a failed poll, growing
 # A poll that comes back empty sooner than this waits the rest before the next one: a
 # long poll should hold, and a server that answers at once must not make the loop spin.
 EMPTY_POLL_S = 1.0
-# A message dated this much before the channel started was sent before: the last batch
-# before a restart comes back unconfirmed, and is not handled twice.
+# In the first batch after the start (the backlog), a message dated this much before
+# the start was sent before it: the last batch before a restart comes back unconfirmed,
+# and is not handled twice. Live messages are never compared with the local clock.
 START_MARGIN_S = 5.0
 
 
@@ -64,12 +66,14 @@ class TelegramChannel:
         self._lang = lang
         self._clock = clock
         self._started = wall()  # Telegram dates messages in Unix seconds
+        self._backlog = True  # until the first batch is read
         self._offset = 0
         # Per account, in memory (ADR 0021): wrong codes (and since when), until when it
         # is ignored, and until when it is not told again that the bot is private.
         self._wrong: dict[str, tuple[int, float]] = {}
         self._ignored: dict[str, float] = {}
         self._told_private: dict[str, float] = {}
+        self._told_usage: dict[str, float] = {}
 
     async def run(self) -> None:
         """Poll until cancelled; never raises otherwise."""
@@ -89,15 +93,17 @@ class TelegramChannel:
             confirmed = False
             for update in updates:
                 update_id = update.get("update_id") if isinstance(update, dict) else None
-                if isinstance(update_id, int):
-                    # Telegram's next id, as given: after a quiet week it may start lower.
-                    self._offset, confirmed = update_id + 1, True
+                if not isinstance(update_id, int):
+                    continue  # never confirmed: handled, it would come back each second
+                # Telegram's next id, as given: after a quiet week it may start lower.
+                self._offset, confirmed = update_id + 1, True
                 try:
                     await self._handle(update)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # one update never stops the channel
                     log.warning("telegram: an update could not be handled (%s)", type(exc).__name__)
+            self._backlog = False  # what comes next is live
             if not confirmed:  # nothing new, or nothing it can confirm: never a busy loop
                 await asyncio.sleep(max(0.0, EMPTY_POLL_S - (self._clock() - started)))
 
@@ -113,8 +119,10 @@ class TelegramChannel:
         if not isinstance(sender, dict) or not isinstance(sender.get("id"), int):
             return
         date = message.get("date")
-        if isinstance(date, int | float) and date < self._started - START_MARGIN_S:
-            return  # sent before this start: handled then, or Jarvis was not running
+        old = isinstance(date, int | float) and date < self._started - START_MARGIN_S
+        if self._backlog and old:  # handled then, or sent while Jarvis was stopped
+            log.info("telegram: a message from before the start was skipped")
+            return
         chat_id, account = int(chat["id"]), str(sender["id"])
         now = self._clock()
         until = self._ignored.get(account)
@@ -133,13 +141,16 @@ class TelegramChannel:
             await self._bot.send_message(chat_id, t("telegram.not_yet", self._lang_of(found)))
         elif now >= self._told_private.get(account, float("-inf")):
             # Once an hour per stranger: a flood never makes the bot send without end.
-            self._told_private[account] = now + IGNORED_S
+            self._told_private[account] = now + PRIVATE_EVERY_S
             await self._bot.send_message(chat_id, t("telegram.private", self._lang))
 
     async def _link(self, chat_id: int, account: str, words: str) -> None:
         code = link_code_words(words)
         if code is None:  # not a try at a code: counted by neither count
-            await self._bot.send_message(chat_id, t("telegram.link_usage", self._lang))
+            now = self._clock()
+            if now >= self._told_usage.get(account, float("-inf")):  # never a flood
+                self._told_usage[account] = now + PRIVATE_EVERY_S
+                await self._bot.send_message(chat_id, t("telegram.link_usage", self._lang))
             return
         try:
             profile_id = await asyncio.to_thread(

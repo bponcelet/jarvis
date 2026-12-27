@@ -452,8 +452,8 @@ class DatabaseSettings(_Section):
 def _empty_is_none(value: Any) -> Any:
     """`JARVIS__TELEGRAM__TOKEN=` left empty in `.env`: no bot, not a bot at `/bot/`.
     Never a check of the token's format: an error would print the value."""
-    if isinstance(value, str) and not value.strip():
-        return None
+    if isinstance(value, str):  # pasted with spaces: trimmed
+        return value.strip() or None
     return value
 
 
