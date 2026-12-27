@@ -38,6 +38,7 @@ from jarvis.services.policy.policy import KEYBOARD
 from jarvis.services.tool_hub.audit import ActionLogError, ActionRecorder
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig
+from jarvis.shared.i18n import t
 
 USAGE = (
     "use `profile add <name> --role <role> [--lang fr]`, `profile list`, "
@@ -50,8 +51,16 @@ PERMISSION_USAGE = (
     "`permission reset <role|name> <category>` or `permission list`"
 )
 
-# `jarvis resume` runs in a process of its own: it cannot see a pause held in memory only.
-HELD_ELSEWHERE = 'a pause a running Jarvis could not save is lifted by voice: "reprends"'
+
+def held_elsewhere(lang: str) -> str:
+    """`jarvis resume` runs in a process of its own: it cannot see a pause a running
+    Jarvis holds in memory only. The hint names the household's own word for it."""
+    word = t("intent.resume", lang).split("|")[0]
+    return (
+        "Jarvis is not paused. If a running Jarvis could not save its pause, a parent "
+        f'lifts it by voice ("{word}"), or it ends when Jarvis restarts.'
+    )
+
 
 Plugins = Callable[
     [JarvisConfig, ActionRecorder | None], AbstractAsyncContextManager[ToolRegistry | None]
@@ -339,8 +348,7 @@ def resume_command(config: JarvisConfig, *, out: TextIO | None = None) -> int:
     finally:
         home.close()
     if since is None:
-        # A running Jarvis whose pause could not be written holds it in its own memory.
-        print(f"Jarvis is not paused ({HELD_ELSEWHERE}).", file=out)
+        print(held_elsewhere(config.languages[0]), file=out)
         return 0
     local = local_minute(since, config.household.timezone)
     print(f"Resumed: paused since {local} ({config.household.timezone}).", file=out)
