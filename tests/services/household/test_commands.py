@@ -504,3 +504,17 @@ async def test_telegram_unlink_and_profile_list_show_the_accounts(tmp_path: Path
     assert out.getvalue() == "Camille: 1 Telegram account unlinked.\n"
     listed = (await run(config, "list"))[1]
     assert "Camille  (voice: not enrolled)" in listed
+
+
+async def test_profile_list_counts_accounts_and_unlink_of_an_unknown_name_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.add("Camille", "parent", "fr")
+    for account in ("111", "222"):
+        home.use_link_code(home.link_code(camille.id).code, "telegram", account)
+    home.close()
+    assert "Camille  (voice: not enrolled; Telegram: 2 accounts)" in (await run(config, "list"))[1]
+    assert commands.telegram_command(config, ["unlink", "nobody"]) == 1
+    assert "no such profile" in capsys.readouterr().err

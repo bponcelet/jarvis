@@ -451,10 +451,10 @@ def telegram_command(
         return 1
     try:
         if words[0] == "unlink":
+            count = home.unlink(name, "telegram")  # `ProfileError` for an unknown name
             found = home.find(name)
-            count = home.unlink(name, "telegram")
-            shown = found.name if found is not None else name
             plural = "s" if count != 1 else ""
+            shown = found.name if found is not None and found.name else name
             print(f"{shown}: {count} Telegram account{plural} unlinked.", file=out)
             return 0
         issued = home.link_code(name, now=now())

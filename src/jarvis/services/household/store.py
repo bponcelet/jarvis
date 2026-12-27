@@ -581,12 +581,14 @@ class Household:
         linked before moves) and returns that profile's id, logged as that person. A
         code that waits for no one returns None and counts against every code waiting:
         `LINK_WRONG_MAX` in all void them; words that are not six digits (spaces
-        aside) are not a try. The channel keeps the per-account count. `wait_ms`: how
+        aside, `link_code_words`) are not a try. The channel keeps the per-account
+        count, by the same rule: a try only when `link_code_words` finds a code. `wait_ms`: how
         long to wait for the write lock; raises (`SQLAlchemyError`, `sqlite3.Error`)
         past it. It blocks: the running Jarvis calls it through `asyncio.to_thread`."""
-        code = "".join(code.split())
-        if not (len(code) == 6 and code.isascii() and code.isdigit()):
+        found = link_code_words(code)
+        if found is None:
             return None
+        code = found
         moment = _stamp(now or datetime.now(UTC))
         table = schema.link_code
         with self._writing(wait_ms) as connection:
@@ -633,10 +635,14 @@ class Household:
 
     def unlink(self, name_or_id: str, channel: str) -> int:
         """Remove every account linked to the profile on `channel` (a parent at the
-        keyboard: a lost phone, an account linked by mistake); returns how many."""
+        keyboard: a lost phone, an account linked by mistake), and its code waiting, if
+        someone saw it: nothing can link the profile now. Returns how many accounts."""
         found = self._active(name_or_id)
         links = schema.channel_link
         with self._writing() as connection:
+            connection.execute(
+                delete(schema.link_code).where(schema.link_code.c.profile_id == found.id)
+            )
             count = connection.execute(
                 delete(links).where(links.c.profile_id == found.id, links.c.channel == channel)
             ).rowcount
@@ -847,6 +853,13 @@ def _readable(since: Any) -> str:
     """A pause's stored time as text: "?" when it is damaged (empty, or not text, which
     only a hand edit writes); still a pause (M3-07)."""
     return since if isinstance(since, str) and since else "?"
+
+
+def link_code_words(words: str) -> str | None:
+    """The code in `/link <words>`: six ASCII digits, spaces aside; None when the words
+    are not a try at a code (M3-08: neither count counts them)."""
+    code = "".join(words.split())
+    return code if len(code) == 6 and code.isascii() and code.isdigit() else None
 
 
 def _new_code() -> str:

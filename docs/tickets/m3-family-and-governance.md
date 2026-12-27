@@ -422,7 +422,7 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
 - **Linking.**
   - A parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes. The person sends `/link <code>` to the bot, and the account goes in `channel_link`.
   - After 5 wrong codes from one account, that account is ignored for an hour. After 10 wrong codes in all, the code itself is void.
-  - `jarvis telegram unlink <name>` removes a profile's linked accounts (a lost phone, an account linked by mistake), and `jarvis profile list` shows how many each profile has: whoever reads the code on the server's screen within 5 minutes can link their own account, so a parent can see and undo it.
+  - `jarvis telegram unlink <name>` removes a profile's linked accounts (a lost phone, an account linked by mistake) and its code waiting, and `jarvis profile list` shows how many each profile has: whoever reads the code on the server's screen within 5 minutes can link their own account, so a parent can see and undo it.
   - Messages from unlinked accounts get one line from the locales saying the bot is private, and nothing else.
   - The spec's section 11 changes: the code now comes from the server.
 - **Approvals.**

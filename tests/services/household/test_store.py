@@ -794,3 +794,47 @@ def test_a_link_code_waits_for_the_write_lock_only_as_long_as_asked(tmp_path: Pa
         writer.rollback()
         writer.close()
         home.close()
+
+
+@pytest.mark.parametrize(
+    ("words", "code"),
+    [("123456", "123456"), (" 12 34 56 ", "123456"), ("12345", None), ("abcdef", None),
+     ("١٢٣٤٥٦", None), ("1234567", None)],
+)  # fmt: skip
+def test_only_six_digits_spaces_aside_are_a_try_at_a_code(words: str, code: str | None) -> None:
+    assert store.link_code_words(words) == code
+
+
+def test_unlink_also_voids_the_code_waiting_and_logs_nothing_when_nothing_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = household()
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: 123456)
+    camille = home.add("Camille", "parent", "fr")
+    before = len(home.action_log().lines())
+    assert home.unlink(camille.id, "telegram") == 0
+    assert len(home.action_log().lines()) == before
+    home.link_code(camille.id, now=AT)  # someone may have seen it on the screen
+    home.unlink(camille.id, "telegram")
+    assert home.use_link_code("123456", "telegram", "111", now=AT) is None
+
+
+def test_relinking_an_account_to_its_own_profile_is_not_a_move() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    for _ in range(2):
+        home.use_link_code(home.link_code(camille.id, now=AT).code, "telegram", "111", now=AT)
+    assert home.action_log().lines()[-1].arguments == {"channel": "telegram"}
+
+
+def test_a_profile_erased_after_it_was_found_gets_no_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    monkeypatch.setattr(home, "_active", lambda _: camille)  # found active, then erased
+    with home.engine.begin() as connection:
+        connection.execute(update(schema.profile).values(status="erased"))
+    with pytest.raises(ProfileError):
+        home.link_code(camille.id, now=AT)
+    assert home.export(camille.id)["link_code"] == []

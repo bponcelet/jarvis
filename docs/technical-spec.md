@@ -212,7 +212,7 @@ One database per household: `data/household.sqlite3` from M3, then PostgreSQL wi
 | `voiceprint` | id, profile\_id, vector (float32, never audio), dimension (192 for ECAPA-TDNN), duration, quality (speech over the room's level, in dB), created at (the enrolment date), model (the encoder's ONNX sha256 and front-end version: voiceprints of another model are never compared, [ADR 0020](adr/0020-speaker-embeddings-from-wespeaker.md)) | Voice embeddings, 5 to 10 per person (`jarvis enrol`, M3-03) |
 | `device` | id, name, room, type (satellite, laptop, phone), last seen | Entry points |
 | `channel_link` | id, profile\_id, channel (telegram), external id, created at | Links a Telegram account to a profile |
-| `link_code` | id, profile\_id, code, expires at, wrong codes tried | A pending link (`jarvis telegram link`, 5 minutes; M3-08 PR 4, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) |
+| `link_code` | id, profile\_id, code, expires at, wrong codes tried | A pending link (`jarvis telegram link`, 5 minutes; M3-08 PR 4a, [ADR 0021](adr/0021-telegram-in-process-over-httpx.md)) |
 | `account_link` | id, profile\_id or household, provider (Google, Microsoft, Apple), encrypted token, scopes | Connected accounts |
 | `permission` | id, role or profile\_id, tool category, level (allowed, needs approval, denied; a confirmation is not a level: every irreversible action needs one) | Permissions per tool category, not per tool |
 | `conversation` | id, device\_id or channel, start, end | An exchange session |
@@ -408,7 +408,7 @@ All channels talk to the orchestrator with the same request format; only input a
 ### Telegram
 
 - One private bot per household, created by Ben. The server polls the Telegram API; no port is opened to the internet.
-- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void. Messages from unlinked accounts get one line saying the bot is private. `jarvis telegram unlink <name>` removes a profile's linked accounts, and `jarvis profile list` shows how many each has.
+- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void (a try is six digits, spaces aside; other words count for neither). Messages from unlinked accounts get one line saying the bot is private. `jarvis telegram unlink <name>` removes a profile's linked accounts and its code waiting, and `jarvis profile list` shows how many each has.
 - **Voice notes**: downloaded, transcribed by the same Whisper, handled as a request from the linked profile. Text reply, plus a voice reply if the request was spoken.
 - **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes. Held in memory, recorded in `approval`: a restart refuses them (ADR 0021).
 - **Notifications**: departure reminders, timers started remotely, messages from the family.
