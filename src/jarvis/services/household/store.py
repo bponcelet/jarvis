@@ -374,7 +374,10 @@ class Household:
                 (schema.action_log, schema.action_log.c.profile_id),
                 (schema.approval, schema.approval.c.requested_by),
             ):
-                rows = connection.execute(select(table).where(column == profile_id)).mappings()
+                mine = column == profile_id
+                if table is schema.approval:  # and those a parent answered (M3-08)
+                    mine = or_(mine, schema.approval.c.answered_by == profile_id)
+                rows = connection.execute(select(table).where(mine)).mappings()
                 tables[table.name] = [_plain(dict(row)) for row in rows]
         return tables
 

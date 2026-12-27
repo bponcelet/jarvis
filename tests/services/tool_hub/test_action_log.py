@@ -36,9 +36,10 @@ class Recorder:
         self.failing = failing
         self.fail = fail
 
-    def decided(self, **line: Any) -> None:
+    def decided(self, **line: Any) -> str:
         self._check("decided")
         self.lines.append({"kind": "decided", **line})
+        return str(len(self.lines) - 1)
 
     def started(self, **line: Any) -> str:
         self._check("started")

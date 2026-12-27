@@ -58,7 +58,8 @@ class ActionLine:
     summary: str
 
 
-# The answers an approval ends with (M3-08): a parent's, or the 10 minutes, or a restart.
+# How an approval ends (M3-08, ADR 0021): a parent's "allowed" or "denied"; "denied" with
+# nobody when "stop everything" ends it; "expired" after 10 minutes, or at a restart.
 ANSWERS = ("allowed", "denied", "expired")
 
 
@@ -135,7 +136,8 @@ class ActionLog:
 
     def expire_approvals(self) -> int:
         """At start: the approvals still pending expire. Their calls were held in the
-        memory of the Jarvis that stopped, so no answer can run them (ADR 0021)."""
+        memory of the Jarvis that stopped, so no answer can run them (ADR 0021). They
+        keep no time of answer: a restart, not the 10 minutes."""
         table = schema.approval
         change = update(table).where(table.c.status == "pending").values(status="expired")
         return int(self._run(lambda c: c.execute(change).rowcount, "expire approvals"))

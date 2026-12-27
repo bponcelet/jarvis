@@ -296,6 +296,7 @@ def test_at_start_the_approvals_still_pending_expire() -> None:
     rows = {row.id: row for row in home.action_log().approvals()}
     assert rows[waiting].status == "expired" and rows[answered].status == "denied"
     assert rows[waiting].answered_at is None and rows[waiting].answered_by is None
+    assert not log.answered(waiting, status="allowed", answered_by="prf_mum")  # refused
 
 
 def test_an_approval_that_cannot_be_written_is_an_action_log_error(tmp_path: Path) -> None:

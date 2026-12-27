@@ -117,6 +117,7 @@ def test_export_holds_the_profile_s_rows_and_erase_removes_them() -> None:
     assert exported["profile"][0]["name"] == "Iota"
     assert exported["voiceprint"][0]["vector"][:2] == [1.0, 1.0]
     assert [row["id"] for row in exported["action_log"]] == ["act_1"]
+    assert [row["id"] for row in exported["approval"]] == ["apr_1"]  # the one it answered
 
     home.erase(gone.id, tombstone=False)
     assert home.find(gone.id) is None
