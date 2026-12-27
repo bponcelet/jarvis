@@ -106,6 +106,13 @@ uv run jarvis log --name guest                      # the calls of voices no pro
 uv run jarvis resume                                # lift the pause from the keyboard
 ```
 
+A parent links a member's Telegram account to the household's bot, which carries the parental approvals (M3-08). The code is valid for 5 minutes, and Jarvis must be running to read it (the bot itself comes with the next part of M3-08; until then nothing reads the code):
+
+```powershell
+uv run jarvis telegram link Camille                 # shows the code to send as /link <code>
+uv run jarvis telegram unlink Camille               # a lost phone: remove the member's accounts
+```
+
 "Stop everything" (`control`) cannot be changed, and a ringing alarm's "stop" is never refused. Restart Jarvis after closing a category for everyone, or opening one for a member: what Jarvis says it can do is written at start-up.
 
 Each member then records their voice once (M3-03), with Jarvis stopped: they read five sentences, and only their voiceprints are kept, never the audio. `profile list` shows whose voice is enrolled, and who must enrol again after a model change:

@@ -450,3 +450,71 @@ def test_the_hint_names_the_household_s_own_word_for_resume() -> None:
     # PR 96 review: an English household says "resume", not "reprends".
     assert '("resume")' in commands.held_elsewhere("en")
     assert "reprends" not in commands.held_elsewhere("en")
+
+
+def test_telegram_link_shows_a_code_until_when_and_that_jarvis_must_run(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.add("Camille Test", "teen", "fr")
+    home.close()
+    out = io.StringIO()
+    moment = datetime(2026, 12, 27, 9, 0, tzinfo=UTC)
+    assert (
+        commands.telegram_command(config, ["link", "camille", "test"], out=out, now=lambda: moment)
+        == 0
+    )
+    shown = out.getvalue()
+    home, _ = Household.open(config.database.url.get_secret_value())
+    try:
+        (row,) = home.export(camille.id)["link_code"]
+        line = home.action_log().lines()[-1]
+    finally:
+        home.close()
+    assert f"/link {row['code']}" in shown
+    assert "until 10:05 (Europe/Brussels)" in shown
+    assert "Jarvis must be running" in shown
+    assert line.tool == "command.telegram.link" and row["code"] not in repr(line)
+
+
+@pytest.mark.parametrize("words", [[], ["link"], ["unlink"], ["forget", "camille"]])
+def test_telegram_without_an_action_and_a_name_shows_the_usage(
+    tmp_path: Path, words: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert commands.telegram_command(configuration(tmp_path), words) == 2
+    assert commands.TELEGRAM_USAGE in capsys.readouterr().err
+
+
+def test_telegram_link_for_an_unknown_name_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert commands.telegram_command(configuration(tmp_path), ["link", "nobody"]) == 1
+    assert "no such profile" in capsys.readouterr().err
+
+
+async def test_telegram_unlink_and_profile_list_show_the_accounts(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.add("Camille", "parent", "fr")
+    home.use_link_code(home.link_code(camille.id).code, "telegram", "111")
+    home.close()
+    listed = (await run(config, "list"))[1]
+    assert "Camille  (voice: not enrolled; Telegram: 1 account)" in listed
+    out = io.StringIO()
+    assert commands.telegram_command(config, ["unlink", "camille"], out=out) == 0
+    assert out.getvalue() == "Camille: 1 Telegram account unlinked.\n"
+    listed = (await run(config, "list"))[1]
+    assert "Camille  (voice: not enrolled)" in listed
+
+
+async def test_profile_list_counts_accounts_and_unlink_of_an_unknown_name_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.add("Camille", "parent", "fr")
+    for account in ("111", "222"):
+        home.use_link_code(home.link_code(camille.id).code, "telegram", account)
+    home.close()
+    assert "Camille  (voice: not enrolled; Telegram: 2 accounts)" in (await run(config, "list"))[1]
+    assert commands.telegram_command(config, ["unlink", "nobody"]) == 1
+    assert "no such profile" in capsys.readouterr().err

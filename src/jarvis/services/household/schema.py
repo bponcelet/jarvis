@@ -128,3 +128,19 @@ channel_link = Table(
     Column("created_at", String(32), nullable=False),
     UniqueConstraint("channel", "external_id", name="uq_channel_link"),
 )
+
+# A pending link (M3-08, ADR 0021): one code per profile, unique among those waiting;
+# `wrong` counts the wrong codes tried while it waited, so 10 in all void it, even
+# across a restart.
+link_code = Table(
+    "link_code",
+    metadata,
+    Column("id", String(32), primary_key=True),
+    Column("profile_id", String(32), ForeignKey("profile.id", ondelete="CASCADE"), nullable=False),
+    Column("code", String(6), nullable=False),
+    Column("expires_at", String(32), nullable=False),
+    Column("wrong", Integer, nullable=False),
+    Column("created_at", String(32), nullable=False),
+    UniqueConstraint("profile_id", name="uq_link_code_profile"),
+    UniqueConstraint("code", name="uq_link_code_code"),
+)
