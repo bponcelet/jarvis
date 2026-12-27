@@ -6,12 +6,17 @@ from __future__ import annotations
 
 import asyncio
 
+import numpy as np
 import pytest
 
 from jarvis.backends.fake import FakeLLM
 from jarvis.satellite import talk as talk_module
+from jarvis.satellite.talk import Talk
+from jarvis.services.tool_hub.approvals import ApprovalResult
+from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.voice_hub.speakers import Identity, Outcome
 from jarvis.shared.engines import ToolCallRequest
+from jarvis.shared.events import ToolCall, ToolStatus
 from jarvis.shared.i18n import t
 from tests.services.tool_hub.test_approvals import ADD, ASKED, KID, MUM, Desk, Phones
 
@@ -68,6 +73,7 @@ async def test_a_denial_and_a_timeout_are_said_the_same_way() -> None:
     await answered(desk, allow=False)
     await until(harness, lambda: said(harness).endswith(DENIED))
     await harness.quit()
+    assert desk.ran == []
     harness, desk, _ = await asking(CHILD, approval_s=0.05)
     await until(harness, lambda: said(harness).endswith(EXPIRED))
     await harness.quit()
@@ -128,3 +134,160 @@ async def test_a_read_in_an_approval_cell_is_said_denied() -> None:
     await harness.ask()
     await until(harness, lambda: t("approval.no_reads", "fr") in said(harness))
     await harness.quit()
+
+
+CLEAR = ToolCallRequest(id="c1", name="shop_clear", arguments={"list": "courses"})
+RESTATED = t("list.confirm_clear", "fr", list="courses")
+
+
+def talk_of(desk: Desk) -> Talk:
+    talk = desk.tools.on_approval_result.__self__  # type: ignore[attr-defined]
+    assert isinstance(talk, Talk)
+    return talk
+
+
+async def test_a_result_waits_while_a_restated_call_waits_for_its_yes() -> None:
+    # Review of PR 99: said over "je confirme ?", an "ok" to the result would run the call.
+    harness, desk, llm = await asking(CHILD, PARENT, PARENT)
+    llm.tool_calls = [CLEAR]
+    harness.transcriber.text = "Vide la liste de courses."
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(RESTATED))
+    await harness.play(300)  # heard to the end: the yes waits
+    llm.tool_calls = ()
+    await answered(desk)
+    await until(harness, lambda: len(desk.ran) == 1)  # the child's call ran
+    await harness.play(40, sleep=0.01)  # time enough to begin telling it
+    assert said(harness).endswith(RESTATED)  # the yes still waits: nothing said over it
+    harness.transcriber.text = "D'accord."
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(ALLOWED))
+    await harness.quit()
+    assert said(harness) == f"{ASKED} {RESTATED} {t('tool.done', 'fr')} {ALLOWED}"
+    assert desk.ran == [{"item": "bonbons"}, {"list": "courses"}]
+
+
+async def test_a_telling_kept_from_the_lock_by_a_ring_is_not_said_over_a_press() -> None:
+    harness, desk, _ = await asking(CHILD, CHILD)
+    talk = talk_of(desk)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    async with talk._speaking:  # e.g. a ring being played when the answer comes
+        await answered(desk)
+        await harness.play(50)
+        harness.keys.press()  # the child presses while the ring plays
+        await harness.play(10)
+    await harness.play(50)
+    assert ALLOWED not in said(harness)  # not said over the child's words
+    for _ in range(25):
+        harness.input.feed(np.full((960, 4), 0.2, np.float32))
+    harness.keys.release()
+    await until(harness, lambda: said(harness).endswith(ALLOWED))
+    await harness.quit()
+    assert said(harness) == f"{ASKED} {LATER} {ALLOWED}"
+
+
+async def test_a_telling_under_way_ends_with_jarvis() -> None:
+    harness, desk, _ = await asking(CHILD)
+    talk = talk_of(desk)
+    async with talk._speaking:
+        await answered(desk)
+        await harness.play(50)
+        closing = asyncio.ensure_future(harness.quit())
+        await harness.play(50)
+    await closing
+    assert ALLOWED not in said(harness) and not talk._telling
+
+
+async def test_an_allowed_call_that_failed_is_never_said_noted() -> None:
+    harness, desk, _ = await asking(CHILD)
+    desk.fail = True
+    await answered(desk)
+    failed = f"{t('approval.allowed', 'fr')} {t('tool.failed', 'fr')}"
+    await until(harness, lambda: said(harness).endswith(failed))
+    await harness.quit()
+    assert "C'est noté" not in said(harness)
+
+
+async def test_a_guest_s_result_is_not_told_to_a_recognised_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(talk_module, "RESULT_AT_ONCE_S", -1.0)
+    harness, desk, _ = await asking(CHILD, CHILD)
+    talk = talk_of(desk)
+    guest_call = ToolCall(conversation_id="c", profile_id=None, tool="shop.add", lang="fr")
+    await talk.on_approval_result(
+        ApprovalResult(
+            "apv_1", guest_call, ToolOutcome(ToolStatus.DONE, "", speech="Gamma."), "allowed"
+        )
+    )
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(LATER))
+    await harness.play(100)
+    await harness.quit()
+    assert "Gamma." not in said(harness)
+
+
+async def test_results_beyond_the_limit_drop_the_oldest_and_say_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(talk_module, "RESULT_AT_ONCE_S", -1.0)
+    harness, desk, _ = await asking(CHILD, CHILD)
+    talk = talk_of(desk)
+    for n in range(talk_module.MAX_NOTES + 1):
+        call = ToolCall(conversation_id="c", profile_id=KID, tool="shop.add", lang="fr")
+        outcome = ToolOutcome(ToolStatus.DONE, "", speech=f"Numéro {n}.")
+        await talk.on_approval_result(ApprovalResult(f"apv_{n}", call, outcome, "denied"))
+    assert "approval result dropped" in caplog.text
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(f"Numéro {talk_module.MAX_NOTES}."))
+    await harness.quit()
+    assert "Numéro 0." not in said(harness) and "Numéro 1." in said(harness)
+
+
+GUEST = Identity(Outcome.UNKNOWN, None, "guest", 0.3, vector=voice(2), speech_s=2.5)
+
+
+async def test_a_result_waiting_is_not_said_after_who_is_speaking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of PR 99: "qui me parle ?" is the last thing said, its answer awaited.
+    monkeypatch.setattr(talk_module, "RESULT_AT_ONCE_S", -1.0)
+    harness, desk, llm = await asking(CHILD, GUEST)
+    talk = talk_of(desk)
+    guest_call = ToolCall(conversation_id="c", profile_id=None, tool="shop.add", lang="fr")
+    outcome = ToolOutcome(ToolStatus.DONE, "", speech="Gamma.")
+    await talk.on_approval_result(ApprovalResult("apv_1", guest_call, outcome, "denied"))
+    llm.tool_calls = [ADD]  # a guest may not add: who is speaking?
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(t("speaker.who", "fr")))
+    await harness.play(100)
+    await harness.quit()
+    assert "Gamma." not in said(harness)
+
+
+async def test_a_result_waits_while_who_is_speaking_waits_for_its_answer() -> None:
+    harness, desk, llm = await asking(CHILD, GUEST)
+    talk = talk_of(desk)
+    llm.tool_calls = [ADD]  # a guest may not add: who is speaking?
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(t("speaker.who", "fr")))
+    await harness.play(300)  # heard: the name waits
+    guest_call = ToolCall(conversation_id="c", profile_id=None, tool="shop.add", lang="fr")
+    outcome = ToolOutcome(ToolStatus.DONE, "", speech="Gamma.")
+    await talk.on_approval_result(ApprovalResult("apv_1", guest_call, outcome, "denied"))
+    await harness.play(40, sleep=0.01)
+    await harness.quit()
+    assert "Gamma." not in said(harness)
+
+
+async def test_a_result_cut_by_a_press_is_said_after_the_next_answer() -> None:
+    harness, desk, _ = await asking(CHILD, CHILD)
+    await answered(desk)
+    await until(harness, lambda: said(harness).endswith(ALLOWED))
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()  # cuts it before it is heard
+    await until(harness, lambda: said(harness).endswith(f"{LATER} {ALLOWED}"))
+    await harness.quit()
+    assert said(harness) == f"{ASKED} {ALLOWED} {LATER} {ALLOWED}"

@@ -345,24 +345,47 @@ class Talk:
             return
         task = asyncio.ensure_future(self._tell_result(profile_id, said, lang))
         self._telling.add(task)
-        task.add_done_callback(self._telling.discard)
+        task.add_done_callback(self._told)
+
+    def _told(self, task: asyncio.Future[None]) -> None:
+        self._telling.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.error("an approval result could not be told (%s)", type(exc).__name__)
+
+    def _result_waits(self) -> bool:
+        """Jarvis is busy for a parent's answer: listening, answering, or waiting for a
+        yes or a name, which an "ok" to the answer must not give (review of M3-08 PR 3)."""
+        return (
+            self._listening
+            or self._replying()
+            or self._pending is not None
+            or self._who is not None
+        )
 
     async def _tell_result(self, profile_id: str | None, said: str, lang: str) -> None:
         """Say a parent's answer once Jarvis is quiet; cut by a press, or still busy, it
         waits for the requester's next turn."""
-        await self._quiet(RESULT_WAIT_S)
-        if self._closed:
-            return
-        if self._listening or self._replying():
-            self._keep_result(profile_id, said, lang)
-            return
-        self._print(f"jarvis: {said}")
-        if not await self._say(said, lang):
+        deadline = time.monotonic() + RESULT_WAIT_S
+        while time.monotonic() < deadline and self._result_waits():
+            await asyncio.sleep(QUIET_POLL_S)
+        played = False
+        with contextlib.suppress(EngineUnavailableError):
+            async with self._speaking:  # checked again once the lock is ours: a ring held
+                if self._closed:  # it, and a press may have come meanwhile
+                    return
+                if self._result_waits():
+                    self._keep_result(profile_id, said, lang)
+                    return
+                self._print(f"jarvis: {said}")
+                played = await self._speaker.play(self._synthesize(said, lang))
+        if not played and not self._closed:
             self._keep_result(profile_id, said, lang)
 
     def _keep_result(self, profile_id: str | None, said: str, lang: str) -> None:
-        if len(self._results) < MAX_NOTES:
-            self._results.append((profile_id, said, lang))
+        if len(self._results) >= MAX_NOTES:  # the oldest goes: the newest is the one asked
+            log.warning("approval result dropped: %d waiting", len(self._results))
+            del self._results[0]
+        self._results.append((profile_id, said, lang))
 
     async def on_event(self, plugin_id: str, event: PluginEvent) -> None:
         """A plugin's event (ADR 0018): a ring is played, a message waits for the next
@@ -397,6 +420,9 @@ class Talk:
         self._closed = True
         self._expire()
         await self._silence()
+        for telling in list(self._telling):  # a parent's answer is not said after Jarvis
+            telling.cancel()
+        await asyncio.gather(*self._telling, return_exceptions=True)
         for stopping in list(self._stopping):  # Jarvis is stopping: its plugins too
             stopping.cancel()
         await asyncio.gather(*self._stopping, return_exceptions=True)
@@ -787,7 +813,7 @@ class Talk:
                             if timings.first_audio is None:
                                 timings.first_audio = since_release()
                             yield chunk
-            if turn.awaiting is not None:
+            if turn.awaiting is not None or turn.asked_who:
                 notes.clear()  # the question that waits is the last thing said: later
                 results.clear()
             for said, said_lang in [(note.speech(), note.lang) for note in notes] + [
@@ -806,7 +832,8 @@ class Talk:
                 self._played_all = restated = not timings.interrupted
                 if not timings.interrupted:
                     self._notes = [note for note in self._notes if note not in notes]
-                    self._results = [kept for kept in self._results if kept not in results]
+                    told = {id(result) for result in results}  # these, not their twins
+                    self._results = [kept for kept in self._results if id(kept) not in told]
         except asyncio.CancelledError:
             timings.interrupted = True
             self._print(timings.line())
