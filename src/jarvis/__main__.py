@@ -49,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
             "log",
             "enrol",
             "resume",
+            "telegram",
         ],
         help="talk with Jarvis by voice (run, the default), check every prerequisite, "
         "list audio devices, "
@@ -64,13 +65,15 @@ def main(argv: list[str] | None = None) -> int:
         "show what Jarvis did or was asked (log [--today] [--name <name>]); "
         "record a member's voice (enrol <name>); "
         'lift the pause set by "stop everything" (resume); '
+        "link a member's Telegram account to the household's bot (telegram link <name>); "
         "talk is the same as run",
     )
     parser.add_argument(
         "question",
         nargs="*",
         help="ask: the question to send to the LLM; eval: tools, latency, selection, speakers, "
-        "or compare and two files; profile: the action and its arguments; enrol: the name",
+        "or compare and two files; profile: the action and its arguments; enrol: the name; "
+        "telegram: link and the name",
     )
     parser.add_argument("--model", help="eval tools: the model to evaluate (default: llm.model)")
     parser.add_argument(
@@ -156,6 +159,10 @@ def main(argv: list[str] | None = None) -> int:
             print("jarvis: use `resume`, without arguments", file=sys.stderr)
             return 2
         return resume_command(config)
+    if args.command == "telegram":
+        from jarvis.services.household.commands import telegram_command
+
+        return telegram_command(config, args.question)
     return _talk(config)  # run, talk
 
 

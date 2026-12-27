@@ -197,6 +197,15 @@ class ActionLog:
         else:
             connection.execute(schema.action_log.insert().values(**_values(line)))
 
+    def linked(self, profile_id: str, channel: str, *, connection: Connection) -> None:
+        """An account linked to `profile_id` by its code (`/link`, M3-08): one line as that
+        person, in the link's own transaction. The account's id stays in `channel_link`."""
+        line = ActionLine(
+            _new_id(), self.now(), profile_id, f"{channel}.link", {"channel": channel},
+            "allowed", "done", "",
+        )  # fmt: skip
+        connection.execute(schema.action_log.insert().values(**_values(line)))
+
     def write(self, line: ActionLine) -> None:
         """Add `line`; `ActionLogError` if it cannot be written."""
         values = _values(line)

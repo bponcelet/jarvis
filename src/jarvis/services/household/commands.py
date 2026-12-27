@@ -51,6 +51,8 @@ PERMISSION_USAGE = (
     "`permission reset <role|name> <category>` or `permission list`"
 )
 
+TELEGRAM_USAGE = "use `telegram link <name>`"
+
 
 def held_elsewhere(lang: str) -> str:
     """`jarvis resume` runs in a process of its own: it cannot see a pause a running
@@ -417,4 +419,48 @@ def log_command(
         print("  ".join(fields), file=out)
     if not lines:
         print("No action logged.", file=out)
+    return 0
+
+
+def telegram_command(
+    config: JarvisConfig,
+    words: Sequence[str],
+    *,
+    out: TextIO | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    """`jarvis telegram link <name>` (M3-08, ADR 0021), from a parent's keyboard: a code
+    the person sends to the bot within 5 minutes. The running Jarvis reads the bot, not
+    this command. Returns the exit code."""
+    out = out or sys.stdout
+    if len(words) < 2 or words[0] != "link":
+        print(f"jarvis: {TELEGRAM_USAGE}", file=sys.stderr)
+        return 2
+    name = " ".join(words[1:])
+    try:
+        home, _ = Household.open(config.database.url.get_secret_value())
+    except MigrationError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    try:
+        issued = home.link_code(name, now=now())
+    except ProfileError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 1
+    except (SQLAlchemyError, sqlite3.Error) as exc:  # e.g. locked: run it again
+        print(f"jarvis: the database could not be used ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    finally:
+        home.close()
+    until = local_minute(issued.expires_at, config.household.timezone).split(" ")[1]
+    zone = config.household.timezone
+    print(
+        f"From that person's Telegram account, send this to the household's bot "
+        f"until {until} ({zone}):\n\n    /link {issued.code}\n\n"
+        "Jarvis must be running: it reads the bot, this command does not.",
+        file=out,
+    )
     return 0

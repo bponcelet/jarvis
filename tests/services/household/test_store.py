@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import insert, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
-from jarvis.services.household import schema
+from jarvis.services.household import schema, store
 from jarvis.services.household.store import Household, ProfileError, local_minute
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.manifest import ToolManifest
@@ -547,3 +547,160 @@ def test_a_pause_written_after_it_was_held_keeps_the_held_time() -> None:
     home.hold_pause(NOW)
     later = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
     assert home.pause(now=later) == "2026-12-26T08:00:00+00:00"
+
+
+# Linking a Telegram account (M3-08, ADR 0021)
+
+AT = datetime(2026, 12, 27, 9, 0, tzinfo=UTC)
+
+
+def later(seconds: float) -> datetime:
+    return AT + timedelta(seconds=seconds)
+
+
+def test_a_link_code_is_six_digits_for_five_minutes_and_logged_without_the_code() -> None:
+    home = household()
+    camille = home.add("Camille", "teen", "fr")
+    issued = home.link_code("camille", now=AT)
+    assert len(issued.code) == 6 and issued.code.isdigit()
+    assert issued.expires_at == "2026-12-27T09:05:00+00:00"
+    line = home.action_log().lines()[-1]
+    assert (line.profile_id, line.tool, line.arguments) == (
+        "prf_keyboard",
+        "command.telegram.link",
+        {"profile_id": camille.id},
+    )
+    assert issued.code not in repr(line)
+
+
+def test_a_code_links_the_account_once_and_the_link_is_logged_as_the_person() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    issued = home.link_code(camille.id, now=AT)
+    assert home.linked("telegram", "111") is None
+    assert home.use_link_code(issued.code, "telegram", "111", now=later(299)) == camille.id
+    assert home.linked("telegram", "111") == camille.id
+    line = home.action_log().lines()[-1]
+    assert (line.profile_id, line.tool, line.arguments, line.status) == (
+        camille.id,
+        "telegram.link",
+        {"channel": "telegram"},
+        "done",
+    )
+    # Used: a second account cannot take it.
+    assert home.use_link_code(issued.code, "telegram", "222", now=later(299)) is None
+    assert home.linked("telegram", "222") is None
+
+
+def test_a_code_after_five_minutes_links_nothing() -> None:
+    home = household()
+    issued = home.link_code(home.add("Camille", "parent", "fr").id, now=AT)
+    assert home.use_link_code(issued.code, "telegram", "111", now=later(300)) is None
+    assert home.linked("telegram", "111") is None
+
+
+def test_a_new_code_replaces_the_profile_s_earlier_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    home = household()
+    drawn = iter([111111, 222222])
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: next(drawn))
+    camille = home.add("Camille", "parent", "fr")
+    home.link_code(camille.id, now=AT)
+    home.link_code(camille.id, now=later(10))
+    assert home.use_link_code("111111", "telegram", "111", now=later(20)) is None
+    assert home.use_link_code("222222", "telegram", "111", now=later(20)) == camille.id
+
+
+def test_two_profiles_waiting_get_two_different_codes(monkeypatch: pytest.MonkeyPatch) -> None:
+    home = household()
+    drawn = iter([123456, 123456, 654321])
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: next(drawn))
+    alpha = home.add("Alpha", "parent", "fr")
+    beta = home.add("Beta", "teen", "fr")
+    assert home.link_code(alpha.id, now=AT).code == "123456"
+    assert home.link_code(beta.id, now=AT).code == "654321"
+    assert home.use_link_code("654321", "telegram", "111", now=AT) == beta.id
+
+
+def test_a_code_with_leading_zeros_keeps_its_six_digits(monkeypatch: pytest.MonkeyPatch) -> None:
+    home = household()
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: 42)
+    assert home.link_code(home.add("Alpha", "parent", "fr").id, now=AT).code == "000042"
+
+
+def test_ten_wrong_codes_in_all_void_every_code_waiting(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    home, _ = Household.open(url)
+    camille = home.add("Camille", "parent", "fr")
+    issued = home.link_code(camille.id, now=AT)
+    wrong = "000000" if issued.code != "000000" else "111111"
+    for account in range(9):  # from many accounts: the count is the code's
+        assert home.use_link_code(wrong, "telegram", str(account), now=AT) is None
+    home.close()
+    home, _ = Household.open(url)  # the count survives a restart
+    try:
+        assert home.use_link_code(wrong, "telegram", "99", now=AT) is None
+        assert home.use_link_code(issued.code, "telegram", "111", now=AT) is None
+        assert home.linked("telegram", "111") is None
+    finally:
+        home.close()
+
+
+def test_nine_wrong_codes_still_let_the_right_one_link() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    issued = home.link_code(camille.id, now=AT)
+    wrong = "000000" if issued.code != "000000" else "111111"
+    for _ in range(9):
+        home.use_link_code(wrong, "telegram", "666", now=AT)
+    assert home.use_link_code(issued.code, "telegram", "111", now=AT) == camille.id
+
+
+def test_an_account_linked_again_moves_to_the_new_profile() -> None:
+    home = household()
+    alpha = home.add("Alpha", "parent", "fr")
+    beta = home.add("Beta", "parent", "fr")
+    home.use_link_code(home.link_code(alpha.id, now=AT).code, "telegram", "111", now=AT)
+    home.use_link_code(home.link_code(beta.id, now=AT).code, "telegram", "111", now=AT)
+    assert home.linked("telegram", "111") == beta.id
+    assert home.export(alpha.id)["channel_link"] == []
+
+
+def test_an_erased_profile_s_link_and_code_are_gone_and_its_account_unlinked() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    home.use_link_code(home.link_code(camille.id, now=AT).code, "telegram", "111", now=AT)
+    waiting = home.link_code(camille.id, now=AT)
+    exported = home.export(camille.id)
+    assert [row["external_id"] for row in exported["channel_link"]] == ["111"]
+    assert [row["code"] for row in exported["link_code"]] == [waiting.code]
+    home.erase(camille.id, tombstone=True)
+    assert home.linked("telegram", "111") is None
+    assert all(rows == [] for name, rows in home.export(camille.id).items() if name != "profile")
+    assert home.use_link_code(waiting.code, "telegram", "222", now=AT) is None
+
+
+def test_a_code_for_an_unknown_or_erased_profile_is_refused() -> None:
+    home = household()
+    with pytest.raises(ProfileError):
+        home.link_code("nobody", now=AT)
+    gone = home.add("Camille", "parent", "fr")
+    home.erase(gone.id, tombstone=True)
+    with pytest.raises(ProfileError):
+        home.link_code(gone.id, now=AT)
+
+
+def test_a_link_left_to_a_profile_no_longer_active_is_no_one_s() -> None:
+    home = household()
+    gone = home.add("Camille", "parent", "fr")
+    home.erase(gone.id, tombstone=True)
+    with home.engine.begin() as connection:  # e.g. written by a hand edit
+        connection.execute(
+            insert(schema.channel_link).values(
+                id="chl_1",
+                profile_id=gone.id,
+                channel="telegram",
+                external_id="111",
+                created_at="2026-12-27T09:00:00+00:00",
+            )
+        )
+    assert home.linked("telegram", "111") is None

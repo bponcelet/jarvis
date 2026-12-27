@@ -16,7 +16,8 @@ from jarvis.services.household import database, schema
 def test_migrations_create_every_table_on_an_empty_database() -> None:
     engine = database.open_engine("sqlite:///:memory:")
     migrated = database.migrate(engine)
-    assert migrated.applied == ("0001", "0002", "0003", "0004") and migrated.head == "0004"
+    assert migrated.applied == ("0001", "0002", "0003", "0004", "0005")
+    assert migrated.head == "0005"
     tables = set(inspect(engine).get_table_names())
     assert {t.name for t in schema.metadata.sorted_tables} <= tables
 
@@ -116,6 +117,7 @@ def test_a_first_migration_that_fails_halfway_leaves_nothing_behind(
         "0002",
         "0003",
         "0004",
+        "0005",
     )  # the next start works
     engine.dispose()
 
@@ -223,7 +225,7 @@ def test_a_migration_holds_the_write_lock_and_reads_the_revision_inside_it(
         return real(self)  # type: ignore[arg-type]
 
     monkeypatch.setattr(database.MigrationContext, "get_current_revision", spy)
-    assert database.migrate(engine).applied == ("0001", "0002", "0003", "0004")
+    assert database.migrate(engine).applied == ("0001", "0002", "0003", "0004", "0005")
     assert locked[0] is False and locked[1] is True  # a read first, then inside the lock
     engine.dispose()
 
@@ -273,6 +275,7 @@ def test_voiceprints_from_before_m3_03_get_no_model(tmp_path: Path) -> None:
         raw.execute("ALTER TABLE voiceprint DROP COLUMN model")
         raw.execute("DROP INDEX ix_action_log_status")  # from 0003
         raw.execute("ALTER TABLE household DROP COLUMN paused_since")  # from 0004
+        raw.execute("DROP TABLE link_code")  # from 0005
         raw.execute("UPDATE alembic_version SET version_num = '0001'")
         raw.execute("INSERT INTO household VALUES ('home', 'now')")
         raw.execute(
@@ -281,7 +284,7 @@ def test_voiceprints_from_before_m3_03_get_no_model(tmp_path: Path) -> None:
         )
         raw.execute("INSERT INTO voiceprint VALUES ('vp_1', 'prf_1', x'00', 1, 1.0, 1.0, 'now')")
     engine = database.open_engine(f"sqlite:///{path.as_posix()}")
-    assert database.migrate(engine).applied == ("0002", "0003", "0004")
+    assert database.migrate(engine).applied == ("0002", "0003", "0004", "0005")
     with engine.connect() as connection:
         rows = connection.exec_driver_sql("SELECT id, model FROM voiceprint").all()
     assert [tuple(row) for row in rows] == [("vp_1", "")]
@@ -296,11 +299,28 @@ def test_the_pause_migration_keeps_the_household_unpaused(tmp_path: Path) -> Non
     engine.dispose()
     with sqlite3.connect(path) as raw:
         raw.execute("ALTER TABLE household DROP COLUMN paused_since")
+        raw.execute("DROP TABLE link_code")
         raw.execute("UPDATE alembic_version SET version_num = '0003'")
         raw.execute("INSERT INTO household VALUES ('home', 'now')")
     engine = database.open_engine(f"sqlite:///{path.as_posix()}")
-    assert database.migrate(engine).applied == ("0004",)
+    assert database.migrate(engine).applied == ("0004", "0005")
     with engine.connect() as connection:
         rows = connection.exec_driver_sql("SELECT id, paused_since FROM household").all()
     assert [tuple(row) for row in rows] == [("home", None)]
+    engine.dispose()
+
+
+def test_the_link_code_migration_adds_an_empty_table(tmp_path: Path) -> None:
+    # M3-08: a household from before has no pending link.
+    path = tmp_path / "household.sqlite3"
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    database.migrate(engine)
+    engine.dispose()
+    with sqlite3.connect(path) as raw:
+        raw.execute("DROP TABLE link_code")
+        raw.execute("UPDATE alembic_version SET version_num = '0004'")
+    engine = database.open_engine(f"sqlite:///{path.as_posix()}")
+    assert database.migrate(engine).applied == ("0005",)
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("SELECT * FROM link_code").all() == []
     engine.dispose()

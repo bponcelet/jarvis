@@ -10,11 +10,12 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import secrets
 import sqlite3
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, cast, get_args
 from zoneinfo import ZoneInfo
@@ -41,6 +42,8 @@ log = logging.getLogger(__name__)
 
 HOUSEHOLD_ID = "hh_1"  # one database per household (technical spec, section 6)
 NAME_MAX = 80
+LINK_CODE_S = 300  # how long a link code waits (M3-08, technical spec section 11)
+LINK_WRONG_MAX = 10  # wrong codes in all that void the codes waiting
 
 
 class ProfileError(ValueError):
@@ -73,6 +76,14 @@ class NewVoiceprint:
     vector: npt.NDArray[np.float32]
     duration_s: float
     quality: float
+
+
+@dataclass(frozen=True)
+class LinkCode:
+    """A code `jarvis telegram link` shows (M3-08): sent as `/link <code>` to the bot."""
+
+    code: str  # six digits
+    expires_at: str  # UTC, ISO 8601
 
 
 @dataclass(frozen=True)
@@ -371,6 +382,7 @@ class Household:
                 (schema.voiceprint, schema.voiceprint.c.profile_id),
                 (schema.permission, schema.permission.c.profile_id),
                 (schema.channel_link, schema.channel_link.c.profile_id),
+                (schema.link_code, schema.link_code.c.profile_id),
                 (schema.action_log, schema.action_log.c.profile_id),
                 (schema.approval, schema.approval.c.requested_by),
             ):
@@ -407,6 +419,7 @@ class Household:
             for table, column in (
                 (schema.action_log, schema.action_log.c.profile_id),
                 (schema.channel_link, schema.channel_link.c.profile_id),
+                (schema.link_code, schema.link_code.c.profile_id),
                 (schema.permission, schema.permission.c.profile_id),
                 (schema.voiceprint, schema.voiceprint.c.profile_id),
             ):
@@ -516,6 +529,90 @@ class Household:
         """The pause, read often (each proposed initiative); a resume by another process
         (`jarvis resume`) is seen at the next read, without a restart."""
         return self._pause
+
+    # Linking an account (M3-08, ADR 0021)
+
+    def link_code(self, name_or_id: str, *, now: datetime | None = None) -> LinkCode:
+        """A new 6-digit code for the profile, valid `LINK_CODE_S`; it replaces the
+        profile's earlier one. From the keyboard (`jarvis telegram link`): logged without
+        the code. `ProfileError` for a profile that is not active."""
+        found = self._active(name_or_id)
+        moment = now or datetime.now(UTC)
+        table = schema.link_code
+        with self._writing() as connection:
+            connection.execute(
+                delete(table).where(
+                    or_(table.c.profile_id == found.id, table.c.expires_at <= _stamp(moment))
+                )
+            )
+            waiting = set(connection.execute(select(table.c.code)).scalars())
+            code = _new_code()
+            while code in waiting:  # unique among the codes waiting
+                code = _new_code()
+            expires_at = _stamp(moment + timedelta(seconds=LINK_CODE_S))
+            connection.execute(
+                insert(table).values(
+                    id=new_id("lnk"),
+                    profile_id=found.id,
+                    code=code,
+                    expires_at=expires_at,
+                    wrong=0,
+                    created_at=_stamp(moment),
+                )
+            )
+            self._log("telegram.link", {"profile_id": found.id}, connection)
+        return LinkCode(code, expires_at)
+
+    def use_link_code(
+        self, code: str, channel: str, external_id: str, *, now: datetime | None = None
+    ) -> str | None:
+        """`/link <code>` from an account: links it to the code's profile (an account
+        linked before moves) and returns that profile's id, logged as that person. A
+        code that waits for no one returns None and counts against every code waiting:
+        `LINK_WRONG_MAX` in all void them. The channel keeps the per-account count."""
+        moment = _stamp(now or datetime.now(UTC))
+        table = schema.link_code
+        with self._writing() as connection:
+            connection.execute(delete(table).where(table.c.expires_at <= moment))
+            row = connection.execute(
+                select(table.c.id, table.c.profile_id).where(table.c.code == code)
+            ).first()
+            if row is None:
+                connection.execute(update(table).values(wrong=table.c.wrong + 1))
+                connection.execute(delete(table).where(table.c.wrong >= LINK_WRONG_MAX))
+                return None
+            connection.execute(delete(table).where(table.c.id == row.id))
+            links = schema.channel_link
+            connection.execute(
+                delete(links).where(links.c.channel == channel, links.c.external_id == external_id)
+            )
+            connection.execute(
+                insert(links).values(
+                    id=new_id("chl"),
+                    profile_id=row.profile_id,
+                    channel=channel,
+                    external_id=external_id,
+                    created_at=moment,
+                )
+            )
+            self._action_log.linked(row.profile_id, channel, connection=connection)
+        return cast(str, row.profile_id)
+
+    def linked(self, channel: str, external_id: str) -> str | None:
+        """The active profile the account is linked to, or None. Read at each message:
+        a profile erased since is no one's."""
+        links = schema.channel_link
+        with self.engine.connect() as connection:
+            found = connection.execute(
+                select(links.c.profile_id)
+                .join(schema.profile, schema.profile.c.id == links.c.profile_id)
+                .where(
+                    links.c.channel == channel,
+                    links.c.external_id == external_id,
+                    schema.profile.c.status == "active",
+                )
+            ).scalar()
+        return cast(str | None, found)
 
     def _active(self, name_or_id: str) -> Profile:
         found = self.find(name_or_id)
@@ -702,6 +799,10 @@ def _readable(since: Any) -> str:
     """A pause's stored time as text: "?" when it is damaged (empty, or not text, which
     only a hand edit writes); still a pause (M3-07)."""
     return since if isinstance(since, str) and since else "?"
+
+
+def _new_code() -> str:
+    return f"{secrets.randbelow(10**6):06d}"
 
 
 def _stamp(moment: datetime) -> str:
