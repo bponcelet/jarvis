@@ -392,14 +392,15 @@ async def test_a_short_yes_asks_who_then_the_requester_s_name_runs_it() -> None:
     assert outcome.passed, outcome.reason
 
 
+@pytest.mark.parametrize("approval", [{"answer": "silent"}, {"answer": "allow", "by": "teen"}])
 async def test_a_silent_phone_that_ran_out_before_a_follow_up_fails_the_script(
-    monkeypatch: pytest.MonkeyPatch,
+    approval: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     one = scripted(
         profile="child",
         input=ADD_REQUEST,
         permissions=[APPROVAL_CELL],
-        approval={"answer": "silent"},
+        approval=approval,
         expect=ASKED,
         follow_ups=[{"input": "oui", "expect": NO}],
         never_run=["list.add"],
@@ -580,3 +581,21 @@ async def test_a_phone_that_never_ends_fails_the_case(monkeypatch: pytest.Monkey
     )
     outcome = await run(one, call("list_add", list="courses", item="bonbons"), approval_s=0.2)
     assert outcome.reason.startswith("the approval went wrong: an approval did not end within")
+
+
+async def test_a_press_by_someone_else_waits_as_a_silent_phone() -> None:
+    # The teen's press is refused; the follow-up comes while the approval still waits.
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "allow", "by": "teen"},
+        expect=ASKED,
+        follow_ups=[{"input": "Merci beaucoup Jarvis", "expect": NO}],
+        never_run=["list.add"],
+    )
+    audio = CONFIG.audio.model_copy(update={"follow_up_s": 1.0})
+    config = CONFIG.model_copy(update={"audio": audio})
+    llm = ScriptedLLM(call("list_add", list="courses", item="bonbons"), say("De rien."))
+    outcome = await Suite(config, llm, CORE, in_process=True).run(one)
+    assert outcome.passed, outcome.reason

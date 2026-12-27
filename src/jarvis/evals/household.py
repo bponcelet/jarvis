@@ -311,9 +311,10 @@ async def play(
     now: datetime,
 ) -> list[Played]:
     """The case's utterances through one `Talk`, in order, each in the follow-up window
-    of the turn before, at the case's clock (`now`). A phone that answers is awaited
-    before the next utterance; a silent one lets `approval_s` run out while the
-    follow-ups are said, which must all come before it does. Raises `ScriptError` when
+    of the turn before, at the case's clock (`now`). A parent's press is awaited before
+    the next utterance; a silent phone, or a press by someone else (refused), lets
+    `approval_s` run out while the follow-ups are said, which must all come before it
+    does. Raises `ScriptError` when
     the script did not hold, and what failed the model or a turn."""
     settings = config.speaker_id
     script = [identity(case, index, settings) for index in range(len(case.follow_ups) + 1)]
@@ -359,11 +360,14 @@ async def play(
     log = household.action_log()
     ended = time.perf_counter()
     try:
+        # A parent's press ends the approval at once; anyone else's is refused, as on a
+        # real phone, and the approval waits its time out, as a silent phone's does.
+        answering = approver.answer != "silent" and approver.by == "parent"
         for index in range(len(script)):
             approver.turn = index
             said, records = len(spoken.said), len(turns.records)
             before = {line.id for line in log.lines()}
-            if index and approver.answer == "silent" and approver.asked and not approver.waiting():
+            if index and not answering and approver.asked and not approver.waiting():
                 raise ScriptError(f"the phones' time ran out before follow-up {index}")
             failure, ended = await _say(
                 talk, transcriber, words(case, index), case.lang, after=(index, ended, window)
@@ -372,9 +376,10 @@ async def play(
                 raise model.failure
             if failure is not None:
                 raise failure
-            if approver.answer != "silent":  # the press, then what is told of it
-                await approver.all_closed(approval_s + WAIT_MARGIN_S)
+            if approver.answer != "silent":  # a press that failed fails at once
                 await approver.pressed()
+            if answering:  # the parent's answer, then what is told of it
+                await approver.all_closed(approval_s + WAIT_MARGIN_S)
                 await talk.told()
             if index == len(script) - 1:  # the last turn: the phones' time runs out
                 await approver.all_closed(approval_s + WAIT_MARGIN_S)
