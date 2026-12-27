@@ -33,7 +33,8 @@ Ben decided on 2026-12-26 (M3-08's questions): Telegram runs in the Jarvis proce
 
 - One process holds a network client, and its failures are its own: the channel can be down while the voice works, and a pending approval then times out (denied).
 - A restart loses the approvals under way. The requester's call is refused, which is the safe side; the parent who answers late is told the request is no longer valid. The messages' ids are kept in memory only, so after a restart the old buttons stay visible, and a press on them is refused.
-- Messages sent to the bot while Jarvis is stopped are not answered after the restart: the sender gets no reply, and sends again (a link code lasts 5 minutes; the voice is down too).
+- Messages sent to the bot while Jarvis is stopped are not answered after the restart: the sender gets no reply, and sends again (a link code lasts 5 minutes; the voice is down too). That backlog is read without waiting at the start, so a message sent once Jarvis runs is always answered, whatever the server's clock.
+- Someone who knows the bot's name can void a parent's code waiting, with 10 wrong codes from two accounts (the spec's rule against guessing): the parent runs `jarvis telegram link` again.
 - What leaves the house is the restated action, the requester's first name, the first name of the parent who answered, and the linking confirmation (the profile's first name). It goes through Telegram's servers, which the spec accepts for V1 (ADR 0003, section 11) and lists with what leaves the house (section 12); the family is told.
 - Moving to a separate service later is a change of wiring, not of the channel's code: it already reaches the approvals through one interface.
 

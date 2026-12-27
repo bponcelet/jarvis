@@ -64,13 +64,14 @@ class BotApi:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def get_updates(self, offset: int) -> list[dict[str, Any]]:
-        """The updates from `offset` on, waiting up to `poll_timeout_s` for one."""
+    async def get_updates(self, offset: int, *, wait: bool = True) -> list[dict[str, Any]]:
+        """The updates from `offset` on, waiting up to `poll_timeout_s` for one; with
+        `wait` False, only those waiting now (the backlog at the start)."""
         result = await self._call(
             "getUpdates",
             {
                 "offset": offset,
-                "timeout": self.poll_timeout_s,
+                "timeout": self.poll_timeout_s if wait else 0,
                 "allowed_updates": list(ALLOWED_UPDATES),
             },
         )

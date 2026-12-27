@@ -38,10 +38,12 @@ EMPTY_POLL_S = 1.0
 # the start was sent before it: the last batch before a restart comes back unconfirmed,
 # and is not handled twice. Live messages are never compared with the local clock.
 START_MARGIN_S = 5.0
+BATCH_MAX = 100  # Telegram's most updates in one answer: a full one, more may wait
+ACCOUNTS_MAX = 1000  # above this many accounts remembered, the expired ones are dropped
 
 
 class Bot(Protocol):
-    async def get_updates(self, offset: int) -> list[dict[str, Any]]: ...
+    async def get_updates(self, offset: int, *, wait: bool = True) -> list[dict[str, Any]]: ...
 
     async def send_message(
         self, chat_id: int, text: str, buttons: list[Button] | None = None
@@ -81,7 +83,8 @@ class TelegramChannel:
         while True:
             started = self._clock()
             try:
-                updates = await self._bot.get_updates(self._offset)
+                # The backlog without waiting: a message sent during a long poll is live.
+                updates = await self._bot.get_updates(self._offset, wait=not self._backlog)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # BotError, or a closed client: never deaf for good
@@ -103,9 +106,24 @@ class TelegramChannel:
                     raise
                 except Exception as exc:  # one update never stops the channel
                     log.warning("telegram: an update could not be handled (%s)", type(exc).__name__)
-            self._backlog = False  # what comes next is live
+            # What comes next is live, unless Telegram had more waiting than it gave.
+            self._backlog = self._backlog and len(updates) >= BATCH_MAX
+            self._forget_expired()
             if not confirmed:  # nothing new, or nothing it can confirm: never a busy loop
                 await asyncio.sleep(max(0.0, EMPTY_POLL_S - (self._clock() - started)))
+
+    def _forget_expired(self) -> None:
+        """Many accounts writing never grow the memory without end (ADR 0021)."""
+        now = self._clock()
+        for until_map in (self._ignored, self._told_private, self._told_usage):
+            if len(until_map) > ACCOUNTS_MAX:
+                for account in [key for key, until in until_map.items() if until <= now]:
+                    del until_map[account]
+        if len(self._wrong) > ACCOUNTS_MAX:
+            for account in [
+                key for key, (_, since) in self._wrong.items() if now - since > IGNORED_S
+            ]:
+                del self._wrong[account]
 
     async def _handle(self, update: dict[str, Any]) -> None:
         message = update.get("message")

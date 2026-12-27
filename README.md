@@ -110,7 +110,7 @@ Parental approvals reach the parents on Telegram, through the household's own pr
 
 1. In Telegram, ask @BotFather for a new bot (`/newbot`) and copy its token.
 2. Add the token to `.env` (never commit it): `JARVIS__TELEGRAM__TOKEN=<token>`.
-3. Start Jarvis: it prints `Telegram: reading the household's bot`.
+3. Start Jarvis: it prints `Telegram: reading the household's bot (linking accounts)`.
 
 A parent then links each member's Telegram account. The code is valid for 5 minutes, and Jarvis must be running to read it:
 

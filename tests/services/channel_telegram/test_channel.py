@@ -32,10 +32,12 @@ class FakeBot:
         self.batches = list(updates or [])
         self.sent: list[tuple[int, str]] = []
         self.offsets: list[int] = []
+        self.waits: list[bool] = []
         self.failures: list[Exception] = []
 
-    async def get_updates(self, offset: int) -> list[dict[str, Any]]:
+    async def get_updates(self, offset: int, *, wait: bool = True) -> list[dict[str, Any]]:
         self.offsets.append(offset)
+        self.waits.append(wait)
         if self.failures:
             raise self.failures.pop(0)
         if self.batches:
@@ -365,6 +367,31 @@ async def test_a_live_message_is_handled_whatever_the_local_clock_says(
     assert home.linked("telegram", "555") == camille
 
 
+async def test_the_backlog_is_read_without_waiting_then_the_bot_long_polls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Re-review 2 of PR 101: a first poll that waited would take a live message as old.
+    monkeypatch.setattr(channel_module, "EMPTY_POLL_S", 0.001)
+    home, _ = home_with_code(monkeypatch)
+    bot = FakeBot([[], []])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert bot.waits[:3] == [False, True, True]
+
+
+async def test_a_full_first_batch_leaves_the_next_one_in_the_backlog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Telegram hands out 100 updates at most: the rest of the backlog comes next.
+    monkeypatch.setattr(channel_module, "EMPTY_POLL_S", 0.001)
+    home, _ = home_with_code(monkeypatch)
+    old = time.time() - 120
+    full = [message(i, 1000 + i, "Bonjour", date=old) for i in range(1, 101)]
+    bot = FakeBot([full, [message(101, 555, "/link 123456", date=old)]])
+    await run(TelegramChannel(bot, home, lang="fr"), bot)
+    assert bot.sent == [] and home.linked("telegram", "555") is None
+    assert bot.waits[:3] == [False, False, True]
+
+
 async def test_a_message_skipped_as_old_is_logged_without_ids(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -385,3 +412,31 @@ async def test_an_update_without_an_id_is_never_handled(monkeypatch: pytest.Monk
     # It cannot be confirmed, so it would come back each second; the next one is read.
     assert home.linked("telegram", "555") == camille
     assert all(chat != 777 for chat, _ in bot.sent)
+
+
+def test_many_accounts_never_grow_the_memory_without_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Re-review 2 of PR 101: what an account is owed is dropped once it has expired.
+    monkeypatch.setattr(channel_module, "ACCOUNTS_MAX", 2)
+    now = [10_000.0]
+    home, _ = Household.open("sqlite:///:memory:")
+    channel = TelegramChannel(FakeBot(), home, lang="fr", clock=lambda: now[0])
+    for until_map in (channel._ignored, channel._told_private, channel._told_usage):
+        until_map.update({"1": 9_000.0, "2": 9_999.0, "3": 20_000.0})
+    channel._wrong.update({"1": (1, 0.0), "2": (2, 5_000.0), "3": (1, 9_000.0)})
+    channel._forget_expired()
+    for until_map in (channel._ignored, channel._told_private, channel._told_usage):
+        assert set(until_map) == {"3"}
+    assert set(channel._wrong) == {"3"}
+    channel._ignored.update({"4": 1.0})  # two: under the limit, kept as they are
+    channel._forget_expired()
+    assert set(channel._ignored) == {"3", "4"}
+
+
+async def test_each_batch_drops_what_has_expired(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(channel_module, "ACCOUNTS_MAX", 2)
+    home, _ = home_with_code(monkeypatch)
+    bot = FakeBot([[message(1, 555, "Bonjour")]])
+    channel = TelegramChannel(bot, home, lang="fr")
+    channel._told_private.update({"1": 0.0, "2": 0.0, "3": 0.0})
+    await run(channel, bot)
+    assert set(channel._told_private) == {"555"}

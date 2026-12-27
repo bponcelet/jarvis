@@ -40,6 +40,20 @@ async def test_get_updates_long_polls_from_the_offset() -> None:
     assert body == {"offset": 7, "timeout": 1, "allowed_updates": ["message", "callback_query"]}
 
 
+async def test_get_updates_without_waiting_asks_for_what_waits_now() -> None:
+    # Re-review 2 of PR 101: the backlog at the start, without a live message in it.
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return ok([])
+
+    api = bot(handler)
+    await api.get_updates(offset=0, wait=False)
+    await api.aclose()
+    assert [body["timeout"] for body in seen] == [0]
+
+
 async def test_send_message_with_buttons_returns_its_id() -> None:
     bodies: list[dict[str, Any]] = []
 
