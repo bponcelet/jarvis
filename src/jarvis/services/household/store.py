@@ -453,7 +453,7 @@ class Household:
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
-            if since is None:  # the time it was held, if it was: when it began
+            if not since:  # the time it was held, if it was: when it began ("" damaged)
                 since = self._pause.held or _stamp(now or datetime.now(UTC))
                 connection.execute(
                     update(schema.household)
@@ -664,7 +664,8 @@ class LivePause(_Live[str]):
         since = connection.execute(
             select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
         ).scalar()
-        return since or ""
+        # "" is "not paused" here: a damaged empty time is paused, its time unknown.
+        return "" if since is None else (since or "?")
 
     def paused(self) -> bool:
         held = self._held  # read first: a write releases it only once it can be read
@@ -683,11 +684,14 @@ def _stamp(moment: datetime) -> str:
 
 def local_minute(moment: str, timezone: str) -> str:
     """A stored UTC moment in the household's time, to the minute: "2026-12-26 08:30";
-    one without a zone is UTC. Raises `ValueError` or `OverflowError` on a damaged one."""
-    parsed = datetime.fromisoformat(moment)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
+    one without a zone is UTC; a damaged one is "an unknown time" (still a pause)."""
+    try:
+        parsed = datetime.fromisoformat(moment)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError, TypeError):
+        return "an unknown time"
 
 
 def _cell(role: str | None, profile_id: str | None, category: str, statement: Any) -> Any:

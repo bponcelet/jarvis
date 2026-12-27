@@ -11,10 +11,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
 from jarvis.backends.factory import speaker_model_id
-from jarvis.services.household import commands
+from jarvis.services.household import commands, schema
 from jarvis.services.household.action_log import ActionLog
 from jarvis.services.household.store import Household, NewVoiceprint
 from jarvis.services.policy.policy import Policy
@@ -410,6 +411,23 @@ def test_resume_lifts_the_pause_and_is_logged_as_the_keyboard(tmp_path: Path) ->
             {"paused_since": since},
             "done",
         )
+    finally:
+        home.close()
+
+
+def test_resume_lifts_a_pause_whose_time_is_damaged(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    home.pause()
+    with home.engine.begin() as connection:
+        connection.execute(update(schema.household).values(paused_since="not a time"))
+    home.close()
+    out = io.StringIO()
+    assert commands.resume_command(config, out=out) == 0
+    assert out.getvalue() == "Resumed: paused since an unknown time (Europe/Brussels).\n"
+    home, _ = Household.open(config.database.url.get_secret_value())
+    try:
+        assert home.paused_since() is None
     finally:
         home.close()
 

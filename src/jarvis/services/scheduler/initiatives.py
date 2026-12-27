@@ -56,7 +56,7 @@ def pause_announcement(since: str | None, *, now: datetime, zone: ZoneInfo, lang
         if parsed is not None and parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
         moment = parsed.astimezone(zone) if parsed is not None else None
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError, TypeError):
         moment = None
     if moment is None or moment > now:  # in the future: a clock set back
         return t("pause.startup_unknown", lang)

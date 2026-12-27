@@ -106,12 +106,9 @@ def prepared(config: JarvisConfig, *, out: TextIO = sys.stdout) -> Iterator[Prep
         )
         since = household.paused_since()
         if since is not None:  # "stop everything" (M3-07), kept across the restart
-            try:
-                local = f"since {local_minute(since, config.household.timezone)}"
-            except (ValueError, OverflowError):  # damaged: still paused, said as unknown
-                local = "since an unknown time"
+            local = local_minute(since, config.household.timezone)
             print(
-                f"Paused {local} ({config.household.timezone}): Jarvis's own initiatives "
+                f"Paused since {local} ({config.household.timezone}): Jarvis's own initiatives "
                 "wait; a parent lifts it (jarvis resume)",
                 file=out,
                 flush=True,
