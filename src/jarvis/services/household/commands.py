@@ -51,7 +51,7 @@ PERMISSION_USAGE = (
     "`permission reset <role|name> <category>` or `permission list`"
 )
 
-TELEGRAM_USAGE = "use `telegram link <name>`"
+TELEGRAM_USAGE = "use `telegram link <name>` or `telegram unlink <name>`"
 
 
 def held_elsewhere(lang: str) -> str:
@@ -187,6 +187,7 @@ def _list(home: Household, out: TextIO, model: str) -> None:
     if not profiles:
         print("No profile yet: `jarvis profile add <name> --role <role>`", file=out)
     prints = home.voiceprints()
+    linked = home.links("telegram")
     for profile in profiles:
         mine = [p for p in prints if p.profile_id == profile.id]
         current = sum(p.model == model for p in mine)
@@ -196,6 +197,8 @@ def _list(home: Household, out: TextIO, model: str) -> None:
             voice = "voice: enrol again (another model)"
         else:
             voice = "voice: not enrolled"
+        if accounts := linked.get(profile.id, 0):
+            voice += f"; Telegram: {accounts} account{'s' if accounts > 1 else ''}"
         print(
             f"{profile.id}  {profile.role:<6}  {profile.lang}  {profile.name}  ({voice})", file=out
         )
@@ -431,9 +434,10 @@ def telegram_command(
 ) -> int:
     """`jarvis telegram link <name>` (M3-08, ADR 0021), from a parent's keyboard: a code
     the person sends to the bot within 5 minutes. The running Jarvis reads the bot, not
-    this command. Returns the exit code."""
+    this command. `jarvis telegram unlink <name>` removes the profile's accounts.
+    Returns the exit code."""
     out = out or sys.stdout
-    if len(words) < 2 or words[0] != "link":
+    if len(words) < 2 or words[0] not in ("link", "unlink"):
         print(f"jarvis: {TELEGRAM_USAGE}", file=sys.stderr)
         return 2
     name = " ".join(words[1:])
@@ -446,6 +450,13 @@ def telegram_command(
         print(f"jarvis: the database could not be opened ({type(exc).__name__})", file=sys.stderr)
         return 1
     try:
+        if words[0] == "unlink":
+            found = home.find(name)
+            count = home.unlink(name, "telegram")
+            shown = found.name if found is not None else name
+            plural = "s" if count != 1 else ""
+            print(f"{shown}: {count} Telegram account{plural} unlinked.", file=out)
+            return 0
         issued = home.link_code(name, now=now())
     except ProfileError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)

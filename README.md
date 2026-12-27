@@ -110,6 +110,7 @@ A parent links a member's Telegram account to the household's bot, which carries
 
 ```powershell
 uv run jarvis telegram link Camille                 # shows the code to send as /link <code>
+uv run jarvis telegram unlink Camille               # a lost phone: remove the member's accounts
 ```
 
 "Stop everything" (`control`) cannot be changed, and a ringing alarm's "stop" is never refused. Restart Jarvis after closing a category for everyone, or opening one for a member: what Jarvis says it can do is written at start-up.

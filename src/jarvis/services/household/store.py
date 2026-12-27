@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import numpy.typing as npt
-from sqlalchemy import Connection, Engine, delete, insert, or_, select, update
+from sqlalchemy import Connection, Engine, delete, func, insert, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from ulid import ULID
 
@@ -540,6 +540,11 @@ class Household:
         moment = now or datetime.now(UTC)
         table = schema.link_code
         with self._writing() as connection:
+            status = connection.execute(
+                select(schema.profile.c.status).where(schema.profile.c.id == found.id)
+            ).scalar()
+            if status != "active":  # erased meanwhile, by another process
+                raise ProfileError("no such profile")
             connection.execute(
                 delete(table).where(
                     or_(table.c.profile_id == found.id, table.c.expires_at <= _stamp(moment))
@@ -564,18 +569,32 @@ class Household:
         return LinkCode(code, expires_at)
 
     def use_link_code(
-        self, code: str, channel: str, external_id: str, *, now: datetime | None = None
+        self,
+        code: str,
+        channel: str,
+        external_id: str,
+        *,
+        now: datetime | None = None,
+        wait_ms: int | None = None,
     ) -> str | None:
         """`/link <code>` from an account: links it to the code's profile (an account
         linked before moves) and returns that profile's id, logged as that person. A
         code that waits for no one returns None and counts against every code waiting:
-        `LINK_WRONG_MAX` in all void them. The channel keeps the per-account count."""
+        `LINK_WRONG_MAX` in all void them; words that are not six digits (spaces
+        aside) are not a try. The channel keeps the per-account count. `wait_ms`: how
+        long to wait for the write lock; raises (`SQLAlchemyError`, `sqlite3.Error`)
+        past it. It blocks: the running Jarvis calls it through `asyncio.to_thread`."""
+        code = "".join(code.split())
+        if not (len(code) == 6 and code.isascii() and code.isdigit()):
+            return None
         moment = _stamp(now or datetime.now(UTC))
         table = schema.link_code
-        with self._writing() as connection:
+        with self._writing(wait_ms) as connection:
             connection.execute(delete(table).where(table.c.expires_at <= moment))
             row = connection.execute(
-                select(table.c.id, table.c.profile_id).where(table.c.code == code)
+                select(table.c.id, table.c.profile_id)
+                .join(schema.profile, schema.profile.c.id == table.c.profile_id)
+                .where(table.c.code == code, schema.profile.c.status == "active")
             ).first()
             if row is None:
                 connection.execute(update(table).values(wrong=table.c.wrong + 1))
@@ -583,9 +602,9 @@ class Household:
                 return None
             connection.execute(delete(table).where(table.c.id == row.id))
             links = schema.channel_link
-            connection.execute(
-                delete(links).where(links.c.channel == channel, links.c.external_id == external_id)
-            )
+            account = (links.c.channel == channel) & (links.c.external_id == external_id)
+            before = connection.execute(select(links.c.profile_id).where(account)).scalar()
+            connection.execute(delete(links).where(account))
             connection.execute(
                 insert(links).values(
                     id=new_id("chl"),
@@ -595,8 +614,37 @@ class Household:
                     created_at=moment,
                 )
             )
-            self._action_log.linked(row.profile_id, channel, connection=connection)
+            moved = before is not None and before != row.profile_id
+            self._action_log.channel_linked(
+                row.profile_id, channel, moved=moved, connection=connection
+            )
         return cast(str, row.profile_id)
+
+    def links(self, channel: str) -> dict[str, int]:
+        """How many accounts each profile has linked on `channel` (`profile list`)."""
+        links = schema.channel_link
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(links.c.profile_id, func.count())
+                .where(links.c.channel == channel)
+                .group_by(links.c.profile_id)
+            ).all()
+        return {profile_id: count for profile_id, count in rows}
+
+    def unlink(self, name_or_id: str, channel: str) -> int:
+        """Remove every account linked to the profile on `channel` (a parent at the
+        keyboard: a lost phone, an account linked by mistake); returns how many."""
+        found = self._active(name_or_id)
+        links = schema.channel_link
+        with self._writing() as connection:
+            count = connection.execute(
+                delete(links).where(links.c.profile_id == found.id, links.c.channel == channel)
+            ).rowcount
+            if count:
+                self._log(
+                    f"{channel}.unlink", {"profile_id": found.id, "accounts": count}, connection
+                )
+        return count
 
     def linked(self, channel: str, external_id: str) -> str | None:
         """The active profile the account is linked to, or None. Read at each message:

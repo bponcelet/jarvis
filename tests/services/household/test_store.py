@@ -704,3 +704,93 @@ def test_a_link_left_to_a_profile_no_longer_active_is_no_one_s() -> None:
             )
         )
     assert home.linked("telegram", "111") is None
+
+
+def test_one_wrong_code_counts_against_every_code_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    home = household()
+    drawn = iter([111111, 222222, 333333])
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: next(drawn))
+    alpha = home.add("Alpha", "parent", "fr")
+    beta = home.add("Beta", "teen", "fr")
+    home.link_code(alpha.id, now=AT)
+    home.link_code(beta.id, now=AT)
+    for _ in range(10):
+        home.use_link_code("999999", "telegram", "666", now=AT)
+    assert home.use_link_code("111111", "telegram", "1", now=AT) is None
+    assert home.use_link_code("222222", "telegram", "2", now=AT) is None
+    # A new code after the void starts again from no wrong code.
+    home.link_code(alpha.id, now=AT)
+    for _ in range(9):
+        home.use_link_code("999999", "telegram", "666", now=AT)
+    assert home.use_link_code("333333", "telegram", "1", now=AT) == alpha.id
+
+
+def test_a_code_with_spaces_links_and_one_that_is_not_six_digits_is_not_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = household()
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: 123456)
+    camille = home.add("Camille", "parent", "fr")
+    home.link_code(camille.id, now=AT)
+    for junk in ["hello", "12345", "1234567", "", "١٢٣٤٥٦"] * 3:  # not a try at the code
+        assert home.use_link_code(junk, "telegram", "666", now=AT) is None
+    assert home.use_link_code(" 123 456 ", "telegram", "111", now=AT) == camille.id
+
+
+def test_a_code_left_to_a_profile_no_longer_active_links_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = household()
+    monkeypatch.setattr(store.secrets, "randbelow", lambda _: 123456)
+    camille = home.add("Camille", "parent", "fr")
+    home.link_code(camille.id, now=AT)
+    with home.engine.begin() as connection:  # e.g. erased while the code was shown
+        connection.execute(update(schema.profile).values(status="erased"))
+    assert home.use_link_code("123456", "telegram", "111", now=AT) is None
+    assert home.export(camille.id)["channel_link"] == []
+
+
+def test_an_account_that_moves_says_so_in_the_log() -> None:
+    home = household()
+    alpha = home.add("Alpha", "parent", "fr")
+    beta = home.add("Beta", "parent", "fr")
+    home.use_link_code(home.link_code(alpha.id, now=AT).code, "telegram", "111", now=AT)
+    assert home.action_log().lines()[-1].arguments == {"channel": "telegram"}
+    home.use_link_code(home.link_code(beta.id, now=AT).code, "telegram", "111", now=AT)
+    assert home.action_log().lines()[-1].arguments == {"channel": "telegram", "moved": True}
+
+
+def test_unlink_removes_a_profile_s_accounts_and_is_logged() -> None:
+    home = household()
+    camille = home.add("Camille", "parent", "fr")
+    other = home.add("Alpha", "parent", "fr")
+    for account, who in (("111", camille), ("222", camille), ("333", other)):
+        home.use_link_code(home.link_code(who.id, now=AT).code, "telegram", account, now=AT)
+    assert home.links("telegram") == {camille.id: 2, other.id: 1}
+    assert home.unlink("camille", "telegram") == 2
+    assert home.linked("telegram", "111") is None and home.linked("telegram", "333") == other.id
+    line = home.action_log().lines()[-1]
+    assert (line.profile_id, line.tool, line.arguments) == (
+        "prf_keyboard",
+        "command.telegram.unlink",
+        {"profile_id": camille.id, "accounts": 2},
+    )
+    assert home.unlink("camille", "telegram") == 0
+
+
+def test_a_link_code_waits_for_the_write_lock_only_as_long_as_asked(tmp_path: Path) -> None:
+    url = f"sqlite:///{(tmp_path / 'household.sqlite3').as_posix()}"
+    home, _ = Household.open(url)
+    camille = home.add("Camille", "parent", "fr")
+    issued = home.link_code(camille.id, now=AT)
+    writer = sqlite3.connect(tmp_path / "household.sqlite3")
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.monotonic()
+        with pytest.raises((OperationalError, sqlite3.OperationalError)):
+            home.use_link_code(issued.code, "telegram", "111", now=AT, wait_ms=50)
+        assert time.monotonic() - started < 2.0
+    finally:
+        writer.rollback()
+        writer.close()
+        home.close()

@@ -476,8 +476,8 @@ def test_telegram_link_shows_a_code_until_when_and_that_jarvis_must_run(tmp_path
     assert line.tool == "command.telegram.link" and row["code"] not in repr(line)
 
 
-@pytest.mark.parametrize("words", [[], ["link"], ["unlink", "camille"]])
-def test_telegram_without_link_and_a_name_shows_the_usage(
+@pytest.mark.parametrize("words", [[], ["link"], ["unlink"], ["forget", "camille"]])
+def test_telegram_without_an_action_and_a_name_shows_the_usage(
     tmp_path: Path, words: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert commands.telegram_command(configuration(tmp_path), words) == 2
@@ -489,3 +489,18 @@ def test_telegram_link_for_an_unknown_name_says_so(
 ) -> None:
     assert commands.telegram_command(configuration(tmp_path), ["link", "nobody"]) == 1
     assert "no such profile" in capsys.readouterr().err
+
+
+async def test_telegram_unlink_and_profile_list_show_the_accounts(tmp_path: Path) -> None:
+    config = configuration(tmp_path)
+    home, _ = Household.open(config.database.url.get_secret_value())
+    camille = home.add("Camille", "parent", "fr")
+    home.use_link_code(home.link_code(camille.id).code, "telegram", "111")
+    home.close()
+    listed = (await run(config, "list"))[1]
+    assert "Camille  (voice: not enrolled; Telegram: 1 account)" in listed
+    out = io.StringIO()
+    assert commands.telegram_command(config, ["unlink", "camille"], out=out) == 0
+    assert out.getvalue() == "Camille: 1 Telegram account unlinked.\n"
+    listed = (await run(config, "list"))[1]
+    assert "Camille  (voice: not enrolled)" in listed

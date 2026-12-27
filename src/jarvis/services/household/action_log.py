@@ -197,13 +197,16 @@ class ActionLog:
         else:
             connection.execute(schema.action_log.insert().values(**_values(line)))
 
-    def linked(self, profile_id: str, channel: str, *, connection: Connection) -> None:
+    def channel_linked(
+        self, profile_id: str, channel: str, *, moved: bool, connection: Connection
+    ) -> None:
         """An account linked to `profile_id` by its code (`/link`, M3-08): one line as that
-        person, in the link's own transaction. The account's id stays in `channel_link`."""
+        person, in the link's own transaction; `moved` when the account was another
+        profile's. The account's id stays in `channel_link`."""
+        arguments: dict[str, Any] = {"channel": channel} | ({"moved": True} if moved else {})
         line = ActionLine(
-            _new_id(), self.now(), profile_id, f"{channel}.link", {"channel": channel},
-            "allowed", "done", "",
-        )  # fmt: skip
+            _new_id(), self.now(), profile_id, f"{channel}.link", arguments, "allowed", "done", ""
+        )
         connection.execute(schema.action_log.insert().values(**_values(line)))
 
     def write(self, line: ActionLine) -> None:

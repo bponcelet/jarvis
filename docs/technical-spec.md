@@ -408,7 +408,7 @@ All channels talk to the orchestrator with the same request format; only input a
 ### Telegram
 
 - One private bot per household, created by Ben. The server polls the Telegram API; no port is opened to the internet.
-- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void. Messages from unlinked accounts get one line saying the bot is private.
+- **Linking**: a parent runs `jarvis telegram link <name>`, which shows a 6-digit code valid for 5 minutes; the person sends `/link <code>` to the bot, and the running Jarvis links the Telegram account to the profile (M3-08). After 5 wrong codes from one account, that account is ignored for an hour; after 10 wrong codes in all, the code is void. Messages from unlinked accounts get one line saying the bot is private. `jarvis telegram unlink <name>` removes a profile's linked accounts, and `jarvis profile list` shows how many each has.
 - **Voice notes**: downloaded, transcribed by the same Whisper, handled as a request from the linked profile. Text reply, plus a voice reply if the request was spoken.
 - **Approvals**: "Allow" and "Deny" buttons under the message, valid for 10 minutes. Held in memory, recorded in `approval`: a restart refuses them (ADR 0021).
 - **Notifications**: departure reminders, timers started remotely, messages from the family.
