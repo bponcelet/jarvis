@@ -41,7 +41,6 @@ EMPTY_POLL_S = 1.0
 START_MARGIN_S = 5.0
 BATCH_MAX = 100  # Telegram's most updates in one answer: a full one, more may wait
 ACCOUNTS_MAX = 1000  # above this many accounts remembered, the expired ones are dropped
-PARENTS_EVERY_S = 30.0  # the parents who can be asked are read again this often
 
 
 class Bot(Protocol):
@@ -76,7 +75,6 @@ class TelegramChannel:
         self._started = wall()  # Telegram dates messages in Unix seconds
         self._backlog = True  # until the first batch is read
         self._offset = 0
-        self._parents_at = float("-inf")  # when the parents are read again
         # Per account, in memory (ADR 0021): wrong codes (and since when), until when it
         # is ignored, and until when it is not told again that the bot is private.
         self._wrong: dict[str, tuple[int, float]] = {}
@@ -89,9 +87,6 @@ class TelegramChannel:
         failures = 0
         while True:
             started = self._clock()
-            if self.approver is not None and started >= self._parents_at:
-                self._parents_at = started + PARENTS_EVERY_S  # a role changed meanwhile
-                await self.approver.refresh()
             try:
                 # The backlog without waiting: a message sent during a long poll is live.
                 updates = await self._bot.get_updates(self._offset, wait=not self._backlog)
@@ -235,13 +230,18 @@ async def telegram_channel(
     the registry), until the block ends; the client is closed."""
     approver = TelegramApprover(bot, household, lang=lang)
     channel = TelegramChannel(bot, household, lang=lang, approver=approver)
-    task = asyncio.create_task(channel.run(), name="telegram")
+    tasks = [
+        asyncio.create_task(channel.run(), name="telegram"),
+        # Beside the polling: a long poll never delays reading a role changed meanwhile.
+        asyncio.create_task(approver.watch(), name="telegram-parents"),
+    ]
     try:
         yield channel
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
         try:
-            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
         finally:  # closed even when the shutdown is itself cancelled
             await bot.aclose()
 

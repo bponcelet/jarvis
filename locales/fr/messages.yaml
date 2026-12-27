@@ -86,7 +86,7 @@ reminder.ask_cancel: "annuler le rappel « {about} »"
 timer.ask_start: "lancer le minuteur « {label} » de {minutes} minutes"
 timer.ask_cancel: "arrêter le minuteur « {label} »"
 alarm.ask_set: "régler une alarme à {time}"
-alarm.ask_cancel: "annuler l'alarme de {time}"
+alarm.ask_cancel: "annuler une alarme"
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."
 # Before an irreversible action (M3-06): the tool's manifest names its own sentence

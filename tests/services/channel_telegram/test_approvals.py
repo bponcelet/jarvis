@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -14,7 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
+from jarvis.services.channel_telegram import approvals as approvals_module
 from jarvis.services.channel_telegram import channel as channel_module
 from jarvis.services.channel_telegram.approvals import ALLOW, DENY, TelegramApprover
 from jarvis.services.channel_telegram.bot import BotError, Button
@@ -415,7 +418,7 @@ async def test_a_press_comes_through_the_polling_too(monkeypatch: pytest.MonkeyP
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_the_parents_are_read_at_the_start_and_after_a_link(
+async def test_the_parents_are_read_again_after_a_link(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(channel_module, "EMPTY_POLL_S", 0.001)
@@ -425,36 +428,73 @@ async def test_the_parents_are_read_at_the_start_and_after_a_link(
     approver = TelegramApprover(bot, home, lang="fr")
     channel = TelegramChannel(bot, home, lang="fr", approver=approver)
     code = home.link_code(camille.id).code
-    assert not approver.reachable()
-    bot.batches = [[]]
+    message = {"date": int(time.time()), "message_id": 1, "text": f"/link {code}",
+               "from": {"id": 555}, "chat": {"id": 555, "type": "private"}}  # fmt: skip
+    bot.batches = [[], [{"update_id": 2, "message": message}]]
     task = asyncio.create_task(channel.run())
     try:
-        await asyncio.sleep(0.05)
-        assert not approver.reachable()  # read at the start: nobody linked yet
-        message = {"date": int(time.time()), "message_id": 1, "text": f"/link {code}",
-                   "from": {"id": 555}, "chat": {"id": 555, "type": "private"}}  # fmt: skip
-        bot.batches = [[{"update_id": 2, "message": message}]]
-        await until(approver.reachable)
+        await until(approver.reachable)  # nothing else reads them in this test
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_the_parents_are_read_again_now_and_then(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(channel_module, "EMPTY_POLL_S", 0.001)
-    monkeypatch.setattr(channel_module, "PARENTS_EVERY_S", 0.01)
+async def test_the_parents_are_read_now_and_then_whatever_the_polling_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of PR 102: beside the polling, so a long poll never delays it.
+    monkeypatch.setattr(approvals_module, "PARENTS_EVERY_S", 0.01)
     house = House()
     assert not house.approver.reachable()
-    house.bot.batches = [[] for _ in range(50)]
-    task = asyncio.create_task(house.channel.run())
+    tasks = [asyncio.create_task(house.channel.run()), asyncio.create_task(house.approver.watch())]
     try:
-        await until(house.approver.reachable)
+        await until(house.approver.reachable)  # at once
         house.home.set_role(house.alpha.id, "adult")
         house.home.set_role(house.beta.id, "adult")  # a role changed from the keyboard
         await until(lambda: not house.approver.reachable())
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_a_busy_database_at_a_request_asks_the_parents_last_read(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Review of PR 102: the requester was told a parent was asked.
+    house = House()
+    await house.approver.refresh()
+
+    def busy(*args: Any, **kwargs: Any) -> Any:
+        raise OperationalError("SELECT", {}, sqlite3.OperationalError("database is locked"))
+
+    monkeypatch.setattr(house.home, "parent_accounts", busy)
+    _, outcome = await house.tools.run(
+        ADD, conversation_id="c", profile_id=house.kid.id, lang="fr", role=None
+    )
+    assert outcome.speech == t("approval.asked", "fr")
+    await until(lambda: len(house.bot.sent) == 2)
+    someone = t("telegram.someone", "fr")
+    assert dict((chat, text) for chat, text, _ in house.bot.sent)[int(ALPHA)].startswith(someone)
+    assert "telegram: an approval went to the parents last read (OperationalError)" in caplog.text
+
+
+async def test_a_busy_database_at_the_end_still_tells_every_parent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    house = House()
+    await house.ask()
+    await until(lambda: len(house.bot.sent) == 2)
+
+    def busy(profile_id: str | None) -> str | None:  # the parent who answered, unreadable
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(house.approver, "_name_of", busy)
+    await house.press(ALPHA, DENY + house.approval_id())
+    await until(lambda: len(house.bot.edits) == 2)
+    edits = {chat: text for chat, _, text in house.bot.edits}
+    assert edits[int(ALPHA)].endswith(ending("denied", "fr", by=t("telegram.a_parent", "fr")))
+    assert edits[int(BETA)].endswith(ending("denied", "en", by=t("telegram.a_parent", "en")))
 
 
 async def test_the_database_is_never_read_on_the_event_loop(
@@ -499,5 +539,8 @@ async def test_the_channel_comes_with_its_approvals() -> None:
         async def aclose(self) -> None:
             pass
 
+    camille = home.add("Camille", "parent", "fr")
+    assert home.use_link_code(home.link_code(camille.id).code, "telegram", ALPHA) == camille.id
     async with telegram_channel(Closing(), home, lang="fr") as channel:  # type: ignore[arg-type]
         assert isinstance(channel.approver, TelegramApprover)
+        await until(channel.approver.reachable)  # the parents are read beside the polling

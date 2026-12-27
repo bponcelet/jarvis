@@ -37,6 +37,8 @@ log = logging.getLogger(__name__)
 
 CHANNEL = "telegram"  # `channel_link.channel`
 ALLOW, DENY = "a:", "d:"  # a button's data: one of these, then the approval's id
+PARENTS_EVERY_S = 30.0  # the parents who can be asked are read again this often
+DB_ERRORS = (SQLAlchemyError, sqlite3.Error)
 
 _PRESSED = {  # the registry's answer -> what the phone shows the parent who pressed
     "allowed": "telegram.pressed_allowed",
@@ -82,13 +84,20 @@ class TelegramApprover:
         self._sent: dict[str, list[_Sent]] = {}
 
     async def refresh(self) -> None:
-        """Read again which parents can be asked (the channel does, now and then)."""
+        """Read again which parents can be asked."""
         try:
             self._parents = await asyncio.to_thread(self._household.parent_accounts, CHANNEL)
-        except (SQLAlchemyError, sqlite3.Error) as exc:
+        except DB_ERRORS as exc:
             log.warning(
                 "telegram: the parents' accounts could not be read (%s)", type(exc).__name__
             )
+
+    async def watch(self) -> None:
+        """Read the parents now and every `PARENTS_EVERY_S`, until cancelled: a role
+        changed from the keyboard is seen within that time."""
+        while True:
+            await self.refresh()
+            await asyncio.sleep(PARENTS_EVERY_S)
 
     def reachable(self) -> bool:
         return bool(self._parents)
@@ -100,9 +109,14 @@ class TelegramApprover:
         self._asking.add(approval_id)
         sent: list[_Sent] = []
         try:
-            parents = await asyncio.to_thread(self._household.parent_accounts, CHANNEL)
-            self._parents = parents
-            who = await asyncio.to_thread(self._name_of, request.call.profile_id)
+            try:
+                parents = await asyncio.to_thread(self._household.parent_accounts, CHANNEL)
+                self._parents = parents
+                who = await asyncio.to_thread(self._name_of, request.call.profile_id)
+            except DB_ERRORS as exc:  # a database busy a moment: the parents last read
+                kind = type(exc).__name__
+                log.warning("telegram: an approval went to the parents last read (%s)", kind)
+                parents, who = list(self._parents), None
             for account in parents:
                 lang = account.lang
                 text = t(
@@ -149,7 +163,7 @@ class TelegramApprover:
         approval_id = data[len(ALLOW) :] if allow or data.startswith(DENY) else ""
         try:
             profile_id, lang = await asyncio.to_thread(self._profile_of, account)
-        except (SQLAlchemyError, sqlite3.Error) as exc:
+        except DB_ERRORS as exc:
             log.warning("telegram: a press could not be read (%s)", type(exc).__name__)
             await self._bot.answer_callback(callback_id, t("telegram.pressed_failed", self._lang))
             return
@@ -167,7 +181,13 @@ class TelegramApprover:
         return self.registry.approval_action(request.call, lang)
 
     async def _edit(self, sent: list[_Sent], end: ApprovalEnd) -> None:
-        by = await asyncio.to_thread(self._name_of, end.by) if end.by is not None else None
+        by = None
+        if end.by is not None:
+            try:
+                by = await asyncio.to_thread(self._name_of, end.by)
+            except DB_ERRORS as exc:  # still told how it ended: "un parent"
+                kind = type(exc).__name__
+                log.warning("telegram: an approval's parent could not be read (%s)", kind)
         for message in sent:
             line = _ending(end, message.lang, by or t("telegram.a_parent", message.lang))
             try:
