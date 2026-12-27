@@ -88,9 +88,9 @@ def spoken_clock(hour: int, minute: int, lang: str) -> str:
 
 
 def spoken_since(moment: datetime, today: date, lang: str) -> str | None:
-    """A past local moment of the last six days: "aujourd'hui à 8 h 30", "hier à 22 h",
-    "lundi à 9 h" (M3-07). None for older ones (a weekday would be ambiguous) and for
-    future ones (a clock set back)."""
+    """A local moment of the last six days: "8 h 30" (today), "hier à 22 h", "lundi à
+    9 h" (M3-07). None for older days (a weekday would be ambiguous) and for later days;
+    a later time of today is the caller's to refuse (it knows the time, not only the day)."""
     offset = (today - moment.date()).days
     clock = spoken_clock(moment.hour, moment.minute, lang)
     if offset == 0:

@@ -36,7 +36,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Protocol, TextIO
 from zoneinfo import ZoneInfo
 
@@ -394,7 +394,7 @@ class Talk:
             return None
 
         self._reply = asyncio.ensure_future(say())
-        self._reply.add_done_callback(_log_failure)
+        self._reply.add_done_callback(_log_announce_failure)
 
     def acknowledge(self, lang: str, then: Callable[[], None]) -> None:
         """The name alone: say "Oui ?" (wake.ack), then call `then` if it was heard."""
@@ -1440,6 +1440,11 @@ def _log_failure(task: asyncio.Task[TurnTimings | None]) -> None:
         log.error("reply to the name failed", exc_info=exc)
 
 
+def _log_announce_failure(task: asyncio.Task[TurnTimings | None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.error("unprompted speech failed", exc_info=exc)
+
+
 def _log_work_failure(task: asyncio.Future[Any]) -> None:
     if not task.cancelled() and (exc := task.exception()) is not None:
         log.error('"stop everything" failed', exc_info=exc)
@@ -1477,10 +1482,12 @@ async def run_talk(
     names: Callable[[], Mapping[str, str]] | None = None,
     identify: Callable[[AudioChunk], Awaitable[Identity]] | None = None,
     pause: PauseView | None = None,
+    clock: Callable[[], datetime] = utc_now,
 ) -> list[TurnTimings]:
     """Run until cancelled (Ctrl+C), then print the latency summary.
 
     `pause`: "stop everything"'s, kept across a restart: said at start (M3-07).
+    `clock`: the current time (UTC), for the questions and the pause's sentence.
 
     `detector`: ends questions in `audio.mode: voice` (M1-06).
     `wake_word`: the name opens a question as a tap does (M1-07), with `wake_settings`.
@@ -1542,6 +1549,7 @@ async def run_talk(
             follow_up_s=settings.follow_up_s,
             speaker_settings=speaker_settings,
             names=names,
+            clock=clock,
         )
         if tools is not None:
             talk.registry = tools()
@@ -1609,9 +1617,7 @@ async def run_talk(
                 device.on_played = EchoReference(echo, output_device.sample_rate, loop).played
             if pause is not None and pause.paused():  # once ready, before any question
                 zone = ZoneInfo(timezone) if timezone else ZoneInfo("UTC")
-                said = pause_announcement(
-                    pause.since(), now=datetime.now(UTC), zone=zone, lang=languages[0]
-                )
+                said = pause_announcement(pause.since(), now=clock(), zone=zone, lang=languages[0])
                 talk.announce(said, languages[0])
             microphone = Microphone(input_device, open_input=open_input, echo=echo)
             async for recording in utterances(microphone, keys, capture):

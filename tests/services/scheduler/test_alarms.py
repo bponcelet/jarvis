@@ -14,7 +14,7 @@ TODAY = date(2026, 12, 26)  # a Saturday
 @pytest.mark.parametrize(
     ("moment", "lang", "said"),
     [
-        (datetime(2026, 12, 26, 14, 0), "fr", "aujourd'hui à 14 h"),
+        (datetime(2026, 12, 26, 14, 0), "fr", "14 h"),
         (datetime(2026, 12, 25, 22, 30), "fr", "hier à 22 h 30"),
         (datetime(2026, 12, 21, 9, 0), "fr", "lundi à 9 h"),
         (datetime(2026, 12, 20, 9, 0), "fr", "dimanche à 9 h"),  # six days ago

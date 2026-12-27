@@ -55,7 +55,7 @@ halt.ring_not_stopped: "Tout à l'heure, je n'ai pas réussi à arrêter une son
 pause.startup: "Je suis en pause depuis {when} : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
 pause.startup_days: "Je suis en pause depuis {days} jours : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
 pause.startup_unknown: "Je ne sais pas depuis quand je suis en pause : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
-pause.when_today: "aujourd'hui à {time}"
+pause.when_today: "{time}"
 pause.when_yesterday: "hier à {time}"
 pause.when_weekday: "{day} à {time}"
 tool.needs_approval: "Il me faut d'abord l'accord d'un parent pour faire ça."

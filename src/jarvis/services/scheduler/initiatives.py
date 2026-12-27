@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from jarvis.services.scheduler.alarms import spoken_since
@@ -52,8 +52,11 @@ def pause_announcement(since: str | None, *, now: datetime, zone: ZoneInfo, lang
     in the household's time; `since` (UTC, ISO 8601) None or unreadable: a pause whose
     time is unknown, which still pauses."""
     try:
-        moment = datetime.fromisoformat(since).astimezone(zone) if since else None
-    except ValueError:
+        parsed = datetime.fromisoformat(since) if since else None
+        if parsed is not None and parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        moment = parsed.astimezone(zone) if parsed is not None else None
+    except (ValueError, OverflowError):
         moment = None
     if moment is None or moment > now:  # in the future: a clock set back
         return t("pause.startup_unknown", lang)

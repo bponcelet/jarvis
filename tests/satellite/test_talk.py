@@ -33,7 +33,7 @@ from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
 from jarvis.services.orchestrator.trial_log import TrialLog
-from jarvis.services.orchestrator.turn_log import TurnLog
+from jarvis.services.orchestrator.turn_log import TurnLog, utc_now
 from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.plugin import PluginEvent, PluginServices, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -144,6 +144,7 @@ class Harness:
         identify: Any = None,
         names: Any = None,
         pause: Any = None,
+        clock: Any = None,
     ):
         self.input, self.output, self.keys = FakeInput(), FakeOutput(), FakeKeys()
         self.out = io.StringIO()
@@ -181,6 +182,7 @@ class Harness:
                 identify=identify,
                 names=names,
                 pause=pause,
+                clock=clock if clock is not None else utc_now,
             )
         )
         self.played: list[np.ndarray] = []

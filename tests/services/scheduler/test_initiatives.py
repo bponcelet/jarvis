@@ -64,7 +64,7 @@ NOW = datetime(2026, 12, 26, 18, 0, tzinfo=UTC)  # 19:00 in Brussels, a Saturday
 
 def test_a_pause_since_today_is_said_with_its_time_in_the_household_s_zone() -> None:
     said = pause_announcement("2026-12-26T07:30:00+00:00", now=NOW, zone=BRUSSELS, lang="fr")
-    assert said == t("pause.startup", "fr", when="aujourd'hui à 8 h 30")
+    assert said == t("pause.startup", "fr", when="8 h 30")
 
 
 def test_a_pause_of_a_previous_day_names_that_day() -> None:
@@ -77,8 +77,13 @@ def test_a_pause_of_more_than_six_days_counts_them() -> None:
     assert said == t("pause.startup_days", "fr", days=16)
 
 
+def test_a_pause_without_a_zone_is_read_as_utc() -> None:
+    said = pause_announcement("2026-12-26T07:30:00", now=NOW, zone=BRUSSELS, lang="fr")
+    assert said == t("pause.startup", "fr", when="8 h 30")
+
+
 def test_a_pause_whose_time_is_unknown_is_still_said() -> None:
-    for since in (None, "not a time"):
+    for since in (None, "not a time", "9999-12-31T23:59:59+00:00"):  # the last overflows
         said = pause_announcement(since, now=NOW, zone=BRUSSELS, lang="fr")
         assert said == t("pause.startup_unknown", "fr")
 

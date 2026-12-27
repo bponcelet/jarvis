@@ -682,8 +682,12 @@ def _stamp(moment: datetime) -> str:
 
 
 def local_minute(moment: str, timezone: str) -> str:
-    """A stored UTC moment in the household's time, to the minute: "2026-12-26 08:30"."""
-    return datetime.fromisoformat(moment).astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
+    """A stored UTC moment in the household's time, to the minute: "2026-12-26 08:30";
+    one without a zone is UTC. Raises `ValueError` or `OverflowError` on a damaged one."""
+    parsed = datetime.fromisoformat(moment)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
 
 
 def _cell(role: str | None, profile_id: str | None, category: str, statement: Any) -> Any:
