@@ -475,6 +475,8 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
 - [ ] Web search sends `safesearch=2` for a child. This has a test with the fixed world.
 - [ ] The child cases pass at the suite's level, and Ben's reading finds every answer fit.
 
+**Progress**: PR 1: the child rule (`child.rule`, fr and en) goes with a child's question, after the facts and the clock, never in the system prompt nor the history; the role is `policy`'s at each turn (`ToolRegistry.speaker_role`: the profile's, else the role given for close voices). Known limit (Ben's decision): a child whose voice is not recognised, or whose reply is too short, is a guest and gets unfiltered answers.
+
 ## M3-10 — Exit measurement
 
 **Label**: `voice`, `policy`.
