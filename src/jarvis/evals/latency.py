@@ -26,7 +26,7 @@ import math
 import statistics
 import tempfile
 import time
-from collections.abc import AsyncIterable, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +36,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from jarvis.backends.power import GpuState
+from jarvis.evals.playback import Sink
 from jarvis.evals.tools import BRUSSELS, RESULTS, fingerprint, fixed_world
 from jarvis.evals.world import EvalPlugins
 from jarvis.satellite.capture import Recording
@@ -129,18 +130,6 @@ class Measure:
         return value
 
 
-class _Sink:
-    """Consumes the answer as fast as it is synthesized, without a sound card."""
-
-    async def play(self, chunks: AsyncIterable[AudioChunk]) -> bool:
-        async for _chunk in chunks:
-            pass
-        return True
-
-    def stop(self) -> None:
-        pass
-
-
 class _Heard:
     """A transcription session that keeps what it heard."""
 
@@ -228,7 +217,7 @@ class Suite:
         talk = Talk(
             llm=self.llm,
             synthesizer=self.synthesizer,
-            speaker=_Sink(),
+            speaker=Sink(),
             conversation=conversation,
             out=io.StringIO(),
             assistant_name=self.config.assistant_name,

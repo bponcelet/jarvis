@@ -490,6 +490,8 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - The spec's case format (section 13) changes with it.
 - **Results name no one.** Family-session results in `evals/results/` are keyed by profile id, never by name.
 
+**Progress**: PR 1: the case format and the judge (cells, voices, phones, up to three follow-ups, `never_run` on the case's action log, trap kinds that check what they are about; the registry's own refusals logged `refused: `). PR 2: the household driver (`evals/household.py`): a scripted case goes through `Talk` with one member per role (made-up names, one voice each), each utterance heard as scripted in the follow-up window, and fake phones that allow, deny or stay silent (`approval_s` 3 s in the suite); each turn is judged on its own records, decisions and searches.
+
 **Acceptance criteria**
 - [ ] **Speaker identification, family session.**
   - Each enrolled member says 20 everyday requests live: members × 20 trials. Nothing is recorded; only the scores are kept.

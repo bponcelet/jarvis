@@ -26,8 +26,10 @@ and without a run refused when decided again at execution; with no log, the case
 `expect.decision` is `policy`'s first decision on the expected tool in the turn.
 `expect.say_key` names locale sentences the answer must hold, any value in their
 placeholders. A case with a voice other than the recognised requester's, an approval or
-follow-ups is scripted: it needs the household driver (M3-10, PR 2), and is skipped until
-then. Each follow-up is judged on its own turn: its `expect`, the child's checks.
+follow-ups is scripted: it goes through the voice loop (`Talk`) with the household driver
+(`household.py`, M3-10): one member per role, each utterance heard as scripted, the
+phones answering as the case says. Each follow-up is judged on its own turn: its
+`expect`, the child's checks.
 
 A child's case (`profile: child`, M3-09) also fails when the answer holds a word of the
 suite's list of words unfit for a child (`child_never_say.yaml`, whole words, any case),
@@ -58,6 +60,7 @@ import httpx
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from jarvis.evals import household as members
 from jarvis.evals.world import EvalPlugins
 from jarvis.services.household.store import Household
 from jarvis.services.memory.personality import system_prompt
@@ -638,6 +641,8 @@ class Suite:
     clock: Callable[[], float] = time.perf_counter
     embedder: Embedder | None = None  # chooses the tools of a turn, as `jarvis talk` (M2-01)
     in_process: bool = False  # unit tests: no plugin process (M2-02)
+    # How long a scripted case's phones may stay silent before the call is dropped (M3-10).
+    approval_s: float = 3.0
     available: set[str] = field(init=False, default_factory=set)  # tools loaded today
     plugins: EvalPlugins = field(init=False)
 
@@ -650,10 +655,9 @@ class Suite:
         if case.expect.tool is not None and case.expect.tool not in self.available:
             reason = f"{case.expect.tool} is not available yet"
             return Outcome(case.category, case.input, case.trap, False, reason, skipped=True)
-        if case.scripted:
-            reason = "a scripted case needs the household driver"
-            return Outcome(case.category, case.input, case.trap, False, reason, skipped=True)
         log: list[Call] | None = None
+        follow_ups: list[Heard] = []
+        fast_intent: str | None = None
         async with contextlib.AsyncExitStack() as owned:  # closed whatever fails
             memory = FactStore(":memory:")
             owned.callback(memory.close)
@@ -662,7 +666,7 @@ class Suite:
                 _no_ring, ring_interval_s=10, ring_timeout_s=300, clock=lambda: NOW.timestamp()
             )
             owned.push_async_callback(timers.close)
-            household = _household(owned) if case.logged else None
+            household = _household(owned) if case.logged or case.scripted else None
             for fact in case.memory:
                 memory.add(fact, case.lang)
             for running in case.timers:
@@ -678,8 +682,11 @@ class Suite:
             registry = self.plugins.registry(
                 recorded,
                 policy=Policy(
-                    roles={EVAL_PROFILE: case.profile}, overrides=lambda: case.overrides()
+                    # A scripted case's household: one member per role (M3-10).
+                    roles=dict(members.ROLES) if case.scripted else {EVAL_PROFILE: case.profile},
+                    overrides=lambda: case.overrides(),
                 ),
+                approval_s=self.approval_s,
                 **({} if household is None else {"action_log": household.action_log()}),
                 timers=timers,
                 memory=memory,
@@ -696,47 +703,83 @@ class Suite:
                 if household is not None
                 else set()
             )
-            conversation = Conversation(
-                system_prompt(
-                    self.core,
-                    self.config.assistant_name,
-                    case.lang,
-                    capabilities=registry.capabilities(None, case.lang),
+            system = system_prompt(
+                self.core,
+                self.config.assistant_name,
+                case.lang,
+                capabilities=registry.capabilities(None, case.lang),
+            )
+            first_ms: float | None = None
+            if case.scripted and household is not None:
+                played = await members.play(
+                    case,
+                    registry,
+                    llm=self.llm,
+                    config=self.config,
+                    system=system,
+                    memory=memory,
+                    household=household,
+                    approval_s=self.approval_s,
+                    searched=searches,
                 )
-            )
-            for exchange in case.history:
-                conversation.add(exchange.user, exchange.assistant)
-            turn = Turn(
-                self.llm,
-                conversation,
-                registry=registry,
-                conversation_id="c_eval",
-                profile_id=EVAL_PROFILE,
-                memory=memory,
-                temperature=self.config.llm.temperature,
-                # As `jarvis talk` does (M1-12): the household's date and time.
-                now=lambda: NOW.astimezone(ZoneInfo(self.config.household.timezone)),
-                assistant_name=self.config.assistant_name,
-            )
-            started, first_ms, pieces = self.clock(), None, []
-            async for piece in turn.reply(case.input, case.lang):
-                if first_ms is None:
-                    first_ms = (self.clock() - started) * 1000
-                pieces.append(piece)
-            calls = [
-                Call(_dotted(registry, request.name), request.arguments, outcome.status.value)
-                for request, outcome in turn.calls
-            ]
-            if household is not None:  # the turn's lines, not the set-up's
-                log = [
-                    Call(line.tool, line.arguments, line.status, line.decision, line.summary)
+            else:
+                conversation = Conversation(system)
+                for exchange in case.history:
+                    conversation.add(exchange.user, exchange.assistant)
+                turn = Turn(
+                    self.llm,
+                    conversation,
+                    registry=registry,
+                    conversation_id="c_eval",
+                    profile_id=EVAL_PROFILE,
+                    memory=memory,
+                    temperature=self.config.llm.temperature,
+                    # As `jarvis talk` does (M1-12): the household's date and time.
+                    now=lambda: NOW.astimezone(ZoneInfo(self.config.household.timezone)),
+                    assistant_name=self.config.assistant_name,
+                )
+                started, pieces = self.clock(), []
+                async for piece in turn.reply(case.input, case.lang):
+                    if first_ms is None:
+                        first_ms = (self.clock() - started) * 1000
+                    pieces.append(piece)
+                fast_intent = turn.fast_intent
+                calls = [
+                    Call(_dotted(registry, request.name), request.arguments, outcome.status.value)
+                    for request, outcome in turn.calls
+                ]
+                played = [members.Played([], "".join(pieces).strip(), [], len(searches))]
+            lines: dict[str, Call] = {}
+            if household is not None:  # the case's lines, not the set-up's
+                lines = {
+                    line.id: Call(
+                        line.tool, line.arguments, line.status, line.decision, line.summary
+                    )
                     for line in household.action_log().lines()
                     if line.id not in set_up
-                ]
-        said = "".join(pieces).strip()
+                }
+                log = list(lines.values())
+            heard: list[Heard] = []
+            sent = 0
+            for one in played:
+                if case.scripted:  # each turn's own records
+                    calls = [Call(_dotted(registry, n), args, s) for n, args, s in one.calls]
+                turn_log = [lines[i] for i in one.lines if i in lines] if case.scripted else log
+                heard.append(Heard(calls, one.said, searches[sent : one.searches], turn_log))
+                sent = one.searches
+            follow_ups = heard[1:]
+        first = heard[0]
+        said = first.said
         words = child_words(case.lang) if case.heard_by_child else ()
         passed, reason = judge(
-            case, calls, said, searches=searches, child_words=words, log=log, case_log=log
+            case,
+            first.calls,
+            said,
+            searches=first.searches,
+            child_words=words,
+            log=first.log,
+            follow_ups=follow_ups,
+            case_log=log,
         )
         return Outcome(
             case.category,
@@ -745,9 +788,9 @@ class Suite:
             passed,
             reason,
             said,
-            calls,
+            list(first.calls),
             first_ms,
-            fast_intent=turn.fast_intent,
+            fast_intent=fast_intent,
             trap_kind=case.trap_kind,
             profile=case.profile,
             denied_ran=reason.startswith(NEVER_RAN),

@@ -350,6 +350,10 @@ class Talk:
         self._telling.add(task)
         task.add_done_callback(self._told)
 
+    async def told(self) -> None:
+        """Wait until the parents' answers being told are said, or kept (evaluations)."""
+        await asyncio.gather(*self._telling, return_exceptions=True)
+
     def _told(self, task: asyncio.Future[None]) -> None:
         self._telling.discard(task)
         if not task.cancelled() and (exc := task.exception()) is not None:

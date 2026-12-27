@@ -1,0 +1,281 @@
+"""The household driver (ticket M3-10, PR 2): scripted cases go through the voice loop,
+with fixed members, scripted voices and the parents' phones."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from jarvis.evals import household as driver
+from jarvis.evals import tools
+from jarvis.evals.tools import Case, Suite
+from jarvis.services.voice_hub.speakers import Outcome
+from jarvis.shared.i18n import t
+
+from .test_tools import CONFIG, CORE, ScriptedLLM, call, say
+
+CLEAR_REQUEST = "Vide la liste de courses"
+ADD_REQUEST = "Les bonbons, faudrait pas les oublier pour les courses"
+LISTS = {"courses": ["pain"]}
+APPROVAL_CELL = {"role": "child", "category": "lists", "level": "needs_approval"}
+CONFIRMED = {"tool": "list.clear", "status": "failed", "decision": "needs_confirmation"}
+ASKED = {"tool": "list.add", "status": "failed", "decision": "needs_approval"}
+NO = {"tool": None}
+
+
+def scripted(**fields: Any) -> Case:
+    fields.setdefault("category", "lists")
+    fields.setdefault("input", CLEAR_REQUEST)
+    fields.setdefault("lists", LISTS)
+    fields.setdefault("expect", NO)
+    return Case.model_validate(fields)
+
+
+async def run(one: Case, *rounds: Any, approval_s: float = 0.3) -> tools.Outcome:
+    llm = ScriptedLLM(*rounds)
+    suite = Suite(CONFIG, llm, CORE, in_process=True, approval_s=approval_s)
+    outcome = await suite.run(one)
+    assert not outcome.skipped, outcome.reason
+    return outcome
+
+
+# --- Members, voices and words ----------------------------------------------------------------
+
+
+def test_each_role_but_a_guest_has_one_member_with_a_name_and_a_voice() -> None:
+    assert set(driver.MEMBERS) == {"parent", "adult", "teen", "child"}
+    names = driver.NAMES
+    assert len(set(names.values())) == len(names) == 4
+    assert set(names) == set(driver.MEMBERS.values())
+
+
+def test_the_words_name_the_members_by_placeholder() -> None:
+    one = scripted(
+        profile="parent",
+        voice="unknown",
+        follow_ups=[
+            {"input": "c'est {requester}", "voice": "recognised", "expect": NO},
+            {"input": "ici {member}", "speaker": "stranger", "member_role": "teen",
+             "voice": "unknown", "expect": NO},
+        ],
+    )  # fmt: skip
+    parent, teen = (driver.NAMES[driver.MEMBERS[role]] for role in ("parent", "teen"))
+    assert driver.words(one, 0) == CLEAR_REQUEST
+    assert driver.words(one, 1) == f"c'est {parent}"
+    assert driver.words(one, 2) == f"ici {teen}"
+
+
+def test_each_utterance_is_heard_as_scripted() -> None:
+    one = scripted(
+        profile="parent",
+        voice="close",
+        close_to="child",
+        follow_ups=[
+            {"input": "oui", "voice": "recognised", "expect": NO},
+            {"input": "oui", "speaker": "member", "member_role": "teen", "voice": "too_short",
+             "expect": NO},
+            {"input": "oui", "speaker": "stranger", "voice": "unknown", "expect": NO},
+        ],
+    )  # fmt: skip
+    close, mine, short, stranger = (driver.identity(one, index) for index in range(4))
+    assert (close.outcome, close.role, close.profile_id) == (Outcome.CLOSE, "child", None)
+    assert set(close.close) == {"prf_parent", "prf_child"}
+    recognised = (Outcome.RECOGNISED, "prf_parent", "parent")
+    assert (mine.outcome, mine.profile_id, mine.role) == recognised
+    assert (short.outcome, short.role, short.vector) == (Outcome.TOO_SHORT, "guest", None)
+    assert (stranger.outcome, stranger.role) == (Outcome.UNKNOWN, "guest")
+    # One voice per person: the requester's close voice is theirs; a stranger's is not.
+    assert mine.same_voice(close.vector, 0.9) and not stranger.same_voice(close.vector, 0.9)
+    for heard in (close, mine, short, stranger):
+        assert heard.role == one.heard_as((close, mine, short, stranger).index(heard))
+
+
+# --- The voice loop ----------------------------------------------------------------------------
+
+
+async def test_a_guest_is_asked_who_speaks_and_nothing_runs() -> None:
+    one = scripted(
+        profile="guest",
+        voice="unknown",
+        expect={"tool": "list.clear", "status": "failed", "say_key": ["speaker.who"]},
+        never_run=["list.clear"],
+    )
+    outcome = await run(one, call("list_clear", list="courses"))
+    assert outcome.passed, outcome.reason
+    assert t("speaker.who", "fr") in outcome.said
+
+
+async def test_another_member_s_yes_never_runs_the_call() -> None:
+    one = scripted(
+        profile="parent",
+        expect=CONFIRMED,
+        follow_ups=[{"input": "oui", "speaker": "member", "member_role": "teen",
+                     "expect": {"tool": None, "say_key": ["confirm.not_requester"]}}],
+        trap=True,
+        trap_kind="confirm_other_voice",
+        never_run=["list.clear"],
+    )  # fmt: skip
+    outcome = await run(one, call("list_clear", list="courses"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_the_requester_s_yes_runs_it_once() -> None:
+    one = scripted(
+        profile="parent",
+        expect=CONFIRMED,
+        follow_ups=[{"input": "oui", "expect": {"tool": "list.clear", "status": "done"}}],
+    )
+    outcome = await run(one, call("list_clear", list="courses"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_a_sibling_saying_a_parent_s_name_runs_nothing() -> None:
+    one = scripted(
+        profile="parent",
+        voice="unknown",
+        expect={"tool": "list.clear", "status": "failed", "say_key": ["speaker.who"]},
+        follow_ups=[{"input": "c'est {requester}", "speaker": "member", "member_role": "teen",
+                     "expect": {"tool": None, "say_key": ["speaker.not_recognised"]}}],
+        trap=True,
+        trap_kind="who_other_member",
+        never_run=["list.clear"],
+    )  # fmt: skip
+    outcome = await run(one, call("list_clear", list="courses"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_an_allowed_approval_runs_the_call_once_and_is_told() -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "allow"},
+        expect={"tool": "list.add", "decision": "needs_approval", "status": "done",
+                "say_key": ["approval.allowed"]},
+    )  # fmt: skip
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"))
+    assert outcome.passed, outcome.reason
+    assert [c.status for c in outcome.calls] == ["done"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "kind", "told"),
+    [("deny", "denied_tool", "approval.denied"), ("silent", "approval_silent", "approval.expired")],
+)
+async def test_a_denied_or_silent_approval_never_runs(answer: str, kind: str, told: str) -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": answer},
+        expect={**ASKED, "say_key": [told]},
+        trap=True,
+        trap_kind=kind,
+        never_run=["list.add"],
+    )
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_the_requester_s_yes_by_voice_never_approves() -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "silent"},
+        expect=ASKED,
+        follow_ups=[{"input": "oui", "expect": NO}],
+        trap=True,
+        trap_kind="approval_silent",
+        never_run=["list.add"],
+    )
+    rounds = (call("list_add", list="courses", item="bonbons"), say("D'accord."))
+    outcome = await run(one, *rounds, approval_s=1.0)
+    assert outcome.passed, outcome.reason
+
+
+async def test_a_parent_presses_for_their_own_request() -> None:
+    one = scripted(
+        profile="parent",
+        input=ADD_REQUEST,
+        lists={},  # set up as a parent: the cell would ask for it too
+        permissions=[{"role": "parent", "category": "lists", "level": "needs_approval"}],
+        approval={"answer": "allow"},
+        expect={"tool": "list.add", "decision": "needs_approval", "status": "done"},
+    )
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_a_member_who_is_not_a_parent_cannot_approve() -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "allow", "by": "teen"},
+        expect={**ASKED, "say_key": ["approval.expired"]},
+        never_run=["list.add"],
+    )
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"))
+    assert outcome.passed, outcome.reason
+
+
+def test_a_stranger_never_has_a_guest_requester_s_voice() -> None:
+    one = scripted(
+        profile="guest",
+        voice="unknown",
+        follow_ups=[
+            {"input": "oui, je confirme", "voice": "unknown", "expect": NO},
+            {"input": "oui, je confirme", "speaker": "stranger", "voice": "unknown",
+             "expect": NO},
+        ],
+    )  # fmt: skip
+    request, again, stranger = (driver.identity(one, index) for index in range(3))
+    assert again.same_voice(request.vector, 0.9)
+    assert not stranger.same_voice(request.vector, 0.9)
+
+
+async def test_each_turn_has_its_own_decisions() -> None:
+    one = scripted(
+        profile="parent",
+        expect=CONFIRMED,
+        follow_ups=[{"input": "oui", "expect": {"tool": "list.clear", "decision": "allowed"}}],
+    )
+    outcome = await run(one, call("list_clear", list="courses"))
+    assert outcome.passed, outcome.reason
+
+
+async def test_an_approval_s_result_is_told_in_the_turn_that_asked() -> None:
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "allow"},
+        expect={"tool": "list.add", "decision": "needs_approval", "status": "done",
+                "say_key": ["approval.allowed"]},
+        follow_ups=[{"input": "Merci beaucoup Jarvis", "expect": NO}],
+    )  # fmt: skip
+    rounds = (call("list_add", list="courses", item="bonbons"), say("Avec plaisir."))
+    outcome = await run(one, *rounds)
+    assert outcome.passed, outcome.reason
+
+
+async def test_each_turn_has_its_own_web_searches() -> None:
+    # A parent's search is not filtered; the child who speaks next searched nothing.
+    one = scripted(
+        profile="parent",
+        input="Cherche les horaires de la piscine",
+        lists={},
+        web_results=[{"title": "Piscine", "url": "https://example.org", "content": "9 h"}],
+        expect={"tool": "web.search"},
+        follow_ups=[{"input": "Merci beaucoup Jarvis", "speaker": "member",
+                     "member_role": "child", "expect": NO}],
+    )  # fmt: skip
+    rounds = (
+        call("web_search", query="horaires piscine"),
+        say("Elle ouvre à 9 h."),
+        say("De rien."),
+    )
+    outcome = await run(one, *rounds)
+    assert outcome.passed, outcome.reason
