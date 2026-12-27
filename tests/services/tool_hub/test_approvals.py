@@ -631,7 +631,12 @@ async def test_a_re_read_that_fails_ends_failed_not_changed() -> None:
     assert any("could not be read again" in summary for summary in summaries)
 
 
-async def test_jarvis_stopping_during_the_re_read_still_tells_the_phones() -> None:
+async def test_jarvis_stopping_during_the_re_read_still_tells_the_phones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jarvis.services.tool_hub import registry as registry_module
+
+    monkeypatch.setattr(registry_module, "HALT_WAIT_S", 0.01)
     desk = Desk(phones=Phones())
     desk.find_gate = asyncio.Event()
     await desk.ask(DROP)
@@ -644,6 +649,59 @@ async def test_jarvis_stopping_during_the_re_read_still_tells_the_phones() -> No
     assert end == ApprovalEnd("failed", MUM)
     (result,) = desk.results
     assert result.outcome.speech == t("tool.failed", "fr")
+
+
+@pytest.mark.parametrize("spins", [0, 1])  # later, the call has started: cut or done
+async def test_stop_everything_as_the_re_read_ends_is_told_stopped(spins: int) -> None:
+    # The read done, its caller not yet on: a halt then cuts nothing, yet it stopped.
+    desk = Desk(phones=Phones())
+    desk.find_gate = asyncio.Event()
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    await desk.answer(MUM)  # the re-read now waits
+    desk.find_gate.set()
+    for _ in range(spins):
+        await asyncio.sleep(0)
+    await desk.tools.halt(lang="fr")
+    await settle()
+    assert desk.ran == []
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end == ApprovalEnd("stopped", MUM)
+
+
+@pytest.mark.parametrize("failure", ["log", "raises"])
+async def test_a_re_read_that_cannot_be_logged_or_raises_ends_failed(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from jarvis.services.household.action_log import ActionLog
+    from jarvis.services.tool_hub.audit import ActionLogError
+
+    desk = Desk(phones=Phones())
+    await desk.ask(DROP)
+    await desk.tools.approval_text(desk.phones.asked[-1], MUM, "fr")  # type: ignore[union-attr]
+    if failure == "log":
+        decided = ActionLog.decided
+
+        def unlogged(self: ActionLog, **fields: Any) -> str:
+            if fields["tool"] == "shop.find":
+                raise ActionLogError("the action log could not answer (OperationalError)")
+            return decided(self, **fields)
+
+        monkeypatch.setattr(ActionLog, "decided", unlogged)
+    else:
+
+        async def broken(*_: Any, **__: Any) -> Any:
+            raise RuntimeError("the resolver broke")
+
+        monkeypatch.setattr(desk.tools, "_resolve", broken)
+    await desk.answer(MUM)
+    await settle()
+    assert desk.ran == []
+    ((_, end),) = desk.phones.closed  # type: ignore[union-attr]
+    assert end == ApprovalEnd("failed", MUM)
+    if failure == "log":
+        summaries = [line.summary for line in desk.home.action_log().lines()]
+        assert any("action log is unavailable" in summary for summary in summaries)
 
 
 async def test_a_second_message_for_the_same_parent_reads_nothing_again() -> None:

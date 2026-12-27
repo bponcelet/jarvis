@@ -132,8 +132,8 @@ class TelegramApprover:
                 kind = type(exc).__name__
                 log.warning("telegram: an approval went to the parents last read (%s)", kind)
                 parents, who = list(self._parents), None
-            # One read per parent, all at once: a parent's phones show one target, and
-            # a slow read never holds up the other parents' messages (PR 5b).
+            # One read per parent, side by side: a parent's phones show one target, and
+            # the messages wait for the slowest read, not for their sum (PR 5b).
             firsts = {account.profile_id: account for account in reversed(parents)}
             actions = await asyncio.gather(
                 *(self._action(request, account) for account in firsts.values())
@@ -206,7 +206,11 @@ class TelegramApprover:
         try:
             return await self.registry.approval_text(request, account.profile_id, lang)
         except asyncio.CancelledError:
-            raise
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():  # the request itself is cancelled
+                raise
+            log.warning("telegram: an approval's target read was cut")  # not the others
+            return self.registry.approval_action(request.call, lang)
         except Exception as exc:
             kind = type(exc).__name__
             log.warning("telegram: an approval's target could not be read (%s)", kind)

@@ -279,6 +279,25 @@ async def test_a_parent_with_two_phones_is_read_once_and_both_show_it() -> None:
     assert sorted(map(str, house.read_by)) == sorted([house.alpha.id, house.beta.id])
 
 
+async def test_a_read_cut_by_something_else_never_stops_the_other_parents() -> None:
+    house = House()
+    real = house.tools.approval_text
+
+    async def cut(request: Any, profile_id: str, lang: str) -> str:
+        if profile_id == house.alpha.id:
+            raise asyncio.CancelledError  # a plugin host closing, not the request
+        return await real(request, profile_id, lang)
+
+    house.tools.approval_text = cut  # type: ignore[method-assign]
+    await house.ask(request=DROP)
+    await until(lambda: len(house.bot.sent) == 2)
+    texts = {chat: text for chat, text, _ in house.bot.sent}
+    general = t("approval.action", "fr", tool="shop.drop")
+    assert texts[int(ALPHA)] == t("telegram.approval_ask", "fr", who="Iota", action=general)
+    action = t("list.ask_clear", "en", list="courses")
+    assert texts[int(BETA)] == t("telegram.approval_ask", "en", who="Iota", action=action)
+
+
 async def test_a_target_changed_since_the_message_runs_nothing_and_every_phone_says_so() -> None:
     house = House()
     await house.ask(request=DROP)

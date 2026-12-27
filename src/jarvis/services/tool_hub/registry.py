@@ -955,7 +955,8 @@ class ToolRegistry:
         found is kept, to be read again at their "Allow"; a parent's other phones show
         what was kept for them, unread. Anything but a read allowed that found something
         sayable, or an approval no longer waiting, gives `approval_action`'s sentence,
-        which names the tool."""
+        which names the tool. Not to be called twice at once for one parent: the last
+        read would be kept, whatever the first phone shows (Telegram reads each once)."""
         call = request.call
         found = self._tools.get(call.tool.replace(".", "_"))
         general = self.approval_action(call, lang)
@@ -1362,7 +1363,7 @@ class ToolRegistry:
             self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
             return
         if shown is not None and tool.manifest.resolve is not None:
-            approved = f"; approved by {parent}"
+            approved, halts = f"; approved by {parent}", self._halts
             try:
                 again, verdict = await self._resolve(tool.manifest.resolve, call, reader=parent)
             except asyncio.CancelledError:  # Jarvis stopping while it was read: not run
@@ -1371,7 +1372,15 @@ class ToolRegistry:
                 outcome = _failed(why, t("tool.failed", lang))
                 self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
                 raise
-            if again.summary == STOPPED_RUNNING:  # "stop everything" while it was read
+            except Exception as exc:  # never left open: the phones and the requester told
+                log.warning("approvals: a target could not be read again (%s)", type(exc).__name__)
+                why = "not run: its target could not be read again"
+                self._refused(call, tool, why, approved)
+                outcome = _failed(why, t("tool.failed", lang))
+                self._closed(approval_id, ApprovalEnd("failed", parent), call, outcome)
+                return
+            # "Stop everything" while it was read, or after, before this went on.
+            if again.summary == STOPPED_RUNNING or self._halts != halts:
                 self._refused(call, tool, STOPPED, approved)
                 outcome = _failed(STOPPED, t("confirm.not_done", lang))
                 self._closed(approval_id, ApprovalEnd("stopped", parent), call, outcome)
