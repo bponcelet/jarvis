@@ -107,6 +107,8 @@ RESULT_AT_ONCE_S = 120.0
 # How long it waits for Jarvis to be quiet (the person speaking, an answer) before it
 # waits for their next turn instead.
 RESULT_WAIT_S = 30.0
+# A result kept longer than this is no longer news: dropped, never said (M3-08).
+RESULT_KEEP_S = 12 * 3600.0
 MAX_STOPPED = 256  # ring ids remembered as stopped
 # After "je confirme ?", a bare "oui" or "non" this soon is not the model's (M3-06).
 LAPSED_S = 60.0
@@ -311,7 +313,8 @@ class Talk:
         # Parents' answers waiting for their requester's next turn (M3-08): the profile
         # (None: a voice no profile matched), the sentence, its language. And when each
         # profile last spoke (monotonic), and the tellings under way.
-        self._results: list[tuple[str | None, str, str]] = []
+        self._results: list[_Kept] = []
+        self._telling_now = False  # a parent's answer is being played (M3-08)
         self._spoke: dict[str | None, float] = {}
         self._telling: set[asyncio.Task[None]] = set()
         self._closed = False  # Jarvis is stopping: no ring starts any more
@@ -355,11 +358,13 @@ class Talk:
     def _result_waits(self) -> bool:
         """Jarvis is busy for a parent's answer: listening, answering, or waiting for a
         yes or a name, which an "ok" to the answer must not give (review of M3-08 PR 3)."""
+        lapsed = self._lapsed  # a late yes still gets "je n'ai rien fait": not after this
         return (
             self._listening
             or self._replying()
             or self._pending is not None
             or self._who is not None
+            or (lapsed is not None and time.monotonic() < lapsed[1])
         )
 
     async def _tell_result(self, profile_id: str | None, said: str, lang: str) -> None:
@@ -377,7 +382,11 @@ class Talk:
                     self._keep_result(profile_id, said, lang)
                     return
                 self._print(f"jarvis: {said}")
-                played = await self._speaker.play(self._synthesize(said, lang))
+                self._telling_now = True  # the name alone cuts it, as a press does
+                try:
+                    played = await self._speaker.play(self._synthesize(said, lang))
+                finally:
+                    self._telling_now = False
         if not played and not self._closed:
             self._keep_result(profile_id, said, lang)
 
@@ -385,7 +394,16 @@ class Talk:
         if len(self._results) >= MAX_NOTES:  # the oldest goes: the newest is the one asked
             log.warning("approval result dropped: %d waiting", len(self._results))
             del self._results[0]
-        self._results.append((profile_id, said, lang))
+        self._results.append(_Kept(profile_id, said, lang, time.monotonic()))
+
+    def _results_for(self, profile_id: str | None) -> list[_Kept]:
+        """The results waiting for this speaker; those kept too long are dropped."""
+        now = time.monotonic()
+        old = [kept for kept in self._results if now - kept.at > RESULT_KEEP_S]
+        if old:
+            log.warning("approval result too old, dropped: %d", len(old))
+            self._results = [kept for kept in self._results if kept not in old]
+        return [kept for kept in self._results if kept.profile_id == profile_id]
 
     async def on_event(self, plugin_id: str, event: PluginEvent) -> None:
         """A plugin's event (ADR 0018): a ring is played, a message waits for the next
@@ -479,6 +497,8 @@ class Talk:
         self._listening = False
         self._pardon_opened = False
         self.interrupt()
+        if self._telling_now:  # a parent's answer: kept, said after the next turn
+            self._speaker.stop()
         self._played_all = False
         text = t("wake.ack", lang)
         self._print(f"jarvis: {text}")
@@ -797,7 +817,7 @@ class Talk:
         # for this speaker (M3-08).
         notes = list(self._notes)
         speaker_id = identity.profile_id if identity is not None else None
-        results = [result for result in self._results if result[0] == speaker_id]
+        results = self._results_for(speaker_id)
 
         async def speech() -> AsyncIterator[AudioChunk]:
             async with _closing(sentences(text())) as spoken:
@@ -817,7 +837,7 @@ class Talk:
                 notes.clear()  # the question that waits is the last thing said: later
                 results.clear()
             for said, said_lang in [(note.speech(), note.lang) for note in notes] + [
-                (said, said_lang) for _, said, said_lang in results
+                (kept.said, kept.lang) for kept in results
             ]:
                 self._print(f"        {said}")
                 audio = self._synthesize(said, said_lang)
@@ -828,11 +848,13 @@ class Talk:
         restated = False  # the restatement of a call waiting for its yes was heard
         try:
             async with self._speaking:
+                # Read again once the lock is ours: a telling this press cut is kept now.
+                results[:] = self._results_for(speaker_id)
                 timings.interrupted = not await self._speaker.play(speech())
                 self._played_all = restated = not timings.interrupted
                 if not timings.interrupted:
                     self._notes = [note for note in self._notes if note not in notes]
-                    told = {id(result) for result in results}  # these, not their twins
+                    told = {id(kept) for kept in results}  # these, not their twins
                     self._results = [kept for kept in self._results if id(kept) not in told]
         except asyncio.CancelledError:
             timings.interrupted = True
@@ -1567,6 +1589,16 @@ class Talk:
 # Between two sentences of a fixed message: each is synthesized on its own, so that the
 # first one is heard sooner ("J'arrête tout." before the pause is explained).
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+@dataclass(frozen=True, eq=False)  # compared by identity: twins are two results
+class _Kept:
+    """A parent's answer waiting for its requester's next answered turn (M3-08)."""
+
+    profile_id: str | None
+    said: str
+    lang: str
+    at: float  # monotonic: when it was kept
 
 
 @dataclass(frozen=True)

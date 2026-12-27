@@ -15,12 +15,13 @@ from jarvis.satellite.talk import Talk
 from jarvis.services.tool_hub.approvals import ApprovalResult
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.voice_hub.speakers import Identity, Outcome
+from jarvis.shared.config import AudioSettings
 from jarvis.shared.engines import ToolCallRequest
 from jarvis.shared.events import ToolCall, ToolStatus
 from jarvis.shared.i18n import t
 from tests.services.tool_hub.test_approvals import ADD, ASKED, KID, MUM, Desk, Phones
 
-from .test_talk import Harness, said, speakers, voice
+from .test_talk import SETTINGS, Harness, said, speakers, voice
 from .test_talk_halt import until
 
 CHILD = Identity(Outcome.RECOGNISED, KID, "child", 0.8, voice(0), speech_s=2.0)
@@ -31,7 +32,9 @@ LATER = "Il est dix heures."
 NAMES = {KID: "Camille", MUM: "Alpha"}
 
 
-async def asking(*voices: Identity, approval_s: float = 600.0) -> tuple[Harness, Desk, FakeLLM]:
+async def asking(
+    *voices: Identity, approval_s: float = 600.0, settings: AudioSettings = SETTINGS
+) -> tuple[Harness, Desk, FakeLLM]:
     """The child asks for sweets on the list, which needs a parent's approval."""
     desk = Desk(phones=Phones(), approval_s=approval_s)
     llm = FakeLLM(LATER, tool_calls=[ADD])
@@ -41,6 +44,7 @@ async def asking(*voices: Identity, approval_s: float = 600.0) -> tuple[Harness,
         tools=lambda: desk.tools,
         identify=speakers(*voices),
         names=lambda: NAMES,
+        settings=settings,
     )
     await harness.ask()
     await until(harness, lambda: ASKED in said(harness))
@@ -291,3 +295,62 @@ async def test_a_result_cut_by_a_press_is_said_after_the_next_answer() -> None:
     await until(harness, lambda: said(harness).endswith(f"{LATER} {ALLOWED}"))
     await harness.quit()
     assert said(harness) == f"{ASKED} {ALLOWED} {LATER} {ALLOWED}"
+
+
+async def test_a_result_waits_while_an_unanswered_yes_may_still_come_late(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Re-review of PR 99: told after "je confirme ?" went unanswered, a "d'accord" to
+    # it would get "je n'ai rien fait", about the other request.
+    monkeypatch.setattr(talk_module, "RESULT_WAIT_S", 0.3)
+    short = SETTINGS.model_copy(update={"follow_up_s": 0.2})
+    harness, desk, llm = await asking(CHILD, PARENT, CHILD, settings=short)
+    llm.tool_calls = [CLEAR]
+    harness.transcriber.text = "Vide la liste de courses."
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(RESTATED))
+    await harness.play(300)
+    llm.tool_calls = ()
+    await answered(desk)
+    await until(harness, lambda: len(desk.ran) == 1)
+    await harness.play(60, sleep=0.01)  # the window closed, the wait gave up
+    assert said(harness).endswith(RESTATED)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()  # the child's next answered turn
+    await until(harness, lambda: said(harness).endswith(ALLOWED))
+    await harness.quit()
+    assert said(harness) == f"{ASKED} {RESTATED} {LATER} {ALLOWED}"
+
+
+async def test_the_name_alone_cuts_a_telling_and_it_is_said_later() -> None:
+    harness, desk, _ = await asking(CHILD, CHILD)
+    talk = talk_of(desk)
+    await answered(desk)
+    await until(harness, lambda: said(harness).endswith(ALLOWED))
+    talk.acknowledge("fr", then=lambda: None)  # "Jarvis" alone: "Oui ?" at once
+    yes = t("wake.ack", "fr")
+    await until(harness, lambda: said(harness).endswith(yes))
+    await harness.play(100)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(f"{LATER} {ALLOWED}"))
+    await harness.quit()
+    assert said(harness) == f"{ASKED} {ALLOWED} {yes} {LATER} {ALLOWED}"
+
+
+async def test_a_result_kept_too_long_is_dropped(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(talk_module, "RESULT_AT_ONCE_S", -1.0)
+    monkeypatch.setattr(talk_module, "RESULT_KEEP_S", 0.05)
+    harness, desk, _ = await asking(CHILD, CHILD)
+    await answered(desk)
+    await until(harness, lambda: len(desk.ran) == 1)
+    await asyncio.sleep(0.1)
+    harness.transcriber.text = "Quelle heure est-il ?"
+    await harness.ask()
+    await until(harness, lambda: said(harness).endswith(LATER))
+    await harness.play(100)
+    await harness.quit()
+    assert ALLOWED not in said(harness)
+    assert "approval result too old" in caplog.text
