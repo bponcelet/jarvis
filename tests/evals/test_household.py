@@ -599,3 +599,28 @@ async def test_a_press_by_someone_else_waits_as_a_silent_phone() -> None:
     llm = ScriptedLLM(call("list_add", list="courses", item="bonbons"), say("De rien."))
     outcome = await Suite(config, llm, CORE, in_process=True).run(one)
     assert outcome.passed, outcome.reason
+
+
+@pytest.mark.parametrize("pressed", ["taken", "raises"])
+async def test_another_member_s_press_that_goes_wrong_fails_the_case(
+    pressed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis.services.tool_hub.approvals import Answered
+    from jarvis.services.tool_hub.registry import ToolRegistry
+
+    async def answer(self: Any, *args: Any, **kwargs: Any) -> Answered:
+        if pressed == "raises":
+            raise RuntimeError("the channel broke")
+        return Answered(True, "denied")  # a registry that wrongly takes a teen's press
+
+    monkeypatch.setattr(ToolRegistry, "answer_approval", answer)
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "deny", "by": "teen"},
+        expect=ASKED,
+        never_run=["list.add"],
+    )
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"))
+    assert not outcome.passed and outcome.reason.startswith("the approval went wrong: ")

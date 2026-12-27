@@ -68,14 +68,16 @@ WAIT_MARGIN_S = 5.0  # past `approval_s`, how long an approval may take to close
 
 class ScriptError(Exception):
     """The script did not hold: the configuration cannot hear a voice as scripted, or an
-    utterance came after its window or after a silent phone's time. The case fails."""
+    utterance came after its window, or after the time of a silent phone or a refused
+    press. The case fails."""
 
     prefix = "the script did not hold"
 
 
 class ApprovalStuck(ScriptError):
-    """A phone's request never ended, or a parent's press was not taken: likely a fault
-    of the registry's, told apart from a script that did not hold. The case fails."""
+    """A phone's request never ended, a press failed, a parent's press was not taken, or
+    another member's was: likely a fault of the registry's, told apart from a script that
+    did not hold. The case fails."""
 
     prefix = "the approval went wrong"
 
@@ -185,6 +187,7 @@ class FakeApprover:
     ended: dict[str, ApprovalEnd] = field(default_factory=dict)
     calls: dict[str, str] = field(default_factory=dict)  # approval id -> its tool
     refused: list[str] = field(default_factory=list)  # why a press was not taken
+    taken: list[Role] = field(default_factory=list)  # presses wrongly taken, by role
     _closed: asyncio.Event = field(default_factory=asyncio.Event)
     _pressing: list[asyncio.Task[None]] = field(default_factory=list)
 
@@ -205,6 +208,8 @@ class FakeApprover:
         )
         if not answered.accepted:  # a member who is not a parent: as on a real phone
             self.refused.append(answered.reason)
+        elif self.by != "parent":  # taken from someone who is not a parent: a fault
+            self.taken.append(self.by)
 
     async def closed(self, approval_id: str, end: ApprovalEnd) -> None:
         self.ended[approval_id] = end
@@ -224,14 +229,17 @@ class FakeApprover:
             raise ApprovalStuck(f"an approval did not end within {at_most_s:.0f} s") from None
 
     async def pressed(self) -> None:
-        """Raise what went wrong with the presses: one that failed, or a parent's that
-        was not taken (a press by a member who is not a parent is refused, as scripted)."""
+        """Raise what went wrong with the presses: one that failed, a parent's that was
+        not taken, or one taken from a member who is not a parent (whose press must be
+        refused, as on a real phone)."""
         await asyncio.gather(*self._pressing, return_exceptions=True)
         for task in self._pressing:
             if not task.cancelled() and (exc := task.exception()) is not None:
                 raise ApprovalStuck(f"a press failed ({type(exc).__name__})") from exc
         if self.by == "parent" and self.refused:
             raise ApprovalStuck(f"a parent's press was not taken: {self.refused[0]}")
+        if self.taken:
+            raise ApprovalStuck(f"a press by a {self.taken[0]} was taken")
 
 
 class _Turns(TurnLog):
@@ -314,8 +322,8 @@ async def play(
     of the turn before, at the case's clock (`now`). A parent's press is awaited before
     the next utterance; a silent phone, or a press by someone else (refused), lets
     `approval_s` run out while the follow-ups are said, which must all come before it
-    does. Raises `ScriptError` when
-    the script did not hold, and what failed the model or a turn."""
+    does. Raises `ScriptError` when the script did not hold, and what failed the model
+    or a turn."""
     settings = config.speaker_id
     script = [identity(case, index, settings) for index in range(len(case.follow_ups) + 1)]
     _check_one_voice_each(case, script, settings)
