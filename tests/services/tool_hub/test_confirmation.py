@@ -541,7 +541,7 @@ async def test_a_call_whose_resolution_failed_closes_its_log_line() -> None:
     await tools.run(request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None)
     lines = [ln for ln in recorder.lines if ln["tool"] == "pantry.clear"]
     assert [ln["decision"] for ln in lines] == ["needs_confirmation", "denied"]
-    assert lines[-1]["reason"] == "not held: no such list"
+    assert lines[-1]["reason"] == "refused: not held: no such list"
 
 
 async def test_a_plugin_summary_stays_out_of_the_application_log(
@@ -559,7 +559,7 @@ async def test_a_plugin_summary_stays_out_of_the_application_log(
             request("bidule"), conversation_id="c", profile_id=None, lang="fr", role=None
         )
     assert "bidule" not in caplog.text and "not held" in caplog.text
-    assert recorder.lines[-1]["reason"] == "not held: no list named bidule"
+    assert recorder.lines[-1]["reason"] == "refused: not held: no list named bidule"
 
 
 async def test_a_yes_while_the_log_is_down_says_so_in_its_reason() -> None:

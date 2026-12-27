@@ -40,9 +40,14 @@ from jarvis.services.tool_hub.approvals import (
     Approver,
 )
 from jarvis.services.tool_hub.audit import (
+    HIDDEN_TOOL,
     IDS_ONLY,
     INTERRUPTED,
     LOG_UNAVAILABLE,
+    NO_PARENT,
+    NOT_AN_OBJECT,
+    REFUSED,
+    UNKNOWN_TOOL,
     ActionLogError,
     ActionRecorder,
     logged_arguments,
@@ -887,7 +892,7 @@ class ToolRegistry:
                 tool=call.tool,
                 arguments=logged_arguments(tool.manifest, dict(call.arguments)),
                 decision=Decision.DENIED.value,
-                reason=f"{reason}{detail}",
+                reason=f"{REFUSED}{reason}{detail}",
             )
 
     def _as_decided(self, tool: ToolManifest) -> ToolManifest:
@@ -1129,7 +1134,7 @@ class ToolRegistry:
         found = self._tools.get(request.name)
         if found is not None and found.manifest.hidden:
             log.warning("the model called a hidden tool", extra={"tool": request.name[:64]})
-            self._attempted(found.manifest.name, profile_id, "a hidden tool")
+            self._attempted(found.manifest.name, profile_id, HIDDEN_TOOL)
             return None, _failed(f"unknown tool {request.name!r}")
         return await self._run(
             request,
@@ -1151,10 +1156,10 @@ class ToolRegistry:
         tool = self._tools.get(request.name)
         if tool is None:
             log.warning("the model called an unknown tool", extra={"tool": request.name[:64]})
-            self._attempted(request.name, profile_id, "unknown tool")
+            self._attempted(request.name, profile_id, UNKNOWN_TOOL)
             return None, _failed(f"unknown tool {request.name!r}")
         if request.invalid_arguments is not None:
-            self._attempted(tool.manifest.name, profile_id, "the arguments are not a JSON object")
+            self._attempted(tool.manifest.name, profile_id, NOT_AN_OBJECT)
             return tool.manifest, _failed("the arguments are not a JSON object")
         call, decision = self.submit(
             request,
@@ -1305,7 +1310,7 @@ class ToolRegistry:
             return Answered(False, "unknown tool")
         if profile_id is None or self._policy.role(profile_id) != "parent":
             log.info("tool %s: an approval answer from no parent, ignored", call.tool)
-            self._attempted(call.tool, profile_id, "an approval answer from no parent: ignored")
+            self._attempted(call.tool, profile_id, NO_PARENT)
             return Answered(False, "not a parent")
         del self._approving[approval_id]
         waiting.timer.cancel()

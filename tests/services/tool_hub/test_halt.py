@@ -101,9 +101,9 @@ async def test_halt_denies_the_calls_waiting_for_their_yes() -> None:
     assert (denied["kind"], denied["decision"], denied["reason"]) == (
         "decided",
         "denied",
-        "stopped: stop everything",
+        "refused: stopped: stop everything",
     )
-    assert yes["reason"] == "stopped: stop everything; yes heard"
+    assert yes["reason"] == "refused: stopped: stop everything; yes heard"
 
 
 async def test_halt_cancels_a_running_call_logged_interrupted_and_unverified() -> None:
@@ -154,7 +154,7 @@ async def test_a_yes_for_a_call_made_before_the_halt_runs_nothing() -> None:
     _, late = await pantry.tools.confirm(held.awaiting.id, lang="fr")
     assert late.status is ToolStatus.FAILED and pantry.cleared == []
     assert late.speech == t("confirm.not_done", "fr")
-    assert pantry.recorder.lines[-1]["reason"] == "stopped: stop everything; yes heard"
+    assert pantry.recorder.lines[-1]["reason"] == "refused: stopped: stop everything; yes heard"
 
 
 async def test_a_turn_cancelled_as_everything_stops_is_still_cancelled() -> None:
@@ -220,7 +220,7 @@ async def test_a_yes_whose_check_is_cut_by_stop_everything_runs_nothing() -> Non
     _, outcome = await tools.confirm(held.awaiting.id, lang="fr")
     assert (outcome.status, outcome.summary) == (ToolStatus.FAILED, "stopped: stop everything")
     assert outcome.speech == t("confirm.not_done", "fr") and cleared == []
-    assert recorder.lines[-1]["reason"] == "stopped: stop everything; yes heard"
+    assert recorder.lines[-1]["reason"] == "refused: stopped: stop everything; yes heard"
 
 
 async def test_a_check_cut_before_the_restatement_is_said_not_done() -> None:
@@ -286,7 +286,9 @@ async def test_a_late_yes_after_two_halts_is_still_said_not_done_and_logged() ->
     await pantry.tools.halt(lang="fr")  # said twice
     _, late = await pantry.tools.confirm(held.awaiting.id, lang="fr", given_by="prf_a")
     assert late.speech == t("confirm.not_done", "fr")
-    assert pantry.recorder.lines[-1]["reason"] == "stopped: stop everything; yes from prf_a"
+    assert (
+        pantry.recorder.lines[-1]["reason"] == "refused: stopped: stop everything; yes from prf_a"
+    )
 
 
 async def test_a_call_whose_time_for_a_yes_ran_out_is_not_denied_again(
@@ -352,7 +354,7 @@ async def test_a_call_whose_reading_ends_after_a_halt_is_not_held() -> None:
     )
     assert outcome.awaiting is None and outcome.status is ToolStatus.FAILED
     assert outcome.summary == "stopped: stop everything" and tools._awaiting == {}
-    assert recorder.lines[-1]["reason"].startswith("stopped: stop everything")
+    assert recorder.lines[-1]["reason"].startswith("refused: stopped: stop everything")
 
 
 async def test_a_cut_reading_is_answered_failed() -> None:
