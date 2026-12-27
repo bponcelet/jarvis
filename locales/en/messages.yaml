@@ -64,6 +64,13 @@ pause.when_today: "{time} today"
 pause.when_yesterday: "{time} yesterday"
 pause.when_weekday: "{day} at {time}"
 tool.needs_approval: "I need a parent's approval before doing that."
+# A parent's approval on the phone (M3-08): asked, then how it ended, for the requester.
+approval.asked: "I've asked a parent for approval: I'll tell you their answer."
+approval.nobody: "This needs a parent's approval, and no parent can receive my request right now: I did nothing."
+# A read tool in an approval cell: a parent's approval is never asked for information.
+approval.no_reads: "That would need a parent's approval, which I don't ask for a simple piece of information: I can't answer it."
+approval.denied: "A parent said no to your request: I did nothing."
+approval.expired: "No parent answered in time: I did nothing."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."
 # Before an irreversible action (M3-06): the tool's manifest names its own sentence

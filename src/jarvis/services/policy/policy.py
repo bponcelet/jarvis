@@ -313,6 +313,18 @@ class Policy:
             self._grants[grant.id] = grant
         return grant
 
+    def renew(self, call: ToolCall, step: Step, *, ttl_s: float) -> bool:
+        """Make `call`'s grant for `step` last `ttl_s` from now: a yes that waits for a
+        parent's approval lasts as long as that wait (M3-08). False when there is none
+        (expired, used, or revoked by "stop everything")."""
+        now = self._clock()
+        with self._granting:
+            grant = next((g for g in self._grants.values() if g.holds_for(call, step, now)), None)
+            if grant is None:
+                return False
+            self._grants[grant.id] = replace(grant, expires_at=now + ttl_s)
+        return True
+
     def halt(self) -> int:
         """ "Stop everything" (M3-07): every pending confirmation and approval becomes
         denied. Grants are revoked, and none is given any more for a call made before

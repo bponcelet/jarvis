@@ -63,6 +63,14 @@ class ActionRecorder(Protocol):
     ) -> None:
         """The execution's result. `ActionLogError` if it cannot be written."""
 
+    def asked(self, action_log_id: str, *, requested_by: str | None) -> str:
+        """A parent's approval asked for the call decided on that line (M3-08): its id.
+        `ActionLogError` if it cannot be written."""
+
+    def answered(self, approval_id: str, *, status: str, answered_by: str | None) -> bool:
+        """How the approval ended: True if this answer decided. `ActionLogError` if it
+        cannot be written."""
+
 
 def logged_arguments(
     tool: ToolManifest, arguments: dict[str, Any], data: dict[str, Any] | None = None
