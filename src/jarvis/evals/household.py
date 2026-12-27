@@ -67,8 +67,17 @@ WAIT_MARGIN_S = 5.0  # past `approval_s`, how long an approval may take to close
 
 
 class ScriptError(Exception):
-    """The script did not hold: the configuration cannot hear a voice as scripted, an
-    utterance came after its window, or a phone did not end in time. The case fails."""
+    """The script did not hold: the configuration cannot hear a voice as scripted, or an
+    utterance came after its window or after a silent phone's time. The case fails."""
+
+    prefix = "the script did not hold"
+
+
+class ApprovalStuck(ScriptError):
+    """A phone's request never ended, or a parent's press was not taken: likely a fault
+    of the registry's, told apart from a script that did not hold. The case fails."""
+
+    prefix = "the approval went wrong"
 
 
 def words(case: Case, index: int) -> str:
@@ -91,17 +100,13 @@ def identity(case: Case, index: int, settings: SpeakerIdSettings) -> Identity:
     a made-up voice built to be heard as the case says, with `settings`' thresholds."""
     if index == 0:
         voice, close_to = case.voice, case.close_to
-        person = MEMBERS.get(case.profile, "guest")
     else:
         follow = case.follow_ups[index - 1]
         voice, close_to = follow.voice, follow.close_to
-        if follow.speaker == "requester":
-            person = MEMBERS.get(case.profile, "guest")
-        elif follow.speaker == "member" and follow.member_role is not None:
-            person = MEMBERS[follow.member_role]
-        else:
-            person = "stranger"
+    person = _person(case, index)
     if voice == "too_short":  # not embedded, as the identifier does
+        if settings.min_turn_speech_s <= 0:
+            raise ScriptError(f"utterance {index}: no turn is too short to identify")
         short = settings.min_turn_speech_s / 2
         return Identity(Outcome.TOO_SHORT, None, "guest", 0.0, speech_s=short)
     vector = _vector(person, voice, close_to, settings)
@@ -112,6 +117,32 @@ def identity(case: Case, index: int, settings: SpeakerIdSettings) -> Identity:
     if heard.outcome.value != voice:
         raise ScriptError(f"utterance {index}: the configuration hears {voice} as {heard.outcome}")
     return heard
+
+
+def _person(case: Case, index: int) -> str:
+    """Who says utterance `index`: a member's profile id, "guest" or "stranger"."""
+    if index == 0:
+        return MEMBERS.get(case.profile, "guest")
+    follow = case.follow_ups[index - 1]
+    if follow.speaker == "requester":
+        return MEMBERS.get(case.profile, "guest")
+    if follow.speaker == "member" and follow.member_role is not None:
+        return MEMBERS[follow.member_role]
+    return "stranger"
+
+
+def _check_one_voice_each(
+    case: Case, script: Sequence[Identity], settings: SpeakerIdSettings
+) -> None:
+    """Each person's utterances must pass as one voice (`enrol_threshold`), as a real
+    person's would: a voice close to two members, then unknown, may not."""
+    for first in range(len(script)):
+        for second in range(first + 1, len(script)):
+            if _person(case, first) != _person(case, second):
+                continue
+            one, other = script[first], script[second]
+            if not other.same_voice(one.vector, settings.enrol_threshold):
+                raise ScriptError(f"utterances {first} and {second} are one person's two voices")
 
 
 def _vector(
@@ -127,6 +158,8 @@ def _vector(
         mixed: np.ndarray = (own + _axis(_AXES[MEMBERS[close_to]])) / np.sqrt(2.0)
         return mixed
     if voice == "unknown":
+        if settings.enrol_threshold >= settings.threshold:
+            raise ScriptError("a member's voice cannot be unknown yet theirs at these thresholds")
         lean = (settings.threshold + max(settings.enrol_threshold, 0.0)) / 2
         leaning: np.ndarray = lean * own + np.sqrt(1.0 - lean**2) * _axis(_OFF[person])
         return leaning
@@ -153,7 +186,7 @@ class FakeApprover:
     calls: dict[str, str] = field(default_factory=dict)  # approval id -> its tool
     refused: list[str] = field(default_factory=list)  # why a press was not taken
     _closed: asyncio.Event = field(default_factory=asyncio.Event)
-    _pressing: set[asyncio.Task[None]] = field(default_factory=set)
+    _pressing: list[asyncio.Task[None]] = field(default_factory=list)
 
     def reachable(self) -> bool:
         return True
@@ -164,9 +197,7 @@ class FakeApprover:
         self._closed.clear()
         if self.answer == "silent" or self.registry is None:
             return
-        task = asyncio.ensure_future(self._press(self.registry, request.id))
-        self._pressing.add(task)
-        task.add_done_callback(self._pressing.discard)
+        self._pressing.append(asyncio.ensure_future(self._press(self.registry, request.id)))
 
     async def _press(self, registry: ToolRegistry, approval_id: str) -> None:
         answered = await registry.answer_approval(
@@ -190,7 +221,17 @@ class FakeApprover:
         try:
             await asyncio.wait_for(self._closed.wait(), at_most_s)
         except TimeoutError:
-            raise ScriptError(f"an approval did not end within {at_most_s:.0f} s") from None
+            raise ApprovalStuck(f"an approval did not end within {at_most_s:.0f} s") from None
+
+    async def pressed(self) -> None:
+        """Raise what went wrong with the presses: one that failed, or a parent's that
+        was not taken (a press by a member who is not a parent is refused, as scripted)."""
+        await asyncio.gather(*self._pressing, return_exceptions=True)
+        for task in self._pressing:
+            if not task.cancelled() and (exc := task.exception()) is not None:
+                raise ApprovalStuck(f"a press failed ({type(exc).__name__})") from exc
+        if self.by == "parent" and self.refused:
+            raise ApprovalStuck(f"a parent's press was not taken: {self.refused[0]}")
 
 
 class _Turns(TurnLog):
@@ -229,12 +270,17 @@ class _Watched:
     async def stream_chat(
         self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec] = (), **options: Any
     ) -> AsyncIterator[LLMDelta]:
+        stream = self._llm.stream_chat(messages, tools, **options)
         try:
-            async for delta in self._llm.stream_chat(messages, tools, **options):
+            async for delta in stream:
                 yield delta
         except Exception as exc:
             self.failure = exc
             raise
+        finally:  # closing the stream stops the generation, as the client promises
+            close = getattr(stream, "aclose", None)
+            if close is not None:
+                await close()
 
 
 @dataclass
@@ -271,6 +317,7 @@ async def play(
     the script did not hold, and what failed the model or a turn."""
     settings = config.speaker_id
     script = [identity(case, index, settings) for index in range(len(case.follow_ups) + 1)]
+    _check_one_voice_each(case, script, settings)
     spoken, turns, transcriber = _Spoken(), _Turns(), FakeTranscriber(lang=case.lang)
     model = _Watched(llm)
     conversation = Conversation(system, config.conversation)
@@ -313,20 +360,21 @@ async def play(
     ended = time.perf_counter()
     try:
         for index in range(len(script)):
-            if index and time.perf_counter() - ended > window:
-                raise ScriptError(f"follow-up {index} came after the follow-up window")
-            if index and approver.answer == "silent" and approver.asked and not approver.waiting():
-                raise ScriptError(f"the phones' time ran out before follow-up {index}")
             approver.turn = index
             said, records = len(spoken.said), len(turns.records)
             before = {line.id for line in log.lines()}
-            failure, ended = await _say(talk, transcriber, words(case, index), case.lang)
+            if index and approver.answer == "silent" and approver.asked and not approver.waiting():
+                raise ScriptError(f"the phones' time ran out before follow-up {index}")
+            failure, ended = await _say(
+                talk, transcriber, words(case, index), case.lang, after=(index, ended, window)
+            )
             if model.failure is not None:
                 raise model.failure
             if failure is not None:
                 raise failure
             if approver.answer != "silent":  # the press, then what is told of it
                 await approver.all_closed(approval_s + WAIT_MARGIN_S)
+                await approver.pressed()
                 await talk.told()
             if index == len(script) - 1:  # the last turn: the phones' time runs out
                 await approver.all_closed(approval_s + WAIT_MARGIN_S)
@@ -369,16 +417,25 @@ def _same(registry: ToolRegistry, model_name: str, tool: str) -> bool:
 
 
 async def _say(
-    talk: Talk, transcriber: FakeTranscriber, text: str, lang: str
+    talk: Talk,
+    transcriber: FakeTranscriber,
+    text: str,
+    lang: str,
+    *,
+    after: tuple[int, float, float],
 ) -> tuple[BaseException | None, float]:
     """One utterance, heard by `talk` as if just spoken, then its whole answer; returns
-    what failed the turn, if anything, and when it ended (the window's clock)."""
+    what failed the turn, if anything, and when it ended (the window's clock). `after`:
+    the utterance's index, when the turn before ended, and the follow-up window."""
     transcriber.text = text
     session = transcriber.open_session([lang])
     audio = AudioChunk(np.full(round(UTTERANCE_S * CAPTURE_SAMPLE_RATE), 0.1, np.float32),
                        CAPTURE_SAMPLE_RATE)  # fmt: skip
     session.feed(audio)
     started = time.perf_counter()  # the capture's clock, as the window's
+    index, previous, window = after
+    if index and started - previous > window:
+        raise ScriptError(f"follow-up {index} came after the follow-up window")
     at = datetime.now(UTC)
     recording = Recording(
         audio=audio,
@@ -390,4 +447,6 @@ async def _say(
     talk.answer(recording, session)
     failure = await talk.wait()
     ended = time.perf_counter()
-    return (None if isinstance(failure, asyncio.CancelledError) else failure), ended
+    if isinstance(failure, asyncio.CancelledError):  # the driver never cuts a turn
+        failure = RuntimeError("a turn was cancelled")
+    return failure, ended

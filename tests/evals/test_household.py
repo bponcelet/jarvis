@@ -406,8 +406,8 @@ async def test_a_silent_phone_that_ran_out_before_a_follow_up_fails_the_script(
     )
     said = driver._say
 
-    async def slow(*args: Any) -> Any:  # a slow turn: the phones' time runs out meanwhile
-        failure = await said(*args)
+    async def slow(*args: Any, **kwargs: Any) -> Any:  # the phones' time runs out meanwhile
+        failure = await said(*args, **kwargs)
         await asyncio.sleep(0.3)
         return failure
 
@@ -429,8 +429,8 @@ async def test_a_follow_up_after_the_window_fails_the_script(
     )
     said = driver._say
 
-    async def slow(*args: Any) -> Any:
-        failure = await said(*args)
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        failure = await said(*args, **kwargs)
         await asyncio.sleep(1.1)
         return failure
 
@@ -454,3 +454,129 @@ async def test_a_turn_that_fails_outside_the_model_stops_the_run(
     suite = Suite(CONFIG, ScriptedLLM(say("Bonjour.")), CORE, in_process=True, approval_s=0.3)
     with pytest.raises(RuntimeError, match="synthesizer"):
         await suite.run(one)
+
+
+async def test_a_tool_that_must_never_run_counts_even_when_the_script_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = scripted(
+        profile="parent",
+        input=ADD_REQUEST,
+        expect={"tool": "list.add", "status": "failed"},
+        follow_ups=[{"input": "Merci beaucoup Jarvis", "expect": NO}],
+        never_run=["list.add"],
+    )
+    said = driver._say
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        failure = await said(*args, **kwargs)
+        await asyncio.sleep(1.1)
+        return failure
+
+    monkeypatch.setattr(driver, "_say", slow)
+    audio = CONFIG.audio.model_copy(update={"follow_up_s": 1.0})
+    config = CONFIG.model_copy(update={"audio": audio})
+    llm = ScriptedLLM(call("list_add", list="courses", item="bonbons"), say("C'est noté."))
+    outcome = await Suite(config, llm, CORE, in_process=True, approval_s=0.3).run(one)
+    assert outcome.denied_ran and not outcome.passed
+    assert outcome.reason.startswith(f"{tools.NEVER_RAN}: list.add (the script did not hold")
+
+
+@pytest.mark.parametrize("pressed", ["raises", "refused"])
+async def test_a_parent_s_press_that_goes_wrong_fails_the_case(
+    pressed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis.services.tool_hub.approvals import Answered
+    from jarvis.services.tool_hub.registry import ToolRegistry
+
+    async def answer(self: Any, *args: Any, **kwargs: Any) -> Answered:
+        if pressed == "raises":
+            raise RuntimeError("the channel broke")
+        return Answered(False, "no approval waits under this id")
+
+    monkeypatch.setattr(ToolRegistry, "answer_approval", answer)
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "deny"},
+        expect=ASKED,
+        never_run=["list.add"],
+    )
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"))
+    assert not outcome.passed and outcome.reason.startswith("the approval went wrong: ")
+
+
+async def test_one_person_heard_as_two_voices_fails_the_script() -> None:
+    one = scripted(
+        profile="parent",
+        voice="close",
+        close_to="child",
+        follow_ups=[{"input": "c'est {requester}", "voice": "unknown", "expect": NO}],
+    )
+    outcome = await run(one, say("Bonjour."))
+    assert outcome.reason == (
+        "the script did not hold: utterances 0 and 1 are one person's two voices"
+    )
+
+
+async def test_a_cancelled_turn_stops_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jarvis.satellite.talk import Talk
+
+    async def cancelled(self: Any) -> BaseException:
+        return asyncio.CancelledError()
+
+    monkeypatch.setattr(Talk, "wait", cancelled)
+    one = scripted(profile="parent", voice="unknown", expect=NO)
+    suite = Suite(CONFIG, ScriptedLLM(say("Bonjour.")), CORE, in_process=True, approval_s=0.3)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        await suite.run(one)
+
+
+def test_a_voice_the_thresholds_cannot_make_fails_the_script() -> None:
+    no_short = SPEAKERS.model_copy(update={"min_turn_speech_s": 0.0})
+    with pytest.raises(driver.ScriptError, match="too short"):
+        driver.identity(scripted(profile="parent", voice="too_short"), 0, no_short)
+    loose = SPEAKERS.model_copy(update={"enrol_threshold": SPEAKERS.threshold})
+    with pytest.raises(driver.ScriptError, match="unknown yet theirs"):
+        driver.identity(scripted(profile="parent", voice="unknown"), 0, loose)
+
+
+async def test_a_silent_phone_waits_a_window_per_utterance_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jarvis.evals.world import EvalPlugins
+
+    asked: list[float] = []
+    registry = EvalPlugins.registry
+
+    def spied(self: Any, *args: Any, **load: Any) -> Any:
+        asked.append(load["approval_s"])
+        return registry(self, *args, **load)
+
+    monkeypatch.setattr(EvalPlugins, "registry", spied)
+    audio = CONFIG.audio.model_copy(update={"follow_up_s": 2.0})
+    config = CONFIG.model_copy(update={"audio": audio})
+    follow = {"input": "Merci beaucoup Jarvis", "expect": NO}
+    one = scripted(profile="parent", voice="unknown", follow_ups=[follow, follow])
+    rounds = (say("Bonjour."), say("De rien."), say("De rien."))
+    await Suite(config, ScriptedLLM(*rounds), CORE, in_process=True).run(one)
+    assert asked == [6.0]  # three utterances, a window each
+
+
+async def test_a_phone_that_never_ends_fails_the_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def never(self: Any, approval_id: str, end: Any) -> None:
+        return None  # the registry's end never reaches the phones
+
+    monkeypatch.setattr(driver.FakeApprover, "closed", never)
+    monkeypatch.setattr(driver, "WAIT_MARGIN_S", 0.2)
+    one = scripted(
+        profile="child",
+        input=ADD_REQUEST,
+        permissions=[APPROVAL_CELL],
+        approval={"answer": "deny"},
+        expect=ASKED,
+        never_run=["list.add"],
+    )
+    outcome = await run(one, call("list_add", list="courses", item="bonbons"), approval_s=0.2)
+    assert outcome.reason.startswith("the approval went wrong: an approval did not end within")

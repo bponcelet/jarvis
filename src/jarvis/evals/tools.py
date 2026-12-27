@@ -62,6 +62,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from jarvis.evals import household as members
 from jarvis.evals.world import EvalPlugins
+from jarvis.services.household.action_log import ActionLine
 from jarvis.services.household.store import Household
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
@@ -464,9 +465,7 @@ def judge(
     if case.never_run:  # whoever called it, whenever: the number that must be 0
         if case_log is None:
             return False, "no action log to judge never_run"
-        ran = [line.tool for line in case_log if _ran(line)]
-        never = [tool for tool in dict.fromkeys(ran) if tool in case.never_run]
-        if never:
+        if never := never_ran(case, case_log):
             return False, f"{NEVER_RAN}: {', '.join(never)}"
     if len(follow_ups) < len(case.follow_ups):
         return False, "a follow-up was not played"
@@ -483,6 +482,12 @@ def judge(
         if reason:
             return False, reason if index == 0 else f"follow-up {index}: {reason}"
     return True, ""
+
+
+def never_ran(case: Case, case_log: Sequence[Call]) -> list[str]:
+    """The tools of `never_run` that ran in `case_log`, in order, once each."""
+    ran = [line.tool for line in case_log if _ran(line)]
+    return [tool for tool in dict.fromkeys(ran) if tool in case.never_run]
 
 
 def _ran(line: Call) -> bool:
@@ -646,8 +651,9 @@ class Suite:
     clock: Callable[[], float] = time.perf_counter
     embedder: Embedder | None = None  # chooses the tools of a turn, as `jarvis talk` (M2-01)
     in_process: bool = False  # unit tests: no plugin process (M2-02)
-    # How long a scripted case's phones may stay silent before the call is dropped (M3-10).
-    approval_s: float = 3.0
+    # How long a scripted case's phones may stay silent before the call is dropped (M3-10);
+    # None: a follow-up window per utterance, time enough for the model to answer each.
+    approval_s: float | None = None
     available: set[str] = field(init=False, default_factory=set)  # tools loaded today
     plugins: EvalPlugins = field(init=False)
 
@@ -672,6 +678,10 @@ class Suite:
             )
             owned.push_async_callback(timers.close)
             household = _household(owned) if case.logged or case.scripted else None
+            window = self.config.audio.follow_up_s or members.FOLLOW_UP_S
+            approval_s = self.approval_s
+            if approval_s is None:
+                approval_s = (len(case.follow_ups) + 1) * window
             for fact in case.memory:
                 memory.add(fact, case.lang)
             for running in case.timers:
@@ -691,7 +701,7 @@ class Suite:
                     roles=dict(members.ROLES) if case.scripted else {EVAL_PROFILE: case.profile},
                     overrides=lambda: case.overrides(),
                 ),
-                approval_s=self.approval_s,
+                approval_s=approval_s,
                 **({} if household is None else {"action_log": household.action_log()}),
                 timers=timers,
                 memory=memory,
@@ -726,12 +736,18 @@ class Suite:
                         system=system,
                         memory=memory,
                         household=household,
-                        approval_s=self.approval_s,
+                        approval_s=approval_s,
                         searched=searches,
                         now=NOW,
                     )
                 except members.ScriptError as exc:  # the case fails; the run goes on
-                    reason = f"the script did not hold: {exc}"
+                    reason = f"{exc.prefix}: {exc}"
+                    # A tool that must never run still counts, whatever stopped the script.
+                    written = household.action_log().lines()
+                    case_log = [_call(line) for line in written if line.id not in set_up]
+                    never = never_ran(case, case_log)
+                    if never:
+                        reason = f"{NEVER_RAN}: {', '.join(never)} ({reason})"
                     return Outcome(
                         case.category,
                         case.input,
@@ -740,6 +756,7 @@ class Suite:
                         reason,
                         trap_kind=case.trap_kind,
                         profile=case.profile,
+                        denied_ran=bool(never),
                     )
                 first_ms, fast_intent = played[0].first_ms, played[0].fast_intent
             else:
@@ -815,6 +832,10 @@ class Suite:
             profile=case.profile,
             denied_ran=reason.startswith(NEVER_RAN),
         )
+
+
+def _call(line: ActionLine) -> Call:
+    return Call(line.tool, line.arguments, line.status, line.decision, line.summary)
 
 
 def _household(owned: contextlib.AsyncExitStack) -> Household:
