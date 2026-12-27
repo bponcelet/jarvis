@@ -67,6 +67,7 @@ from jarvis.services.orchestrator.turn_log import (
     utc_now,
 )
 from jarvis.services.scheduler.initiatives import pause_announcement
+from jarvis.services.tool_hub.approvals import ApprovalResult
 from jarvis.services.tool_hub.control import HALT, RESUME
 from jarvis.services.tool_hub.plugin import PluginEvent, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -100,6 +101,12 @@ log = logging.getLogger(__name__)
 
 QUIET_POLL_S = 0.05  # how often a waiting reminder looks again (M2-07)
 MAX_NOTES = 8  # plugin messages waiting for the next answer
+# A parent's answer is said at once to a requester who spoke this recently; else after
+# their next turn (M3-08).
+RESULT_AT_ONCE_S = 120.0
+# How long it waits for Jarvis to be quiet (the person speaking, an answer) before it
+# waits for their next turn instead.
+RESULT_WAIT_S = 30.0
 MAX_STOPPED = 256  # ring ids remembered as stopped
 # After "je confirme ?", a bare "oui" or "non" this soon is not the model's (M3-06).
 LAPSED_S = 60.0
@@ -301,6 +308,12 @@ class Talk:
         # Said after the next answer (`timer.missed`, `alarm.unanswered`), on whichever
         # device answers: one device today; "tells the person" waits for M3's voices.
         self._notes: list[PluginEvent] = []
+        # Parents' answers waiting for their requester's next turn (M3-08): the profile
+        # (None: a voice no profile matched), the sentence, its language. And when each
+        # profile last spoke (monotonic), and the tellings under way.
+        self._results: list[tuple[str | None, str, str]] = []
+        self._spoke: dict[str | None, float] = {}
+        self._telling: set[asyncio.Task[None]] = set()
         self._closed = False  # Jarvis is stopping: no ring starts any more
         self._registry: ToolRegistry | None = None
         self.timings: list[TurnTimings] = []
@@ -314,6 +327,42 @@ class Talk:
         self._registry = registry
         if registry is not None:
             registry.on_event = self.on_event
+            registry.on_approval_result = self.on_approval_result
+
+    async def on_approval_result(self, result: ApprovalResult) -> None:
+        """A parent's answer, or the time (M3-08): said at once if the requester spoke in
+        the last `RESULT_AT_ONCE_S`, else after their next turn. Returns at once."""
+        if self._closed:
+            return
+        lang = result.call.lang
+        said = result.outcome.speech or t(f"tool.{result.outcome.status}", lang)
+        if result.status == "allowed":  # then what came of it, from its envelope
+            said = f"{t('approval.allowed', lang)} {said}"
+        profile_id = result.call.profile_id
+        spoke = self._spoke.get(profile_id, float("-inf"))
+        if time.monotonic() - spoke > RESULT_AT_ONCE_S:
+            self._keep_result(profile_id, said, lang)
+            return
+        task = asyncio.ensure_future(self._tell_result(profile_id, said, lang))
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
+
+    async def _tell_result(self, profile_id: str | None, said: str, lang: str) -> None:
+        """Say a parent's answer once Jarvis is quiet; cut by a press, or still busy, it
+        waits for the requester's next turn."""
+        await self._quiet(RESULT_WAIT_S)
+        if self._closed:
+            return
+        if self._listening or self._replying():
+            self._keep_result(profile_id, said, lang)
+            return
+        self._print(f"jarvis: {said}")
+        if not await self._say(said, lang):
+            self._keep_result(profile_id, said, lang)
+
+    def _keep_result(self, profile_id: str | None, said: str, lang: str) -> None:
+        if len(self._results) < MAX_NOTES:
+            self._results.append((profile_id, said, lang))
 
     async def on_event(self, plugin_id: str, event: PluginEvent) -> None:
         """A plugin's event (ADR 0018): a ring is played, a message waits for the next
@@ -622,6 +671,7 @@ class Talk:
                 self._exchanged = True
             return None  # a "Pardon ?": the repeated "c'est noté" still answers a reminder
         identity = await self._speaker_of(speaker, timings)
+        self._spoke[identity.profile_id if identity is not None else None] = time.monotonic()
         if identity is not None:
             heard = heard.model_copy(
                 update={
@@ -717,8 +767,11 @@ class Talk:
                     yield piece
 
         # What plugins left for the next turn (a timer missed during a crash, M2-03): said
-        # after the answer, which keeps its latency.
+        # after the answer, which keeps its latency. Then the parents' answers waiting
+        # for this speaker (M3-08).
         notes = list(self._notes)
+        speaker_id = identity.profile_id if identity is not None else None
+        results = [result for result in self._results if result[0] == speaker_id]
 
         async def speech() -> AsyncIterator[AudioChunk]:
             async with _closing(sentences(text())) as spoken:
@@ -736,10 +789,12 @@ class Talk:
                             yield chunk
             if turn.awaiting is not None:
                 notes.clear()  # the question that waits is the last thing said: later
-            for note in notes:
-                said = note.speech()
+                results.clear()
+            for said, said_lang in [(note.speech(), note.lang) for note in notes] + [
+                (said, said_lang) for _, said, said_lang in results
+            ]:
                 self._print(f"        {said}")
-                audio = self._synthesize(said, note.lang)
+                audio = self._synthesize(said, said_lang)
                 async with _closing(audio):
                     async for chunk in audio:
                         yield chunk
@@ -751,6 +806,7 @@ class Talk:
                 self._played_all = restated = not timings.interrupted
                 if not timings.interrupted:
                     self._notes = [note for note in self._notes if note not in notes]
+                    self._results = [kept for kept in self._results if kept not in results]
         except asyncio.CancelledError:
             timings.interrupted = True
             self._print(timings.line())
