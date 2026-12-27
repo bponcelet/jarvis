@@ -31,8 +31,9 @@ RUNNING = "running"
 INTERRUPTED = "interrupted"
 # The reason of a decision denied because its line could not be written: not `policy`'s.
 LOG_UNAVAILABLE = "action log unavailable"
-# The reasons of the denied lines the registry writes for a call `policy` never saw
-# (`ToolRegistry._attempted`): no decision of `policy`'s (M3-10's suite tells them).
+# The reasons of the denied lines the registry writes itself (`ToolRegistry._attempted`):
+# for a call `policy` never saw, or an approval answer from no parent. None is a decision
+# of `policy`'s (M3-10's suite tells them).
 HIDDEN_TOOL = "a hidden tool"
 UNKNOWN_TOOL = "unknown tool"
 NOT_AN_OBJECT = "the arguments are not a JSON object"
