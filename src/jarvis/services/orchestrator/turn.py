@@ -891,7 +891,9 @@ class Turn:
 
     def _context(self, question: str, lang: str) -> str:
         """The remembered facts most related to the question, then the date and time, as
-        data; "" without memory nor clock. Only the question goes into the history.
+        data, then, for a child, the rule for their age from the locales (M3-09); "" with
+        none of them. Only the question goes into the history, and the system prompt
+        never changes: the prompt cache holds (M3-04).
 
         Even empty, the facts block is sent: without it, the model looked for a tool to read
         its memory, then wrote a block of its own, which Jarvis read aloud (P-06).
@@ -902,7 +904,16 @@ class Turn:
             blocks.append(facts_block(recall(visible, question, lang)))
         if self._now is not None:
             blocks.append(clock_block(self._now()))
+        if self._speaker_role() == "child":  # Jarvis's own rule, not data (M3-09)
+            blocks.append(t("child.rule", lang))
         return "\n\n".join(blocks)
+
+    def _speaker_role(self) -> Role | None:
+        """The speaker's role as `policy` reads it, at this turn: the profile's, else the
+        role given (close voices, a guest); without a registry, the role given."""
+        if self._registry is None:
+            return self._role
+        return self._registry.speaker_role(self._profile_id, self._role)
 
     def _apart(self, message: str) -> str:
         """A fixed message as a sentence of its own, even after unfinished model text."""

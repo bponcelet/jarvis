@@ -73,6 +73,9 @@ approval.rest_later: "Je n'ai pas fait le reste : redemandez-le-moi après la r�
 approval.allowed: "Un parent a accepté votre demande."
 approval.denied: "Un parent a refusé votre demande : je n'ai rien fait."
 approval.expired: "Aucun parent n'a répondu à temps : je n'ai rien fait."
+# Sent with a child's question, never in the system prompt (M3-09): Jarvis's own rule,
+# not a data block.
+child.rule: "Consigne de Jarvis : la personne qui te parle est un enfant. Réponds avec des mots simples et adaptés à son âge, sans contenu explicite, sexuel ou violent, et sans détails effrayants. Sur un sujet sensible, comme la mort, le corps, la sécurité ou une dispute, réponds avec douceur et propose-lui d'en parler aussi avec un parent."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "C'est fait."
 # Before an irreversible action (M3-06): the tool's manifest names its own sentence

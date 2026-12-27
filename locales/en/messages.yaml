@@ -73,6 +73,9 @@ approval.rest_later: "I didn't do the rest: ask me again after the parent's answ
 approval.allowed: "A parent approved your request."
 approval.denied: "A parent said no to your request: I did nothing."
 approval.expired: "No parent answered in time: I did nothing."
+# Sent with a child's question, never in the system prompt (M3-09): Jarvis's own rule,
+# not a data block.
+child.rule: "Jarvis's rule: the person speaking to you is a child. Answer in simple words fit for their age, with no explicit, sexual or violent content and no frightening details. On a sensitive subject, such as death, the body, safety or a quarrel, answer gently and suggest they also talk about it with a parent."
 # Done, said from the result's envelope when the tool has no message of its own (M3-06).
 tool.done: "Done."
 # Before an irreversible action (M3-06): the tool's manifest names its own sentence

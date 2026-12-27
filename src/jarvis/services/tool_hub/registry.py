@@ -904,6 +904,11 @@ class ToolRegistry:
             for call_id in [key for key, held in kept.items() if held.until <= now]:
                 del kept[call_id]
 
+    def speaker_role(self, profile_id: str | None, role: Role | None = None) -> Role:
+        """The role `policy` gives a speaker now: the profile's (read live), else `role`,
+        else the default role (M3-09: a child's rule goes with their question)."""
+        return self._policy.role(profile_id, role)
+
     def restatement(self, call: ToolCall, lang: str) -> str:
         """What Jarvis says before `call`, an irreversible action, to ask for the yes: the
         manifest's sentence (`confirm`) filled with the call's arguments, or with what its
