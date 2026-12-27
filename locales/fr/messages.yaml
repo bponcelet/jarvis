@@ -51,6 +51,11 @@ halt.not_saved: "Je n'ai pas pu enregistrer la pause : elle tient jusqu'à mon r
 halt.unavailable: "Je ne peux pas tout arrêter pour l'instant."
 # After the next answer, when "stop" or "arrête tout" was cut before a ring that would not stop was said.
 halt.ring_not_stopped: "Tout à l'heure, je n'ai pas réussi à arrêter une sonnerie."
+# "Reprends" (M3-07): lifting the pause of "arrête tout", a parent's.
+resume.done: "Je reprends : je peux de nouveau prendre des initiatives."
+resume.not_paused: "Je ne suis pas en pause."
+resume.not_saved: "Je n'ai pas pu lever la pause : je reste en pause. Réessayez dans un instant."
+resume.parent_only: "Seul un parent peut lever la pause."
 # Said at start while "stop everything" pauses Jarvis (M3-07); {when}: pause.when_*.
 pause.startup: "Je suis en pause depuis {when} : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
 pause.startup_days: "Je suis en pause depuis {days} jours : je ne prends aucune initiative tant qu'un parent ne l'a pas levée."
@@ -260,6 +265,8 @@ intent.yes: "oui|ouais|oui merci|oui s'il te plaît|oui s'il vous plaît|oui vas
 intent.stop: "stop|ok stop|ok arrête|stop merci|arrête|arrêter|arrête-toi|arrête ça|c'est bon|ça suffit|silence|tais-toi|ok merci|merci"
 # "Stop everything" (M3-07): a whole utterance, never a phrase of intent.stop.
 intent.stop_all: "arrête tout|arrête-tout|arrêtez tout|arrêtez-tout|stop tout|stoppe tout|on arrête tout|tu arrêtes tout|arrête tout maintenant"
+# "Reprends" (M3-07): a whole utterance, heard as such only while Jarvis is paused.
+intent.resume: "reprends|reprend|tu peux reprendre|vous pouvez reprendre|reprends tes initiatives|fin de la pause|lève la pause|on reprend"
 # Also "stop", but only while something rings: otherwise "coupe le réveil" means cancel it
 # (M2-06). A reminder's acknowledgements are reminder.ack_words (M2-07).
 intent.stop_ringing: "arrête l'alarme|arrête le réveil|coupe l'alarme|coupe le réveil|stop l'alarme|éteins le réveil|éteins l'alarme"

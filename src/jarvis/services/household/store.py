@@ -464,26 +464,29 @@ class Household:
         self._pause.release()  # written, and read again: the database says it from now on
         return cast(str, since)
 
-    def resume(self, *, logged: bool) -> str | None:
+    def resume(self, *, logged: bool, wait_ms: int | None = None) -> str | None:
         """Lift the pause; returns since when it was paused, None if it was not (nothing
         changed). `logged`: from the keyboard (`jarvis resume`), one line in the change's
-        own transaction; by voice the registry logs the call (store docstring of `_log`)."""
+        own transaction; by voice the registry logs the call (store docstring of `_log`).
+        `wait_ms`: how long to wait for the write lock, as `pause`. A write that fails
+        lifts nothing: a pause held in memory only still holds (review of M3-07 PR 4)."""
         held = self._pause.held
-        self._pause.release()
-        with self._writing() as connection:
+        with self._writing(wait_ms) as connection:
             since = connection.execute(
                 select(schema.household.c.paused_since).where(schema.household.c.id == HOUSEHOLD_ID)
             ).scalar()
-            if since is None:
-                return held  # a pause held in memory only (not written) was lifted too
-            connection.execute(
-                update(schema.household)
-                .where(schema.household.c.id == HOUSEHOLD_ID)
-                .values(paused_since=None)
-            )
-            since = _readable(since)
-            if logged:
-                self._log("resume", {"paused_since": since}, connection)
+            if since is not None:
+                connection.execute(
+                    update(schema.household)
+                    .where(schema.household.c.id == HOUSEHOLD_ID)
+                    .values(paused_since=None)
+                )
+                since = _readable(since)
+                if logged:
+                    self._log("resume", {"paused_since": since}, connection)
+        self._pause.release()  # committed: neither the row nor the hold pauses any more
+        if since is None:
+            return held  # a pause held in memory only (not written) was lifted too
         self._changed()
         return since
 

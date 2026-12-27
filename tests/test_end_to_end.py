@@ -367,6 +367,41 @@ async def test_a_pause_kept_across_a_restart_is_said_aloud_at_start(tmp_path: Pa
     assert said.startswith(opening) and "jarvis: " + opening in out.getvalue()
 
 
+async def test_a_pause_kept_across_a_restart_is_lifted_by_voice(tmp_path: Path) -> None:
+    # M3-07 PR 4: nobody enrolled, the voice keeps the default role (a parent's).
+    config = configuration(tmp_path)
+    with prepared(config) as ready:
+        ready.household.pause(now=datetime.now(UTC) - timedelta(hours=1))
+    keys, microphone, speaker = FakeKeys(), FakeInput(), FakeOutput()
+    synthesizer, out = Synthesizer(), io.StringIO()
+    engines = Engines(
+        transcriber=Transcriber(["Jarvis, reprends."]), synthesizer=synthesizer, llm=Model()
+    )
+    audio = AudioIO(device_table(), keys, open_input=microphone, open_output=speaker)
+    with prepared(config, out=out) as ready:
+        task = asyncio.ensure_future(
+            run_jarvis(config, ready, engines, audio, out=out, warm_up=False)
+        )
+        for _ in range(2000):
+            if speaker.stream.started:
+                break
+            await asyncio.sleep(0.001)
+        await until(lambda: bool(synthesizer.spoken), speaker)  # "je suis en pause depuis…"
+        keys.press()
+        await asyncio.sleep(0)
+        for _ in range(25):
+            microphone.feed(np.full((960, 4), 0.2, np.float32))
+        await asyncio.sleep(0)
+        keys.release()
+        await until(lambda: t("resume.done", "fr") in synthesizer.spoken, speaker)
+        assert ready.household.paused_since() is None
+        lines = [line for line in ready.household.action_log().lines()]
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    resumed = [line for line in lines if line.tool == "control.resume"]
+    assert resumed and resumed[-1].status == "done"
+
+
 async def test_a_damaged_pause_time_still_starts_and_is_said_as_unknown(tmp_path: Path) -> None:
     # Review of M3-07 PR 3c: a stored time that cannot be read neither stops Jarvis from
     # starting nor lifts the pause: it is told in the console and said as unknown.

@@ -190,11 +190,12 @@ def load_manifest(path: Path) -> PluginManifest:
         )
         raise ManifestError(f"{path}: {problems}") from None
     # Jarvis's own control tools are built into the registry (M3-07, ADR 0018 amended):
-    # `control` is allowed for every role, whatever the cells.
+    # `control` is allowed for every role and `resume` for parents, whatever the cells.
     if manifest.transport == "builtin":
         raise ManifestError(f"{path}: a plugin folder cannot be built in")
     if manifest.id == "control" or any(
-        tool.category == "control" or tool.name.startswith("control.") for tool in manifest.tools
+        tool.category in ("control", "resume") or tool.name.startswith("control.")
+        for tool in manifest.tools
     ):
         raise ManifestError(f"{path}: the control id, names and category are Jarvis's own")
     return manifest

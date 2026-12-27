@@ -43,7 +43,16 @@ class Keeper:
         self.wait_ms = wait_ms
         if self.failing:
             raise RuntimeError("database is locked")
+        self.since: str | None = SINCE
         return SINCE
+
+    def resume(self, *, logged: bool, wait_ms: int | None = None) -> str | None:
+        self.steps.append("resume")
+        self.wait_ms = wait_ms
+        if self.failing:
+            raise RuntimeError("database is locked")
+        since, self.since = getattr(self, "since", None), None
+        return since
 
 
 class Home:

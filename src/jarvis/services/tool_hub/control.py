@@ -6,6 +6,9 @@ it is declared here, as a manifest only the registry holds (`transport: builtin`
 goes the way of any call: `policy` decides it (hidden, so on the table alone: the
 `control` row allows every role, whatever the cells), the action log records it, and
 `policy` decides it again at execution.
+
+"Reprends" lifts that pause (PR 4): the `resume` row is a parent's, whatever the cells,
+and unlike the halt it never runs without its line in the action log.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from typing import Protocol
 from jarvis.services.tool_hub.manifest import PluginManifest
 
 HALT = "control.halt"
+RESUME = "control.resume"
 
 # How long "stop everything" waits for the household's write lock before saying that
 # the pause holds until the restart only: never pysqlite's 5 s on the voice path.
@@ -41,7 +45,19 @@ CONTROL = PluginManifest.model_validate(
                     "properties": {"what": {"type": "string", "enum": ["everything"]}},
                     "required": ["what"],
                 },
-            }
+            },
+            {
+                "name": RESUME,
+                "description": "Lift the pause: Jarvis may take initiatives again.",
+                "category": "resume",
+                "side_effect": "reversible",
+                "hidden": True,
+                "parameters": {
+                    "type": "object",
+                    "properties": {"what": {"type": "string", "enum": ["initiatives"]}},
+                    "required": ["what"],
+                },
+            },
         ],
     }
 )
@@ -53,3 +69,5 @@ class PauseKeeper(Protocol):
     def hold_pause(self, now: datetime) -> None: ...
 
     def pause(self, *, now: datetime | None = None, wait_ms: int | None = None) -> str: ...
+
+    def resume(self, *, logged: bool, wait_ms: int | None = None) -> str | None: ...
