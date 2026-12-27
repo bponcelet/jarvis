@@ -170,6 +170,7 @@ class ToolRegistry:
         self._approval_lines: dict[str, str | None] = {}
         self._notifying: set[asyncio.Task[Any]] = set()
         self._approved: set[asyncio.Task[None]] = set()  # calls a parent allowed, running
+        self._closing = False  # `aclose` began
         if pause is not None:
             own = {HALT: self._halting_handler(pause), RESUME: self._resuming_handler(pause)}
             plugins = [*plugins, (CONTROL, own)]
@@ -341,6 +342,7 @@ class ToolRegistry:
         """Stop the stdio plugins' processes, if this registry started its own host, and
         run the in-process plugins' stop hooks. The approvals under way are refused
         first, as after a restart: no answer runs against plugins that stop."""
+        self._closing = True  # no approval is asked, nor answered, any more
         for approval_id, waiting in list(self._approving.items()):
             # Recorded only: the phones' channel stops with Jarvis, and a late press on
             # their buttons is refused (ADR 0021).
@@ -354,7 +356,8 @@ class ToolRegistry:
             await asyncio.wait(set(self._approved), timeout=HALT_WAIT_S)
             for task in list(self._approved):
                 task.cancel()
-            await asyncio.gather(*self._approved, return_exceptions=True)
+            # A handler that holds on is not waited, as for "stop everything".
+            await asyncio.wait(set(self._approved), timeout=HALT_WAIT_S)
         if self._notifying:
             await asyncio.wait(set(self._notifying), timeout=HALT_WAIT_S)
         if self._services is not None:
@@ -1192,7 +1195,7 @@ class ToolRegistry:
             self._refused(call, found, "a read is never approved")
             return _failed(decision.reason, t("approval.no_reads", lang))
         approver = self.approver
-        if approver is None:
+        if approver is None or self._closing:
             return _failed(decision.reason, t("tool.needs_approval", lang))
         if not approver.reachable():
             self._refused(call, found, "no parent can be asked")
@@ -1231,7 +1234,7 @@ class ToolRegistry:
         phones' channel) is not held, and its cancellation cuts nothing. The result goes
         to the requester, and the phones are told how it ended."""
         waiting = self._approving.get(approval_id)
-        if waiting is None:
+        if waiting is None or self._closing:
             return Answered(False, "no approval waits under this id")
         call = waiting.call
         tool = self._tools.get(call.tool.replace(".", "_"))

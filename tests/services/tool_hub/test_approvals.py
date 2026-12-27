@@ -448,9 +448,11 @@ async def test_an_approved_call_still_running_when_jarvis_stops_is_told_unknown(
     await desk.ask()
     await desk.answer(MUM)
     await desk.tools.aclose()  # cuts it: nothing runs against plugins that stop
+    assert len(desk.results) == 1  # told before the plugins stop
     desk.gate.set()
     await settle()
-    assert desk.ran == []
+    assert desk.ran == [] and desk.statuses() == ["allowed"]
+    assert (await desk.ask()).speech == t("tool.needs_approval", "fr")  # nothing asked now
     (result,) = desk.results
     assert result.outcome.status is ToolStatus.UNVERIFIED
     assert result.outcome.speech == t("tool.interrupted", "fr")
