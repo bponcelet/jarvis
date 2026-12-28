@@ -1141,15 +1141,42 @@ def test_the_model_s_own_markup_is_never_said(size: int) -> None:
     # ("<call:shoppinglistclear/></call>"); the speech synthesizer read them. Only the
     # tags go: the words between are the answer. Other tags are said as before.
     answer = (
-        "<thought end> Je vide la liste.<call:shoppinglistclear/></call>C'est <b>gras</b>. "
-        '<THINK>Fin</think> < /think><tool_call>{"name": "list_clear"}</tool_call> et '
-        "<callage>."
+        "<thought end> Je vide la liste.<think/>C'est <b>gras</b>. <THINK>Fin</think> et <callage>."
     )
     blocks = DataBlockFilter()
     pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
     said = "".join(pieces) + blocks.flush()
     # A dropped tag leaves a space: the sentences stay apart for the claim check.
-    assert said == "  Je vide la liste.  C'est <b>gras</b>.  Fin    et <callage>."
+    assert said == "  Je vide la liste. C'est <b>gras</b>.  Fin  et <callage>."
+    assert not blocks.called
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Je vide la liste.<call:shoppinglistclear/></call> La liste est vide.",
+        'Je vide la liste.<tool_call>{"name": "list_clear"}</tool_call> La liste est vide.',
+        "Je vide la liste.</call> La liste est vide.",
+        "Je vide la liste.<tool_call/> La liste est vide.",
+    ],
+)
+def test_after_a_call_written_as_text_nothing_more_is_said(answer: str, size: int) -> None:
+    # A call written as text did not happen: what follows ("La liste est vide.") would
+    # claim it did (M3-10's traps). It is withheld; the turn asks again with the tools.
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    assert "".join(pieces) + blocks.flush() == "Je vide la liste."
+    assert blocks.called
+
+
+def test_a_tag_left_open_after_a_call_is_not_said_either() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed("Bien.<call:x/> Il est <thou") == "Bien."
+    assert blocks.flush() == ""
+    before_a_block = DataBlockFilter()
+    assert before_a_block.feed("Bien. <thou<tool_call>{}</tool_call>") == "Bien. "
+    assert before_a_block.flush() == ""
 
 
 def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFixture) -> None:
@@ -1163,9 +1190,9 @@ def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFi
     assert "lait" not in caplog.text and "pain" not in caplog.text
 
 
-def test_a_call_block_closed_across_two_pieces_ends_there() -> None:
+def test_a_block_closed_across_two_pieces_ends_there() -> None:
     blocks = DataBlockFilter()
-    assert blocks.feed('Bien.<tool_call>{"name": "x"}</tool_call   ') == "Bien."
+    assert blocks.feed('Bien.<data source="x">{}</data        ') == "Bien."
     assert blocks.feed("> Fin.") + blocks.flush() == " Fin."
 
 
@@ -1198,14 +1225,58 @@ def test_a_less_than_sign_that_opens_no_markup_tag_is_said_at_once() -> None:
     assert blocks.flush() == ""
 
 
-async def test_a_call_written_as_text_alone_is_asked_again_without_memory() -> None:
-    # Without memory nothing splits sentences: the dropped tags leave only spaces, which
-    # are no answer, so the model is asked once more without tools (P-06).
-    llm = ScriptedLLM(text("<call:shoppinglistclear/>", "</call>"), text("C'est fait."))
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_call_written_as_text_is_asked_again_with_its_tools(with_memory: bool) -> None:
+    # Ben's decision (2026-12-28): the model meant a call; asked once more with the same
+    # tools, it makes a real one, which goes through `policy` like any other.
+    llm = ScriptedLLM(
+        text("<call:time_now/>", "</call> Il est midi."), calls("time_now"), text("Il est 18 h 02.")
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert "midi" not in spoken and "18 h 02" in spoken
+    assert llm.requests[1][1] == llm.requests[0][1] and "time_now" in llm.requests[1][1]
+    assert [request.name for request, _ in current.calls] == ["time_now"]
+    assert "midi" not in current.answer
+
+
+async def test_a_call_written_as_text_is_asked_again_once() -> None:
+    # Written as text again: asked once more without tools, as a round that said
+    # nothing is (P-06), and what followed the tag is never said.
+    llm = ScriptedLLM(
+        text("<call:time_now/>"), text("<call:time_now/> Il est midi."), text("Je ne sais pas.")
+    )
     current = turn(llm)
-    spoken = "".join(await said(current, "Efface la liste de courses."))
-    assert spoken.strip() == "C'est fait."
-    assert len(llm.requests) == 2 and llm.requests[1][1] == []
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.strip() == "Je ne sais pas."
+    assert [tools for _, tools in llm.requests][1:] == [llm.requests[0][1], []]
+    # With more rounds to spare, still once.
+    llm = ScriptedLLM(*[text("<call:time_now/>")] * 3, text("Je ne sais pas."))
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    longer = Turn(
+        llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5
+    )
+    await said(longer, "Quelle heure est-il ?")
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, False]
+
+
+async def test_a_call_written_as_text_without_tools_is_not_asked_again() -> None:
+    # A round without tools (asked again after saying nothing): no tools to ask with.
+    llm = ScriptedLLM([LLMDelta(finish_reason="stop")], text("<call:time_now/> Il est midi."))
+    current = turn(llm)
+    assert "midi" not in "".join(await said(current, "Quelle heure est-il ?"))
+    assert [tools for _, tools in llm.requests][1:] == [[]]
+
+
+async def test_a_call_written_as_text_beside_a_real_one_is_not_asked_again() -> None:
+    llm = ScriptedLLM(
+        [LLMDelta(text="<call:time_now/> C'est fait."), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert "C'est fait" not in spoken and "18 h 02" in spoken
+    assert len(llm.requests) == 2 and [r.name for r, _ in current.calls] == ["time_now"]
 
 
 @pytest.mark.parametrize("answer", ["A <\nthought> B", "A <\tthink> B", "A <\n/think> B"])

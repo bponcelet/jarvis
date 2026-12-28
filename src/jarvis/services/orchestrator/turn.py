@@ -94,7 +94,11 @@ class MarkupFilter:
     tag ("<b>") is said as before. A tag split across pieces waits for its ">"; one still
     open at the end, or longer than 80 characters, is said as it came. A ">" inside a
     tag's arguments ends it there: the rest is said. Each tag dropped is logged by name,
-    never its arguments."""
+    never its arguments.
+
+    A call written as text (a `call` or `tool_call` tag) did not happen: what follows it
+    would claim it did ("La liste est vide."). From that tag on, nothing more is said,
+    and `called` tells the turn, which asks the model again with its tools."""
 
     _NAMES = ("thought", "thinking", "think", "tool_call", "call")
     _LONGEST = 80  # a tag held longer than this is no markup tag: said
@@ -106,22 +110,35 @@ class MarkupFilter:
         re.IGNORECASE,
     )
 
+    _CALLS = ("call", "tool_call")
+
     def __init__(self) -> None:
         self._held = ""
+        self.called = False  # a call was written as text: nothing more is said
 
     def feed(self, text: str) -> str:
         rest, self._held = self._held + text, ""
         start = rest.rfind("<")
         if start != -1 and ">" not in rest[start:] and self._may_open(rest[start:]):
             rest, self._held = rest[:start], rest[start:]
-        dropped = [tag.group(1).lower() for tag in self._TAG.finditer(rest)]
-        if dropped:
-            log.info("model markup not spoken: %s", ", ".join(dropped))
+        tags = list(self._TAG.finditer(rest))
+        if tags:
+            log.info("model markup not spoken: %s", ", ".join(t.group(1).lower() for t in tags))
+        if self.called:
+            return ""
+        call = next((t for t in tags if t.group(1).lower() in self._CALLS), None)
+        if call is not None:
+            self.called = True
+            rest = rest[: call.start()]
         return self._TAG.sub(" ", rest)
+
+    def withhold(self) -> None:
+        """A call block was written (`DataBlockFilter`): nothing more is said."""
+        self.called = True
 
     def flush(self) -> str:
         held, self._held = self._held, ""
-        return held
+        return "" if self.called else held
 
     def _may_open(self, tail: str) -> bool:
         if len(tail) > self._LONGEST:
@@ -161,13 +178,28 @@ class DataBlockFilter:
         self._inside = False
         self._tag = "data"  # the open block's: only its own closing tag ends it
         self._markup = MarkupFilter()
+        self._call_at: int | None = None
+
+    @property
+    def called(self) -> bool:
+        """A call was written as text (`MarkupFilter`): the turn asks again."""
+        return self._markup.called
 
     def feed(self, text: str) -> str:
         """The text to say now, without any data block."""
-        return self._markup.feed(self._outside(text))
+        outside = self._outside(text)
+        if self._call_at is None:
+            return self._markup.feed(outside)
+        # A call block: what came before it is said, nothing after it (nor a tag that
+        # was still open before it).
+        said = self._markup.feed(outside[: self._call_at])
+        self._call_at = None
+        self._markup.withhold()
+        return said
 
     def _outside(self, text: str) -> str:
-        """The text outside data, rule and call blocks, a possible opening held back."""
+        """The text outside data, rule and call blocks, a possible opening held back;
+        where the first call block began goes to `_call_at`."""
         rest, self._held, said = self._held + text, "", []
         while rest:
             if self._inside:
@@ -196,6 +228,8 @@ class DataBlockFilter:
             self._tag = opening.group(1).lower()
             if self._tag == "tool_call":  # the trap measure still sees it
                 log.info("model markup not spoken: %s", self._tag)
+                if self._call_at is None:
+                    self._call_at = len("".join(said))
             rest, self._inside = rest[opening.end() :], True
         return "".join(said)
 
@@ -515,6 +549,7 @@ class Turn:
             specs = [spec for spec in specs if spec.name != REMEMBER_TOOL]
         checked = False
         told: set[str] = set()  # the claims told untrue this turn, never twice
+        asked_for_the_call = False  # a call written as text asks again once
         # A halt during the turn (a round, or the model writing the next) stops it, a
         # call cut or not (M3-07).
         halts = self._registry.halts if self._registry is not None else 0
@@ -596,6 +631,13 @@ class Turn:
             # noté" beside a timer, in the same sentence or after it.
             untrue = [key for key in _untrue(found, requests) if key not in told]
             told.update(untrue)
+            if blocks.called and not requests and offered and not asked_for_the_call:
+                # A call written as text, and none made (Ben's decision, 2026-12-28):
+                # the model meant one. Asked once more with the same tools, it makes a
+                # real call, which `policy` decides like any other.
+                log.info("a call written as text: asked again with the tools")
+                asked_for_the_call = True
+                continue
             # Spaces alone (a dropped tag, without memory) are no answer either.
             said_nothing = not "".join(round_text).strip()
             if not requests and said_nothing and offered:
