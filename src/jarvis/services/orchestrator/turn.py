@@ -99,8 +99,10 @@ class MarkupFilter:
     _NAMES = ("thought", "thinking", "think", "tool_call", "call")
     _LONGEST = 80  # a tag held longer than this is no markup tag: said
     _TAG = re.compile(
-        # The whole tag bounded as the hold is, so the result never depends on the cut.
-        rf"<(?=[^<>]{{0,{_LONGEST - 1}}}>)\s*/?\s*(thought|thinking|think|tool_call|call)\b[^<>]*>",
+        # The whole tag bounded as the hold is, and spaces only where the hold skips
+        # them, so the result never depends on the cut.
+        rf"<(?=[^<>]{{0,{_LONGEST - 1}}}>) *(?:/ *)?"
+        r"(thought|thinking|think|tool_call|call)\b[^<>]*>",
         re.IGNORECASE,
     )
 

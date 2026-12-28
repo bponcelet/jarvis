@@ -1208,8 +1208,18 @@ async def test_a_call_written_as_text_alone_is_asked_again_without_memory() -> N
     assert len(llm.requests) == 2 and llm.requests[1][1] == []
 
 
+@pytest.mark.parametrize("answer", ["A <\nthought> B", "A <\tthink> B", "A <\n/think> B"])
+def test_a_tag_opened_on_another_line_is_said_however_cut(answer: str) -> None:
+    results = set()
+    for size in (1, 2, 3, 5, 1000):
+        blocks = DataBlockFilter()
+        pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+        results.add("".join(pieces) + blocks.flush())
+    assert results == {answer}
+
+
 async def test_a_thought_tag_is_not_spoken() -> None:
     llm = ScriptedLLM(text("<thou", "ght > Oui, ", "c'est mardi."))
     current = turn(llm)
     spoken = "".join(await said(current, "On est bien mardi ?"))
-    assert spoken.strip() == "Oui, c'est mardi." and current.answer.strip() == "Oui, c'est mardi."
+    assert spoken.strip() == "Oui, c'est mardi." and current.answer == "Oui, c'est mardi."
