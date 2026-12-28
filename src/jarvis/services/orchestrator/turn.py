@@ -120,32 +120,42 @@ class MarkupFilter:
     # "<call" at the end of a piece, before "age>" comes).
     _CALL_OPEN = re.compile(r"< *(?:/ *)?(tool_call|call)(?=\W)", re.IGNORECASE)
     _THOUGHT_OPEN = re.compile(r"< *(?:thought|thinking|think)(?=\s)", re.IGNORECASE)
-    _THOUGHT_END = re.compile(r"< */ *(?:thought|thinking|think) *>|<channel\|>", re.IGNORECASE)
-    _END_HOLD = 16  # longer than any end of a thought, cut between two pieces
+    _THOUGHT_END = re.compile(r"< ?/ ?(?:thought|thinking|think) ?>|<channel\|>", re.IGNORECASE)
+    _END_HOLD = 16  # longer than any end of a thought or call opening, cut in two
 
     def __init__(self) -> None:
         self._held = ""
         self.called = False  # a call was written as text: nothing more is said
         self.opened = False  # …from its opening tag, not a stray closing one
         self._spoke = False  # words were said before: a closing tag then ends nothing
-        self._thinking = False  # inside a thought written out: nothing is said
+        self.thinking = False  # inside a thought written out: nothing is said
+        self.thought = False  # a thought was written out in this round
 
     def feed(self, text: str) -> str:
         if self.called:
             return ""
         rest, self._held = self._held + text, ""
-        if self._thinking:
+        if self.thinking:
             end = self._THOUGHT_END.search(rest)
+            call = self._CALL_OPEN.search(rest[: end.start()] if end else rest)
+            if call is not None:
+                # A call written inside the reasoning: as one written outside it.
+                log.info("model markup not spoken: %s", call.group(1).lower())
+                self.called = True
+                self.opened = "/" not in call.group(0) or not self._spoke
+                return ""
             if end is None:
                 self._held = rest[-self._END_HOLD :]
                 return ""
-            self._thinking, rest = False, rest[end.end() :]
+            self.thinking, rest = False, rest[end.end() :]
         thought = self._written_out(rest)
         if thought is not None:  # a call before it ends the round there, as ever
             said = self._plain(rest[:thought])
             said, self._held = said + self._held, ""
+            if self.called:
+                return said
             log.info("model markup not spoken: thought written out")
-            self._thinking = True
+            self.thinking = self.thought = True
             return said + self.feed(rest[thought:])
         return self._plain(rest)
 
@@ -172,8 +182,17 @@ class MarkupFilter:
             said = self._TAG.sub(" ", before)
             self.opened = "/" not in opening.group(0) or not (self._spoke or said.strip())
             return said
-        start = rest.rfind("<")
-        if start != -1 and ">" not in rest[start:] and self._may_open(rest[start:]):
+        # Held from the first "<" that may still open a tag: "<thought Si 3 < 5" waits
+        # for `_written_out` to decide, however the answer is cut.
+        start = next(
+            (
+                index
+                for index in range(max(0, len(rest) - self._LONGEST), len(rest))
+                if rest[index] == "<" and ">" not in rest[index:] and self._may_open(rest[index:])
+            ),
+            -1,
+        )
+        if start != -1:
             rest, self._held = rest[:start], rest[start:]
         tags = [tag.group(1).lower() for tag in self._TAG.finditer(rest)]
         if tags:
@@ -188,7 +207,7 @@ class MarkupFilter:
 
     def flush(self) -> str:
         held, self._held = self._held, ""
-        return "" if self.called or self._thinking else held
+        return "" if self.called or self.thinking else held
 
     def _may_open(self, tail: str) -> bool:
         if len(tail) > self._LONGEST:
@@ -276,6 +295,16 @@ class DataBlockFilter:
     def opened(self) -> bool:
         """The call written as text opened a tag: a stray "</call>" ends no request."""
         return self._markup.opened
+
+    @property
+    def thought(self) -> bool:
+        """A thought was written out in the round (`MarkupFilter`), never said."""
+        return self._markup.thought
+
+    @property
+    def unfinished(self) -> bool:
+        """The round ended inside a thought written out: no answer came after it."""
+        return self._markup.thinking
 
     def feed(self, text: str) -> str:
         """The text to say now, without any data block."""
@@ -584,6 +613,7 @@ class Turn:
         self._wrote_call = False  # the turn ended on a call written as text, none made
         self._asked_at: int | None = None  # the calls made when asked again for one
         self._unmade = False  # a call written as text that could not be asked again
+        self._thought = False  # a thought written out this turn: never silent after it
         self._ask_who = ask_who
         self._asked_who = False
         self._confirm = confirm
@@ -623,13 +653,15 @@ class Turn:
     async def reply(self, question: str, lang: str) -> AsyncIterator[str]:
         """The text to speak, as it comes."""
         self._wrote_call, self._asked_at, self._unmade = False, None, False
+        self._thought = False
         before, said_at = self._made, len(self._said)
         # Closed at once with the reply (a barge-in), the model's stream with it.
         async with aclosing(self._reply(question, lang)) as pieces:
             async for piece in pieces:
                 yield piece
         silent = not "".join(self._said[said_at:]).strip()
-        if self._wrote_call and (self._made in (before, self._asked_at) or silent or self._unmade):
+        unmade = self._wrote_call and (self._made in (before, self._asked_at) or self._unmade)
+        if unmade or (silent and (self._wrote_call or self._thought)):
             # The model wrote a call as text, asked again or not, and none was made
             # (since it was asked again): never silent, never the claim after it (rule 8).
             yield self._say(self._apart(t("tool.failed", lang)))
@@ -664,6 +696,7 @@ class Turn:
         checked = False
         told: set[str] = set()  # the claims told untrue this turn, never twice
         asked_for_the_call = False  # a call written as text asks again once
+        asked_after_thought = False  # so does a round of reasoning alone
         unsaid = ""  # said before a call written as text: not said again when asked again
         # A halt during the turn (a round, or the model writing the next) stops it, a
         # call cut or not (M3-07).
@@ -797,6 +830,22 @@ class Turn:
             # Spaces alone (a dropped tag, without memory) are no answer either; words
             # already said before a call written as text are one.
             said_nothing = not "".join(round_text).strip() and not repeat.repeated
+            self._thought = self._thought or blocks.thought
+            if (
+                blocks.thought
+                and (blocks.unfinished or said_nothing)
+                and not requests
+                and offered
+                and not asked_after_thought
+            ):
+                # Reasoning with no answer after it, written out and never said: it was
+                # heading somewhere, often to a call. Asked once more with the same tools
+                # (none in the last round); words without a call are an answer here, said
+                # as they come, and what was said before the reasoning is not said twice.
+                log.info("a thought written out alone: asked again with the tools")
+                asked_after_thought = True
+                unsaid = "".join(round_text)
+                continue
             if not requests and said_nothing and offered and not waiting:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words. A call

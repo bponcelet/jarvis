@@ -1628,6 +1628,9 @@ THINKING = (
         ("<thought > Oui, c'est mardi.", "  Oui, c'est mardi."),
         ("Oui.<call:list_clear/> " + THINKING, "Oui."),
         ("Trois <th" + THINKING, "Trois <th"),  # no tag before it: said as it came
+        # A "<" in the first 80 characters: held all the same (review of PR 116).
+        ("<thought Si 3 < 5, alors " + THINKING[9:], ""),
+        (THINKING + "< /thought >Fin.", "Fin."),
     ],
 )
 def test_a_thought_written_out_is_never_said(answer: str, expected: str, size: int) -> None:
@@ -1636,20 +1639,93 @@ def test_a_thought_written_out_is_never_said(answer: str, expected: str, size: i
     assert "".join(pieces) + blocks.flush() == expected
 
 
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_a_call_written_inside_a_thought_is_a_call_written_as_text(size: int) -> None:
+    answer = THINKING + " <call:list_clear/> La liste est vide."
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    assert "".join(pieces) + blocks.flush() == ""
+    assert blocks.called and blocks.opened
+
+
 def test_a_thought_written_out_is_logged_by_name(caplog: pytest.LogCaptureFixture) -> None:
     blocks = DataBlockFilter()
     with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
         blocks.feed(THINKING)
     assert "thought written out" in caplog.text and "listclear" not in caplog.text
+    caplog.clear()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        DataBlockFilter().feed("Oui.<call:list_clear/> " + THINKING)  # the call ends it
+    assert "thought written out" not in caplog.text
 
 
 @pytest.mark.parametrize("with_memory", [False, True])
-async def test_a_round_of_reasoning_alone_is_asked_again_for_words(with_memory: bool) -> None:
+async def test_a_round_of_reasoning_alone_is_asked_again_with_the_tools(with_memory: bool) -> None:
+    # The reasoning was heading somewhere, often to a call: asked again once with the
+    # same tools; words without a call are an answer here, said as they come.
     llm = ScriptedLLM(text(THINKING), text("Souhaitez-vous vraiment vider la liste ?"))
     current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
     spoken = "".join(await said(current, "Vide la liste."))
     assert spoken.strip() == "Souhaitez-vous vraiment vider la liste ?"
-    assert "Thinking" not in current.answer and llm.requests[1][1] == []
+    assert "Thinking" not in current.answer and llm.requests[1][1] == llm.requests[0][1]
+
+
+async def test_reasoning_alone_twice_is_then_asked_without_tools() -> None:
+    llm = ScriptedLLM(text(THINKING), text(THINKING), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == "Il est midi."
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, False]
+
+
+async def test_reasoning_alone_in_every_round_is_never_silent() -> None:
+    llm = ScriptedLLM(text(THINKING), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr")
+    # With more rounds to spare, asked again with the tools once only.
+    llm = ScriptedLLM(*[text(THINKING)] * 5)
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    longer = Turn(
+        llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5
+    )
+    spoken = "".join(await said(longer, "Quelle heure est-il ?"))
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, False]
+    assert spoken.strip() == t("tool.failed", "fr")
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_reasoning_after_a_preface_is_asked_again_without_repeating_it(
+    with_memory: bool,
+) -> None:
+    llm = ScriptedLLM(
+        text("Je regarde l'heure. " + THINKING),
+        [LLMDelta(text="Je regarde l'heure. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1 and "18 h 02" in spoken
+    assert llm.requests[1][1] == llm.requests[0][1]
+
+
+async def test_a_closed_thought_with_nothing_after_it_is_asked_again_with_tools() -> None:
+    llm = ScriptedLLM(text(THINKING + "</thought>"), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == "Il est midi." and llm.requests[1][1] == llm.requests[0][1]
+
+
+async def test_an_answer_after_a_closed_thought_is_not_asked_again() -> None:
+    llm = ScriptedLLM(text(THINKING + "</thought> Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == "Il est midi." and len(llm.requests) == 1
+
+
+async def test_a_call_written_inside_a_thought_is_asked_again_and_told() -> None:
+    llm = ScriptedLLM(
+        text(THINKING + " <call:list_clear/>"), text("La liste est vide."), text("Vide.")
+    )
+    spoken = "".join(await said(turn(llm), "Vide la liste."))
+    assert spoken.strip() == t("tool.failed", "fr")
+    assert llm.requests[1][1] == llm.requests[0][1] and len(llm.requests) == 2
 
 
 async def test_a_thought_tag_is_not_spoken() -> None:
