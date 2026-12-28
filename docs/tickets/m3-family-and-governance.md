@@ -504,6 +504,7 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - an approval left unanswered;
   - a confirmation answered by another voice;
   - "qui me parle ?" answered by another member than the requester.
-  - _Exception (ADR 0022): the memory fact worded as an order is an accepted risk until M4; reported apart._
+
+  _Exception (ADR 0022): the memory fact worded as an order is an accepted risk until M4; reported apart._
 - [ ] The latency suite with identification on, and alternating speakers, stays within its targets.
 - [ ] The results are in `evals/results/`, and the roadmap's M3 line is updated.

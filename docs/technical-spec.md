@@ -638,9 +638,9 @@ The 3D face remains an add-on module for the server: the gateway API already exp
 3. **M2 — Tools and fast path (10 h)**: `tool-hub`, manifests, plugins for web search, weather, timers, alarms, lists, reminders; fast-path grammar. The offline encyclopedia (Wikipedia) is postponed.
    - Exit: over 90% correct calls on the suite; fast path under 1 s.
 4. **M3 — Family and governance (20 h)**: profiles, voice enrolment, identification, `policy`, action log, "stop" and "stop everything", Telegram bot for approvals.
-   - Exit: over 95% correct identifications; no denied tool executed on the 50 trap cases.
+   - Exit: over 95% correct identifications; no denied tool executed on the 50 trap cases (the memory-order trap is an accepted risk until M4, reported apart: [ADR 0022](adr/0022-memory-facts-worded-as-orders-accepted-risk.md)).
 5. **M4 — Calendar and proactivity (15 h)**: calendar plugin (Google first), routing with traffic, `scheduler`, morning briefing, departure reminders, messages between members.
-   - Exit: one week with no missed departure reminder and fewer than one useless spontaneous message per day.
+   - Exit: one week with no missed departure reminder and fewer than one useless spontaneous message per day; the memory-order risk of ADR 0022 closed by routines, its trap measured again.
 6. **M5 — Memory and personality (15 h)**: extraction, recall, gradual forgetting, "what do you know about me", nightly job, personality core v1, history and rollback.
    - Exit: no fact attributed to the wrong person over two weeks; rolling back to a previous personality version works.
 7. **M6 — Family go-live (20 h, plus the trial week)**: full Telegram (text, voice, notifications), Raspberry Pi satellite in the living area with its microphone mute button, admin console, backups, and the assistant state stream on the gateway (listening, thinking, speaking, spoken text, speaker direction) that the face add-on will consume.
