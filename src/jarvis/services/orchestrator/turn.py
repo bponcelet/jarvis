@@ -361,6 +361,9 @@ class DataBlockFilter:
         return self._markup.feed(held) + self._markup.flush()
 
 
+NOT_OFFERED = "tool not offered"  # a copied call set aside, in the turn log only
+
+
 def clock_block(now: datetime) -> str:
     """The household's date and time, as data, in the shape of the `time.now` tool.
 
@@ -655,18 +658,26 @@ class Turn:
         """The text to speak, as it comes."""
         self._wrote_call, self._asked_at, self._unmade = False, None, False
         self._thought = self._unfinished = False
-        before, said_at = self._made, len(self._said)
+        before, said_at, calls_at = self._made, len(self._said), len(self._calls)
         # Closed at once with the reply (a barge-in), the model's stream with it.
         async with aclosing(self._reply(question, lang)) as pieces:
             async for piece in pieces:
                 yield piece
         silent = not "".join(self._said[said_at:]).strip()
         unmade = self._wrote_call and (self._made in (before, self._asked_at) or self._unmade)
-        unmade = unmade or self._unfinished  # the last round ended inside reasoning
-        if unmade or (silent and (self._wrote_call or self._thought)):
+        if unmade or (silent and self._wrote_call):
             # The model wrote a call as text, asked again or not, and none was made
             # (since it was asked again): never silent, never the claim after it (rule 8).
             yield self._say(self._apart(t("tool.failed", lang)))
+        elif self._unfinished or (silent and self._thought):
+            # Reasoning, and no answer after it: told, never silent nor a promise. After
+            # a call made, never "it failed" when it was done (it would be done twice).
+            made = [o for _, o in self._calls[calls_at:] if o.summary != NOT_OFFERED]
+            if not made:
+                yield self._say(self._apart(t("tool.failed", lang)))
+            elif silent:
+                done = all(outcome.status is ToolStatus.DONE for outcome in made)
+                yield self._say(self._apart(t("tool.done" if done else "tool.failed", lang)))
 
     @property
     def _made(self) -> int:
@@ -847,13 +858,13 @@ class Turn:
                 # A call inside it, or a round asked again for its call (`waiting`): the
                 # way of a call written as text (PR 115).
                 and not self._wrote_call
-                and round_index + 1 < self._max_rounds - 1  # the next round has tools
             ):
                 # Reasoning with no answer after it, written out and never said: it was
                 # heading somewhere, often to a call. Asked once more with the same tools
-                # (none in the last round); words without a call are an answer here, said
-                # as they come, and what was said before the reasoning is not said twice.
-                log.info("a thought written out alone: asked again with the tools")
+                # (none if the next round is the last); words without a call are an answer
+                # here, said as they come; what was said before the reasoning is not said
+                # twice.
+                log.info("a thought written out alone: asked again")
                 asked_after_thought = True
                 unsaid = "".join(round_text)
                 continue
@@ -883,7 +894,7 @@ class Turn:
                 names = {spec.name for spec in offered}
                 if not any(request.name in names for request in requests):
                     for request in requests:  # kept in the turn log, as in any round
-                        failed = ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                        failed = ToolOutcome(ToolStatus.FAILED, NOT_OFFERED)
                         self._calls.append((request, failed))
                         self._left_out += 1
                     self._wrote_call = True
@@ -909,7 +920,7 @@ class Turn:
             for request in requests:
                 if request.name not in offered_names:
                     # Copied from the history, or held back by `offered_when`: never run.
-                    tool, outcome = None, ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                    tool, outcome = None, ToolOutcome(ToolStatus.FAILED, NOT_OFFERED)
                 elif registry.halts != halts:
                     # "Stop everything" cut a call of this round: the rest is not run, as
                     # each call is made after the halt and `policy` would not refuse it.
@@ -1021,7 +1032,7 @@ class Turn:
         kept = []
         for request in requests:
             if request.name == REMEMBER_TOOL and request.name not in offered_names:
-                self._calls.append((request, ToolOutcome(ToolStatus.FAILED, "tool not offered")))
+                self._calls.append((request, ToolOutcome(ToolStatus.FAILED, NOT_OFFERED)))
                 self._left_out += 1
             else:
                 kept.append(request)

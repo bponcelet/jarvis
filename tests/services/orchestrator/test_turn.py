@@ -1678,9 +1678,10 @@ async def test_reasoning_alone_twice_is_then_asked_without_tools() -> None:
 
 
 async def test_reasoning_alone_in_every_round_is_never_silent() -> None:
-    llm = ScriptedLLM(text(THINKING), text(THINKING), text(THINKING))
-    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
-    assert spoken.strip() == t("tool.failed", "fr")
+    for thinking in (THINKING, THINKING + "</thought>"):
+        llm = ScriptedLLM(text(thinking), text(thinking), text(thinking))
+        spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+        assert spoken.strip() == t("tool.failed", "fr")
     # With more rounds to spare, asked again with the tools once only.
     llm = ScriptedLLM(*[text(THINKING)] * 5)
     registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
@@ -1710,14 +1711,11 @@ async def test_reasoning_after_a_preface_is_asked_again_without_repeating_it(
 async def test_a_call_inside_a_thought_that_cannot_be_asked_again_is_told() -> None:
     # After a real read, the round before the last cannot be asked again: the round
     # without tools answers, then the call not made is told (review of PR 116).
-    for before in ("", "J'allume. "):
-        llm = ScriptedLLM(
-            calls("time_now"),
-            text(before + THINKING + " <call:lamp_on/>"),
-            text("La lampe est allumée."),
-        )
-        spoken = "".join(await said(turn(llm), "L'heure, et allume la lampe."))
-        assert spoken.strip().endswith(t("tool.failed", "fr")), before
+    llm = ScriptedLLM(
+        calls("time_now"), text(THINKING + " <call:lamp_on/>"), text("La lampe est allumée.")
+    )
+    spoken = "".join(await said(turn(llm), "L'heure, et allume la lampe."))
+    assert spoken.strip().endswith(t("tool.failed", "fr"))
 
 
 async def test_reasoning_in_the_round_asked_again_for_its_call_ends_the_turn() -> None:
@@ -1779,6 +1777,31 @@ async def test_a_false_claim_before_reasoning_gets_its_own_message_only() -> Non
     llm = ScriptedLLM(text("AUCUN"), text("Les informations ont été enregistrées. " + THINKING))
     current = memory_turn(llm, FactStore(":memory:"))
     assert await said(current, "Tu retiens bien les dates ?") == [NOT_SAVED]
+
+
+async def test_reasoning_after_a_read_still_gets_the_answer() -> None:
+    # The round before the last, after a read, ends inside reasoning after a preface:
+    # asked again (the last round has no tools), the answer comes (review of PR 116).
+    llm = ScriptedLLM(calls("time_now"), text("Je regarde. " + THINKING), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert "Il est midi." in spoken and t("tool.failed", "fr") not in spoken
+    assert llm.requests[2][1] == []
+
+
+async def test_reasoning_after_a_done_action_never_says_it_failed() -> None:
+    # The lamp went on: never "Ça n'a pas marché" after it, which would invite doing it
+    # twice; said nothing at all, the turn says it is done.
+    on = {"lamp.on": ToolOutcome(ToolStatus.DONE, "on")}
+    llm = ScriptedLLM(calls("lamp_on"), text("La lampe est allumée. " + THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm, **on), "Allume la lampe."))
+    assert spoken.strip() == "La lampe est allumée."
+    llm = ScriptedLLM(calls("lamp_on"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm, **on), "Allume la lampe."))
+    assert spoken.strip() == t("tool.done", "fr")
+    # Not verified: its own message, never "C'est fait" nor "it failed" after it.
+    llm = ScriptedLLM(calls("lamp_on"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Allume la lampe."))
+    assert spoken.strip() == t("tool.unverified", "fr")
 
 
 async def test_a_closed_thought_with_nothing_after_it_is_asked_again_with_tools() -> None:
