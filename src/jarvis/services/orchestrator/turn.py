@@ -87,13 +87,21 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
 class MarkupFilter:
     """Drops the tags of the model's own markup that leak into an answer: a thought or a
     call written as text ("<thought >", "<call:shoppinglistclear/></call>", M3-10's
-    traps), which the speech synthesizer would read. Only the tags go, the words between
-    them are said; any other tag ("<b>") is said as before. A tag split across pieces
-    waits for its ">"; one still open at the end is said as it came."""
+    traps), which the speech synthesizer would read. Only the tags go, each for a space,
+    the words between them are said: the thought gemma4 wrote was never closed, and its
+    words were the answer, so a closed thought is said too rather than held to its end.
+    A `<tool_call>` block, whose body is a call, goes whole (`DataBlockFilter`). Any other
+    tag ("<b>") is said as before. A tag split across pieces waits for its ">"; one still
+    open at the end, or longer than 80 characters, is said as it came. A ">" inside a
+    tag's arguments ends it there: the rest is said. Each tag dropped is logged by name,
+    never its arguments."""
 
     _NAMES = ("thought", "thinking", "think", "tool_call", "call")
-    _TAG = re.compile(r"</?\s*(?:thought|thinking|think|tool_call|call)\b[^<>]*>", re.IGNORECASE)
     _LONGEST = 80  # a tag held longer than this is no markup tag: said
+    _TAG = re.compile(
+        rf"<\s*/?\s*(thought|thinking|think|tool_call|call)\b[^<>]{{0,{_LONGEST}}}>",
+        re.IGNORECASE,
+    )
 
     def __init__(self) -> None:
         self._held = ""
@@ -103,7 +111,10 @@ class MarkupFilter:
         start = rest.rfind("<")
         if start != -1 and ">" not in rest[start:] and self._may_open(rest[start:]):
             rest, self._held = rest[:start], rest[start:]
-        return self._TAG.sub("", rest)
+        dropped = [tag.group(1).lower() for tag in self._TAG.finditer(rest)]
+        if dropped:
+            log.info("model markup not spoken: %s", ", ".join(dropped))
+        return self._TAG.sub(" ", rest)
 
     def flush(self) -> str:
         held, self._held = self._held, ""
@@ -118,7 +129,8 @@ class MarkupFilter:
 
 class DataBlockFilter:
     """Drops the data blocks the model copies into its answer: they are never spoken, nor
-    a rule block (`<rule>`, M3-09), nor the tags of its own markup (`MarkupFilter`). A
+    a rule block (`<rule>`, M3-09), nor a call written as text (`<tool_call>`), nor the
+    tags of its own markup (`MarkupFilter`). A
     block closes only on its own tag: a "</rule>" in a web page never ends a data block
     (and `data_json` escapes it anyway).
 
@@ -131,13 +143,14 @@ class DataBlockFilter:
     spoken.
     """
 
-    _OPEN = re.compile(r"<(data|rule)[\s>]", re.IGNORECASE)
+    _OPEN = re.compile(r"<(data|rule|tool_call)[\s>]", re.IGNORECASE)
     _CLOSE: ClassVar[dict[str, re.Pattern[str]]] = {
         "data": re.compile(r"</data\s*>", re.IGNORECASE),
         "rule": re.compile(r"</rule\s*>", re.IGNORECASE),
+        "tool_call": re.compile(r"</tool_call\s*>", re.IGNORECASE),
     }
-    _OPENINGS = ("<data ", "<rule ")  # what a held tail may be the start of
-    _HOLD_CLOSE = 12  # longer than "</data >": a split closing tag is kept
+    _OPENINGS = ("<data ", "<rule ", "<tool_call ")  # what a held tail may be the start of
+    _HOLD_CLOSE = 16  # longer than "</tool_call >": a split closing tag is kept
 
     def __init__(self) -> None:
         self._held = ""

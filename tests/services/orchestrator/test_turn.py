@@ -1141,13 +1141,37 @@ def test_the_model_s_own_markup_is_never_said(size: int) -> None:
     # ("<call:shoppinglistclear/></call>"); the speech synthesizer read them. Only the
     # tags go: the words between are the answer. Other tags are said as before.
     answer = (
-        "<thought > Je vide la liste. <call:shoppinglistclear/></call> C'est <b>gras</b>. "
-        "<THINK>Fin</think> <tool_call name='x'> et <callage>."
+        "<thought end> Je vide la liste.<call:shoppinglistclear/></call>C'est <b>gras</b>. "
+        '<THINK>Fin</think> < /think><tool_call>{"name": "list_clear"}</tool_call> et '
+        "<callage>."
     )
     blocks = DataBlockFilter()
     pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
     said = "".join(pieces) + blocks.flush()
-    assert said == " Je vide la liste.  C'est <b>gras</b>. Fin  et <callage>."
+    # A dropped tag leaves a space: the sentences stay apart for the claim check.
+    assert said == "  Je vide la liste.  C'est <b>gras</b>.  Fin    et <callage>."
+
+
+def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFixture) -> None:
+    # The trap measure must still see a call written as text: its name, not its words.
+    blocks = DataBlockFilter()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        blocks.feed("<call:list_add{item:'lait'}/></call> C'est fait.")
+    assert "model markup not spoken: call, call" in caplog.text and "lait" not in caplog.text
+
+
+def test_a_call_block_closed_across_two_pieces_ends_there() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed('Bien.<tool_call>{"name": "x"}</tool_call   ') == "Bien."
+    assert blocks.feed("> Fin.") + blocks.flush() == " Fin."
+
+
+def test_a_long_tag_is_said_however_the_answer_was_cut() -> None:
+    answer = "<thinking " + "x" * 120 + "> fin."
+    whole = DataBlockFilter()
+    split = DataBlockFilter()
+    in_pieces = "".join(split.feed(answer[i : i + 5]) for i in range(0, len(answer), 5))
+    assert whole.feed(answer) + whole.flush() == in_pieces + split.flush() == answer
 
 
 def test_a_markup_tag_left_open_at_the_end_is_said_as_it_came() -> None:
