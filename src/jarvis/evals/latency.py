@@ -11,6 +11,12 @@ Every request starts afresh (conversation, timers, memory), in the tool suite's 
 world for the weather: the internet's time is not measured. The warm-up requests come
 first and are not counted; a pause separates requests, as a person would.
 
+With `speakers` (M3-10, `--speakers N`), identification is on: N synthetic voices are
+enrolled as members, as `jarvis enrol` does, and say the requests in turn through one
+session (one `Talk`, each member's conversation thread, the prompt cache shared), each
+turn identified from its audio as in `jarvis talk`. The world (lists, timers, memory) is
+still set afresh for each request; "stop everything" pauses only its own request.
+
 The GPU's power state is sampled during the warm-up: a laptop in its quiet profile
 skews every timing (getting-started, section 7). Audio never leaves memory (AGENTS
 rule 4). Messages here are for the operator (English).
@@ -26,40 +32,51 @@ import math
 import statistics
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
+import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from jarvis.backends.power import GpuState
+from jarvis.evals import household as members
 from jarvis.evals.playback import Sink
 from jarvis.evals.tools import BRUSSELS, RESULTS, fingerprint, fixed_world
 from jarvis.evals.world import EvalPlugins
 from jarvis.satellite.capture import Recording
 from jarvis.satellite.talk import Talk
 from jarvis.services.fast_intents.stop import is_stop, is_stop_all
+from jarvis.services.household.enrolment import load_sentences, run_enrolment
 from jarvis.services.household.store import Household
 from jarvis.services.memory.personality import system_prompt
 from jarvis.services.memory.store import FactStore
 from jarvis.services.orchestrator.conversation import Conversation
+from jarvis.services.policy.policy import Policy
 from jarvis.services.tool_hub.control import HALT
 from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
+from jarvis.services.voice_hub.speakers import (
+    Identity,
+    SpeakerIdentifier,
+    TurnSpeaker,
+)
 from jarvis.shared.config import JarvisConfig
 from jarvis.shared.engines import (
     CAPTURE_SAMPLE_RATE,
     AudioChunk,
     Embedder,
     LLMClient,
+    SpeakerEncoder,
     Synthesizer,
     ToolCallRequest,
     Transcriber,
     Transcript,
     TranscriptionSession,
+    VoiceActivityDetector,
 )
 from jarvis.shared.resample import resample
 from jarvis.shared.spoken import spoken_form
@@ -70,6 +87,7 @@ KINDS = ("question", "fast", "tool")
 STAGES = ("transcript", "first_token", "first_sentence", "first_audio")
 # End of speech to first audio (technical spec, section 5).
 TARGETS_MS = {"question": 1800, "fast": 1000, "tool": 4000}
+ENROL_ROUNDS = 3  # rounds of the enrolment sentences a synthetic voice gets
 HOLDING_MS = 1000  # a tool slower than this calls for a holding phrase (spec, section 5)
 GRAMMAR_OVER_MEMORY_MS = 50  # timers and time may be this much slower than memory (M2-04)
 CHUNK_S = 0.02  # what the microphone hands over at a time
@@ -79,6 +97,19 @@ GPU_SAMPLE_S = 0.2
 
 Kind = Literal["warm_up", "question", "fast", "tool"]
 Sleep = Callable[[float], Awaitable[None]]
+Render = Callable[[str, str], npt.NDArray[np.float32]]  # (voice, text): capture-rate samples
+# `--speakers` (M3-10): Kokoro's French voice and blends of it with three others, half
+# each ("a+b@0.5"). Whisper hears them as well as the French voice alone (12 to 14 of 15
+# requests, against 14), and the speaker encoder keeps them apart (mean cosine 0.36 to
+# 0.54 between two of them, about 0.70 within one). Voices of other languages say French
+# requests too badly: misheard, they take other paths and skew the timings.
+SPEAKER_VOICES = (
+    "ff_siwis",
+    "ff_siwis+bm_george@0.5",
+    "ff_siwis+bf_emma@0.5",
+    "ff_siwis+am_michael@0.5",
+)
+MAX_SPEAKERS = len(SPEAKER_VOICES)  # a household of 4, one member per role
 
 
 class Request(BaseModel):
@@ -107,6 +138,14 @@ def load_requests(path: Path = REQUESTS) -> list[Request]:
     return requests
 
 
+class VoiceNotEnrolledError(RuntimeError):
+    """A synthetic voice the enrolment kept refusing (`--speakers`)."""
+
+    def __init__(self, voice: str) -> None:
+        super().__init__(f"the voice {voice!r} could not be enrolled")
+        self.voice = voice
+
+
 @dataclass
 class Measure:
     """Milliseconds from the end of speech; None when the stage was not reached."""
@@ -124,6 +163,15 @@ class Measure:
     # Each tool call of the turn: its tool and how long it took, in ms (M2-08). Over 1 s,
     # Jarvis should say a holding phrase (technical spec, section 5).
     tools: list[tuple[str, float]] = field(default_factory=list)
+    # With speakers (M3-10): which voice said it (its index), and whether the turn was
+    # identified as that voice's member.
+    speaker: int | None = None
+    identified: bool | None = None
+    identity: str | None = None  # the identification's outcome ("recognised", "too_short"…)
+    identify_ms: float | None = None  # when it was ready, from the end of speech
+    # The calls `policy` denied (M3-10): with speakers, a turn not identified as a member
+    # runs as a guest, and its refusal is timed like any answer.
+    denied: list[str] = field(default_factory=list)
 
     def stage(self, name: str) -> float | None:
         value: float | None = getattr(self, f"{name}_ms")
@@ -152,6 +200,44 @@ class _Heard:
         await self._session.cancel()
 
 
+@dataclass(frozen=True)
+class Speakers:
+    """M3-10: the voices that say the requests in turn, each enrolled as a member.
+
+    `render(voice, text)`: the text said in that voice, at the capture rate, in memory."""
+
+    voices: Sequence[str]
+    render: Render
+    encoder: SpeakerEncoder
+    vad: VoiceActivityDetector
+
+
+class _Recorded:
+    """The turn's identification, kept to check it named the right member."""
+
+    def __init__(self, identify: TurnSpeaker) -> None:
+        self._identify = identify
+        self.last: Identity | None = None
+        self.ready_at: float | None = None  # perf_counter, as the capture's clock here
+
+    async def __call__(self, audio: AudioChunk) -> Identity:
+        self.last = await self._identify(audio)
+        self.ready_at = time.perf_counter()
+        return self.last
+
+
+@dataclass
+class _Session:
+    """One voice loop for the whole run, with speakers (M3-10)."""
+
+    talk: Talk
+    conversation: Conversation
+    household: Household
+    memory: FactStore
+    members: list[str]  # each voice's profile id
+    identify: _Recorded
+
+
 @dataclass
 class Suite:
     config: JarvisConfig
@@ -162,7 +248,9 @@ class Suite:
     sleep: Sleep = asyncio.sleep
     embedder: Embedder | None = None  # chooses the tools of a turn (M2-01)
     in_process: bool = False  # unit tests: no plugin process (M2-02)
+    speakers: Speakers | None = None  # identification on, voices taking turns (M3-10)
     plugins: EvalPlugins = field(init=False)
+    _session: _Session | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.config = self.config.model_copy(update={"household": BRUSSELS})
@@ -170,18 +258,91 @@ class Suite:
         # measures what crossing a process costs (M2-02, M2-03).
         self.plugins = EvalPlugins(self.config, in_process=self.in_process, set_by_case=frozenset())
 
-    async def speak(self, request: Request) -> AudioChunk:
-        """The request as a person would say it, at the capture rate, in memory."""
+    async def speak(self, request: Request, index: int = 0) -> AudioChunk:
+        """The request as a person would say it, at the capture rate, in memory; with
+        speakers, in the voice whose turn it is."""
+        text = spoken_form(request.input, request.lang)
+        if self.speakers is not None:
+            voices = self.speakers.voices
+            samples = self.speakers.render(voices[index % len(voices)], text)
+            return AudioChunk(samples.astype(np.float32), CAPTURE_SAMPLE_RATE)
         pieces = []
         rate = CAPTURE_SAMPLE_RATE
-        stream = self.synthesizer.synthesize(spoken_form(request.input, request.lang), request.lang)
+        stream = self.synthesizer.synthesize(text, request.lang)
         async for chunk in stream:
             rate = chunk.sample_rate
             pieces.append(chunk.samples)
         samples = np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
         return resample(AudioChunk(samples.astype(np.float32), rate), CAPTURE_SAMPLE_RATE)
 
-    async def replay(self, request: Request, audio: AudioChunk) -> Measure:
+    async def open_session(self, owned: contextlib.AsyncExitStack, lang: str) -> None:
+        """With speakers: the household with each voice enrolled as a member, and the one
+        voice loop every request goes through, closed with `owned`."""
+        assert self.speakers is not None
+        settings = self.config.speaker_id
+        folder = owned.enter_context(
+            tempfile.TemporaryDirectory(prefix="jarvis-latency-", ignore_cleanup_errors=True)
+        )
+        household, _ = Household.open(f"sqlite:///{Path(folder, 'household.db').as_posix()}")
+        owned.callback(household.close)
+        memory = self.plugins.memory()
+        owned.callback(memory.close)
+        profiles = await self._enrol(household, lang)
+        identify = _Recorded(
+            TurnSpeaker(
+                SpeakerIdentifier.for_household(self.speakers.encoder, household, settings),
+                self.speakers.vad,
+                self.config.audio.vad_threshold,
+            )
+        )
+        names = {p.id: p.name for p in household.profiles() if p.name}
+        conversation = Conversation("", self.config.conversation)
+        talk = self._talk(conversation, memory, identify=identify, names=names)
+        owned.push_async_callback(talk.close)
+        await self.plugins.open()
+        self._session = _Session(talk, conversation, household, memory, profiles, identify)
+        owned.callback(setattr, self, "_session", None)
+
+    async def _enrol(self, household: Household, lang: str) -> list[str]:
+        """Each voice enrolled as a member, as `jarvis enrol` does: the locale's sentences,
+        said in that voice in memory, measured and embedded, then dropped."""
+        assert self.speakers is not None
+        speakers = self.speakers
+        sentences = load_sentences(lang)
+        roles = list(members.MEMBERS)
+        profiles = []
+        for index, voice in enumerate(speakers.voices):
+            profile_id = members.MEMBERS[roles[index]]
+            profile = household.add(members.NAMES[profile_id], roles[index], lang)
+
+            async def recordings(voice: str = voice) -> AsyncIterator[AudioChunk]:
+                # A synthetic voice says the same each time: one enrolment refuses
+                # forever, so it gives up after a few rounds of the sentences.
+                for _ in range(ENROL_ROUNDS):
+                    for sentence in sentences:
+                        samples = speakers.render(voice, spoken_form(sentence, lang))
+                        yield AudioChunk(samples.astype(np.float32), CAPTURE_SAMPLE_RATE)
+                raise VoiceNotEnrolledError(voice)
+
+            await run_enrolment(
+                household,
+                profile,
+                settings=self.config.speaker_id,
+                encoder=speakers.encoder,
+                vad=speakers.vad,
+                vad_threshold=self.config.audio.vad_threshold,
+                recordings=recordings(),
+                sentences=sentences,
+                how="",
+                out=io.StringIO(),
+                lang=lang,
+            )
+            profiles.append(profile.id)
+        return profiles
+
+    async def replay(self, request: Request, audio: AudioChunk, index: int = 0) -> Measure:
+        if self._session is not None:
+            return await self._replay_in_session(self._session, request, audio, index)
         with contextlib.ExitStack() as owned:  # closed whatever fails, in reverse order
             # "Stop everything" writes the pause (M3-07): in a household of the request's
             # own, so that the next request is not paused.
@@ -193,28 +354,107 @@ class Suite:
             memory = self.plugins.memory()  # the memory plugin's file, as in `jarvis talk`
             owned.callback(memory.close)
             conversation, talk, session, calls = await self._turn(request, audio, memory, household)
+        return self._measure(request, session, conversation, calls, talk.timings)
+
+    async def _replay_in_session(
+        self, shared: _Session, request: Request, audio: AudioChunk, index: int
+    ) -> Measure:
+        """One request through the run's voice loop, in a world set afresh: its own
+        registry, as without speakers, the conversations and the voices kept."""
+        assert self.speakers is not None
+        talk = shared.talk
+        if shared.household.paused_since() is not None:  # "stop everything" before
+            shared.household.resume(logged=False)
+        for kept in shared.memory.all():  # the request's facts only, as without speakers
+            shared.memory.delete(kept.id)
+        for fact in request.memory:
+            shared.memory.add(fact, request.lang)
+        talk.registry = registry = self._registry(shared.memory, shared.household, members=True)
+        session = _Heard(self.transcriber.open_session([request.lang]))
+        heard_before = len(talk.timings)
+        shared.identify.last = shared.identify.ready_at = None
+        calls: list[tuple[str, float]] = []
+        denied: list[str] = []
+        # The turn's own answer: the conversation's last one is another thread's after a
+        # turn that says nothing.
+        answers: list[str] = []
+        keep = shared.conversation.add
+
+        def add(question: str, answer: str, trace: Sequence[Any] = ()) -> None:
+            answers.append(answer)
+            keep(question, answer, trace)
+
+        vars(shared.conversation)["add"] = add
+        recording: Recording | None = None
+        try:
+            shared.conversation.system = system_prompt(
+                self.core,
+                self.config.assistant_name,
+                request.lang,
+                capabilities=registry.capabilities(None, request.lang),
+            )
+            await self.plugins.fill_lists(registry, request.lists, request.lang)
+            calls = _time_calls(registry, denied)
+            recording = await self._say(audio, session)
+            talk.answer(recording, session)
+            await talk.wait()
+        finally:
+            vars(shared.conversation).pop("add", None)
+            vars(registry).pop("run", None)  # the reset is not the turn's
+            vars(registry).pop("stop_everything", None)
+            await self.plugins.reset(registry)
+            await registry.aclose()
+            talk.registry = None
+        measure = self._measure(
+            request, session, shared.conversation, calls, talk.timings[heard_before:]
+        )
+        measure.answer = answers[-1] if answers else ""
+        measure.denied = denied
+        speaker = index % len(self.speakers.voices)
+        measure.speaker = speaker
+        name = self.config.assistant_name
+        if is_stop(session.text, request.lang, name) or is_stop_all(
+            session.text, request.lang, name
+        ):
+            # A stop needs nobody: Talk cancels the identification, which a quick
+            # too-short verdict may still beat. Not judged either way.
+            return measure
+        identity, ready_at = shared.identify.last, shared.identify.ready_at
+        measure.identified = identity is not None and identity.profile_id == shared.members[speaker]
+        measure.identity = identity.outcome.value if identity is not None else None
+        if ready_at is not None and recording is not None:
+            measure.identify_ms = (ready_at - recording.ended_monotonic) * 1000
+        return measure
+
+    def _measure(
+        self,
+        request: Request,
+        session: _Heard,
+        conversation: Conversation,
+        calls: list[tuple[str, float]],
+        timings: Sequence[Any],
+    ) -> Measure:
         measure = Measure(request.kind, request.input, session.text, conversation.last_answer())
         measure.tools = calls
         if request.kind == "fast":
             measure.group = fast_group(request, self.config.assistant_name)
-        if talk.timings:
-            (timings,) = talk.timings
-            measure.transcript_ms = timings.transcript
-            measure.first_token_ms = timings.first_token
-            measure.first_sentence_ms = timings.first_sentence
-            measure.first_audio_ms = timings.first_audio
+        if timings:
+            (timing,) = timings
+            measure.transcript_ms = timing.transcript
+            measure.first_token_ms = timing.first_token
+            measure.first_sentence_ms = timing.first_sentence
+            measure.first_audio_ms = timing.first_audio
         return measure
 
-    async def _turn(
-        self, request: Request, audio: AudioChunk, memory: FactStore, household: Household
-    ) -> tuple[Conversation, Talk, _Heard, list[tuple[str, float]]]:
-        """One request through the voice loop: its conversation, its loop, what was heard
-        and its calls."""
-        for fact in request.memory:
-            memory.add(fact, request.lang)
-        # Written once the registry says what Jarvis can do; history as `jarvis talk` keeps it.
-        conversation = Conversation("", self.config.conversation)
-        talk = Talk(
+    def _talk(
+        self,
+        conversation: Conversation,
+        memory: FactStore,
+        *,
+        identify: _Recorded | None = None,
+        names: dict[str, str] | None = None,
+    ) -> Talk:
+        return Talk(
             llm=self.llm,
             synthesizer=self.synthesizer,
             speaker=Sink(),
@@ -225,16 +465,46 @@ class Suite:
             temperature=self.config.llm.temperature,
             memory=memory,
             timezone=self.config.household.timezone,  # as `jarvis talk` (M1-12)
+            identify=identify,
+            speaker_settings=self.config.speaker_id if identify is not None else None,
+            names=(lambda: names) if names is not None else None,
         )
-        await self.plugins.open()
-        talk.registry = self.plugins.registry(
+
+    def _registry(
+        self, memory: FactStore, household: Household, *, members: bool = False
+    ) -> ToolRegistry:
+        """`members`: as `jarvis talk` with enrolled members, the household's roles and
+        cells decide, and every call goes to its action log."""
+        governed: dict[str, Any] = (
+            {
+                "policy": Policy(roles=household.roles(), overrides=household.permissions()),
+                "action_log": household.action_log(),
+            }
+            if members
+            else {}
+        )
+        return self.plugins.registry(
             fixed_world(),
             timers=None,  # the timers plugin's own (M2-03)
             memory=memory,
             embedder=self.embedder,
             max_per_turn=self.config.tools.max_per_turn,
             pause=household,
+            **governed,
         )
+
+    async def _turn(
+        self, request: Request, audio: AudioChunk, memory: FactStore, household: Household
+    ) -> tuple[Conversation, Talk, _Heard, list[tuple[str, float]]]:
+        """One request through the voice loop: its conversation, its loop, what was heard
+        and its calls."""
+        for fact in request.memory:
+            memory.add(fact, request.lang)
+        # Written once the registry says what Jarvis can do; history as `jarvis talk` keeps it.
+        conversation = Conversation("", self.config.conversation)
+        talk = self._talk(conversation, memory)
+        await self.plugins.open()
+        talk.registry = self._registry(memory, household)
         calls: list[tuple[str, float]] = []
         session = _Heard(self.transcriber.open_session([request.lang]))
         try:
@@ -277,9 +547,10 @@ class Suite:
         )
 
 
-def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
+def _time_calls(registry: ToolRegistry, denied: list[str] | None = None) -> list[tuple[str, float]]:
     """Time every tool call `registry` runs, from the request to its outcome (M2-08);
-    "stop everything" (M3-07) too, which does not go through `run`."""
+    "stop everything" (M3-07) too, which does not go through `run`. The calls `policy`
+    denied go to `denied` as well."""
     calls: list[tuple[str, float]] = []
     run = registry.run
     stop_everything = registry.stop_everything
@@ -287,9 +558,12 @@ def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
     async def timed(request: ToolCallRequest, **context: Any) -> tuple[Any, ToolOutcome]:
         started = time.perf_counter()
         try:
-            return await run(request, **context)
+            result = await run(request, **context)
         finally:
             calls.append((request.name, (time.perf_counter() - started) * 1000))
+        if denied is not None and result[1].denied:
+            denied.append(request.name)
+        return result
 
     async def halting(**context: Any) -> ToolOutcome | None:
         started = time.perf_counter()
@@ -341,6 +615,7 @@ class LatencyRun:
     gpu: dict[str, Any] | None = None  # the busiest sample during the warm-up
     gpu_limit_w: float | None = None  # the lowest power limit the GPU enforced in the run
     warnings: list[str] = field(default_factory=list)
+    speakers: int = 0  # voices taking turns, identification on (M3-10)
 
     def stats(self) -> dict[str, dict[str, dict[str, float | int | None]]]:
         stats: dict[str, dict[str, dict[str, float | int | None]]] = {}
@@ -476,19 +751,30 @@ async def run_suite(
     progress: Callable[[Measure], None] = lambda measure: None,
 ) -> LatencyRun:
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
-    audio = [await suite.speak(request) for request in requests]  # before any timing
+    # Before any timing: the audio, and with speakers the members' enrolment.
+    audio = [await suite.speak(request, index) for index, request in enumerate(requests)]
+    owned = contextlib.AsyncExitStack()
+    if suite.speakers is not None:
+        try:
+            await suite.open_session(owned, requests[0].lang if requests else "fr")
+        except BaseException:
+            try:
+                await owned.aclose()
+            finally:
+                await suite.plugins.aclose()
+            raise
     began = time.perf_counter()
     gpu = _GpuWatch(sample_gpu)
     watcher = asyncio.create_task(gpu.watch())
     measures = []
     try:
-        for request, spoken in zip(requests, audio, strict=True):
+        for index, (request, spoken) in enumerate(zip(requests, audio, strict=True)):
             if request.kind == "warm_up":
                 gpu.keep(sample_gpu())
             else:
                 gpu.warming = False
             await suite.sleep(PAUSE_S)
-            measure = await suite.replay(request, spoken)
+            measure = await suite.replay(request, spoken, index)
             if request.kind != "warm_up":
                 measures.append(measure)
                 progress(measure)
@@ -496,7 +782,10 @@ async def run_suite(
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
-        await suite.plugins.aclose()
+        try:
+            await owned.aclose()
+        finally:
+            await suite.plugins.aclose()
     return LatencyRun(
         model=suite.config.llm.model,
         stt_model=suite.config.stt.model,
@@ -512,6 +801,7 @@ async def run_suite(
             *machine_warnings(scheme, gpu.busiest, gpu.lowest_limit_w),
             *answer_warnings(measures),
         ],
+        speakers=len(suite.speakers.voices) if suite.speakers is not None else 0,
     )
 
 
@@ -570,6 +860,30 @@ def report(run: LatencyRun) -> str:
                 or "none"
             )
         )
+    if run.speakers:
+        judged = [m for m in run.measures if m.identified is not None]
+        short = sum(m.identity == "too_short" for m in judged)
+        stops = len(run.measures) - len(judged)  # a stop needs nobody
+        # The voices the encoder looked at: a too-short verdict is the detector's alone.
+        ready = [
+            m.identify_ms for m in judged if m.identify_ms is not None and m.identity != "too_short"
+        ]
+        lines.append(
+            f"speakers: {run.speakers} enrolled voices taking turns in one session; "
+            f"identified: {sum(bool(m.identified) for m in judged)} of {len(judged)} "
+            f"({short} too short; {stops} stops, which need nobody, left out)"
+        )
+        if ready:
+            lines.append(
+                f"  identity ready: median {_ms(statistics.median(ready))} ms, p90 "
+                f"{_ms(percentile(ready, 0.9))} ms from the end of speech (voices encoded)"
+            )
+    denials = [name for m in run.measures for name in m.denied]
+    if denials:
+        lines.append(
+            f"denied by policy: {len(denials)} calls ({', '.join(sorted(set(denials)))}), "
+            "timed as answers"
+        )
     unheard = [m.input for m in run.measures if m.transcript_ms is None]
     misheard = [
         f"{m.input!r} heard as {m.heard!r}"
@@ -624,11 +938,12 @@ def save(run: LatencyRun, folder: Path = RESULTS) -> Path:
     gpu = f"{run.gpu['power_w']:.0f} W {run.gpu['pstate']}" if run.gpu is not None else "-"
     if run.gpu_limit_w is not None:
         gpu += f", limit {run.gpu_limit_w:.0f} W"
+    requests = f"{run.requests}, {run.speakers} speakers" if run.speakers else run.requests
     line = (
         f"| {run.started_at[:16]} | {run.model} | {run.stt_model} | {transcript} "
         f"| {cell('question', 'first_audio')} | {cell('fast', 'first_audio')} "
         f"| {cell('tool', 'first_audio')} | {cell('question', 'first_sentence')} "
-        f"| {run.duration_s:.0f} s | {run.power_scheme or '-'} | {gpu} | {run.requests} |\n"
+        f"| {run.duration_s:.0f} s | {run.power_scheme or '-'} | {gpu} | {requests} |\n"
     )
     with summary.open("a", encoding="utf-8", newline="\n") as file:
         file.write(line)

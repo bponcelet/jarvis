@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -310,6 +311,86 @@ def test_eval_latency_keeps_no_run_the_model_did_not_answer(  # type: ignore[no-
     captured = capsys.readouterr()
     assert "results not saved" in captured.err
     assert not list((isolated / "evals" / "results").glob("latency-*.json"))
+
+
+@pytest.mark.parametrize("count", ["0", "5"])
+def test_eval_latency_takes_one_to_four_speakers(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys, count: str
+) -> None:
+    _eval_config(isolated, monkeypatch)
+    requests = isolated / "fr.jsonl"
+    requests.write_text('{"kind": "warm_up", "input": "Bonjour."}\n', encoding="utf-8")
+    assert main(["eval", "latency", "--cases", str(requests), "--speakers", count]) == 2
+    assert "1 to 4" in capsys.readouterr().err
+
+
+def test_eval_latency_with_speakers_identifies_each_turn(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import numpy as np
+
+    from jarvis.backends.fake import FakeSpeakerEncoder, FakeVoiceActivityDetector
+    from jarvis.evals import latency
+    from jarvis.shared.engines import CAPTURE_SAMPLE_RATE
+
+    _eval_config(isolated, monkeypatch)
+    config = isolated / "eval.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + "stt: {backend: fake}\ntts: {backend: fake}\n",
+        encoding="utf-8",
+    )
+    requests = isolated / "fr.jsonl"
+    lines = [
+        '{"kind": "warm_up", "input": "Bonjour."}',
+        '{"kind": "question", "input": "Quelle est la capitale de la Belgique ?"}',
+    ]
+    requests.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr("jarvis.evals.latency.PAUSE_S", 0.0)
+    asked: list[int] = []
+
+    def tone(voice: str, text: str) -> Any:
+        time = np.arange(2 * CAPTURE_SAMPLE_RATE) / CAPTURE_SAMPLE_RATE
+        pitch = {"a": 200, "b": 325}[voice]
+        return (0.3 * np.sin(2 * np.pi * pitch * time)).astype(np.float32)
+
+    def speakers(config: Any, count: int) -> latency.Speakers:  # no Kokoro in unit tests
+        asked.append(count)
+        return latency.Speakers(("a", "b"), tone, FakeSpeakerEncoder(), FakeVoiceActivityDetector())
+
+    monkeypatch.setattr("jarvis.__main__._latency_speakers", speakers)
+    assert main(["eval", "latency", "--cases", str(requests), "--speakers", "2"]) == 0
+    assert asked == [2]
+    assert "identified: 1 of 1" in capsys.readouterr().out
+    summary = (isolated / "evals" / "results" / "latency.md").read_text("utf-8")
+    assert summary.splitlines()[-1].endswith(", 2 speakers |")
+
+
+def test_eval_latency_says_which_voice_could_not_be_enrolled(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import numpy as np
+
+    from jarvis.backends.fake import FakeSpeakerEncoder, FakeVoiceActivityDetector
+    from jarvis.evals import latency
+
+    _eval_config(isolated, monkeypatch)
+    config = isolated / "eval.yaml"  # no faster-whisper or Kokoro in CI
+    config.write_text(
+        config.read_text(encoding="utf-8") + "stt: {backend: fake}\ntts: {backend: fake}\n",
+        encoding="utf-8",
+    )
+    requests = isolated / "fr.jsonl"
+    requests.write_text('{"kind": "warm_up", "input": "Bonjour."}\n', encoding="utf-8")
+
+    def silent(config: Any, count: int) -> latency.Speakers:
+        def render(voice: str, text: str) -> Any:
+            return np.zeros(100, np.float32)
+
+        return latency.Speakers(("a",), render, FakeSpeakerEncoder(), FakeVoiceActivityDetector())
+
+    monkeypatch.setattr("jarvis.__main__._latency_speakers", silent)
+    assert main(["eval", "latency", "--cases", str(requests), "--speakers", "1"]) == 1
+    assert "jarvis: the voice 'a' could not be enrolled" in capsys.readouterr().err
 
 
 def test_eval_latency_names_a_bad_request(  # type: ignore[no-untyped-def]

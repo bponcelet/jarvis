@@ -77,6 +77,13 @@ Cases come from real sessions, with personal details replaced: the cat is Mousta
 
 Every request starts afresh (conversation, timers, memory). The weather answers from the tool suite's fixed world, so the internet's time is not measured. The warm-up requests come first and are not counted; a one-second pause separates requests, as in real use.
 
+`--speakers N` (1 to 4, M3-10) turns identification on, with speakers taking turns:
+
+- **Who speaks.** Kokoro's French voice and blends of it with three others (`latency.SPEAKER_VOICES`: heard as well as the French voice alone, kept apart by the speaker encoder; voices of other languages are misheard and skew the timings) are enrolled as members (parent, adult, teen, child) before the timing, as `jarvis enrol` does: the locale's sentences said in memory, measured and embedded, then dropped. Request *i* is said by voice *i* mod N.
+- **One session.** Every request goes through one voice loop (`Talk`), so each turn is identified from its audio as in `jarvis talk`, each member keeps their own conversation thread, and the switches between threads are measured. The household's roles and cells decide, and every call goes to its action log, as in `jarvis talk`. The world (lists, timers, memory) is still set afresh for each request, and "stop everything" pauses only its own request. With one-second pauses no turn follows another, so the follow-up window, "qui me parle ?" and the restated "je confirme ?" are off: a turn too short to identify runs as a guest instead of asking who.
+- **What it adds.** The report gives how many turns were identified as the right member, the stops apart (a stop needs nobody, and Talk cancels its identification); when the identity was ready, over the turns whose voice was encoded; and the calls `policy` denied, whose refusals are timed like any answer. The summary line's last cell says how many speakers.
+- **A voice that cannot enrol.** A synthetic voice says the same each time, so a refused enrolment would be refused forever: after three rounds of the sentences the run stops and names the voice.
+
 One JSON object per line:
 
 ```json
@@ -114,5 +121,6 @@ One line per condition goes to `results/speaker-identification.md`.
 - **What is measured**, at `speaker_id.threshold` and over 0.40 to 0.80:
   - members recognised, close, missed (a guest) or taken for another;
   - guests taken for a member;
-  - the highest score a voice gave someone else's profile.
-- **Where it goes.** Requests under `speaker_id.min_turn_speech_s` are not counted. One line of counts and rates, with no name and no id, goes to `results/speakers-live.md`. The scores, with profile ids, go to `results/speakers-live-<date>.json` (not committed). One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).
+  - the highest score a voice gave someone else's profile;
+  - M3-10's share of correct requests: members recognised as themselves out of every member's request. Taken for a guest or someone else is wrong, close (a role, no profile) is not correct, and a request too short to identify ("qui me parle ?" first) is wrong, reported apart. The target is over 95%.
+- **Where it goes.** Apart from that share, requests under `speaker_id.min_turn_speech_s` are not counted. One line of counts and rates, with no name and no id, goes to `results/speakers-live.md`. The scores, with profile ids, go to `results/speakers-live-<date>.json` (not committed). One line goes to `results/speakers.md` and the details to `results/speakers-<date>.json` (not committed). Kokoro's voices are few and very regular, so these numbers are a signal, not a target: real voices are measured in the family session (M3-10).
