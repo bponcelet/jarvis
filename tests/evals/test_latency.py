@@ -6,6 +6,7 @@ import json
 import tempfile
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,7 @@ from jarvis.backends.power import GpuState
 from jarvis.evals import latency, world
 from jarvis.evals.latency import LatencyRun, Measure, Request, Suite
 from jarvis.services.memory.personality import load_core
+from jarvis.services.tool_hub.plugin import ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.buffered_session import BufferedSession
 from jarvis.shared.config import load_config
@@ -26,9 +28,11 @@ from jarvis.shared.engines import (
     EngineUnavailableError,
     LLMClient,
     LLMDelta,
+    ToolCallRequest,
     Transcript,
     require_capture_rate,
 )
+from jarvis.shared.events import ToolStatus
 from jarvis.shared.i18n import t
 
 CONFIG = load_config(Path("config/dev-laptop.yaml"))
@@ -492,7 +496,7 @@ async def test_with_speakers_the_requests_take_turns_in_one_session_each_identif
     report = latency.report(run)
     assert (
         "2 enrolled voices taking turns in one session; identified: 3 of 3 "
-        "(0 too short; 0 stops, which need nobody, left out)" in report
+        "(0 too short, 0 without identification; 0 stops, which need nobody, left out)" in report
     )
     assert "identity ready: median" in report
 
@@ -587,7 +591,10 @@ async def test_a_turn_too_short_to_identify_is_reported_apart() -> None:
     assert stop.identified is None and stop.identity is None and stop.identify_ms is None
     assert question.identified is True
     report = latency.report(run)
-    assert "identified: 1 of 2 (1 too short; 1 stops, which need nobody, left out)" in report
+    assert (
+        "identified: 1 of 2 (1 too short, 0 without identification; 1 stops, which need "
+        "nobody, left out)" in report
+    )
     # The identity's readiness: only the voices the encoder looked at.
     assert f"median {question.identify_ms:.0f} ms, p90" in report
 
@@ -608,7 +615,9 @@ async def test_a_stop_is_never_judged_even_when_a_short_verdict_comes_first() ->
     tested = with_speakers([r.input for r in requests], render=brief)
     run = await latency.run_suite(tested, requests, requests_text="x")
     assert [(m.identified, m.identity) for m in run.measures] == [(None, None), (None, None)]
-    assert "identified: 0 of 0 (0 too short; 2 stops" in latency.report(run)
+    assert "identified: 0 of 0 (0 too short, 0 without identification; 2 stops" in (
+        latency.report(run)
+    )
 
 
 async def test_in_one_session_each_request_remembers_only_its_own_facts() -> None:
@@ -719,6 +728,39 @@ async def test_the_plugins_close_even_when_the_session_does_not(
         await real()
 
     monkeypatch.setattr(tested.plugins, "aclose", aclose)
-    with pytest.raises(RuntimeError, match="would not close"):
+    # Opening failed: that is what is reported, not the closing after it.
+    expected = f"{failing} failed" if failing == "open" else "would not close"
+    with pytest.raises(RuntimeError, match=expected):
         await latency.run_suite(tested, QUESTIONS, requests_text="x")
     assert closed == [True]
+
+
+def test_a_turn_whose_identification_was_cut_is_counted_apart() -> None:
+    # Nothing heard, a made-up phrase, unsure: the reply ends first and cancels the
+    # identification. Not taken for a wrong voice.
+    cut, right = measure("question", 1500.0), measure("question", 1600.0)
+    cut.identified, cut.identity = False, None
+    right.identified, right.identity, right.identify_ms = True, "recognised", 20.0
+    run = run_of([cut, right])
+    run.speakers = 2
+    assert "identified: 1 of 2 (0 too short, 1 without identification; 0 stops" in (
+        latency.report(run)
+    )
+
+
+async def test_a_denied_halt_is_counted_as_denied() -> None:
+    def outcome(denied: bool) -> ToolOutcome:
+        return ToolOutcome(status=ToolStatus.FAILED, summary="denied", denied=denied)
+
+    async def run(request: ToolCallRequest, **context: Any) -> tuple[Any, ToolOutcome]:
+        return None, outcome(True)
+
+    async def stop_everything(**context: Any) -> ToolOutcome:
+        return outcome(True)
+
+    registry = SimpleNamespace(run=run, stop_everything=stop_everything)
+    denied: list[str] = []
+    calls = latency._time_calls(registry, denied)  # type: ignore[arg-type]
+    await registry.stop_everything()
+    await registry.run(ToolCallRequest(id="c1", name="list_add", arguments={}))
+    assert denied == ["control_halt", "list_add"] and len(calls) == 2
