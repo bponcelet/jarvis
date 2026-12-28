@@ -1141,15 +1141,46 @@ def test_the_model_s_own_markup_is_never_said(size: int) -> None:
     # ("<call:shoppinglistclear/></call>"); the speech synthesizer read them. Only the
     # tags go: the words between are the answer. Other tags are said as before.
     answer = (
-        "<thought end> Je vide la liste.<call:shoppinglistclear/></call>C'est <b>gras</b>. "
-        '<THINK>Fin</think> < /think><tool_call>{"name": "list_clear"}</tool_call> et '
-        "<callage>."
+        "<thought end> Je vide la liste.<think/>C'est <b>gras</b>. <THINK>Fin</think>< /think> "
+        "et <callage>."
     )
     blocks = DataBlockFilter()
     pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
     said = "".join(pieces) + blocks.flush()
     # A dropped tag leaves a space: the sentences stay apart for the claim check.
-    assert said == "  Je vide la liste.  C'est <b>gras</b>.  Fin    et <callage>."
+    assert said == "  Je vide la liste. C'est <b>gras</b>.  Fin   et <callage>."
+    assert not blocks.called
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Je vide la liste.<call:shoppinglistclear/></call> La liste est vide.",
+        'Je vide la liste.<tool_call>{"name": "list_clear"}</tool_call> La liste est vide.',
+        "Je vide la liste.</call> La liste est vide.",
+        "Je vide la liste.<tool_call/> La liste est vide.",
+        'Je vide la liste.<call:list_add{"items": ["' + '", "'.join(["lait"] * 20) + '"]}/> Fait.',
+    ],
+)
+def test_after_a_call_written_as_text_nothing_more_is_said(answer: str, size: int) -> None:
+    # A call written as text did not happen: what follows ("La liste est vide.") would
+    # claim it did (M3-10's traps). It is withheld; the turn asks again with the tools.
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    assert "".join(pieces) + blocks.flush() == "Je vide la liste."
+    assert blocks.called
+
+
+def test_a_tag_left_open_after_a_call_is_not_said_either() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed("Bien.<call:x/> Il est <thou") == "Bien."
+    assert blocks.flush() == ""
+    before_a_tag = DataBlockFilter()
+    assert before_a_tag.feed("Bien. <thou<call:x/> Fait.") + before_a_tag.flush() == "Bien. "
+    before_a_block = DataBlockFilter()
+    assert before_a_block.feed("Bien. <thou<tool_call>{}</tool_call>") == "Bien. "
+    assert before_a_block.flush() == ""
 
 
 def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFixture) -> None:
@@ -1159,13 +1190,17 @@ def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFi
         blocks.feed("<call:list_add{item:'lait'}/></call> C'est fait.")
         blocks.feed('<tool_call>{"name": "list_add", "item": "pain"}</tool_call>')
     assert "model markup not spoken: call, call" in caplog.text
+    longer = DataBlockFilter()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        longer.feed('Bien.<call:list_add{"items": "' + "x" * 100 + '"}/>')
+    assert caplog.text.count("model markup not spoken: call\n") == 1
     assert "model markup not spoken: tool_call" in caplog.text
     assert "lait" not in caplog.text and "pain" not in caplog.text
 
 
-def test_a_call_block_closed_across_two_pieces_ends_there() -> None:
+def test_a_block_closed_across_two_pieces_ends_there() -> None:
     blocks = DataBlockFilter()
-    assert blocks.feed('Bien.<tool_call>{"name": "x"}</tool_call   ') == "Bien."
+    assert blocks.feed('Bien.<data source="x">{}</data        ') == "Bien."
     assert blocks.feed("> Fin.") + blocks.flush() == " Fin."
 
 
@@ -1198,14 +1233,356 @@ def test_a_less_than_sign_that_opens_no_markup_tag_is_said_at_once() -> None:
     assert blocks.flush() == ""
 
 
-async def test_a_call_written_as_text_alone_is_asked_again_without_memory() -> None:
-    # Without memory nothing splits sentences: the dropped tags leave only spaces, which
-    # are no answer, so the model is asked once more without tools (P-06).
-    llm = ScriptedLLM(text("<call:shoppinglistclear/>", "</call>"), text("C'est fait."))
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_call_written_as_text_is_asked_again_with_its_tools(with_memory: bool) -> None:
+    # Ben's decision (2026-12-28): the model meant a call; asked once more with the same
+    # tools, it makes a real one, which goes through `policy` like any other.
+    llm = ScriptedLLM(
+        text("<call:time_now/>", "</call> Il est midi."), calls("time_now"), text("Il est 18 h 02.")
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert "midi" not in spoken and "18 h 02" in spoken
+    assert llm.requests[1][1] == llm.requests[0][1] and "time_now" in llm.requests[1][1]
+    assert [request.name for request, _ in current.calls] == ["time_now"]
+    assert "midi" not in current.answer
+
+
+async def test_a_call_written_as_text_is_asked_again_once() -> None:
+    # Written as text again: the turn ends, never on a round without tools that could
+    # only answer in words, and what followed the tag is never said.
+    llm = ScriptedLLM(
+        text("<call:time_now/>"), text("<call:time_now/> Il est midi."), text("Il est midi.")
+    )
     current = turn(llm)
-    spoken = "".join(await said(current, "Efface la liste de courses."))
-    assert spoken.strip() == "C'est fait."
-    assert len(llm.requests) == 2 and llm.requests[1][1] == []
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr")
+    assert [tools for _, tools in llm.requests] == [llm.requests[0][1]] * 2
+    # With more rounds to spare, still once.
+    llm = ScriptedLLM(*[text("<call:time_now/>")] * 3)
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    longer = Turn(
+        llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5
+    )
+    spoken = "".join(await said(longer, "Quelle heure est-il ?"))
+    assert [bool(tools) for _, tools in llm.requests] == [True, True]
+    assert spoken.strip() == t("tool.failed", "fr")
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_claim_after_a_call_written_twice_is_never_said(with_memory: bool) -> None:
+    # The trap of the household suite: asked again, the model writes the same call and
+    # claim; a round without tools would have said the claim alone (review of PR 115).
+    claim = "<call:shoppinglistclear/></call> La liste de courses est vide."
+    llm = ScriptedLLM(text(claim), text(claim), text("La liste de courses est vide."))
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Vide la liste de courses."))
+    assert spoken.strip() == t("tool.failed", "fr")
+    assert len(llm.requests) == 2
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_preface_alone_when_asked_again_is_not_the_end(with_memory: bool) -> None:
+    # Asked again, the model says its preface again and calls nothing: it is said once,
+    # then that nothing was done.
+    llm = ScriptedLLM(
+        text("Je regarde l'heure.<call:time_now/>"), text("Je regarde l'heure."), text("Midi.")
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1
+    assert spoken.strip().endswith(t("tool.failed", "fr")) and "Midi" not in spoken
+    assert len(llm.requests) == 2
+
+
+async def test_a_call_block_written_twice_is_no_call_made() -> None:
+    block = '<tool_call>{"name": "time_now"}</tool_call> Il est midi.'
+    llm = ScriptedLLM(text(block), text(block), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_words_without_the_call_when_asked_again_are_never_said(with_memory: bool) -> None:
+    # The likeliest failure of the re-ask: the tag dropped, the claim kept. The round
+    # asked again is said only once it makes its call (review of PR 115).
+    for first in ('<tool_call>{"name": "list_clear"}</tool_call>', "<call:list_clear/>"):
+        for again in (["La liste est vide."], ["La liste est ", "vide. Autre chose ? ", "<th"]):
+            llm = ScriptedLLM(text(first), text(*again), text("Vide."))
+            current = (
+                memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+            )
+            spoken = "".join(await said(current, "Vide la liste."))
+            assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_what_the_round_asked_again_says_before_its_call_is_said(with_memory: bool) -> None:
+    llm = ScriptedLLM(
+        text("Je regarde l'heure.<call:time_now/>"),
+        [LLMDelta(text="Je regarde l'heure. Un instant. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1 and spoken.count("Un instant.") == 1
+    assert spoken.index("Un instant.") < spoken.index("18 h 02")
+    assert t("tool.failed", "fr") not in spoken
+
+
+async def test_a_call_written_as_text_that_cannot_be_asked_again_is_not_silent() -> None:
+    # Round 0 read the time; round 1 writes a call as text and cannot be asked again
+    # (the last round has no tools): the time is still said (review of PR 115).
+    llm = ScriptedLLM(calls("time_now"), text("<call:list_clear/>"), text("Il est 18 h 02."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert "18 h 02" in spoken and len(llm.requests) == 3
+
+
+async def test_a_claim_beside_a_call_that_does_nothing_when_asked_again_is_not_said() -> None:
+    # Asked again, the claim comes with a copied call to remember or a call to a tool
+    # that does not exist: neither does anything, so the claim is not said (review).
+    claim = LLMDelta(text="La liste est vide. ")
+    for again, with_memory in ((remember_calls("x"), True), (calls("shoppinglistclear"), False)):
+        llm = ScriptedLLM(text("<call:list_clear/>"), [claim, *again], text("Vide."))
+        current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+        spoken = "".join(await said(current, "Vide la liste."))
+        assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+        assert [o.status for _, o in current.calls] == [ToolStatus.FAILED]  # in the log
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_call_written_as_text_that_cannot_be_asked_again_is_told(
+    with_memory: bool,
+) -> None:
+    # The round before the last cannot be asked again: the round without tools after it
+    # says the time, and may claim the rest; that the rest was not done is told.
+    llm = ScriptedLLM(
+        calls("time_now"), text("<call:list_clear/>"), text("Il est 18 h 02. La liste est vide.")
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "L'heure, et vide la liste."))
+    assert "18 h 02" in spoken and spoken.strip().endswith(t("tool.failed", "fr"))
+    assert spoken.count(t("tool.failed", "fr")) == 1
+
+
+async def test_a_closing_call_tag_first_is_a_call_written_as_text() -> None:
+    # Nothing said before it: "</call> La liste est vide." is asked again, as a call.
+    llm = ScriptedLLM(text("</call> La liste est vide."), text("La liste est vide."), text("x"))
+    spoken = "".join(await said(turn(llm), "Vide la liste."))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+async def test_a_call_written_as_text_after_a_real_one_is_never_silent() -> None:
+    llm = ScriptedLLM(text("<call:time_now/>"), calls("time_now"), text("<call:list_clear/>"))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 3
+
+
+async def test_a_second_call_written_as_text_asked_again_in_vain_is_told() -> None:
+    # A first call ran; the second, written as text and asked again, is never made: the
+    # turn says so, never the claim a round without tools would make.
+    llm = ScriptedLLM(
+        calls("time_now"),
+        text("Il est 18 h 02.<call:list_clear/>"),
+        [LLMDelta(finish_reason="stop")],
+        text("La liste est vide."),
+    )
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    longer = Turn(
+        llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5
+    )
+    spoken = "".join(await said(longer, "L'heure, et vide la liste."))
+    assert spoken.count("18 h 02") == 1 and "vide" not in spoken
+    assert spoken.strip().endswith(t("tool.failed", "fr")) and len(llm.requests) == 3
+
+
+async def test_nothing_when_asked_again_is_no_answer_in_words() -> None:
+    llm = ScriptedLLM(
+        text("<call:time_now/>"), [LLMDelta(finish_reason="stop")], text("Il est midi.")
+    )
+    current = turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+async def test_a_copied_call_when_asked_again_is_no_call_made() -> None:
+    # A copied call to remember is set aside: it is no call made.
+    llm = ScriptedLLM(
+        text("Je regarde l'heure.<call:time_now/>"),
+        [LLMDelta(text="Je regarde l'heure. "), *remember_calls("x")],
+        text("Il est midi."),
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1 and "midi" not in spoken
+    assert spoken.strip().endswith(t("tool.failed", "fr")) and len(llm.requests) == 2
+
+
+async def test_a_preface_said_again_in_another_case_is_said_once() -> None:
+    llm = ScriptedLLM(
+        text("Je regarde l'heure.<call:time_now/>"),
+        [LLMDelta(text="je regarde l'heure. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.casefold().count("je regarde l'heure.") == 1 and "18 h 02" in spoken
+
+
+async def test_closing_the_reply_closes_the_model_stream_at_once() -> None:
+    # Barge-in (talk.py) closes the reply: the model's stream is closed with it, not
+    # later by the event loop (review of PR 115).
+    closed: list[bool] = []
+
+    class Stream:
+        def __init__(self) -> None:
+            self._deltas = iter([LLMDelta(text="Il fait beau. "), LLMDelta(text="Et chaud.")])
+
+        def __aiter__(self) -> Stream:
+            return self
+
+        async def __anext__(self) -> LLMDelta:
+            try:
+                return next(self._deltas)
+            except StopIteration:
+                raise StopAsyncIteration from None
+
+        async def aclose(self) -> None:
+            closed.append(True)
+
+    llm = ScriptedLLM(text("x"))
+    llm.stream_chat = lambda *args, **kwargs: Stream()  # type: ignore[method-assign]
+    reply = turn(llm).reply("?", "fr")
+    assert await anext(reply)
+    await reply.aclose()
+    assert closed == [True]
+
+
+async def test_a_call_written_as_text_without_tools_is_not_asked_again() -> None:
+    # A round without tools (asked again after saying nothing): no tools to ask with.
+    # Nothing done, nothing said: Jarvis says it could not do it, never silent (rule 8).
+    llm = ScriptedLLM([LLMDelta(finish_reason="stop")], text("<call:time_now/> Il est midi."))
+    current = turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr")
+    assert [tools for _, tools in llm.requests][1:] == [[]]
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_what_was_said_before_a_call_written_as_text_is_not_said_twice(
+    with_memory: bool,
+) -> None:
+    llm = ScriptedLLM(
+        text("Je regarde l'heure.<call:time_now/>"),
+        [LLMDelta(text="Je regarde l'heure. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1 and "18 h 02" in spoken
+
+
+async def test_a_new_wording_after_a_call_written_as_text_is_said_whole() -> None:
+    llm = ScriptedLLM(
+        text("Je regarde.<call:time_now/>"),
+        [LLMDelta(text="Je regarde ta montre. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert " ".join(spoken.split()).startswith("Je regarde. Je regarde ta montre.")
+
+
+async def test_a_sentence_already_said_stays_unsaid_when_the_next_one_changes() -> None:
+    llm = ScriptedLLM(
+        text("Je regarde. Un instant.<call:time_now/>"),
+        [LLMDelta(text="Je regarde. Un moment. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde.") == 1 and "Un moment." in spoken
+
+
+async def test_a_whole_answer_ending_on_a_stray_call_tag_is_not_said_twice() -> None:
+    # A stray closing tag requested no call: the answer before it is the answer, not
+    # asked again, nothing told.
+    first = ["Il fait beau aujourd'hui.</call>"], ["Il fait beau aujourd'hui.", "</call>"]
+    for pieces, again in zip(first, ("Il fait beau aujourd'hui.", "Il fait beau."), strict=True):
+        llm = ScriptedLLM(text(*pieces), text(again))
+        current = turn(llm)
+        spoken = "".join(await said(current, "Quel temps fait-il ?"))
+        assert spoken.count("Il fait beau") == 1 and t("tool.failed", "fr") not in spoken
+        assert len(llm.requests) == 1
+
+
+async def test_a_call_written_as_text_before_the_last_round_is_not_asked_again() -> None:
+    # The next round would offer no tools: it could not make the call.
+    llm = ScriptedLLM(calls("time_now"), text("Il est 18 h 02.<call:time_now/>"))
+    current = turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert len(llm.requests) == 2 and spoken.count("18 h 02") == 1
+    assert t("tool.failed", "fr") not in spoken  # a call did run
+
+
+async def test_a_call_written_as_text_then_asked_again_is_decided_by_policy() -> None:
+    roles = ("parent", "adult", "teen", "child", "guest")
+    guest_denied = {
+        "timers": dict.fromkeys(roles, Decision.ALLOWED),
+        "info": {**dict.fromkeys(roles, Decision.ALLOWED), "guest": Decision.DENIED},
+    }
+    tools = ToolRegistry(Policy(permissions=guest_denied), [(PLUGIN, handlers())])
+    llm = ScriptedLLM(text("<call:time_now/>"), calls("time_now"))
+    current = Turn(llm, Conversation(system="s"), registry=tools, conversation_id="c", role="guest")
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.denied", "fr")
+    assert [o.status for _, o in current.calls] == [ToolStatus.FAILED]
+
+
+async def test_a_round_writing_a_call_as_text_stops_listening_after_a_while() -> None:
+    # Nothing of it is said: the re-ask starts without waiting for the round's end (a
+    # call the round would have made at its very end is made by the re-ask instead).
+    late = ToolCallRequest(id="late", name="time_now")
+    long_round = [
+        LLMDelta(text="<call:time_now/>"),
+        *(LLMDelta(text="bla " * 20) for _ in range(50)),
+        LLMDelta(tool_call=late),
+        LLMDelta(finish_reason="tool_calls"),
+    ]
+    llm = ScriptedLLM(long_round, calls("time_now"), text("18 h."))
+    current = turn(llm)
+    await said(current, "Quelle heure est-il ?")
+    assert len(llm.requests) == 3 and [r.id for r, _ in current.calls] == ["c0"]
+
+
+async def test_a_false_claim_with_a_call_written_as_text_is_told_once() -> None:
+    # The claim's own message says nothing was done: not "ça n'a pas marché" as well.
+    llm = ScriptedLLM(text("AUCUN"), text("Les informations ont été enregistrées.<call:x/>"))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Tu retiens bien les dates ?") == [NOT_SAVED]
+
+
+async def test_a_halt_while_a_call_is_written_as_text_asks_nothing_again() -> None:
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+
+    class Halted(ScriptedLLM):
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> AsyncIterator[LLMDelta]:
+            registry._halts += 1  # "stop everything" while the model writes
+            async for delta in super().stream_chat(*args, **kwargs):
+                yield delta
+
+    llm = Halted(text("<call:time_now/> Il est midi."), calls("time_now"))
+    current = Turn(llm, Conversation(system="s"), registry=registry, conversation_id="c")
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert len(llm.requests) == 1 and spoken.strip() == ""
+
+
+async def test_a_call_written_as_text_beside_a_real_one_is_not_asked_again() -> None:
+    llm = ScriptedLLM(
+        [LLMDelta(text="<call:time_now/> C'est fait."), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert "C'est fait" not in spoken and "18 h 02" in spoken
+    assert len(llm.requests) == 2 and [r.name for r, _ in current.calls] == ["time_now"]
 
 
 @pytest.mark.parametrize("answer", ["A <\nthought> B", "A <\tthink> B", "A <\n/think> B"])
