@@ -87,6 +87,7 @@ KINDS = ("question", "fast", "tool")
 STAGES = ("transcript", "first_token", "first_sentence", "first_audio")
 # End of speech to first audio (technical spec, section 5).
 TARGETS_MS = {"question": 1800, "fast": 1000, "tool": 4000}
+ENROL_ROUNDS = 3  # rounds of the enrolment sentences a synthetic voice gets
 HOLDING_MS = 1000  # a tool slower than this calls for a holding phrase (spec, section 5)
 GRAMMAR_OVER_MEMORY_MS = 50  # timers and time may be this much slower than memory (M2-04)
 CHUNK_S = 0.02  # what the microphone hands over at a time
@@ -137,6 +138,14 @@ def load_requests(path: Path = REQUESTS) -> list[Request]:
     return requests
 
 
+class VoiceNotEnrolledError(RuntimeError):
+    """A synthetic voice the enrolment kept refusing (`--speakers`)."""
+
+    def __init__(self, voice: str) -> None:
+        super().__init__(f"the voice {voice!r} could not be enrolled")
+        self.voice = voice
+
+
 @dataclass
 class Measure:
     """Milliseconds from the end of speech; None when the stage was not reached."""
@@ -160,6 +169,9 @@ class Measure:
     identified: bool | None = None
     identity: str | None = None  # the identification's outcome ("recognised", "too_short"…)
     identify_ms: float | None = None  # when it was ready, from the end of speech
+    # The calls `policy` denied (M3-10): with speakers, a turn not identified as a member
+    # runs as a guest, and its refusal is timed like any answer.
+    denied: list[str] = field(default_factory=list)
 
     def stage(self, name: str) -> float | None:
         value: float | None = getattr(self, f"{name}_ms")
@@ -304,10 +316,13 @@ class Suite:
             profile = household.add(members.NAMES[profile_id], roles[index], lang)
 
             async def recordings(voice: str = voice) -> AsyncIterator[AudioChunk]:
-                while True:
+                # A synthetic voice says the same each time: one enrolment refuses
+                # forever, so it gives up after a few rounds of the sentences.
+                for _ in range(ENROL_ROUNDS):
                     for sentence in sentences:
                         samples = speakers.render(voice, spoken_form(sentence, lang))
                         yield AudioChunk(samples.astype(np.float32), CAPTURE_SAMPLE_RATE)
+                raise VoiceNotEnrolledError(voice)
 
             await run_enrolment(
                 household,
@@ -350,6 +365,8 @@ class Suite:
         talk = shared.talk
         if shared.household.paused_since() is not None:  # "stop everything" before
             shared.household.resume(logged=False)
+        for kept in shared.memory.all():  # the request's facts only, as without speakers
+            shared.memory.delete(kept.id)
         for fact in request.memory:
             shared.memory.add(fact, request.lang)
         talk.registry = registry = self._registry(shared.memory, shared.household, members=True)
@@ -357,6 +374,7 @@ class Suite:
         heard_before = len(talk.timings)
         shared.identify.last = shared.identify.ready_at = None
         calls: list[tuple[str, float]] = []
+        denied: list[str] = []
         # The turn's own answer: the conversation's last one is another thread's after a
         # turn that says nothing.
         answers: list[str] = []
@@ -376,7 +394,7 @@ class Suite:
                 capabilities=registry.capabilities(None, request.lang),
             )
             await self.plugins.fill_lists(registry, request.lists, request.lang)
-            calls = _time_calls(registry)
+            calls = _time_calls(registry, denied)
             recording = await self._say(audio, session)
             talk.answer(recording, session)
             await talk.wait()
@@ -391,9 +409,17 @@ class Suite:
             request, session, shared.conversation, calls, talk.timings[heard_before:]
         )
         measure.answer = answers[-1] if answers else ""
+        measure.denied = denied
         speaker = index % len(self.speakers.voices)
-        identity, ready_at = shared.identify.last, shared.identify.ready_at
         measure.speaker = speaker
+        name = self.config.assistant_name
+        if is_stop(session.text, request.lang, name) or is_stop_all(
+            session.text, request.lang, name
+        ):
+            # A stop needs nobody: Talk cancels the identification, which a quick
+            # too-short verdict may still beat. Not judged either way.
+            return measure
+        identity, ready_at = shared.identify.last, shared.identify.ready_at
         measure.identified = identity is not None and identity.profile_id == shared.members[speaker]
         measure.identity = identity.outcome.value if identity is not None else None
         if ready_at is not None and recording is not None:
@@ -521,9 +547,10 @@ class Suite:
         )
 
 
-def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
+def _time_calls(registry: ToolRegistry, denied: list[str] | None = None) -> list[tuple[str, float]]:
     """Time every tool call `registry` runs, from the request to its outcome (M2-08);
-    "stop everything" (M3-07) too, which does not go through `run`."""
+    "stop everything" (M3-07) too, which does not go through `run`. The calls `policy`
+    denied go to `denied` as well."""
     calls: list[tuple[str, float]] = []
     run = registry.run
     stop_everything = registry.stop_everything
@@ -531,9 +558,12 @@ def _time_calls(registry: ToolRegistry) -> list[tuple[str, float]]:
     async def timed(request: ToolCallRequest, **context: Any) -> tuple[Any, ToolOutcome]:
         started = time.perf_counter()
         try:
-            return await run(request, **context)
+            result = await run(request, **context)
         finally:
             calls.append((request.name, (time.perf_counter() - started) * 1000))
+        if denied is not None and result[1].denied:
+            denied.append(request.name)
+        return result
 
     async def halting(**context: Any) -> ToolOutcome | None:
         started = time.perf_counter()
@@ -728,8 +758,10 @@ async def run_suite(
         try:
             await suite.open_session(owned, requests[0].lang if requests else "fr")
         except BaseException:
-            await owned.aclose()
-            await suite.plugins.aclose()
+            try:
+                await owned.aclose()
+            finally:
+                await suite.plugins.aclose()
             raise
     began = time.perf_counter()
     gpu = _GpuWatch(sample_gpu)
@@ -750,8 +782,10 @@ async def run_suite(
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
-        await owned.aclose()
-        await suite.plugins.aclose()
+        try:
+            await owned.aclose()
+        finally:
+            await suite.plugins.aclose()
     return LatencyRun(
         model=suite.config.llm.model,
         stt_model=suite.config.stt.model,
@@ -829,18 +863,27 @@ def report(run: LatencyRun) -> str:
     if run.speakers:
         judged = [m for m in run.measures if m.identified is not None]
         short = sum(m.identity == "too_short" for m in judged)
-        skipped = sum(m.identity is None for m in judged)  # a stop: nobody needed
-        ready = [m.identify_ms for m in judged if m.identify_ms is not None]
+        stops = len(run.measures) - len(judged)  # a stop needs nobody
+        # The voices the encoder looked at: a too-short verdict is the detector's alone.
+        ready = [
+            m.identify_ms for m in judged if m.identify_ms is not None and m.identity != "too_short"
+        ]
         lines.append(
             f"speakers: {run.speakers} enrolled voices taking turns in one session; "
             f"identified: {sum(bool(m.identified) for m in judged)} of {len(judged)} "
-            f"({short} too short, {skipped} without identification)"
+            f"({short} too short; {stops} stops, which need nobody, left out)"
         )
         if ready:
             lines.append(
                 f"  identity ready: median {_ms(statistics.median(ready))} ms, p90 "
-                f"{_ms(percentile(ready, 0.9))} ms from the end of speech"
+                f"{_ms(percentile(ready, 0.9))} ms from the end of speech (voices encoded)"
             )
+    denials = [name for m in run.measures for name in m.denied]
+    if denials:
+        lines.append(
+            f"denied by policy: {len(denials)} calls ({', '.join(sorted(set(denials)))}), "
+            "timed as answers"
+        )
     unheard = [m.input for m in run.measures if m.transcript_ms is None]
     misheard = [
         f"{m.input!r} heard as {m.heard!r}"

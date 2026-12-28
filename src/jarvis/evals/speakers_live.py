@@ -88,7 +88,7 @@ class LiveRun:
     margin: float
     min_turn_speech_s: float
     members: int
-    short: int  # turns under min_turn_speech_s: guests', not counted below
+    short: int  # turns under min_turn_speech_s, anyone's: not counted below
     member_short: int  # members' among them: wrong for the exit share (M3-10)
     at_threshold: Point
     sweep: list[Point]

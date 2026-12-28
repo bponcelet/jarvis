@@ -492,7 +492,7 @@ async def test_with_speakers_the_requests_take_turns_in_one_session_each_identif
     report = latency.report(run)
     assert (
         "2 enrolled voices taking turns in one session; identified: 3 of 3 "
-        "(0 too short, 0 without identification)" in report
+        "(0 too short; 0 stops, which need nobody, left out)" in report
     )
     assert "identity ready: median" in report
 
@@ -576,13 +576,149 @@ async def test_a_turn_too_short_to_identify_is_reported_apart() -> None:
     requests = [
         Request(kind="warm_up", input="Bonjour Jarvis."),
         Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
-        Request(kind="fast", input="Stop."),  # needs nobody: no identification
+        Request(kind="fast", input="Stop."),  # needs nobody: not judged
         Request(kind="question", input="Quelle est la capitale de la France ?"),
     ]
     tested = with_speakers([r.input for r in requests], render=short)
     run = await latency.run_suite(tested, requests, requests_text="x")
     brief, stop, question = run.measures
     assert brief.identified is False and brief.identity == "too_short"
-    assert stop.identified is False and stop.identity is None and stop.identify_ms is None
+    assert brief.identify_ms is not None
+    assert stop.identified is None and stop.identity is None and stop.identify_ms is None
     assert question.identified is True
-    assert "identified: 1 of 3 (1 too short, 1 without identification)" in latency.report(run)
+    report = latency.report(run)
+    assert "identified: 1 of 2 (1 too short; 1 stops, which need nobody, left out)" in report
+    # The identity's readiness: only the voices the encoder looked at.
+    assert f"median {question.identify_ms:.0f} ms, p90" in report
+
+
+async def test_a_stop_is_never_judged_even_when_a_short_verdict_comes_first() -> None:
+    # Review of M3-10 PR 4: Talk cancels a stop's identification, which a too-short
+    # verdict (the detector alone) may beat: a stop is left out whatever won.
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="fast", input="Arrête tout."),
+        Request(kind="fast", input="Stop."),
+    ]
+
+    def brief(voice: str, text: str) -> npt.NDArray[np.float32]:
+        sound = tone(voice, text)
+        return sound[: len(sound) // 4] if text in ("Arrête tout.", "Stop.") else sound
+
+    tested = with_speakers([r.input for r in requests], render=brief)
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    assert [(m.identified, m.identity) for m in run.measures] == [(None, None), (None, None)]
+    assert "identified: 0 of 0 (0 too short; 2 stops" in latency.report(run)
+
+
+async def test_in_one_session_each_request_remembers_only_its_own_facts() -> None:
+    # Review of M3-10 PR 4: a fact a request leaves (a forget that missed) is not in the
+    # next one's recall.
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="question", input="Quel âge a Moustache ?", memory=["Moustache a 4 ans."]),
+        Request(kind="question", input="Où habite Camille ?", memory=["Camille habite Namur."]),
+    ]
+    tested = with_speakers([r.input for r in requests])
+    remembered: list[list[str]] = []
+
+    def kept(measure: latency.Measure) -> None:
+        assert tested._session is not None
+        remembered.append([fact.text for fact in tested._session.memory.all()])
+
+    await latency.run_suite(tested, requests, requests_text="x", progress=kept)
+    assert remembered == [["Moustache a 4 ans."], ["Camille habite Namur."]]
+
+
+async def test_a_call_policy_denies_is_reported() -> None:
+    # A voice nobody enrolled runs as a guest: its list change is refused, and that
+    # refusal is timed as an answer, so the report says so.
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="fast", input="Ajoute du lait à la liste de courses."),
+    ]
+
+    def stranger(voice: str, text: str) -> npt.NDArray[np.float32]:
+        return tone("v3" if "lait" in text else voice, text)
+
+    tested = with_speakers([r.input for r in requests], render=stranger)
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    (added,) = run.measures
+    assert added.denied == ["list_add"] and added.identified is False
+    assert "denied by policy: 1 calls (list_add), timed as answers" in latency.report(run)
+
+
+async def test_a_voice_enrolment_keeps_refusing_gives_up_and_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of M3-10 PR 4: a synthetic voice says the same each round, so a refused one
+    # would be refused forever.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def mute(voice: str, text: str) -> npt.NDArray[np.float32]:
+        return tone(voice, text) if voice == "v1" else np.zeros(100, np.float32)
+
+    tested = with_speakers([r.input for r in QUESTIONS], render=mute)
+    closed: list[bool] = []
+    real = tested.plugins.aclose
+
+    async def aclose() -> None:
+        closed.append(True)
+        await real()
+
+    monkeypatch.setattr(tested.plugins, "aclose", aclose)
+    with pytest.raises(latency.VoiceNotEnrolledError, match="v2"):
+        await latency.run_suite(tested, QUESTIONS, requests_text="x")
+    assert closed == [True] and list(tmp_path.iterdir()) == []
+
+
+async def test_a_session_that_fails_leaves_no_household_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    tested = with_speakers([r.input for r in QUESTIONS])
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the lists would not fill")
+
+    monkeypatch.setattr(tested.plugins, "fill_lists", broken)
+    closed: list[bool] = []
+    real = tested.plugins.aclose
+
+    async def aclose() -> None:
+        closed.append(True)
+        await real()
+
+    monkeypatch.setattr(tested.plugins, "aclose", aclose)
+    with pytest.raises(RuntimeError, match="would not fill"):
+        await latency.run_suite(tested, QUESTIONS, requests_text="x")
+    assert closed == [True] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("failing", ["open", "fill_lists"])
+async def test_the_plugins_close_even_when_the_session_does_not(
+    failing: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Opening the plugins fails (the session half open) or a request fails, and then
+    # the voice loop's own closing fails too: the plugin processes still stop.
+    tested = with_speakers([r.input for r in QUESTIONS])
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError(f"{failing} failed")
+
+    async def unclosable(self: Any) -> None:
+        raise RuntimeError("the voice loop would not close")
+
+    monkeypatch.setattr(tested.plugins, failing, broken)
+    monkeypatch.setattr(latency.Talk, "close", unclosable)
+    closed: list[bool] = []
+    real = tested.plugins.aclose
+
+    async def aclose() -> None:
+        closed.append(True)
+        await real()
+
+    monkeypatch.setattr(tested.plugins, "aclose", aclose)
+    with pytest.raises(RuntimeError, match="would not close"):
+        await latency.run_suite(tested, QUESTIONS, requests_text="x")
+    assert closed == [True]

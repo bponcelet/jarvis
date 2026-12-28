@@ -365,6 +365,29 @@ def test_eval_latency_with_speakers_identifies_each_turn(  # type: ignore[no-unt
     assert summary.splitlines()[-1].endswith(", 2 speakers |")
 
 
+def test_eval_latency_says_which_voice_could_not_be_enrolled(  # type: ignore[no-untyped-def]
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import numpy as np
+
+    from jarvis.backends.fake import FakeSpeakerEncoder, FakeVoiceActivityDetector
+    from jarvis.evals import latency
+
+    _eval_config(isolated, monkeypatch)
+    requests = isolated / "fr.jsonl"
+    requests.write_text('{"kind": "warm_up", "input": "Bonjour."}\n', encoding="utf-8")
+
+    def silent(config: Any, count: int) -> latency.Speakers:
+        def render(voice: str, text: str) -> Any:
+            return np.zeros(100, np.float32)
+
+        return latency.Speakers(("a",), render, FakeSpeakerEncoder(), FakeVoiceActivityDetector())
+
+    monkeypatch.setattr("jarvis.__main__._latency_speakers", silent)
+    assert main(["eval", "latency", "--cases", str(requests), "--speakers", "1"]) == 1
+    assert "the voice 'a' could not be enrolled: try fewer --speakers" in capsys.readouterr().err
+
+
 def test_eval_latency_names_a_bad_request(  # type: ignore[no-untyped-def]
     isolated: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:

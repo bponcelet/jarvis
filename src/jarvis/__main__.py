@@ -309,7 +309,6 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         make_transcriber,
     )
     from jarvis.evals import latency
-    from jarvis.services.household.enrolment import EnrolmentStopped
     from jarvis.services.memory.personality import load_core
     from jarvis.shared.engines import EngineUnavailableError
 
@@ -374,8 +373,8 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
     except EngineUnavailableError as exc:  # BackendMissingError too: a missing extra
         print(f"\njarvis: {exc}", file=sys.stderr)
         return 1
-    except EnrolmentStopped:  # two synthetic voices too alike to enrol apart
-        print("\njarvis: a voice could not be enrolled: try another --speakers", file=sys.stderr)
+    except latency.VoiceNotEnrolledError as exc:  # a synthetic voice refused every round
+        print(f"\njarvis: {exc}: try fewer --speakers", file=sys.stderr)
         return 1
     print()
     print(latency.report(run))
