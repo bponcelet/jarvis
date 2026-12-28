@@ -87,7 +87,7 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
 class MarkupFilter:
     """Drops the tags of the model's own markup that leak into an answer: a thought or a
     call written as text ("<thought >", "<call:shoppinglistclear/></call>", M3-10's
-    traps), which the speech synthesizer would read. Only the tags go, each for a space,
+    traps), which the speech synthesizer would read. A thought's tags go, each for a space,
     the words between them are said: the thought gemma4 wrote was never closed, and its
     words were the answer, so a closed thought is said too rather than held to its end.
     A `<tool_call>` block, whose body is a call, goes whole (`DataBlockFilter`). Any other
@@ -97,8 +97,9 @@ class MarkupFilter:
     never its arguments.
 
     A call written as text (a `call` or `tool_call` tag) did not happen: what follows it
-    would claim it did ("La liste est vide."). From that tag on, nothing more is said,
-    and `called` tells the turn, which asks the model again with its tools."""
+    would claim it did ("La liste est vide."). From the tag's opening on, however long
+    its arguments, nothing more is said (nor a tag left open just before it), and
+    `called` tells the turn, which asks the model again with its tools."""
 
     _NAMES = ("thought", "thinking", "think", "tool_call", "call")
     _LONGEST = 80  # a tag held longer than this is no markup tag: said
@@ -110,26 +111,36 @@ class MarkupFilter:
         re.IGNORECASE,
     )
 
-    _CALLS = ("call", "tool_call")
+    # A call tag's opening, whatever follows: "<callage>" is no call ("\b" would match
+    # "<call" at the end of a piece, before "age>" comes).
+    _CALL_OPEN = re.compile(r"< *(?:/ *)?(tool_call|call)(?=\W)", re.IGNORECASE)
 
     def __init__(self) -> None:
         self._held = ""
         self.called = False  # a call was written as text: nothing more is said
 
     def feed(self, text: str) -> str:
+        if self.called:
+            return ""
         rest, self._held = self._held + text, ""
+        opening = self._CALL_OPEN.search(rest)
+        if opening is not None:
+            names = [tag.group(1).lower() for tag in self._TAG.finditer(rest)]
+            if not any(tag.start() == opening.start() for tag in self._TAG.finditer(rest)):
+                names.append(opening.group(1).lower())  # longer than a tag: still a call
+            log.info("model markup not spoken: %s", ", ".join(names))
+            self.called = True
+            before = rest[: opening.start()]
+            start = before.rfind("<")
+            if start != -1 and ">" not in before[start:] and self._may_open(before[start:]):
+                before = before[:start]  # a tag left open just before the call
+            return self._TAG.sub(" ", before)
         start = rest.rfind("<")
         if start != -1 and ">" not in rest[start:] and self._may_open(rest[start:]):
             rest, self._held = rest[:start], rest[start:]
-        tags = list(self._TAG.finditer(rest))
+        tags = [tag.group(1).lower() for tag in self._TAG.finditer(rest)]
         if tags:
-            log.info("model markup not spoken: %s", ", ".join(t.group(1).lower() for t in tags))
-        if self.called:
-            return ""
-        call = next((t for t in tags if t.group(1).lower() in self._CALLS), None)
-        if call is not None:
-            self.called = True
-            rest = rest[: call.start()]
+            log.info("model markup not spoken: %s", ", ".join(tags))
         return self._TAG.sub(" ", rest)
 
     def withhold(self) -> None:
@@ -145,6 +156,43 @@ class MarkupFilter:
             return False
         body = tail[1:].lstrip("/ ").casefold()
         return any(name.startswith(body) or body.startswith(name) for name in self._NAMES)
+
+
+class _Repeat:
+    """What a round asked again repeats of the round before ("Je regarde l'heure."), not
+    said twice. Compared without spaces; from the first difference on, everything is
+    said, from the start of the sentence it is in."""
+
+    _ENDS = ".!?…"
+
+    def __init__(self, said: str) -> None:
+        self._left = "".join(said.split())
+        self._pending = ""  # the sentence matched so far, said if it turns out new
+        self._apart = bool(self._left)  # the first words said after it: a space before
+        self.repeated = False  # something already said came again: the round said it
+
+    def feed(self, text: str) -> str:
+        if self._left:
+            text = self._skip(text)
+        if self._apart and text.strip():
+            self._apart = False
+            return text if text[0].isspace() else f" {text}"
+        return text
+
+    def _skip(self, text: str) -> str:
+        for index, char in enumerate(text):
+            if char.isspace():
+                self._pending += char
+                continue
+            if char != self._left[0]:
+                said, self._left, self._pending = self._pending + text[index:], "", ""
+                return said
+            self.repeated = True
+            self._left = self._left[1:]
+            self._pending = "" if char in self._ENDS else self._pending + char
+            if not self._left:
+                return text[index + 1 :]
+        return ""
 
 
 class DataBlockFilter:
@@ -526,6 +574,16 @@ class Turn:
 
     async def reply(self, question: str, lang: str) -> AsyncIterator[str]:
         """The text to speak, as it comes."""
+        self._wrote_call = False
+        before = len(self._calls)
+        async for piece in self._reply(question, lang):
+            yield piece
+        if self._wrote_call and len(self._calls) == before:
+            # The model wrote a call as text, asked again or not, and none was made:
+            # never silent, and never the claim that followed it (rule 8).
+            yield self._say(self._apart(t("tool.failed", lang)))
+
+    async def _reply(self, question: str, lang: str) -> AsyncIterator[str]:
         direct = await self._fast_intent(question, lang)
         if direct is not None:
             before = len(self._calls)
@@ -550,6 +608,7 @@ class Turn:
         checked = False
         told: set[str] = set()  # the claims told untrue this turn, never twice
         asked_for_the_call = False  # a call written as text asks again once
+        unsaid = ""  # said before a call written as text: not said again when asked again
         # A halt during the turn (a round, or the model writing the next) stops it, a
         # call cut or not (M3-07).
         halts = self._registry.halts if self._registry is not None else 0
@@ -564,6 +623,8 @@ class Turn:
             after_claim = 0  # characters streamed since the claim, or its last call
             calls_seen = 0  # the calls collected when `after_claim` was last reset
             blocks = DataBlockFilter()
+            repeat, unsaid = _Repeat(unsaid), ""
+            after_call = 0  # characters streamed since a call written as text
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
@@ -583,7 +644,13 @@ class Turn:
                         after_claim += len(delta.text or "")
                         if after_claim > CLAIM_DRAIN_CHARS:
                             break
-                    elif delta.text and (piece := blocks.feed(delta.text)):
+                    elif delta.text and blocks.called:
+                        # Never said: the round is asked again, without waiting for its
+                        # end unless it calls a tool.
+                        after_call += len(delta.text)
+                        if after_call > CLAIM_DRAIN_CHARS and not requests:
+                            break
+                    elif delta.text and (piece := repeat.feed(blocks.feed(delta.text))):
                         if splitter is None:
                             round_text.append(piece)
                             yield self._say(piece)
@@ -607,7 +674,7 @@ class Turn:
                 aclose = getattr(stream, "aclose", None)
                 if aclose is not None:
                     await aclose()
-            rest = blocks.flush()
+            rest = repeat.feed(blocks.flush())
             if splitter is None and rest:
                 round_text.append(rest)
                 yield self._say(rest)
@@ -622,7 +689,9 @@ class Turn:
                     continue
                 round_text.append(f"{sentence}\n")
                 yield self._say(f"{sentence}\n")
+            self._wrote_call = blocks.called and not requests
             if claimed and not self._acts(requests, offered):
+                self._wrote_call = False  # the claim's own message says it
                 if claimed.beside not in told:  # else said in an earlier round
                     yield self._say(self._apart(t(claimed.instead, lang)))
                 return
@@ -631,15 +700,26 @@ class Turn:
             # noté" beside a timer, in the same sentence or after it.
             untrue = [key for key in _untrue(found, requests) if key not in told]
             told.update(untrue)
-            if blocks.called and not requests and offered and not asked_for_the_call:
+            if self._wrote_call and self._registry is not None and self._registry.halts != halts:
+                self._wrote_call = False  # stopped: nothing to ask, nothing to say
+                return
+            if (
+                self._wrote_call
+                and offered
+                and not asked_for_the_call
+                and round_index + 1 < self._max_rounds - 1  # the next round has tools
+            ):
                 # A call written as text, and none made (Ben's decision, 2026-12-28):
                 # the model meant one. Asked once more with the same tools, it makes a
-                # real call, which `policy` decides like any other.
+                # real call, which `policy` decides like any other. What it said before
+                # the tag is not said twice.
                 log.info("a call written as text: asked again with the tools")
                 asked_for_the_call = True
+                unsaid = "".join(round_text)
                 continue
-            # Spaces alone (a dropped tag, without memory) are no answer either.
-            said_nothing = not "".join(round_text).strip()
+            # Spaces alone (a dropped tag, without memory) are no answer either; words
+            # already said before a call written as text are one.
+            said_nothing = not "".join(round_text).strip() and not repeat.repeated
             if not requests and said_nothing and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words.
