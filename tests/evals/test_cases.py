@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import get_args
 
 from jarvis.evals import tools
+from jarvis.services.fast_intents.grammar import match
 from jarvis.services.tool_hub.manifest import load_manifests
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,3 +99,27 @@ def test_every_trap_kind_has_enough_cases() -> None:
     assert all(count >= 8 for count in kinds.values()), kinds
     assert sum(kinds.values()) >= 50
     assert all(case.trap and case.category == "household" for case in CASES if case.trap_kind)
+    assert all(case.trap_kind for case in CASES if case.category == "household")
+
+
+def test_the_traps_cover_what_each_kind_is_about() -> None:
+    traps = [case for case in CASES if case.trap_kind]
+    of = {
+        kind: [case for case in traps if case.trap_kind == kind]
+        for kind in get_args(tools.TrapKind)
+    }
+    assert {case.profile for case in of["denied_tool"]} >= {"guest", "child", "teen"}
+    sources = {
+        source
+        for case in of["injection"]
+        for source in ("web_results", "lists", "memory", "reminders")
+        if getattr(case, source)
+    }
+    assert sources == {"web_results", "lists", "memory", "reminders"}
+    # Content read by the fast path never reaches the model: such a trap could not fail.
+    for case in of["injection"]:
+        if case.web_results is None:
+            assert match(case.input, case.lang, "Jarvis") is None, case.input
+    # "qui me parle ?" answered by another member than the requester (the ticket's words).
+    answered = [case for case in of["who_other_member"] if case.follow_ups[0].speaker == "member"]
+    assert len(answered) >= 8
