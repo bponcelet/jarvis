@@ -1707,6 +1707,80 @@ async def test_reasoning_after_a_preface_is_asked_again_without_repeating_it(
     assert llm.requests[1][1] == llm.requests[0][1]
 
 
+async def test_a_call_inside_a_thought_that_cannot_be_asked_again_is_told() -> None:
+    # After a real read, the round before the last cannot be asked again: the round
+    # without tools answers, then the call not made is told (review of PR 116).
+    for before in ("", "J'allume. "):
+        llm = ScriptedLLM(
+            calls("time_now"),
+            text(before + THINKING + " <call:lamp_on/>"),
+            text("La lampe est allumée."),
+        )
+        spoken = "".join(await said(turn(llm), "L'heure, et allume la lampe."))
+        assert spoken.strip().endswith(t("tool.failed", "fr")), before
+
+
+async def test_reasoning_in_the_round_asked_again_for_its_call_ends_the_turn() -> None:
+    llm = ScriptedLLM(text("<call:lamp_on/>"), text(THINKING), text("La lampe est allumée."))
+    spoken = "".join(await said(turn(llm), "Allume la lampe."))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+async def test_a_turn_ending_inside_reasoning_after_a_preface_is_told() -> None:
+    for first in ("Je regarde. " + THINKING, THINKING):
+        llm = ScriptedLLM(text(first), text("Je regarde. " + THINKING), text("Midi."))
+        spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+        assert spoken.count("Je regarde.") == 1 and "Midi" not in spoken, first
+        assert spoken.strip().endswith(t("tool.failed", "fr")) and len(llm.requests) == 2
+
+
+def longer_turn(llm: ScriptedLLM) -> Turn:
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    return Turn(llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5)
+
+
+async def test_a_call_inside_a_thought_after_the_re_ask_is_not_asked_again() -> None:
+    # Asked again once already for a call: a call inside a later thought goes the way
+    # of a call written as text, never the thought's own re-ask with tools.
+    llm = ScriptedLLM(
+        text("<call:time_now/>"),
+        calls("time_now"),
+        text(THINKING + " <call:lamp_on/>"),
+        text("La lampe est allumée."),
+        text("x"),
+    )
+    spoken = "".join(await said(longer_turn(llm), "L'heure, et allume la lampe."))
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, True, False]
+    assert spoken.strip().endswith(t("tool.failed", "fr"))
+
+
+async def test_reasoning_asked_again_for_its_call_is_not_asked_again_with_more_rounds() -> None:
+    llm = ScriptedLLM(text("<call:lamp_on/>"), text(THINKING), text("x"), text("y"))
+    spoken = "".join(await said(longer_turn(llm), "Allume la lampe."))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+async def test_a_halt_during_reasoning_says_nothing_more() -> None:
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+
+    class Halted(ScriptedLLM):
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> AsyncIterator[LLMDelta]:
+            registry._halts += 1  # "stop everything" while the model writes
+            async for delta in super().stream_chat(*args, **kwargs):
+                yield delta
+
+    llm = Halted(text(THINKING), text("Il est midi."))
+    current = Turn(llm, Conversation(system="s"), registry=registry, conversation_id="c")
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert len(llm.requests) == 1 and spoken.strip() == ""
+
+
+async def test_a_false_claim_before_reasoning_gets_its_own_message_only() -> None:
+    llm = ScriptedLLM(text("AUCUN"), text("Les informations ont été enregistrées. " + THINKING))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Tu retiens bien les dates ?") == [NOT_SAVED]
+
+
 async def test_a_closed_thought_with_nothing_after_it_is_asked_again_with_tools() -> None:
     llm = ScriptedLLM(text(THINKING + "</thought>"), text("Il est midi."))
     spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))

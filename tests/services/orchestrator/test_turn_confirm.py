@@ -66,6 +66,14 @@ async def test_a_call_written_as_text_then_made_is_restated_and_waits() -> None:
     assert spoken.strip() == RESTATED and cleared == [] and current.awaiting is not None
 
 
+async def test_reasoning_beside_a_call_waiting_for_its_yes_is_not_told_failed() -> None:
+    thinking = "<thought Thinking Process: " + "the user wants the list emptied. " * 4
+    llm = ScriptedLLM([LLMDelta(text=thinking), *clear("courses")])
+    current, cleared = confirming(llm)
+    spoken = "".join(await said(current, "Vide la liste de courses."))
+    assert spoken.strip() == RESTATED and cleared == [] and current.awaiting is not None
+
+
 async def test_the_model_never_gets_to_say_it_is_done_before_the_yes() -> None:
     # Given the refusal back, a model says "c'est fait": it is not asked again.
     llm = ScriptedLLM(clear("courses"), text("C'est fait, la liste est vide."))

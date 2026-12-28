@@ -614,6 +614,7 @@ class Turn:
         self._asked_at: int | None = None  # the calls made when asked again for one
         self._unmade = False  # a call written as text that could not be asked again
         self._thought = False  # a thought written out this turn: never silent after it
+        self._unfinished = False  # the last round ended inside reasoning: told
         self._ask_who = ask_who
         self._asked_who = False
         self._confirm = confirm
@@ -653,7 +654,7 @@ class Turn:
     async def reply(self, question: str, lang: str) -> AsyncIterator[str]:
         """The text to speak, as it comes."""
         self._wrote_call, self._asked_at, self._unmade = False, None, False
-        self._thought = False
+        self._thought = self._unfinished = False
         before, said_at = self._made, len(self._said)
         # Closed at once with the reply (a barge-in), the model's stream with it.
         async with aclosing(self._reply(question, lang)) as pieces:
@@ -661,6 +662,7 @@ class Turn:
                 yield piece
         silent = not "".join(self._said[said_at:]).strip()
         unmade = self._wrote_call and (self._made in (before, self._asked_at) or self._unmade)
+        unmade = unmade or self._unfinished  # the last round ended inside reasoning
         if unmade or (silent and (self._wrote_call or self._thought)):
             # The model wrote a call as text, asked again or not, and none was made
             # (since it was asked again): never silent, never the claim after it (rule 8).
@@ -800,8 +802,9 @@ class Turn:
             self._wrote_call = ((blocks.called and blocks.opened) or waiting) and not requests
             # One that could not be asked again stays unmade through the round after it.
             self._wrote_call = self._wrote_call or (self._unmade and not requests)
+            self._unfinished = blocks.unfinished and not requests
             if claimed and not self._acts(requests, offered):
-                self._wrote_call = False  # the claim's own message says it
+                self._wrote_call = self._unfinished = False  # the claim's message says it
                 if claimed.beside not in told:  # else said in an earlier round
                     yield self._say(self._apart(t(claimed.instead, lang)))
                 return
@@ -810,8 +813,12 @@ class Turn:
             # noté" beside a timer, in the same sentence or after it.
             untrue = [key for key in _untrue(found, requests) if key not in told]
             told.update(untrue)
-            if self._wrote_call and self._registry is not None and self._registry.halts != halts:
-                self._wrote_call = False  # stopped: nothing to ask, nothing to say
+            if (
+                (self._wrote_call or self._unfinished)
+                and self._registry is not None
+                and self._registry.halts != halts
+            ):
+                self._wrote_call = self._unfinished = False  # stopped: nothing to say
                 return
             if (
                 self._wrote_call
@@ -837,6 +844,10 @@ class Turn:
                 and not requests
                 and offered
                 and not asked_after_thought
+                # A call inside it, or a round asked again for its call (`waiting`): the
+                # way of a call written as text (PR 115).
+                and not self._wrote_call
+                and round_index + 1 < self._max_rounds - 1  # the next round has tools
             ):
                 # Reasoning with no answer after it, written out and never said: it was
                 # heading somewhere, often to a call. Asked once more with the same tools
