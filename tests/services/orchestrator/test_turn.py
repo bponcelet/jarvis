@@ -1347,6 +1347,7 @@ async def test_a_claim_beside_a_call_that_does_nothing_when_asked_again_is_not_s
         current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
         spoken = "".join(await said(current, "Vide la liste."))
         assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+        assert [o.status for _, o in current.calls] == [ToolStatus.FAILED]  # in the log
 
 
 @pytest.mark.parametrize("with_memory", [False, True])

@@ -790,6 +790,10 @@ class Turn:
                 # a tool offered, never beside one that does not exist (rule 8).
                 names = {spec.name for spec in offered}
                 if not any(request.name in names for request in requests):
+                    for request in requests:  # kept in the turn log, as in any round
+                        failed = ToolOutcome(ToolStatus.FAILED, "tool not offered")
+                        self._calls.append((request, failed))
+                        self._left_out += 1
                     self._wrote_call = True
                     return
                 for piece in held:
