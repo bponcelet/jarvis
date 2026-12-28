@@ -618,6 +618,7 @@ class Turn:
         self._unmade = False  # a call written as text that could not be asked again
         self._thought = False  # a thought written out this turn: never silent after it
         self._unfinished = False  # the last round ended inside reasoning: told
+        self._results_at = 0  # where `_said` stood once the last results were in
         self._ask_who = ask_who
         self._asked_who = False
         self._confirm = confirm
@@ -659,6 +660,7 @@ class Turn:
         self._wrote_call, self._asked_at, self._unmade = False, None, False
         self._thought = self._unfinished = False
         before, said_at, calls_at = self._made, len(self._said), len(self._calls)
+        self._results_at = said_at  # what was said once the last results were in
         # Closed at once with the reply (a barge-in), the model's stream with it.
         async with aclosing(self._reply(question, lang)) as pieces:
             async for piece in pieces:
@@ -669,15 +671,26 @@ class Turn:
             # The model wrote a call as text, asked again or not, and none was made
             # (since it was asked again): never silent, never the claim after it (rule 8).
             yield self._say(self._apart(t("tool.failed", lang)))
-        elif self._unfinished or (silent and self._thought):
-            # Reasoning, and no answer after it: told, never silent nor a promise. After
-            # a call made, never "it failed" when it was done (it would be done twice).
-            made = [o for _, o in self._calls[calls_at:] if o.summary != NOT_OFFERED]
-            if not made:
+        elif self._unfinished or (self._quiet and self._thought):
+            # Reasoning, and no answer after it: told, never silent nor a promise ("Je
+            # regarde."). A read answers nothing by itself: unanswered, it failed. After
+            # actions all done, never "it failed" (it would be done twice); an action not
+            # done already said so in its own words.
+            made = [(r, o) for r, o in self._calls[calls_at:] if o.summary != NOT_OFFERED]
+            acts = [o for r, o in made if self._acts_on(r)]
+            if not made or (self._quiet and not acts):
                 yield self._say(self._apart(t("tool.failed", lang)))
-            elif silent:
-                done = all(outcome.status is ToolStatus.DONE for outcome in made)
-                yield self._say(self._apart(t("tool.done" if done else "tool.failed", lang)))
+            elif self._quiet and all(outcome.status is ToolStatus.DONE for outcome in acts):
+                yield self._say(self._apart(t("tool.done", lang)))
+
+    @property
+    def _quiet(self) -> bool:
+        """Nothing said since the last results were in (or since the question)."""
+        return not "".join(self._said[self._results_at :]).strip()
+
+    def _acts_on(self, request: ToolCallRequest) -> bool:
+        tool = self._registry.tool(request.name) if self._registry is not None else None
+        return tool is not None and tool.side_effect != "none"
 
     @property
     def _made(self) -> int:
@@ -714,7 +727,10 @@ class Turn:
         # A halt during the turn (a round, or the model writing the next) stops it, a
         # call cut or not (M3-07).
         halts = self._registry.halts if self._registry is not None else 0
+        made_at = self._made
         for round_index in range(self._max_rounds):
+            if self._made != made_at:  # results came in the round before
+                self._results_at, made_at = len(self._said), self._made
             offered = specs if round_index < self._max_rounds - 1 else []
             round_text: list[str] = []
             requests: list[ToolCallRequest] = []

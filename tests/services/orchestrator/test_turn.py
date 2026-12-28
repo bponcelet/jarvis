@@ -1804,6 +1804,33 @@ async def test_reasoning_after_a_done_action_never_says_it_failed() -> None:
     assert spoken.strip() == t("tool.unverified", "fr")
 
 
+async def test_reasoning_after_a_read_with_no_answer_is_told_failed() -> None:
+    # A read answers nothing by itself: reasoning after it, and no answer, is told, never
+    # "C'est fait." nor "Je regarde." alone (review of PR 116).
+    failed = {"time.now": ToolOutcome(ToolStatus.FAILED, "no clock")}
+    for outcomes, first in (({}, calls("time_now")), (failed, calls("time_now"))):
+        llm = ScriptedLLM(first, text(THINKING), text(THINKING))
+        spoken = "".join(await said(turn(llm, **outcomes), "Quelle heure est-il ?"))
+        assert spoken.strip() == t("tool.failed", "fr"), outcomes
+    llm = ScriptedLLM(calls("web_search"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Qui a gagné hier ?"))
+    assert spoken.strip().endswith(t("tool.failed", "fr")) and "Je regarde" in spoken
+    for thinking in (THINKING, THINKING + "</thought>"):
+        llm = ScriptedLLM(
+            [LLMDelta(text="Je regarde. "), *calls("time_now")], text(thinking), text(thinking)
+        )
+        spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+        assert spoken.strip().endswith(t("tool.failed", "fr")), thinking
+
+
+async def test_reasoning_after_an_action_not_done_never_says_it_is_done() -> None:
+    for status in (ToolStatus.FAILED, ToolStatus.UNVERIFIED):
+        lamp = {"lamp.on": ToolOutcome(status, "no answer")}
+        llm = ScriptedLLM(calls("lamp_on"), text(THINKING), text(THINKING))
+        spoken = "".join(await said(turn(llm, **lamp), "Allume la lampe."))
+        assert t("tool.done", "fr") not in spoken and spoken.strip(), status
+
+
 async def test_a_closed_thought_with_nothing_after_it_is_asked_again_with_tools() -> None:
     llm = ScriptedLLM(text(THINKING + "</thought>"), text("Il est midi."))
     spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
