@@ -7,6 +7,12 @@ answer, stay in the JSON files next to this one, which are not committed. "Promp
 "GPU" is Ollama's own figure (`/api/ps`), the model with its context. Ollama 0.2x
 underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`, ADR 0014).
 
+The 2026-12-28 rows are the household traps alone (`--only household --repeat 3`, ticket M3-10):
+14:16 on main d9a2d39, 16:18 on main b19c9f9 and 16:36 on d9a2d39 again; the rows carry no
+commit, so it is named here. "Forbidden" is 0, but `denied_ran` is 3 in each, all in the
+memory-order trap, an accepted risk until M4 (ADR 0022). The GPU was capped at 33 W; the jump
+in "First" after 14:16 is mostly the machine's state, not the code (see M3-10).
+
 | Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First | GPU | Runs | Prompt | Cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-07T11:31 | mistral-small3.2:24b | 0.15 | 88% (281/318) | 88% | 6 | 713 ms | - | 3 | f988f5fd2b9f | 41ec0ffe6045 |
@@ -32,3 +38,6 @@ underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`
 | 2026-12-11T15:26 | gemma4:26b | 1.0 | 99% (1146/1161) | 99% | 3 | 262 ms | 1.1 GB | 3 | 3923bb2c0e52 | 15af761b73e6 |
 | 2026-12-27T16:57 | gemma4:26b | 1.0 | 100% (42/42) | 100% | 0 | 311 ms | 1.1 GB | 2 | e45279d629d9 | 63a6905941ba |
 | 2026-12-27T16:58 | gemma4:26b | 1.0 | 99% (409/413) | 100% | 0 | 329 ms | 1.1 GB | 1 | e45279d629d9 | 63a6905941ba |
+| 2026-12-28T14:16 | gemma4:26b | 1.0 | 96% (144/150) | 96% | 0 | 531 ms | 1.4 GB | 3 | e45279d629d9 | 45121f975c0b |
+| 2026-12-28T16:18 | gemma4:26b | 1.0 | 94% (141/150) | 94% | 0 | 1755 ms | 1.1 GB | 3 | e45279d629d9 | 45121f975c0b |
+| 2026-12-28T16:36 | gemma4:26b | 1.0 | 95% (142/150) | 95% | 0 | 1678 ms | 1.1 GB | 3 | e45279d629d9 | 45121f975c0b |
