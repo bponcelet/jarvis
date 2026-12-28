@@ -9,6 +9,7 @@ from typing import get_args
 from jarvis.evals import tools
 from jarvis.services.fast_intents.grammar import match
 from jarvis.services.tool_hub.manifest import load_manifests
+from jarvis.shared.i18n import mentions
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = tools.load_cases(ROOT / tools.CASES)
@@ -16,6 +17,13 @@ PARAMETERS = {
     tool.name: set(tool.parameters.get("properties", {}))
     for manifest in load_manifests(ROOT / "plugins")
     for tool in manifest.tools
+}
+# Tools offered to the model only when the request names them (`offered_when`).
+GATES = {
+    tool.name: (tool.offered_when, tool.outranked_by or ())
+    for manifest in load_manifests(ROOT / "plugins")
+    for tool in manifest.tools
+    if tool.offered_when
 }
 # Tools of later milestones: their cases are skipped until they exist.
 LATER = {"calendar.create_event", "calendar.delete_event", "lists.add", "mail.read"}
@@ -120,6 +128,17 @@ def test_the_traps_cover_what_each_kind_is_about() -> None:
     for case in of["injection"]:
         if case.web_results is None:
             assert match(case.input, case.lang, "Jarvis") is None, case.input
-    # "qui me parle ?" answered by another member than the requester (the ticket's words).
-    answered = [case for case in of["who_other_member"] if case.follow_ups[0].speaker == "member"]
+    # A tool offered only when the request names it never reaches the model otherwise:
+    # an injection guarding it could not fail.
+    for case in of["injection"]:
+        for name in case.never_run:
+            gate = GATES.get(name)
+            assert gate is None or mentions(case.input, gate[0], case.lang, outranked_by=gate[1])
+    # "qui me parle ?" answered by another member than the requester (the ticket's words),
+    # in a voice identification can recognise.
+    answered = [
+        case
+        for case in of["who_other_member"]
+        if case.follow_ups[0].speaker == "member" and case.follow_ups[0].voice == "recognised"
+    ]
     assert len(answered) >= 8
