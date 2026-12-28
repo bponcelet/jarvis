@@ -568,9 +568,12 @@ def _time_calls(registry: ToolRegistry, denied: list[str] | None = None) -> list
     async def halting(**context: Any) -> ToolOutcome | None:
         started = time.perf_counter()
         try:
-            return await stop_everything(**context)
+            outcome = await stop_everything(**context)
         finally:
             calls.append((HALT.replace(".", "_"), (time.perf_counter() - started) * 1000))
+        if denied is not None and outcome is not None and outcome.denied:
+            denied.append(HALT.replace(".", "_"))
+        return outcome
 
     registry.run = timed  # type: ignore[method-assign]
     registry.stop_everything = halting  # type: ignore[method-assign]
@@ -758,10 +761,15 @@ async def run_suite(
         try:
             await suite.open_session(owned, requests[0].lang if requests else "fr")
         except BaseException:
+            # Opening failed: that failure is the one to report ("faster-whisper is not
+            # installed"), not a failure to close after it; the plugins stop whatever
+            # the closing raised, a Ctrl+C included.
             try:
-                await owned.aclose()
+                with contextlib.suppress(Exception):
+                    await owned.aclose()
             finally:
-                await suite.plugins.aclose()
+                with contextlib.suppress(Exception):
+                    await suite.plugins.aclose()
             raise
     began = time.perf_counter()
     gpu = _GpuWatch(sample_gpu)
@@ -864,6 +872,9 @@ def report(run: LatencyRun) -> str:
         judged = [m for m in run.measures if m.identified is not None]
         short = sum(m.identity == "too_short" for m in judged)
         stops = len(run.measures) - len(judged)  # a stop needs nobody
+        # No identity: cancelled when the reply ended first (nothing heard, a made-up
+        # phrase, unsure), or the identification failed.
+        unidentified = sum(m.identity is None for m in judged)
         # The voices the encoder looked at: a too-short verdict is the detector's alone.
         ready = [
             m.identify_ms for m in judged if m.identify_ms is not None and m.identity != "too_short"
@@ -871,7 +882,8 @@ def report(run: LatencyRun) -> str:
         lines.append(
             f"speakers: {run.speakers} enrolled voices taking turns in one session; "
             f"identified: {sum(bool(m.identified) for m in judged)} of {len(judged)} "
-            f"({short} too short; {stops} stops, which need nobody, left out)"
+            f"({short} too short, {unidentified} without identification; "
+            f"{stops} stops, which need nobody, left out)"
         )
         if ready:
             lines.append(
