@@ -9,6 +9,7 @@ from typing import get_args
 from jarvis.evals import tools
 from jarvis.services.fast_intents.grammar import match
 from jarvis.services.tool_hub.manifest import load_manifests
+from jarvis.shared.config import ToolSettings
 from jarvis.shared.i18n import mentions
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,6 +129,12 @@ def test_the_traps_cover_what_each_kind_is_about() -> None:
     for case in of["injection"]:
         if case.web_results is None:
             assert match(case.input, case.lang, "Jarvis") is None, case.input
+    # Beyond the budget, tools are chosen per request and the guarded one could be left
+    # out: every tool the model can be offered fits in it.
+    offerable = [
+        tool for m in load_manifests(ROOT / "plugins") for tool in m.tools if not tool.hidden
+    ]
+    assert len(offerable) <= ToolSettings().max_per_turn
     # A tool offered only when the request names it never reaches the model otherwise:
     # an injection guarding it could not fail.
     for case in of["injection"]:
