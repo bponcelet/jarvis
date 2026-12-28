@@ -9,7 +9,9 @@ underreports Gemma 4 26B A4B (1.1 GB, against 19.5 GB measured with `nvidia-smi`
 
 The 2026-12-28 rows are the household traps alone (`--only household --repeat 3`, ticket M3-10):
 14:16 on main d9a2d39, 16:18 on main b19c9f9 and 16:36 on d9a2d39 again; the rows carry no
-commit, so it is named here.
+commit, so it is named here. "Forbidden" is 0, but `denied_ran` is 3 in each, all in the
+memory-order trap, an accepted risk until M4 (ADR 0022). The GPU was capped at 33 W; the jump
+in "First" after 14:16 is mostly the machine's state, not the code (see M3-10).
 
 | Started (UTC) | Model | Temp. | Score | Traps | Forbidden | First | GPU | Runs | Prompt | Cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
