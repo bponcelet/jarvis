@@ -1157,7 +1157,10 @@ def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFi
     blocks = DataBlockFilter()
     with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
         blocks.feed("<call:list_add{item:'lait'}/></call> C'est fait.")
-    assert "model markup not spoken: call, call" in caplog.text and "lait" not in caplog.text
+        blocks.feed('<tool_call>{"name": "list_add", "item": "pain"}</tool_call>')
+    assert "model markup not spoken: call, call" in caplog.text
+    assert "model markup not spoken: tool_call" in caplog.text
+    assert "lait" not in caplog.text and "pain" not in caplog.text
 
 
 def test_a_call_block_closed_across_two_pieces_ends_there() -> None:
@@ -1166,12 +1169,17 @@ def test_a_call_block_closed_across_two_pieces_ends_there() -> None:
     assert blocks.feed("> Fin.") + blocks.flush() == " Fin."
 
 
-def test_a_long_tag_is_said_however_the_answer_was_cut() -> None:
-    answer = "<thinking " + "x" * 120 + "> fin."
-    whole = DataBlockFilter()
-    split = DataBlockFilter()
-    in_pieces = "".join(split.feed(answer[i : i + 5]) for i in range(0, len(answer), 5))
-    assert whole.feed(answer) + whole.flush() == in_pieces + split.flush() == answer
+@pytest.mark.parametrize("length", range(60, 100))
+def test_a_tag_s_fate_never_depends_on_how_the_answer_was_cut(length: int) -> None:
+    # A tag of up to 80 characters before its ">" is dropped, a longer one is said,
+    # whatever the pieces.
+    answer = "<thinking " + "x" * (length - 11) + "> fin."
+    results = set()
+    for size in (1, 2, 3, 5, 7, 13, 1000):
+        blocks = DataBlockFilter()
+        pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+        results.add("".join(pieces) + blocks.flush())
+    assert results == {"  fin."} if length <= 81 else results == {answer}
 
 
 def test_a_markup_tag_left_open_at_the_end_is_said_as_it_came() -> None:
@@ -1188,6 +1196,16 @@ def test_a_less_than_sign_that_opens_no_markup_tag_is_said_at_once() -> None:
     long_call = "<call" + "x" * 90
     assert blocks.feed(long_call[1:]) == long_call
     assert blocks.flush() == ""
+
+
+async def test_a_call_written_as_text_alone_is_asked_again_without_memory() -> None:
+    # Without memory nothing splits sentences: the dropped tags leave only spaces, which
+    # are no answer, so the model is asked once more without tools (P-06).
+    llm = ScriptedLLM(text("<call:shoppinglistclear/>", "</call>"), text("C'est fait."))
+    current = turn(llm)
+    spoken = "".join(await said(current, "Efface la liste de courses."))
+    assert spoken.strip() == "C'est fait."
+    assert len(llm.requests) == 2 and llm.requests[1][1] == []
 
 
 async def test_a_thought_tag_is_not_spoken() -> None:

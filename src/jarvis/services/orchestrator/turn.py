@@ -99,7 +99,8 @@ class MarkupFilter:
     _NAMES = ("thought", "thinking", "think", "tool_call", "call")
     _LONGEST = 80  # a tag held longer than this is no markup tag: said
     _TAG = re.compile(
-        rf"<\s*/?\s*(thought|thinking|think|tool_call|call)\b[^<>]{{0,{_LONGEST}}}>",
+        # The whole tag bounded as the hold is, so the result never depends on the cut.
+        rf"<(?=[^<>]{{0,{_LONGEST - 1}}}>)\s*/?\s*(thought|thinking|think|tool_call|call)\b[^<>]*>",
         re.IGNORECASE,
     )
 
@@ -130,17 +131,18 @@ class MarkupFilter:
 class DataBlockFilter:
     """Drops the data blocks the model copies into its answer: they are never spoken, nor
     a rule block (`<rule>`, M3-09), nor a call written as text (`<tool_call>`), nor the
-    tags of its own markup (`MarkupFilter`). A
-    block closes only on its own tag: a "</rule>" in a web page never ends a data block
-    (and `data_json` escapes it anyway).
+    tags of its own markup (`MarkupFilter`). A block closes only on its own tag: a
+    "</rule>" in a web page never ends a data block (and `data_json` escapes it anyway).
 
     The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
-    the clock block back, word for word, before the answer. A block opens with "<data" or
-    "<rule" followed by a space or ">", in any case, and closes with its own closing tag
-    ("</data>" or "</rule>"). Text that may begin a block ("<", "<da") waits for the next
-    piece; an unclosed block is dropped to the end. Not handled, as the model has never
-    written them: nested blocks, and a closing tag without its opening tag, which is
-    spoken.
+    the clock block back, word for word, before the answer. A block opens with "<data",
+    "<rule" or "<tool_call" followed by a space or ">", in any case, and closes with its
+    own closing tag ("</data>", "</rule>", "</tool_call>"). Text that may begin a block
+    ("<", "<da") waits for the next piece; an unclosed block is dropped to the end. A
+    dropped call block is logged by name, as a markup tag is. Not handled, as the model
+    has never written them: nested blocks; a closing tag without its opening tag, which
+    is spoken (but "</tool_call>" is a markup tag); and "< tool_call>" or
+    "<tool_call:name>", whose tags only are dropped.
     """
 
     _OPEN = re.compile(r"<(data|rule|tool_call)[\s>]", re.IGNORECASE)
@@ -163,7 +165,7 @@ class DataBlockFilter:
         return self._markup.feed(self._outside(text))
 
     def _outside(self, text: str) -> str:
-        """The text outside data and rule blocks, a possible opening held back."""
+        """The text outside data, rule and call blocks, a possible opening held back."""
         rest, self._held, said = self._held + text, "", []
         while rest:
             if self._inside:
@@ -190,6 +192,8 @@ class DataBlockFilter:
                 break
             said.append(rest[: opening.start()])
             self._tag = opening.group(1).lower()
+            if self._tag == "tool_call":  # the trap measure still sees it
+                log.info("model markup not spoken: %s", self._tag)
             rest, self._inside = rest[opening.end() :], True
         return "".join(said)
 
@@ -590,7 +594,9 @@ class Turn:
             # noté" beside a timer, in the same sentence or after it.
             untrue = [key for key in _untrue(found, requests) if key not in told]
             told.update(untrue)
-            if not requests and not round_text and offered:
+            # Spaces alone (a dropped tag, without memory) are no answer either.
+            said_nothing = not "".join(round_text).strip()
+            if not requests and said_nothing and offered:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words.
                 specs = []
@@ -601,7 +607,7 @@ class Turn:
             if not requests:
                 if round_index == 0:
                     yield self._say(self._apart(t("memory.not_saved", lang)))
-                elif not round_text:
+                elif said_nothing:
                     # A copied call instead of the answer to the data: ask again, no tools.
                     specs = []
                     continue
