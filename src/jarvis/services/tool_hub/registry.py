@@ -988,7 +988,8 @@ class ToolRegistry:
         """Run `call` if `decision` allows that very call and `policy` still does. The
         grants it rests on (a yes, an approval: M3-06) are used up as it runs, once."""
         tool = self._tools.get(call.tool.replace(".", "_"))
-        if tool is None:
+        if tool is None:  # a call `submit` did not build: logged like any attempt
+            self._attempted(call.tool, call.profile_id, UNKNOWN_TOOL)
             return _failed(f"unknown tool {call.tool!r}")
         current = self._policy.decide(call, self._as_decided(tool.manifest))
         if (

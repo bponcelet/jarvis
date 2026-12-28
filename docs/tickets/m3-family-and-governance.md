@@ -279,7 +279,7 @@ Decisions taken after the tickets' review (2026-12-11):
 **Acceptance criteria**
 - [ ] The latency suite runs with identification on, with alternating speakers of different roles. Its numbers are in the PR, with the wait for the speaker on its own line. Targets: first audio within the M2 medians plus 20 ms, and the wait under 10 ms (median).
 - [ ] History length: latency measured with 4, 8 and 12 kept turns, including first audio on a speaker change outside the follow-up window (the history then no longer matches the cached prompt), and tool-calling cases with a loaded history (old tool results in it), so that a stale result is not repeated instead of calling the tool. The chosen default and its numbers are in the ticket.
-- [ ] Tests with fake voices cover:
+- [x] Tests with fake voices cover:
   - a member recognised;
   - a stranger as guest;
   - two close members, where the less privileged role is taken;
@@ -287,7 +287,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - "qui me parle ?" answered by the right voice, by another voice giving the right name, by another member giving their own name, by a close sibling, by a too-short answer, and by silence;
   - history inside and outside the follow-up window, with two speakers.
 - [x] Memory isolation has a test: one member's fact never reaches another member's or a guest's context; household facts reach everyone. (PR 4: `tests/plugins/test_memory.py` and `tests/services/orchestrator/test_turn.py`.)
-- [ ] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
+- [x] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
+  _Checked 2026-12-28: `TurnRecord` has no name field, and `test_a_name_said_stays_in_the_turn_s_text_and_goes_with_its_erasure` (`tests/satellite/test_talk.py`) shows the name said only in the "who" turn's text, that turn under the speaker's id, and gone with their erasure._
 
 ## M3-05 — Permissions per role, and the action log
 
@@ -322,12 +323,13 @@ Decisions taken after the tickets' review (2026-12-11):
 - **The log costs no latency.** On the fast path, the line is written in WAL mode (M3-01), and its cost is measured.
 
 **Acceptance criteria**
-- [ ] `policy` tests cover each role on each category, overrides, and a tool unknown to the table (denied).
-- [ ] Every decision and every execution writes one log line, whatever the path: the model, the fast path, a confirmed or approved call, a command. This includes denied calls, failed calls and "stop".
-- [ ] A guest sees the same tool list as a parent, and every call a guest is denied is refused at decision and again at execution. This has a test.
-- [ ] A remembered then forgotten fact leaves no text in the log. This has a test.
-- [ ] The restart test leaves an action `interrupted` and does not replay it.
-- [ ] A permission changed with `jarvis permission set` applies to the next decision of a running Jarvis, without a restart. This has a test.
+- [x] `policy` tests cover each role on each category, overrides, and a tool unknown to the table (denied).
+- [x] Every decision and every execution writes one log line, whatever the path: the model, the fast path, a confirmed or approved call, a command. This includes denied calls, failed calls and "stop".
+- [x] A guest sees the same tool list as a parent, and every call a guest is denied is refused at decision and again at execution. This has a test.
+  _Checked 2026-12-28: `test_a_guest_s_denied_call_is_refused_at_decision_and_again_at_execution`, for each category a guest is denied, with an allowed decision forged for the call. `execute` given a tool it does not have now writes its denied line too, so every path writes one._
+- [x] A remembered then forgotten fact leaves no text in the log. This has a test.
+- [x] The restart test leaves an action `interrupted` and does not replay it.
+- [x] A permission changed with `jarvis permission set` applies to the next decision of a running Jarvis, without a restart. This has a test.
 - [ ] With identification off, the latency suite's `fast` kind stays within 5 ms of M2's median. The log write is measured and its cost is in the PR.
 
 ## M3-06 — Confirmations from the interface
@@ -441,7 +443,7 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
 **Progress**: PR 1: ADR 0021 (Telegram in-process, the raw Bot API over `httpx`; `python-telegram-bot` leaves the `server` extra); the action log returns a decision's line id, and writes an approval `pending` beside it, then how it ended (`allowed`, `denied`, `expired`; the first answer decides); at start, the approvals still pending expire, and the console says so. PR 2: the registry holds a call for a parent's approval (`approval_s`, 10 minutes), recorded `pending` and asked of an `Approver` (the phones; a fake until PR 5); an answer counts only from a current parent, the first decides once recorded (`answered` is the referee); "Allow" becomes `policy`'s grant, decided again and run once (a yes already given lasts as long as the wait, `Policy.renew`); "Deny", the time and "stop everything" refuse it; the result goes to `on_approval_result` (Talk, PR 3); a read in an approval cell is denied (`approval.no_reads`); with no parent to reach, nothing waits. The approved call runs in a task of the registry's own; the phones are told how it ended (`allowed` with the call's status, or `failed` when nothing could run); a turn runs nothing after a call asked of the parents, and the model is not asked again (`approval.rest_later`). PR 3: Talk says the result to the requester (`approval.allowed` then the call's own sentence or its status; `approval.denied`, `approval.expired`): at once if they spoke in the last 2 minutes (`RESULT_AT_ONCE_S`), once Jarvis is quiet (`RESULT_WAIT_S`), else after their next answered turn, never another member's. It waits while a yes or a name is awaited, or a late yes would still get "je n'ai rien fait"; a press or the name alone cuts it, and it is kept; one kept 12 hours is dropped. PR 4a: migration 0005 (`link_code`); `jarvis telegram link <name>` shows a 6-digit code for 5 minutes (logged without the code), and `/link <code>` links the account in `channel_link` (an account linked before moves, logged as the person); 10 wrong codes in all void the codes waiting, across a restart; `jarvis telegram unlink <name>` removes a profile's accounts and its code, and `profile list` counts them. PR 4b: `JARVIS__TELEGRAM__TOKEN` (`TelegramSettings`); the channel, a task beside the voice, long-polls the bot over `httpx` (`BotApi`: `getUpdates`, `sendMessage` with buttons, `answerCallbackQuery`, `editMessageText`); `/link` in a private chat only; 5 wrong codes from one account ignore it for an hour (in memory); an unlinked account gets `telegram.private` (once an hour), a linked one `telegram.not_yet`; the backlog at the start is read without waiting, and its messages from before the start are skipped; errors are logged by type only and the token never reaches a log or an exception; a failed poll is retried with a growing delay. PR 5a: the channel is the registry's `Approver` (`TelegramApprover`): each parent's linked account (`Household.parent_accounts`, read again every 30 s, after a link and at each request) gets the call restated in their language (`telegram.approval_ask`, with the tool's manifest `ask` sentence, `ToolRegistry.approval_action`; a general one naming the tool for a tool with `resolve`, until PR 5b) and "Autoriser"/"Refuser" buttons whose data is `a:`/`d:` and the approval's id; a press goes to `answer_approval`, even from an account ignored for wrong codes, and the phone is told what came of it (`telegram.pressed_*`); when it ends, every parent's message says how and who answered (`telegram.ended_*`, from the call's envelope), also when it ended while its messages were sent; a phone that fails never stops the others. PR 5b: a tool with `resolve` reads its target for each parent's message (`ToolRegistry.approval_text`) as that parent's read (rule 3: their profile, their cells, logged as theirs), shown to them only, the general sentence when the read is denied them, fails, or the approval no longer waits; what each parent saw is kept, read again as theirs at their "Allow", and if it changed nothing runs: the approval ends `changed` (`telegram.ended_changed`) and the requester hears `confirm.changed`; a parent who saw the general sentence allowed the tool as named, with no target to compare; a read again that fails, is no longer allowed or is cut by Jarvis stopping ends `failed` (`telegram.ended_not_run`, the requester hears `tool.failed`), the action log saying why; the approval row stays `allowed` on those paths and on `changed`, the action log's denied line telling that nothing ran. Each parent is read once, the parents side by side (`asyncio.gather`): a parent's phones all show their one target; a registry error on a message gives the general sentence, logged by type.
 
 **Acceptance criteria**
-- [ ] Tests with a fake Bot API (`httpx.MockTransport`) cover:
+- [x] Tests with a fake Bot API (`httpx.MockTransport`) cover:
   - link, and wrong codes;
   - approve, deny, and timeout;
   - two parents;
@@ -449,9 +451,11 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - a linked teen pressing "Allow";
   - an answer after "stop everything";
   - an answer after the requester's role changed.
-- [ ] A voice "oui" never approves an action that needs approval. This has a test.
-- [ ] A target that changed between the parent's message and "Allow" runs nothing. This has a test (PR 5).
-- [ ] The token never appears in captured logs, including on a network error. This has a test.
+
+  _Checked 2026-12-28: `BotApi` itself is tested over `httpx.MockTransport` (errors, the token), and so are a link and an approval allowed or denied end to end (`test_an_approval_goes_through_the_real_client`); the other cases use an in-memory Bot API, the same calls without HTTP. The requester's own role changing (to a guest: nothing runs; to a teen: what `policy` now allows runs) has its tests beside the cell's._
+- [x] A voice "oui" never approves an action that needs approval. This has a test.
+- [x] A target that changed between the parent's message and "Allow" runs nothing. This has a test (PR 5).
+- [x] The token never appears in captured logs, including on a network error. This has a test.
 - [ ] A trial with Ben's real bot: one approved action and one denied, recorded in the ticket without Telegram ids or usernames.
 
 ## M3-09 — Content for children

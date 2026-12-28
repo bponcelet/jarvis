@@ -765,3 +765,17 @@ async def test_a_parent_who_saw_no_target_is_held_to_none() -> None:
     await desk.answer(DAD)
     assert desk.ran == [{"list": "la liste"}]  # what DAD allowed named the tool only
     assert desk.read_by == [MUM]
+
+
+@pytest.mark.parametrize(("role", "runs"), [("guest", False), ("teen", True)])
+async def test_an_allow_after_the_requester_s_own_role_changed_runs_what_policy_now_allows(
+    role: Role, runs: bool
+) -> None:
+    desk = Desk(phones=Phones())
+    await desk.ask()
+    desk.roles[KID] = role  # the requester's profile changed meanwhile, not the cell
+    answered = await desk.answer(MUM)
+    assert answered.accepted
+    assert desk.ran == ([{"item": "bonbons"}] if runs else [])
+    (result,) = desk.results
+    assert result.outcome.status is (ToolStatus.DONE if runs else ToolStatus.FAILED)

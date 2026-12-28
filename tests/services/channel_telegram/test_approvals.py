@@ -6,6 +6,7 @@ answered. A real registry and household, a fake Bot API."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sqlite3
 import threading
@@ -14,13 +15,14 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy.exc import OperationalError
 
 from jarvis.services.channel_telegram import approvals as approvals_module
 from jarvis.services.channel_telegram import channel as channel_module
 from jarvis.services.channel_telegram.approvals import ALLOW, DENY, TelegramApprover
-from jarvis.services.channel_telegram.bot import BotError, Button
+from jarvis.services.channel_telegram.bot import BotApi, BotError, Button
 from jarvis.services.channel_telegram.channel import TelegramChannel, telegram_channel
 from jarvis.services.household.store import Household, Profile
 from jarvis.services.policy.policy import Overrides, Policy
@@ -102,7 +104,7 @@ class House:
     """A household (a child, two parents in two languages, a teen), each grown-up's
     account linked; the shop's `lists` asks a parent's approval for the child."""
 
-    def __init__(self, *, approval_s: float = 600.0) -> None:
+    def __init__(self, *, approval_s: float = 600.0, api: Any = None) -> None:
         self.home, _ = Household.open(f"sqlite:///{_FOLDER[0] / 'household.db'}")
         self.kid = self.home.add("Iota", "child", "fr")
         self.alpha = self.home.add("Alpha", "parent", "fr")
@@ -151,11 +153,12 @@ class House:
             approval_s=approval_s,
         )
         self.bot = Bot()
-        self.approver = TelegramApprover(self.bot, self.home, lang="fr")
+        sender = self.bot if api is None else api  # `BotApi` over a fake transport
+        self.approver = TelegramApprover(sender, self.home, lang="fr")
         self.tools.approver = self.approver
         self.approver.registry = self.tools
         self.tools.on_approval_result = told
-        self.channel = TelegramChannel(self.bot, self.home, lang="fr", approver=self.approver)
+        self.channel = TelegramChannel(sender, self.home, lang="fr", approver=self.approver)
 
     def link(self, profile: Profile, account: str) -> None:
         code = self.home.link_code(profile.id).code
@@ -706,3 +709,52 @@ async def test_an_older_read_that_ends_later_never_undoes_a_newer_one(
     await house.approver.refresh()  # a link was just written
     await older
     assert house.approver.reachable()
+
+
+async def test_an_allow_after_the_requester_became_a_guest_runs_nothing_and_says_so() -> None:
+    house = House()
+    await house.ask()
+    await until(lambda: len(house.bot.sent) == 2)
+    house.home.set_role(house.kid.id, "guest")  # `jarvis profile`, from the keyboard
+    await house.press(ALPHA, ALLOW + house.approval_id())
+    await until(lambda: len(house.bot.edits) == 2)
+    assert house.ran == []
+    edits = {chat: text for chat, _, text in house.bot.edits}
+    assert edits[int(ALPHA)].endswith(ending("failed", "fr", by="Alpha"))
+    assert house.results[0].outcome.status is ToolStatus.FAILED
+
+
+@pytest.mark.parametrize(("button", "runs"), [(ALLOW, True), (DENY, False)])
+async def test_an_approval_goes_through_the_real_client(
+    button: str, runs: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The flow above over `BotApi` itself, Telegram's HTTP answered by `httpx.MockTransport`.
+    caplog.set_level(logging.DEBUG)
+    token = "42:SECRET"
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[1]
+        body = json.loads(request.content) if request.content else {}
+        calls.append((method, body))
+        if method == "sendMessage":
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": len(calls)}})
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    api = BotApi(token, transport=httpx.MockTransport(handler), poll_timeout_s=1)
+    house = House(api=api)
+    try:
+        await house.ask()
+        await until(lambda: sum(method == "sendMessage" for method, _ in calls) == 2)
+        asked = {body["chat_id"] for method, body in calls if method == "sendMessage"}
+        assert asked == {int(ALPHA), int(BETA)}  # the teen is not asked
+        await house.channel._handle(press(ALPHA, button + house.approval_id()))
+        await until(lambda: sum(method == "editMessageText" for method, _ in calls) == 2)
+    finally:
+        await api.aclose()
+    assert house.ran == ([{"list": "courses", "item": "bonbons"}] if runs else [])
+    assert [
+        body["callback_query_id"] for method, body in calls if method == "answerCallbackQuery"
+    ] == ["cq1"]
+    assert house.statuses() == ["allowed" if runs else "denied"]
+    assert token not in caplog.text

@@ -1979,3 +1979,19 @@ async def test_the_answer_is_compared_with_the_request_at_the_enrolment_threshol
     answer = Identity(Outcome.RECOGNISED, "prf_a", "adult", 0.8, vector=vector, speech_s=2.0)
     _harness, memory = await asked_then_answered(REQUESTER, answer)
     assert bool(memory.all()) is runs
+
+
+async def test_a_name_said_stays_in_the_turn_s_text_and_goes_with_its_erasure(
+    tmp_path: Path,
+) -> None:
+    turns = TurnLog(tmp_path / "turns.jsonl")
+    await asked_then_answered(REQUESTER, SAME, turn_log=turns)
+    asked, who, ran = logged(turns.path)
+    assert (asked["profile_id"], who["profile_id"], ran["profile_id"]) == (None, "prf_a", "prf_a")
+    assert (who["kind"], who["question"], who["speaker_confidence"]) == ("who", ANSWER, 0.8)
+    for line in (asked, who, ran):  # a name only in what was heard or said
+        fields = {k: v for k, v in line.items() if k not in ("question", "answer")}
+        assert "Camille" not in json.dumps(fields)
+    assert turns.erase_person("prf_a") == 2
+    assert ANSWER not in turns.path.read_text(encoding="utf-8")
+    assert [turn.profile_id for turn in turns.of_person("prf_a")] == []
