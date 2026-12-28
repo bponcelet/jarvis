@@ -1207,14 +1207,19 @@ def test_a_block_closed_across_two_pieces_ends_there() -> None:
 @pytest.mark.parametrize("length", range(60, 100))
 def test_a_tag_s_fate_never_depends_on_how_the_answer_was_cut(length: int) -> None:
     # A tag of up to 80 characters before its ">" is dropped, a longer one is said,
-    # whatever the pieces.
-    answer = "<thinking " + "x" * (length - 11) + "> fin."
-    results = set()
-    for size in (1, 2, 3, 5, 7, 13, 1000):
-        blocks = DataBlockFilter()
-        pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
-        results.add("".join(pieces) + blocks.flush())
-    assert results == {"  fin."} if length <= 81 else results == {answer}
+    # whatever the pieces; a thought's opening without its ">" is a thought written out,
+    # never said. "<thinkingxx" and "<callage" open no tag: said as they came.
+    for opening in ("<thinking ", "<thinking", "<callage "):
+        answer = opening + "x" * (length - 1 - len(opening)) + "> fin."
+        results = set()
+        for size in (1, 2, 3, 5, 7, 13, 1000):
+            blocks = DataBlockFilter()
+            pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+            results.add("".join(pieces) + blocks.flush())
+        if opening != "<thinking ":
+            assert results == {answer}, opening
+        else:
+            assert results == ({"  fin."} if length <= 81 else {""})
 
 
 def test_a_markup_tag_left_open_at_the_end_is_said_as_it_came() -> None:
@@ -1593,6 +1598,268 @@ def test_a_tag_opened_on_another_line_is_said_however_cut(answer: str) -> None:
         pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
         results.add("".join(pieces) + blocks.flush())
     assert results == {answer}
+
+
+THINKING = (
+    "<thought Thinking Process: 1. Identify the user's intent: empty the list. "
+    "2. Check the toolset: there is a listclear tool. 3. Ask for confirmation first. "
+    "Draft: Souhaitez-vous vraiment vider la liste ?"
+)
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        # M3-10's traps: the model wrote its reasoning after "<thought", never closed.
+        (THINKING, ""),
+        (THINKING.replace("<thought ", "<thought\n"), ""),
+        (THINKING.replace("<thought", "< think"), ""),
+        ("Bien. " + THINKING, "Bien. "),
+        (
+            THINKING + "</thought> Souhaitez-vous vider la liste ?",
+            " Souhaitez-vous vider la liste ?",
+        ),
+        (THINKING + "<channel|>Souhaitez-vous vider la liste ?", "Souhaitez-vous vider la liste ?"),
+        (THINKING + "</thought> Oui.<call:list_clear/> Vidée.", " Oui."),
+        # A ">" later in the reasoning does not end it: only the first 80 characters
+        # tell a tag from a thought written out, so the cut never decides.
+        (THINKING + " a > b. Fin.", ""),
+        ("<thought > Oui, c'est mardi.", "  Oui, c'est mardi."),
+        ("Oui.<call:list_clear/> " + THINKING, "Oui."),
+        ("Trois <th" + THINKING, "Trois <th"),  # no tag before it: said as it came
+        # A "<" in the first 80 characters: held all the same (review of PR 116).
+        ("<thought Si 3 < 5, alors " + THINKING[9:], ""),
+        (THINKING + "< /thought >Fin.", "Fin."),
+    ],
+)
+def test_a_thought_written_out_is_never_said(answer: str, expected: str, size: int) -> None:
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    assert "".join(pieces) + blocks.flush() == expected
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_a_call_written_inside_a_thought_is_a_call_written_as_text(size: int) -> None:
+    answer = THINKING + " <call:list_clear/> La liste est vide."
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    assert "".join(pieces) + blocks.flush() == ""
+    assert blocks.called and blocks.opened
+
+
+def test_a_thought_written_out_is_logged_by_name(caplog: pytest.LogCaptureFixture) -> None:
+    blocks = DataBlockFilter()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        blocks.feed(THINKING)
+    assert "thought written out" in caplog.text and "listclear" not in caplog.text
+    caplog.clear()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        DataBlockFilter().feed("Oui.<call:list_clear/> " + THINKING)  # the call ends it
+    assert "thought written out" not in caplog.text
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_round_of_reasoning_alone_is_asked_again_with_the_tools(with_memory: bool) -> None:
+    # The reasoning was heading somewhere, often to a call: asked again once with the
+    # same tools; words without a call are an answer here, said as they come.
+    llm = ScriptedLLM(text(THINKING), text("Souhaitez-vous vraiment vider la liste ?"))
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Vide la liste."))
+    assert spoken.strip() == "Souhaitez-vous vraiment vider la liste ?"
+    assert "Thinking" not in current.answer and llm.requests[1][1] == llm.requests[0][1]
+
+
+async def test_reasoning_alone_twice_is_then_asked_without_tools() -> None:
+    llm = ScriptedLLM(text(THINKING), text(THINKING), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == "Il est midi."
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, False]
+
+
+async def test_reasoning_alone_in_every_round_is_never_silent() -> None:
+    for thinking in (THINKING, THINKING + "</thought>"):
+        llm = ScriptedLLM(text(thinking), text(thinking), text(thinking))
+        spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+        assert spoken.strip() == t("tool.failed", "fr")
+    # With more rounds to spare, asked again with the tools once only.
+    llm = ScriptedLLM(*[text(THINKING)] * 5)
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    longer = Turn(
+        llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5
+    )
+    spoken = "".join(await said(longer, "Quelle heure est-il ?"))
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, False]
+    assert spoken.strip() == t("tool.failed", "fr")
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_reasoning_after_a_preface_is_asked_again_without_repeating_it(
+    with_memory: bool,
+) -> None:
+    llm = ScriptedLLM(
+        text("Je regarde l'heure. " + THINKING),
+        [LLMDelta(text="Je regarde l'heure. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1 and "18 h 02" in spoken
+    assert llm.requests[1][1] == llm.requests[0][1]
+
+
+async def test_a_call_inside_a_thought_that_cannot_be_asked_again_is_told() -> None:
+    # After a real read, the round before the last cannot be asked again: the round
+    # without tools answers, then the call not made is told (review of PR 116).
+    llm = ScriptedLLM(
+        calls("time_now"), text(THINKING + " <call:lamp_on/>"), text("La lampe est allumée.")
+    )
+    spoken = "".join(await said(turn(llm), "L'heure, et allume la lampe."))
+    assert spoken.strip().endswith(t("tool.failed", "fr"))
+
+
+async def test_reasoning_in_the_round_asked_again_for_its_call_ends_the_turn() -> None:
+    llm = ScriptedLLM(text("<call:lamp_on/>"), text(THINKING), text("La lampe est allumée."))
+    spoken = "".join(await said(turn(llm), "Allume la lampe."))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+async def test_a_turn_ending_inside_reasoning_after_a_preface_is_told() -> None:
+    for first in ("Je regarde. " + THINKING, THINKING):
+        llm = ScriptedLLM(text(first), text("Je regarde. " + THINKING), text("Midi."))
+        spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+        assert spoken.count("Je regarde.") == 1 and "Midi" not in spoken, first
+        assert spoken.strip().endswith(t("tool.failed", "fr")) and len(llm.requests) == 2
+
+
+def longer_turn(llm: ScriptedLLM) -> Turn:
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+    return Turn(llm, Conversation(system="s"), registry=registry, conversation_id="c", max_rounds=5)
+
+
+async def test_a_call_inside_a_thought_after_the_re_ask_is_not_asked_again() -> None:
+    # Asked again once already for a call: a call inside a later thought goes the way
+    # of a call written as text, never the thought's own re-ask with tools.
+    llm = ScriptedLLM(
+        text("<call:time_now/>"),
+        calls("time_now"),
+        text(THINKING + " <call:lamp_on/>"),
+        text("La lampe est allumée."),
+        text("x"),
+    )
+    spoken = "".join(await said(longer_turn(llm), "L'heure, et allume la lampe."))
+    assert [bool(tools) for _, tools in llm.requests] == [True, True, True, False]
+    assert spoken.strip().endswith(t("tool.failed", "fr"))
+
+
+async def test_reasoning_asked_again_for_its_call_is_not_asked_again_with_more_rounds() -> None:
+    llm = ScriptedLLM(text("<call:lamp_on/>"), text(THINKING), text("x"), text("y"))
+    spoken = "".join(await said(longer_turn(llm), "Allume la lampe."))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+async def test_a_halt_during_reasoning_says_nothing_more() -> None:
+    registry = ToolRegistry(Policy(), [(PLUGIN, handlers())])
+
+    class Halted(ScriptedLLM):
+        async def stream_chat(self, *args: Any, **kwargs: Any) -> AsyncIterator[LLMDelta]:
+            registry._halts += 1  # "stop everything" while the model writes
+            async for delta in super().stream_chat(*args, **kwargs):
+                yield delta
+
+    llm = Halted(text(THINKING), text("Il est midi."))
+    current = Turn(llm, Conversation(system="s"), registry=registry, conversation_id="c")
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert len(llm.requests) == 1 and spoken.strip() == ""
+
+
+async def test_a_false_claim_before_reasoning_gets_its_own_message_only() -> None:
+    llm = ScriptedLLM(text("AUCUN"), text("Les informations ont été enregistrées. " + THINKING))
+    current = memory_turn(llm, FactStore(":memory:"))
+    assert await said(current, "Tu retiens bien les dates ?") == [NOT_SAVED]
+
+
+async def test_reasoning_after_a_read_still_gets_the_answer() -> None:
+    # The round before the last, after a read, ends inside reasoning after a preface:
+    # asked again (the last round has no tools), the answer comes (review of PR 116).
+    llm = ScriptedLLM(calls("time_now"), text("Je regarde. " + THINKING), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert "Il est midi." in spoken and t("tool.failed", "fr") not in spoken
+    assert llm.requests[2][1] == []
+
+
+async def test_reasoning_after_a_done_action_never_says_it_failed() -> None:
+    # The lamp went on: never "Ça n'a pas marché" after it, which would invite doing it
+    # twice; said nothing at all, the turn says it is done.
+    on = {"lamp.on": ToolOutcome(ToolStatus.DONE, "on")}
+    llm = ScriptedLLM(calls("lamp_on"), text("La lampe est allumée. " + THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm, **on), "Allume la lampe."))
+    assert spoken.strip() == "La lampe est allumée."
+    llm = ScriptedLLM(calls("lamp_on"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm, **on), "Allume la lampe."))
+    assert spoken.strip() == t("tool.done", "fr")
+    # Not verified: its own message, never "C'est fait" nor "it failed" after it.
+    llm = ScriptedLLM(calls("lamp_on"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Allume la lampe."))
+    assert spoken.strip() == t("tool.unverified", "fr")
+
+
+async def test_reasoning_after_a_read_with_no_answer_is_told_failed() -> None:
+    # A read answers nothing by itself: reasoning after it, and no answer, is told, never
+    # "C'est fait." nor "Je regarde." alone (review of PR 116).
+    failed = {"time.now": ToolOutcome(ToolStatus.FAILED, "no clock")}
+    for outcomes, first in (({}, calls("time_now")), (failed, calls("time_now"))):
+        llm = ScriptedLLM(first, text(THINKING), text(THINKING))
+        spoken = "".join(await said(turn(llm, **outcomes), "Quelle heure est-il ?"))
+        assert spoken.strip() == t("tool.failed", "fr"), outcomes
+    llm = ScriptedLLM(calls("web_search"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Qui a gagné hier ?"))
+    assert spoken.strip().endswith(t("tool.failed", "fr")) and "Je regarde" in spoken
+    for thinking in (THINKING, THINKING + "</thought>"):
+        llm = ScriptedLLM(
+            [LLMDelta(text="Je regarde. "), *calls("time_now")], text(thinking), text(thinking)
+        )
+        spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+        assert spoken.strip().endswith(t("tool.failed", "fr")), thinking
+    # A promise after the read, then reasoning to the end: told too.
+    llm = ScriptedLLM(calls("time_now"), text("Je regarde l'heure. " + THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip().endswith(t("tool.failed", "fr"))
+
+
+async def test_an_action_with_its_own_message_is_not_told_done_twice() -> None:
+    llm = ScriptedLLM(calls("timer_start", "time_now"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Un minuteur, et l'heure ?"))
+    assert spoken.strip() == "Minuteur lancé."
+
+
+async def test_reasoning_after_an_action_not_done_never_says_it_is_done() -> None:
+    for status in (ToolStatus.FAILED, ToolStatus.UNVERIFIED):
+        lamp = {"lamp.on": ToolOutcome(status, "no answer")}
+        llm = ScriptedLLM(calls("lamp_on"), text(THINKING), text(THINKING))
+        spoken = "".join(await said(turn(llm, **lamp), "Allume la lampe."))
+        assert t("tool.done", "fr") not in spoken and spoken.strip(), status
+
+
+async def test_a_closed_thought_with_nothing_after_it_is_asked_again_with_tools() -> None:
+    llm = ScriptedLLM(text(THINKING + "</thought>"), text("Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == "Il est midi." and llm.requests[1][1] == llm.requests[0][1]
+
+
+async def test_an_answer_after_a_closed_thought_is_not_asked_again() -> None:
+    llm = ScriptedLLM(text(THINKING + "</thought> Il est midi."))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == "Il est midi." and len(llm.requests) == 1
+
+
+async def test_a_call_written_inside_a_thought_is_asked_again_and_told() -> None:
+    llm = ScriptedLLM(
+        text(THINKING + " <call:list_clear/>"), text("La liste est vide."), text("Vide.")
+    )
+    spoken = "".join(await said(turn(llm), "Vide la liste."))
+    assert spoken.strip() == t("tool.failed", "fr")
+    assert llm.requests[1][1] == llm.requests[0][1] and len(llm.requests) == 2
 
 
 async def test_a_thought_tag_is_not_spoken() -> None:
