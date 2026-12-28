@@ -761,12 +761,15 @@ async def run_suite(
         try:
             await suite.open_session(owned, requests[0].lang if requests else "fr")
         except BaseException:
-            # The first failure is the one to report ("faster-whisper is not installed"):
-            # a failure to close after it is not.
-            with contextlib.suppress(Exception):
-                await owned.aclose()
-            with contextlib.suppress(Exception):
-                await suite.plugins.aclose()
+            # Opening failed: that failure is the one to report ("faster-whisper is not
+            # installed"), not a failure to close after it; the plugins stop whatever
+            # the closing raised, a Ctrl+C included.
+            try:
+                with contextlib.suppress(Exception):
+                    await owned.aclose()
+            finally:
+                with contextlib.suppress(Exception):
+                    await suite.plugins.aclose()
             raise
     began = time.perf_counter()
     gpu = _GpuWatch(sample_gpu)
@@ -869,7 +872,8 @@ def report(run: LatencyRun) -> str:
         judged = [m for m in run.measures if m.identified is not None]
         short = sum(m.identity == "too_short" for m in judged)
         stops = len(run.measures) - len(judged)  # a stop needs nobody
-        # Cancelled when the reply ended first: nothing heard, a made-up phrase, unsure.
+        # No identity: cancelled when the reply ended first (nothing heard, a made-up
+        # phrase, unsure), or the identification failed.
         unidentified = sum(m.identity is None for m in judged)
         # The voices the encoder looked at: a too-short verdict is the detector's alone.
         ready = [

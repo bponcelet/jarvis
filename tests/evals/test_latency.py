@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 from collections.abc import AsyncIterator, Sequence
@@ -755,12 +756,41 @@ async def test_a_denied_halt_is_counted_as_denied() -> None:
     async def run(request: ToolCallRequest, **context: Any) -> tuple[Any, ToolOutcome]:
         return None, outcome(True)
 
-    async def stop_everything(**context: Any) -> ToolOutcome:
-        return outcome(True)
+    halts = [outcome(True), outcome(False), None]  # denied, allowed, not built in
+
+    async def stop_everything(**context: Any) -> ToolOutcome | None:
+        return halts.pop(0)
 
     registry = SimpleNamespace(run=run, stop_everything=stop_everything)
     denied: list[str] = []
     calls = latency._time_calls(registry, denied)  # type: ignore[arg-type]
-    await registry.stop_everything()
+    for _ in range(3):
+        await registry.stop_everything()
     await registry.run(ToolCallRequest(id="c1", name="list_add", arguments={}))
-    assert denied == ["control_halt", "list_add"] and len(calls) == 2
+    assert denied == ["control_halt", "list_add"] and len(calls) == 4
+
+
+async def test_a_cancelled_close_after_a_failed_opening_still_stops_the_plugins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tested = with_speakers([r.input for r in QUESTIONS])
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("open failed")
+
+    async def cancelled(self: Any) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(tested.plugins, "open", broken)
+    monkeypatch.setattr(latency.Talk, "close", cancelled)
+    closed: list[bool] = []
+    real = tested.plugins.aclose
+
+    async def aclose() -> None:
+        closed.append(True)
+        await real()
+
+    monkeypatch.setattr(tested.plugins, "aclose", aclose)
+    with pytest.raises(asyncio.CancelledError):
+        await latency.run_suite(tested, QUESTIONS, requests_text="x")
+    assert closed == [True]
