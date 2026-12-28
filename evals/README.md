@@ -77,6 +77,12 @@ Cases come from real sessions, with personal details replaced: the cat is Mousta
 
 Every request starts afresh (conversation, timers, memory). The weather answers from the tool suite's fixed world, so the internet's time is not measured. The warm-up requests come first and are not counted; a one-second pause separates requests, as in real use.
 
+`--speakers N` (1 to 4, M3-10) turns identification on, with speakers taking turns:
+
+- **Who speaks.** Kokoro's French voice and blends of it with three others (`latency.SPEAKER_VOICES`: heard as well as the French voice alone, kept apart by the speaker encoder; voices of other languages are misheard and skew the timings) are enrolled as members (parent, adult, teen, child) before the timing, as `jarvis enrol` does: the locale's sentences said in memory, measured and embedded, then dropped. Request *i* is said by voice *i* mod N.
+- **One session.** Every request goes through one voice loop (`Talk`), so each turn is identified from its audio as in `jarvis talk`, each member keeps their own conversation thread, and the switches between threads are measured. The household's roles and cells decide, and every call goes to its action log, as in `jarvis talk`. The world (lists, timers, memory) is still set afresh for each request, and "stop everything" pauses only its own request.
+- **What it adds.** The report gives how many turns were identified as the right member; the summary line's last cell says how many speakers.
+
 One JSON object per line:
 
 ```json

@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
-from jarvis.backends.fake import FakeLLM
+from jarvis.backends.fake import FakeLLM, FakeSpeakerEncoder, FakeVoiceActivityDetector
 from jarvis.backends.power import GpuState
 from jarvis.evals import latency, world
 from jarvis.evals.latency import LatencyRun, Measure, Request, Suite
@@ -429,3 +430,159 @@ async def test_a_request_that_fails_leaves_no_household_behind(
     with pytest.raises(RuntimeError, match="would not load"):
         await tested.replay(request, await tested.speak(request))
     assert list(tmp_path.iterdir()) == []
+
+
+# --- M3-10: identification on, speakers taking turns, one session ------------------------
+
+PITCHES = {"v1": 200, "v2": 325, "v3": 475}
+
+
+def tone(voice: str, text: str) -> npt.NDArray[np.float32]:
+    """A speaker's "voice": 2 s of a tone at its pitch, which the fake encoder hears."""
+    time = np.arange(2 * CAPTURE_SAMPLE_RATE) / CAPTURE_SAMPLE_RATE
+    return (0.3 * np.sin(2 * np.pi * PITCHES[voice] * time)).astype(np.float32)
+
+
+def with_speakers(
+    texts: Sequence[str],
+    voices: Sequence[str] = ("v1", "v2"),
+    render: latency.Render = tone,
+) -> Suite:
+    tested = suite(texts, Sleeps())
+    tested.speakers = latency.Speakers(
+        voices, render, FakeSpeakerEncoder(), FakeVoiceActivityDetector()
+    )
+    return tested
+
+
+QUESTIONS = [
+    Request(kind="warm_up", input="Bonjour Jarvis."),
+    Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
+    Request(kind="question", input="Quelle est la capitale de la France ?"),
+    Request(kind="question", input="Quelle est la capitale de l'Italie ?"),
+]
+
+
+async def test_with_speakers_the_requests_take_turns_in_one_session_each_identified(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    talks: list[Any] = []
+    real = latency.Talk
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        talks.append(kwargs.get("identify"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(latency, "Talk", counted)
+    tested = with_speakers([r.input for r in QUESTIONS])
+    run = await latency.run_suite(tested, QUESTIONS, requests_text="x")
+    assert len(talks) == 1 and talks[0] is not None  # one session, identification on
+    # The warm-up is the first voice's; then they take turns.
+    assert [m.speaker for m in run.measures] == [1, 0, 1]
+    assert all(m.identified and m.identity == "recognised" for m in run.measures)
+    assert all(m.first_audio_ms is not None for m in run.measures)
+    # When identification was ready, from the end of speech: before the model's answer.
+    assert all(
+        m.identify_ms is not None
+        and m.first_token_ms is not None
+        and m.identify_ms <= m.first_token_ms
+        for m in run.measures
+    )
+    assert run.speakers == 2
+    report = latency.report(run)
+    assert (
+        "2 enrolled voices taking turns in one session; identified: 3 of 3 "
+        "(0 too short, 0 without identification)" in report
+    )
+    assert "identity ready: median" in report
+
+
+async def test_a_turn_heard_as_another_member_is_counted_wrong() -> None:
+    def borrowed(voice: str, text: str) -> npt.NDArray[np.float32]:
+        # The second voice enrols as itself, but says the requests in the first one's.
+        return tone("v1" if voice == "v2" and "capitale" in text else voice, text)
+
+    tested = with_speakers([r.input for r in QUESTIONS], render=borrowed)
+    run = await latency.run_suite(tested, QUESTIONS, requests_text="x")
+    assert [m.identified for m in run.measures] == [False, True, False]
+    assert "identified: 1 of 3" in latency.report(run)
+
+
+async def test_stop_everything_in_one_session_pauses_only_its_own_request() -> None:
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="fast", input="Arrête tout."),
+        Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
+    ]
+    tested = with_speakers([r.input for r in requests])
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    halt, question = run.measures
+    assert [name for name, _ in halt.tools] == ["control_halt"]
+    assert question.answer == "Bruxelles. C'est la capitale."  # not paused
+
+
+def test_a_run_with_speakers_says_so_in_its_summary_line(tmp_path: Path) -> None:
+    run = run_of([measure("question", 1500.0)])
+    run.speakers = 3
+    latency.save(run, tmp_path)
+    summary = (tmp_path / "latency.md").read_text(encoding="utf-8")
+    assert summary.splitlines()[-1].endswith(f"| {run.requests}, 3 speakers |")
+
+
+async def test_in_one_session_each_request_still_finds_its_own_world(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="fast", input="Arrête tout."),
+        Request(kind="fast", input="Ajoute du lait à la liste de courses."),
+        Request(kind="fast", input="Lis-moi la liste de courses.", lists={"courses": ["pain"]}),
+    ]
+    resumed: list[bool] = []
+    real = latency.Household.resume
+
+    def resume(self: Any, **kwargs: Any) -> Any:
+        resumed.append(kwargs["logged"])
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(latency.Household, "resume", resume)
+    tested = with_speakers([r.input for r in requests])
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    read = run.measures[-1]
+    assert "pain" in read.answer and "lait" not in read.answer  # the lists set afresh
+    assert resumed == [False]  # the pause lifted once, after "stop everything", unlogged
+
+
+async def test_in_one_session_a_turn_without_an_answer_has_none_not_another_s() -> None:
+    # A shared conversation's last answer is another thread's after a turn that says
+    # nothing ("Stop." with nothing ringing): the measure keeps the turn's own.
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
+        Request(kind="fast", input="Stop."),
+        Request(kind="question", input="Quelle est la capitale de la France ?"),
+    ]
+    tested = with_speakers([r.input for r in requests], voices=("v1", "v2", "v3"))
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    question, stop, _ = run.measures
+    assert question.answer == "Bruxelles. C'est la capitale." and stop.answer == ""
+
+
+async def test_a_turn_too_short_to_identify_is_reported_apart() -> None:
+    def short(voice: str, text: str) -> npt.NDArray[np.float32]:
+        sound = tone(voice, text)
+        return sound[: len(sound) // 4] if "Belgique" in text else sound  # 0.5 s
+
+    requests = [
+        Request(kind="warm_up", input="Bonjour Jarvis."),
+        Request(kind="question", input="Quelle est la capitale de la Belgique ?"),
+        Request(kind="fast", input="Stop."),  # needs nobody: no identification
+        Request(kind="question", input="Quelle est la capitale de la France ?"),
+    ]
+    tested = with_speakers([r.input for r in requests], render=short)
+    run = await latency.run_suite(tested, requests, requests_text="x")
+    brief, stop, question = run.measures
+    assert brief.identified is False and brief.identity == "too_short"
+    assert stop.identified is False and stop.identity is None and stop.identify_ms is None
+    assert question.identified is True
+    assert "identified: 1 of 3 (1 too short, 1 without identification)" in latency.report(run)

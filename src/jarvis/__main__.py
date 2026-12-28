@@ -108,6 +108,13 @@ def main(argv: list[str] | None = None) -> int:
         "eval wake: the wake-word session (no name)",
     )
     parser.add_argument(
+        "--speakers",
+        type=int,
+        default=None,
+        help="eval latency: N synthetic voices (1 to 4) enrolled as members say the requests "
+        "in turn, identified, through one session (M3-10)",
+    )
+    parser.add_argument(
         "--turns",
         type=int,
         default=None,
@@ -302,6 +309,7 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         make_transcriber,
     )
     from jarvis.evals import latency
+    from jarvis.services.household.enrolment import EnrolmentStopped
     from jarvis.services.memory.personality import load_core
     from jarvis.shared.engines import EngineUnavailableError
 
@@ -318,6 +326,9 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         return 2
     if args.only:
         requests = [r for r in requests if r.kind in ("warm_up", args.only)]
+    if args.speakers is not None and not 1 <= args.speakers <= latency.MAX_SPEAKERS:
+        print(f"jarvis: --speakers takes 1 to {latency.MAX_SPEAKERS} voices", file=sys.stderr)
+        return 2
     # Engine loads and warnings; the per-request lines of the voice loop are not printed.
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     scheme = power.power_scheme()
@@ -339,6 +350,7 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
             make_synthesizer(config),
             core,
             embedder=make_embedder(config),
+            speakers=_latency_speakers(config, args.speakers) if args.speakers else None,
         )
 
         def progress(measure: latency.Measure) -> None:
@@ -362,6 +374,9 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
     except EngineUnavailableError as exc:  # BackendMissingError too: a missing extra
         print(f"\njarvis: {exc}", file=sys.stderr)
         return 1
+    except EnrolmentStopped:  # two synthetic voices too alike to enrol apart
+        print("\njarvis: a voice could not be enrolled: try another --speakers", file=sys.stderr)
+        return 1
     print()
     print(latency.report(run))
     if latency.answer_warnings(run.measures):  # not a measure of Jarvis: not kept
@@ -369,6 +384,33 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         return 1
     print(f"Results: {latency.save(run)}")
     return 0
+
+
+def _latency_speakers(config: JarvisConfig, count: int) -> Any:
+    """The first `count` speakers of `latency.SPEAKER_VOICES` and the identification
+    engines (M3-10): each is enrolled as a member and says the requests in turn."""
+    from jarvis.backends.factory import make_speaker_encoder, make_voice_activity_detector
+    from jarvis.backends.kokoro import KokoroSynthesizer
+    from jarvis.evals import latency
+    from jarvis.wakeword import synthetic
+
+    synthesis = synthetic.Synthesis(KokoroSynthesizer.load(config.tts))
+    voices = list(latency.SPEAKER_VOICES[:count])
+
+    def speaker(name: str) -> synthetic.Speaker:  # "a+b@0.5": half of each voice
+        if "+" not in name:
+            return synthetic.Speaker(name, (name,))
+        pair, weight = name.split("@")
+        first, second = pair.split("+")
+        return synthetic.Speaker(name, (first, second), float(weight))
+
+    def render(voice: str, text: str) -> Any:
+        return synthesis.say(synthesis.text(text), synthesis.style(speaker(voice)), 1.0)
+
+    print(f"Speakers: {', '.join(voices)}, enrolled before the timing", flush=True)
+    return latency.Speakers(
+        voices, render, make_speaker_encoder(config), make_voice_activity_detector(config)
+    )
 
 
 async def _eval_tools(config: JarvisConfig, args: argparse.Namespace) -> int:
