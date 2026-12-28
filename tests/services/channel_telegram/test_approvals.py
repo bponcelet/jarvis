@@ -715,7 +715,7 @@ async def test_an_allow_after_the_requester_became_a_guest_runs_nothing_and_says
     house = House()
     await house.ask()
     await until(lambda: len(house.bot.sent) == 2)
-    house.home.set_role(house.kid.id, "guest")  # `jarvis profile`, from the keyboard
+    house.home.set_role(house.kid.id, "guest")  # read live by `policy`
     await house.press(ALPHA, ALLOW + house.approval_id())
     await until(lambda: len(house.bot.edits) == 2)
     assert house.ran == []
@@ -771,6 +771,7 @@ async def test_an_approval_goes_through_the_real_client(
         await api.aclose()
     assert house.ran == ([{"list": "courses", "item": "bonbons"}] if runs else [])
     # Both parents asked, the teen never; each parent's own message edited once.
+    assert len(of("editMessageText")) == 2
     assert sorted(body["chat_id"] for body in of("sendMessage")) == [int(ALPHA), int(BETA)]
     edits = {body["chat_id"]: body["text"] for body in of("editMessageText")}
     assert sorted(edits) == [int(ALPHA), int(BETA)]

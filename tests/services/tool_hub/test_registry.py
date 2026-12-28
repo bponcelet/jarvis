@@ -784,7 +784,7 @@ async def test_a_guest_s_denied_call_is_refused_at_decision_and_again_at_executi
     (tmp_path / "kitchen").mkdir()
     manifest = MANIFEST.replace("category: messages", f"category: {category}")
     (tmp_path / "kitchen" / "manifest.yaml").write_text(manifest, encoding="utf-8")
-    tools = registry(tmp_path, roles={"visitor": "guest", "prf_camille": "parent"})
+    tools = registry(tmp_path, roles={"visitor": "guest"})
     call, decision = tools.submit(
         request("kitchen_secret", to="x"),
         conversation_id="conv_1",

@@ -989,9 +989,7 @@ class ToolRegistry:
         grants it rests on (a yes, an approval: M3-06) are used up as it runs, once."""
         tool = self._tools.get(call.tool.replace(".", "_"))
         if tool is None:  # a call `submit` did not build: logged like any attempt
-            log.warning(
-                "unknown tool %s given to execute", call.tool[:64], extra={"tool": call.tool[:64]}
-            )
+            log.warning("execute was given an unknown tool", extra={"tool": call.tool[:64]})
             self._attempted(call.tool, call.profile_id, UNKNOWN_TOOL)
             return _failed(f"unknown tool {call.tool!r}")
         current = self._policy.decide(call, self._as_decided(tool.manifest))
