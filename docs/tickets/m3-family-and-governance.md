@@ -288,7 +288,7 @@ Decisions taken after the tickets' review (2026-12-11):
   - history inside and outside the follow-up window, with two speakers.
 - [x] Memory isolation has a test: one member's fact never reaches another member's or a guest's context; household facts reach everyone. (PR 4: `tests/plugins/test_memory.py` and `tests/services/orchestrator/test_turn.py`.)
 - [x] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
-  _Checked 2026-12-28: `TurnRecord` has no name field, and `test_a_name_said_stays_in_the_turn_s_text_and_goes_with_its_erasure` (`tests/satellite/test_talk.py`) shows the name said only in the "who" turn's text, that turn under the speaker's id, and gone with their erasure._
+  _Checked 2026-12-28: `TurnRecord` has no name field, and `test_a_name_said_stays_in_the_turn_s_text_and_goes_with_its_erasure` (`tests/satellite/test_talk.py`) shows the name said only in the "who" turn's text, that turn under the speaker's id, and gone with their erasure; the 30-day retention removes whole turns (`test_turn_log.py`, `test_turns_older_than_the_retention_are_removed`)._
 
 ## M3-05 — Permissions per role, and the action log
 
@@ -452,7 +452,7 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - an answer after "stop everything";
   - an answer after the requester's role changed.
 
-  _Checked 2026-12-28: `BotApi` itself is tested over `httpx.MockTransport` (errors, the token), and so are a link and an approval allowed or denied end to end (`test_an_approval_goes_through_the_real_client`); the other cases use an in-memory Bot API, the same calls without HTTP. The requester's own role changing (to a guest: nothing runs; to a teen: what `policy` now allows runs) has its tests beside the cell's._
+  _Checked 2026-12-28. Over `httpx.MockTransport`: `BotApi` itself (errors, the token); a link (`test_channel.py`, `test_the_channel_runs_beside_jarvis_over_the_real_client`); and an approval allowed or denied, the press served by `getUpdates` to the channel's own poll, both parents asked and their messages edited (`test_an_approval_goes_through_the_real_client`). Wrong codes, timeout, the unlinked account, the teen, after "stop everything" and the role change use an in-memory Bot API: the same calls without HTTP. The requester's own role changing (to a guest: nothing runs; to a teen: what `policy` now allows runs) has its tests beside the cell's._
 - [x] A voice "oui" never approves an action that needs approval. This has a test.
 - [x] A target that changed between the parent's message and "Allow" runs nothing. This has a test (PR 5).
 - [x] The token never appears in captured logs, including on a network error. This has a test.

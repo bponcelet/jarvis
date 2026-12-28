@@ -989,6 +989,9 @@ class ToolRegistry:
         grants it rests on (a yes, an approval: M3-06) are used up as it runs, once."""
         tool = self._tools.get(call.tool.replace(".", "_"))
         if tool is None:  # a call `submit` did not build: logged like any attempt
+            log.warning(
+                "unknown tool %s given to execute", call.tool[:64], extra={"tool": call.tool[:64]}
+            )
             self._attempted(call.tool, call.profile_id, UNKNOWN_TOOL)
             return _failed(f"unknown tool {call.tool!r}")
         current = self._policy.decide(call, self._as_decided(tool.manifest))
@@ -1478,8 +1481,9 @@ class ToolRegistry:
             log.warning("approvals: a notification failed (%s)", type(exc).__name__)
 
     def _attempted(self, tool: str, profile_id: str | None, reason: str) -> None:
-        """A call the model attempted that never reached `policy`: logged denied, without
-        its arguments (they are not a tool's)."""
+        """A call that never reached `policy` (one the model attempted, or a `ToolCall`
+        for a tool not loaded, handed to `execute`): logged denied, without its arguments
+        (they are not a tool's)."""
         if self._log is None:
             return
         with contextlib.suppress(ActionLogError):

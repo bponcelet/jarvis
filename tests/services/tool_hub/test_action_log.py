@@ -15,7 +15,7 @@ from jarvis.services.household import schema
 from jarvis.services.household.store import Household
 from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, KEYBOARD, Policy
-from jarvis.services.tool_hub.audit import ActionLogError, logged_arguments
+from jarvis.services.tool_hub.audit import UNKNOWN_TOOL, ActionLogError, logged_arguments
 from jarvis.services.tool_hub.manifest import PluginManifest, ToolManifest
 from jarvis.services.tool_hub.plugin import PluginServices, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
@@ -450,6 +450,7 @@ async def test_a_call_to_execute_for_a_tool_not_loaded_is_logged_denied(plugin_d
     allowed = ActionDecision(call_id=call.id, decision=Decision.ALLOWED, reason="", lang="fr")
     assert (await tools.execute(call, allowed, lang="fr")).status is ToolStatus.FAILED
     assert [
-        (line["kind"], line["tool"], line["decision"], line["arguments"], line["profile_id"])
+        (line["kind"], line["tool"], line["decision"], line["arguments"], line["reason"])
         for line in recorder.lines
-    ] == [("decided", "kitchen.nothing", "denied", {}, "prf_one")]
+    ] == [("decided", "kitchen.nothing", "denied", {}, UNKNOWN_TOOL)]
+    assert recorder.lines[0]["profile_id"] == "prf_one"

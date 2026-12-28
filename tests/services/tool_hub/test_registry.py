@@ -792,7 +792,7 @@ async def test_a_guest_s_denied_call_is_refused_at_decision_and_again_at_executi
         lang="fr",
         role=None,
     )
-    assert decision.decision is not Decision.ALLOWED
+    assert decision.decision is Decision.DENIED
     # An allowed decision for this very call, as if `submit` had been wrong: `execute`
     # asks `policy` again, and the guest's call does not run.
     forged = ActionDecision(call_id=call.id, decision=Decision.ALLOWED, reason="", lang="fr")

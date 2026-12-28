@@ -724,37 +724,58 @@ async def test_an_allow_after_the_requester_became_a_guest_runs_nothing_and_says
     assert house.results[0].outcome.status is ToolStatus.FAILED
 
 
-@pytest.mark.parametrize(("button", "runs"), [(ALLOW, True), (DENY, False)])
+@pytest.mark.parametrize(
+    ("button", "runs", "end"), [(ALLOW, True, "done"), (DENY, False, "denied")]
+)
 async def test_an_approval_goes_through_the_real_client(
-    button: str, runs: bool, caplog: pytest.LogCaptureFixture
+    button: str,
+    runs: bool,
+    end: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The flow above over `BotApi` itself, Telegram's HTTP answered by `httpx.MockTransport`.
+    # The flow above over `BotApi` itself, Telegram's HTTP answered by `httpx.MockTransport`:
+    # the messages out, and the press served by `getUpdates` to the channel's own poll.
+    monkeypatch.setattr(channel_module, "EMPTY_POLL_S", 0.01)
     caplog.set_level(logging.DEBUG)
     token = "42:SECRET"
     calls: list[tuple[str, dict[str, Any]]] = []
+    pressing: list[dict[str, Any]] = []  # the press, served until its offset is confirmed
 
     def handler(request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
         calls.append((method, body))
+        if method == "getUpdates":
+            served = [u for u in pressing if u["update_id"] >= body.get("offset", 0)]
+            return httpx.Response(200, json={"ok": True, "result": served})
         if method == "sendMessage":
             return httpx.Response(200, json={"ok": True, "result": {"message_id": len(calls)}})
         return httpx.Response(200, json={"ok": True, "result": True})
 
+    def of(method: str) -> list[dict[str, Any]]:
+        return [body for called, body in calls if called == method]
+
     api = BotApi(token, transport=httpx.MockTransport(handler), poll_timeout_s=1)
     house = House(api=api)
+    polling = asyncio.create_task(house.channel.run())
     try:
         await house.ask()
-        await until(lambda: sum(method == "sendMessage" for method, _ in calls) == 2)
-        asked = {body["chat_id"] for method, body in calls if method == "sendMessage"}
-        assert asked == {int(ALPHA), int(BETA)}  # the teen is not asked
-        await house.channel._handle(press(ALPHA, button + house.approval_id()))
-        await until(lambda: sum(method == "editMessageText" for method, _ in calls) == 2)
+        await until(lambda: len(of("sendMessage")) == 2)
+        pressing.append(press(ALPHA, button + house.approval_id()))
+        await until(lambda: len(of("editMessageText")) == 2)
+        await until(lambda: any(body.get("offset") == 2 for body in of("getUpdates")))
     finally:
+        polling.cancel()
+        await asyncio.gather(polling, return_exceptions=True)
         await api.aclose()
     assert house.ran == ([{"list": "courses", "item": "bonbons"}] if runs else [])
-    assert [
-        body["callback_query_id"] for method, body in calls if method == "answerCallbackQuery"
-    ] == ["cq1"]
+    # Both parents asked, the teen never; each parent's own message edited once.
+    assert sorted(body["chat_id"] for body in of("sendMessage")) == [int(ALPHA), int(BETA)]
+    edits = {body["chat_id"]: body["text"] for body in of("editMessageText")}
+    assert sorted(edits) == [int(ALPHA), int(BETA)]
+    assert edits[int(ALPHA)].endswith(ending(end, "fr", by="Alpha"))
+    assert edits[int(BETA)].endswith(ending(end, "en", by="Alpha"))
+    assert [body["callback_query_id"] for body in of("answerCallbackQuery")] == ["cq1"]
     assert house.statuses() == ["allowed" if runs else "denied"]
     assert token not in caplog.text
