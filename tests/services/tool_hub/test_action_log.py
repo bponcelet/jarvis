@@ -15,13 +15,13 @@ from jarvis.services.household import schema
 from jarvis.services.household.store import Household
 from jarvis.services.memory.store import FactStore
 from jarvis.services.policy.policy import DEFAULT_PERMISSIONS, KEYBOARD, Policy
-from jarvis.services.tool_hub.audit import ActionLogError, logged_arguments
+from jarvis.services.tool_hub.audit import UNKNOWN_TOOL, ActionLogError, logged_arguments
 from jarvis.services.tool_hub.manifest import PluginManifest, ToolManifest
 from jarvis.services.tool_hub.plugin import PluginServices, ToolContext, ToolOutcome
 from jarvis.services.tool_hub.registry import ToolRegistry
 from jarvis.shared.config import JarvisConfig, LLMSettings
 from jarvis.shared.engines import ToolCallRequest
-from jarvis.shared.events import ActionDecision, Decision, ToolStatus
+from jarvis.shared.events import ActionDecision, Decision, ToolCall, ToolStatus
 from jarvis.shared.i18n import t
 
 from . import plugins
@@ -435,3 +435,22 @@ async def test_an_erasure_names_who_said_yes() -> None:
             await tools.erase("lists", "prf_one", lang="fr")  # type: ignore[call-arg]
     finally:
         await tools.aclose()
+
+
+async def test_a_call_to_execute_for_a_tool_not_loaded_is_logged_denied(plugin_dir: Path) -> None:
+    recorder = Recorder()
+    tools = logged(plugin_dir, recorder)
+    call = ToolCall(
+        conversation_id="c",
+        profile_id="prf_one",
+        tool="kitchen.nothing",
+        arguments={"a": "b"},
+        lang="fr",
+    )
+    allowed = ActionDecision(call_id=call.id, decision=Decision.ALLOWED, reason="", lang="fr")
+    assert (await tools.execute(call, allowed, lang="fr")).status is ToolStatus.FAILED
+    assert [
+        (line["kind"], line["tool"], line["decision"], line["arguments"], line["reason"])
+        for line in recorder.lines
+    ] == [("decided", "kitchen.nothing", "denied", {}, UNKNOWN_TOOL)]
+    assert recorder.lines[0]["profile_id"] == "prf_one"

@@ -279,7 +279,7 @@ Decisions taken after the tickets' review (2026-12-11):
 **Acceptance criteria**
 - [ ] The latency suite runs with identification on, with alternating speakers of different roles. Its numbers are in the PR, with the wait for the speaker on its own line. Targets: first audio within the M2 medians plus 20 ms, and the wait under 10 ms (median).
 - [ ] History length: latency measured with 4, 8 and 12 kept turns, including first audio on a speaker change outside the follow-up window (the history then no longer matches the cached prompt), and tool-calling cases with a loaded history (old tool results in it), so that a stale result is not repeated instead of calling the tool. The chosen default and its numbers are in the ticket.
-- [ ] Tests with fake voices cover:
+- [x] Tests with fake voices cover:
   - a member recognised;
   - a stranger as guest;
   - two close members, where the less privileged role is taken;
@@ -287,7 +287,8 @@ Decisions taken after the tickets' review (2026-12-11):
   - "qui me parle ?" answered by the right voice, by another voice giving the right name, by another member giving their own name, by a close sibling, by a too-short answer, and by silence;
   - history inside and outside the follow-up window, with two speakers.
 - [x] Memory isolation has a test: one member's fact never reaches another member's or a guest's context; household facts reach everyone. (PR 4: `tests/plugins/test_memory.py` and `tests/services/orchestrator/test_turn.py`.)
-- [ ] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
+- [x] The turn log records the profile id and the confidence, never a name in its own fields. A name said in a request ("c'est Camille qui parle") stays in the turn's text, like any text, covered by its 30-day retention and by erase.
+  _Checked 2026-12-28: `TurnRecord` has no name field, and `test_a_name_said_stays_in_the_turn_s_text_and_goes_with_its_erasure` (`tests/satellite/test_talk.py`) shows the name said only in the "who" turn's text, that turn under the speaker's id, and gone with their erasure; the 30-day retention removes whole turns (`tests/services/orchestrator/test_turn_log.py`, `test_turns_older_than_the_retention_are_removed`)._
 
 ## M3-05 — Permissions per role, and the action log
 
@@ -322,12 +323,13 @@ Decisions taken after the tickets' review (2026-12-11):
 - **The log costs no latency.** On the fast path, the line is written in WAL mode (M3-01), and its cost is measured.
 
 **Acceptance criteria**
-- [ ] `policy` tests cover each role on each category, overrides, and a tool unknown to the table (denied).
-- [ ] Every decision and every execution writes one log line, whatever the path: the model, the fast path, a confirmed or approved call, a command. This includes denied calls, failed calls and "stop".
-- [ ] A guest sees the same tool list as a parent, and every call a guest is denied is refused at decision and again at execution. This has a test.
-- [ ] A remembered then forgotten fact leaves no text in the log. This has a test.
-- [ ] The restart test leaves an action `interrupted` and does not replay it.
-- [ ] A permission changed with `jarvis permission set` applies to the next decision of a running Jarvis, without a restart. This has a test.
+- [x] `policy` tests cover each role on each category, overrides, and a tool unknown to the table (denied).
+- [x] Every decision and every execution writes one log line, whatever the path: the model, the fast path, a confirmed or approved call, a command. This includes denied calls, failed calls and "stop".
+- [x] A guest sees the same tool list as a parent, and every call a guest is denied is refused at decision and again at execution. This has a test.
+  _Checked 2026-12-28: `test_a_guest_s_denied_call_is_refused_at_decision_and_again_at_execution`, for each category a guest is denied, with an allowed decision forged for the call. `execute` given a tool it does not have now writes its denied line too, so every path writes one._
+- [x] A remembered then forgotten fact leaves no text in the log. This has a test.
+- [x] The restart test leaves an action `interrupted` and does not replay it.
+- [x] A permission changed with `jarvis permission set` applies to the next decision of a running Jarvis, without a restart. This has a test.
 - [ ] With identification off, the latency suite's `fast` kind stays within 5 ms of M2's median. The log write is measured and its cost is in the PR.
 
 ## M3-06 — Confirmations from the interface
@@ -449,9 +451,11 @@ _From M3-06 PR 3's review: a call whose tool has a `resolve` is restated general
   - a linked teen pressing "Allow";
   - an answer after "stop everything";
   - an answer after the requester's role changed.
-- [ ] A voice "oui" never approves an action that needs approval. This has a test.
-- [ ] A target that changed between the parent's message and "Allow" runs nothing. This has a test (PR 5).
-- [ ] The token never appears in captured logs, including on a network error. This has a test.
+
+  _Not ticked: every case is tested, but not every one over `httpx.MockTransport`, as the criterion says (checked 2026-12-28). Over it: `BotApi` itself (errors, the token); a link (`tests/services/channel_telegram/test_channel.py`, `test_the_channel_runs_beside_jarvis_over_the_real_client`); and an approval allowed or denied, the press served by `getUpdates` to the channel's own poll, both parents asked and their messages edited (`test_an_approval_goes_through_the_real_client`). Wrong codes, timeout, the unlinked account, the teen, after "stop everything" and the role change use an in-memory Bot API: the same calls without HTTP. The requester's own role changing (to a guest: nothing runs; to a teen: what `policy` now allows runs) has its tests beside the cell's._
+- [x] A voice "oui" never approves an action that needs approval. This has a test.
+- [x] A target that changed between the parent's message and "Allow" runs nothing. This has a test (PR 5).
+- [x] The token never appears in captured logs, including on a network error. This has a test.
 - [ ] A trial with Ben's real bot: one approved action and one denied, recorded in the ticket without Telegram ids or usernames.
 
 ## M3-09 — Content for children

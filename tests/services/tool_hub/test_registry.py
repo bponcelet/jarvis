@@ -769,3 +769,32 @@ async def test_stop_is_never_refused_by_a_changed_cell_nor_an_unreadable_table()
             assert outcome is not None and outcome.status is ToolStatus.DONE
         finally:
             await tools.aclose()
+
+
+# "resume" is Jarvis's own category, never a plugin's (its tests: `test_resume.py`).
+GUEST_DENIED = sorted(
+    c for c, row in DEFAULT_PERMISSIONS.items() if row["guest"] is Decision.DENIED and c != "resume"
+)
+
+
+@pytest.mark.parametrize("category", GUEST_DENIED)
+async def test_a_guest_s_denied_call_is_refused_at_decision_and_again_at_execution(
+    tmp_path: Path, category: str
+) -> None:
+    (tmp_path / "kitchen").mkdir()
+    manifest = MANIFEST.replace("category: messages", f"category: {category}")
+    (tmp_path / "kitchen" / "manifest.yaml").write_text(manifest, encoding="utf-8")
+    tools = registry(tmp_path, roles={"visitor": "guest"})
+    call, decision = tools.submit(
+        request("kitchen_secret", to="x"),
+        conversation_id="conv_1",
+        profile_id="visitor",
+        lang="fr",
+        role=None,
+    )
+    assert decision.decision is Decision.DENIED
+    # An allowed decision for this very call, as if `submit` had been wrong: `execute`
+    # asks `policy` again, and the guest's call does not run.
+    forged = ActionDecision(call_id=call.id, decision=Decision.ALLOWED, reason="", lang="fr")
+    assert (await tools.execute(call, forged, lang="fr")).status is ToolStatus.FAILED
+    assert plugins.CALLS == []
