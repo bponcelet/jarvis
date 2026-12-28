@@ -374,6 +374,11 @@ def test_eval_latency_says_which_voice_could_not_be_enrolled(  # type: ignore[no
     from jarvis.evals import latency
 
     _eval_config(isolated, monkeypatch)
+    config = isolated / "eval.yaml"  # no faster-whisper or Kokoro in CI
+    config.write_text(
+        config.read_text(encoding="utf-8") + "stt: {backend: fake}\ntts: {backend: fake}\n",
+        encoding="utf-8",
+    )
     requests = isolated / "fr.jsonl"
     requests.write_text('{"kind": "warm_up", "input": "Bonjour."}\n', encoding="utf-8")
 
@@ -385,7 +390,7 @@ def test_eval_latency_says_which_voice_could_not_be_enrolled(  # type: ignore[no
 
     monkeypatch.setattr("jarvis.__main__._latency_speakers", silent)
     assert main(["eval", "latency", "--cases", str(requests), "--speakers", "1"]) == 1
-    assert "the voice 'a' could not be enrolled: try fewer --speakers" in capsys.readouterr().err
+    assert "jarvis: the voice 'a' could not be enrolled" in capsys.readouterr().err
 
 
 def test_eval_latency_names_a_bad_request(  # type: ignore[no-untyped-def]

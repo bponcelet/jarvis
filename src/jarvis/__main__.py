@@ -374,7 +374,7 @@ async def _eval_latency(config: JarvisConfig, args: argparse.Namespace) -> int:
         print(f"\njarvis: {exc}", file=sys.stderr)
         return 1
     except latency.VoiceNotEnrolledError as exc:  # a synthetic voice refused every round
-        print(f"\njarvis: {exc}: try fewer --speakers", file=sys.stderr)
+        print(f"\njarvis: {exc}", file=sys.stderr)
         return 1
     print()
     print(latency.report(run))
