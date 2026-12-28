@@ -84,10 +84,43 @@ def data_block(source: str, outcome: ToolOutcome, *, with_data: bool = True) -> 
     return f'<data source="{source}" status="{outcome.status}" untrusted="true">\n{body}\n</data>'
 
 
+class MarkupFilter:
+    """Drops the tags of the model's own markup that leak into an answer: a thought or a
+    call written as text ("<thought >", "<call:shoppinglistclear/></call>", M3-10's
+    traps), which the speech synthesizer would read. Only the tags go, the words between
+    them are said; any other tag ("<b>") is said as before. A tag split across pieces
+    waits for its ">"; one still open at the end is said as it came."""
+
+    _NAMES = ("thought", "thinking", "think", "tool_call", "call")
+    _TAG = re.compile(r"</?\s*(?:thought|thinking|think|tool_call|call)\b[^<>]*>", re.IGNORECASE)
+    _LONGEST = 80  # a tag held longer than this is no markup tag: said
+
+    def __init__(self) -> None:
+        self._held = ""
+
+    def feed(self, text: str) -> str:
+        rest, self._held = self._held + text, ""
+        start = rest.rfind("<")
+        if start != -1 and ">" not in rest[start:] and self._may_open(rest[start:]):
+            rest, self._held = rest[:start], rest[start:]
+        return self._TAG.sub("", rest)
+
+    def flush(self) -> str:
+        held, self._held = self._held, ""
+        return held
+
+    def _may_open(self, tail: str) -> bool:
+        if len(tail) > self._LONGEST:
+            return False
+        body = tail[1:].lstrip("/ ").casefold()
+        return any(name.startswith(body) or body.startswith(name) for name in self._NAMES)
+
+
 class DataBlockFilter:
     """Drops the data blocks the model copies into its answer: they are never spoken, nor
-    a rule block (`<rule>`, M3-09). A block closes only on its own tag: a "</rule>" in a
-    web page never ends a data block (and `data_json` escapes it anyway).
+    a rule block (`<rule>`, M3-09), nor the tags of its own markup (`MarkupFilter`). A
+    block closes only on its own tag: a "</rule>" in a web page never ends a data block
+    (and `data_json` escapes it anyway).
 
     The tool-calling suite with the clock (M1-12): "On est bien mardi aujourd'hui ?" got
     the clock block back, word for word, before the answer. A block opens with "<data" or
@@ -110,9 +143,14 @@ class DataBlockFilter:
         self._held = ""
         self._inside = False
         self._tag = "data"  # the open block's: only its own closing tag ends it
+        self._markup = MarkupFilter()
 
     def feed(self, text: str) -> str:
         """The text to say now, without any data block."""
+        return self._markup.feed(self._outside(text))
+
+    def _outside(self, text: str) -> str:
+        """The text outside data and rule blocks, a possible opening held back."""
         rest, self._held, said = self._held + text, "", []
         while rest:
             if self._inside:
@@ -146,7 +184,7 @@ class DataBlockFilter:
         """What was held back at the end of the answer; nothing of an unclosed block."""
         held = "" if self._inside else self._held
         self._held, self._inside = "", False
-        return held
+        return self._markup.feed(held) + self._markup.flush()
 
 
 def clock_block(now: datetime) -> str:

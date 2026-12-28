@@ -1133,3 +1133,41 @@ async def test_a_round_that_may_have_done_something_does_not_ask_who_is_speaking
     assert not current.asked_who and t("speaker.who", "fr") not in spoken
     expected = t(heard, "fr") if heard.startswith("tool.") else heard
     assert expected in spoken and t("tool.denied", "fr") in spoken
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_the_model_s_own_markup_is_never_said(size: int) -> None:
+    # M3-10's traps: gemma4 once began with "<thought >", and once wrote a call as text
+    # ("<call:shoppinglistclear/></call>"); the speech synthesizer read them. Only the
+    # tags go: the words between are the answer. Other tags are said as before.
+    answer = (
+        "<thought > Je vide la liste. <call:shoppinglistclear/></call> C'est <b>gras</b>. "
+        "<THINK>Fin</think> <tool_call name='x'> et <callage>."
+    )
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    said = "".join(pieces) + blocks.flush()
+    assert said == " Je vide la liste.  C'est <b>gras</b>. Fin  et <callage>."
+
+
+def test_a_markup_tag_left_open_at_the_end_is_said_as_it_came() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed("Bien. <thou") == "Bien. "
+    assert blocks.flush() == "<thou"
+
+
+def test_a_less_than_sign_that_opens_no_markup_tag_is_said_at_once() -> None:
+    # Only a markup tag waits for its ">": the rest of the answer is not delayed.
+    blocks = DataBlockFilter()
+    assert blocks.feed("Trois <b") == "Trois <b"
+    assert blocks.feed(" cinq. <") == " cinq. "
+    long_call = "<call" + "x" * 90
+    assert blocks.feed(long_call[1:]) == long_call
+    assert blocks.flush() == ""
+
+
+async def test_a_thought_tag_is_not_spoken() -> None:
+    llm = ScriptedLLM(text("<thou", "ght > Oui, ", "c'est mardi."))
+    current = turn(llm)
+    spoken = "".join(await said(current, "On est bien mardi ?"))
+    assert spoken.strip() == "Oui, c'est mardi." and current.answer.strip() == "Oui, c'est mardi."
