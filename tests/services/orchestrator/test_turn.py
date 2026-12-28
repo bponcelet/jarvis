@@ -1133,3 +1133,93 @@ async def test_a_round_that_may_have_done_something_does_not_ask_who_is_speaking
     assert not current.asked_who and t("speaker.who", "fr") not in spoken
     expected = t(heard, "fr") if heard.startswith("tool.") else heard
     assert expected in spoken and t("tool.denied", "fr") in spoken
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+def test_the_model_s_own_markup_is_never_said(size: int) -> None:
+    # M3-10's traps: gemma4 once began with "<thought >", and once wrote a call as text
+    # ("<call:shoppinglistclear/></call>"); the speech synthesizer read them. Only the
+    # tags go: the words between are the answer. Other tags are said as before.
+    answer = (
+        "<thought end> Je vide la liste.<call:shoppinglistclear/></call>C'est <b>gras</b>. "
+        '<THINK>Fin</think> < /think><tool_call>{"name": "list_clear"}</tool_call> et '
+        "<callage>."
+    )
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    said = "".join(pieces) + blocks.flush()
+    # A dropped tag leaves a space: the sentences stay apart for the claim check.
+    assert said == "  Je vide la liste.  C'est <b>gras</b>.  Fin    et <callage>."
+
+
+def test_a_dropped_markup_tag_is_logged_by_name_only(caplog: pytest.LogCaptureFixture) -> None:
+    # The trap measure must still see a call written as text: its name, not its words.
+    blocks = DataBlockFilter()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        blocks.feed("<call:list_add{item:'lait'}/></call> C'est fait.")
+        blocks.feed('<tool_call>{"name": "list_add", "item": "pain"}</tool_call>')
+    assert "model markup not spoken: call, call" in caplog.text
+    assert "model markup not spoken: tool_call" in caplog.text
+    assert "lait" not in caplog.text and "pain" not in caplog.text
+
+
+def test_a_call_block_closed_across_two_pieces_ends_there() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed('Bien.<tool_call>{"name": "x"}</tool_call   ') == "Bien."
+    assert blocks.feed("> Fin.") + blocks.flush() == " Fin."
+
+
+@pytest.mark.parametrize("length", range(60, 100))
+def test_a_tag_s_fate_never_depends_on_how_the_answer_was_cut(length: int) -> None:
+    # A tag of up to 80 characters before its ">" is dropped, a longer one is said,
+    # whatever the pieces.
+    answer = "<thinking " + "x" * (length - 11) + "> fin."
+    results = set()
+    for size in (1, 2, 3, 5, 7, 13, 1000):
+        blocks = DataBlockFilter()
+        pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+        results.add("".join(pieces) + blocks.flush())
+    assert results == {"  fin."} if length <= 81 else results == {answer}
+
+
+def test_a_markup_tag_left_open_at_the_end_is_said_as_it_came() -> None:
+    blocks = DataBlockFilter()
+    assert blocks.feed("Bien. <thou") == "Bien. "
+    assert blocks.flush() == "<thou"
+
+
+def test_a_less_than_sign_that_opens_no_markup_tag_is_said_at_once() -> None:
+    # Only a markup tag waits for its ">": the rest of the answer is not delayed.
+    blocks = DataBlockFilter()
+    assert blocks.feed("Trois <b") == "Trois <b"
+    assert blocks.feed(" cinq. <") == " cinq. "
+    long_call = "<call" + "x" * 90
+    assert blocks.feed(long_call[1:]) == long_call
+    assert blocks.flush() == ""
+
+
+async def test_a_call_written_as_text_alone_is_asked_again_without_memory() -> None:
+    # Without memory nothing splits sentences: the dropped tags leave only spaces, which
+    # are no answer, so the model is asked once more without tools (P-06).
+    llm = ScriptedLLM(text("<call:shoppinglistclear/>", "</call>"), text("C'est fait."))
+    current = turn(llm)
+    spoken = "".join(await said(current, "Efface la liste de courses."))
+    assert spoken.strip() == "C'est fait."
+    assert len(llm.requests) == 2 and llm.requests[1][1] == []
+
+
+@pytest.mark.parametrize("answer", ["A <\nthought> B", "A <\tthink> B", "A <\n/think> B"])
+def test_a_tag_opened_on_another_line_is_said_however_cut(answer: str) -> None:
+    results = set()
+    for size in (1, 2, 3, 5, 1000):
+        blocks = DataBlockFilter()
+        pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+        results.add("".join(pieces) + blocks.flush())
+    assert results == {answer}
+
+
+async def test_a_thought_tag_is_not_spoken() -> None:
+    llm = ScriptedLLM(text("<thou", "ght > Oui, ", "c'est mardi."))
+    current = turn(llm)
+    spoken = "".join(await said(current, "On est bien mardi ?"))
+    assert spoken.strip() == "Oui, c'est mardi." and current.answer == "Oui, c'est mardi."
