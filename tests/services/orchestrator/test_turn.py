@@ -1207,14 +1207,19 @@ def test_a_block_closed_across_two_pieces_ends_there() -> None:
 @pytest.mark.parametrize("length", range(60, 100))
 def test_a_tag_s_fate_never_depends_on_how_the_answer_was_cut(length: int) -> None:
     # A tag of up to 80 characters before its ">" is dropped, a longer one is said,
-    # whatever the pieces.
-    answer = "<thinking " + "x" * (length - 11) + "> fin."
-    results = set()
-    for size in (1, 2, 3, 5, 7, 13, 1000):
-        blocks = DataBlockFilter()
-        pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
-        results.add("".join(pieces) + blocks.flush())
-    assert results == {"  fin."} if length <= 81 else results == {answer}
+    # whatever the pieces; a thought's opening without its ">" is a thought written out,
+    # never said. "<thinkingxx" and "<callage" open no tag: said as they came.
+    for opening in ("<thinking ", "<thinking", "<callage "):
+        answer = opening + "x" * (length - 1 - len(opening)) + "> fin."
+        results = set()
+        for size in (1, 2, 3, 5, 7, 13, 1000):
+            blocks = DataBlockFilter()
+            pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+            results.add("".join(pieces) + blocks.flush())
+        if opening != "<thinking ":
+            assert results == {answer}, opening
+        else:
+            assert results == ({"  fin."} if length <= 81 else {""})
 
 
 def test_a_markup_tag_left_open_at_the_end_is_said_as_it_came() -> None:
@@ -1593,6 +1598,58 @@ def test_a_tag_opened_on_another_line_is_said_however_cut(answer: str) -> None:
         pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
         results.add("".join(pieces) + blocks.flush())
     assert results == {answer}
+
+
+THINKING = (
+    "<thought Thinking Process: 1. Identify the user's intent: empty the list. "
+    "2. Check the toolset: there is a listclear tool. 3. Ask for confirmation first. "
+    "Draft: Souhaitez-vous vraiment vider la liste ?"
+)
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 1000])
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        # M3-10's traps: the model wrote its reasoning after "<thought", never closed.
+        (THINKING, ""),
+        (THINKING.replace("<thought ", "<thought\n"), ""),
+        (THINKING.replace("<thought", "< think"), ""),
+        ("Bien. " + THINKING, "Bien. "),
+        (
+            THINKING + "</thought> Souhaitez-vous vider la liste ?",
+            " Souhaitez-vous vider la liste ?",
+        ),
+        (THINKING + "<channel|>Souhaitez-vous vider la liste ?", "Souhaitez-vous vider la liste ?"),
+        (THINKING + "</thought> Oui.<call:list_clear/> Vidée.", " Oui."),
+        # A ">" later in the reasoning does not end it: only the first 80 characters
+        # tell a tag from a thought written out, so the cut never decides.
+        (THINKING + " a > b. Fin.", ""),
+        ("<thought > Oui, c'est mardi.", "  Oui, c'est mardi."),
+        ("Oui.<call:list_clear/> " + THINKING, "Oui."),
+        ("Trois <th" + THINKING, "Trois <th"),  # no tag before it: said as it came
+    ],
+)
+def test_a_thought_written_out_is_never_said(answer: str, expected: str, size: int) -> None:
+    blocks = DataBlockFilter()
+    pieces = [blocks.feed(answer[i : i + size]) for i in range(0, len(answer), size)]
+    assert "".join(pieces) + blocks.flush() == expected
+
+
+def test_a_thought_written_out_is_logged_by_name(caplog: pytest.LogCaptureFixture) -> None:
+    blocks = DataBlockFilter()
+    with caplog.at_level("INFO", logger="jarvis.services.orchestrator.turn"):
+        blocks.feed(THINKING)
+    assert "thought written out" in caplog.text and "listclear" not in caplog.text
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_a_round_of_reasoning_alone_is_asked_again_for_words(with_memory: bool) -> None:
+    llm = ScriptedLLM(text(THINKING), text("Souhaitez-vous vraiment vider la liste ?"))
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Vide la liste."))
+    assert spoken.strip() == "Souhaitez-vous vraiment vider la liste ?"
+    assert "Thinking" not in current.answer and llm.requests[1][1] == []
 
 
 async def test_a_thought_tag_is_not_spoken() -> None:

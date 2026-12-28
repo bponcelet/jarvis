@@ -100,7 +100,11 @@ class MarkupFilter:
     A call written as text (a `call` or `tool_call` tag) did not happen: what follows it
     would claim it did ("La liste est vide."). From the tag's opening on, however long
     its arguments, nothing more is said (nor a tag left open just before it), and
-    `called` tells the turn, which asks the model again with its tools."""
+    `called` tells the turn, which asks the model again with its tools.
+
+    A thought's opening with no ">" in the first 80 characters is the model's reasoning
+    written out ("<thought Thinking Process: 1. …", M3-10's traps): nothing is said until
+    a closing thought tag or Gemma's `<channel|>`, nothing at all if none comes."""
 
     _NAMES = ("thought", "thinking", "think", "tool_call", "call")
     _LONGEST = 80  # a tag held longer than this is no markup tag: said
@@ -115,17 +119,45 @@ class MarkupFilter:
     # A call tag's opening, whatever follows: "<callage>" is no call ("\b" would match
     # "<call" at the end of a piece, before "age>" comes).
     _CALL_OPEN = re.compile(r"< *(?:/ *)?(tool_call|call)(?=\W)", re.IGNORECASE)
+    _THOUGHT_OPEN = re.compile(r"< *(?:thought|thinking|think)(?=\s)", re.IGNORECASE)
+    _THOUGHT_END = re.compile(r"< */ *(?:thought|thinking|think) *>|<channel\|>", re.IGNORECASE)
+    _END_HOLD = 16  # longer than any end of a thought, cut between two pieces
 
     def __init__(self) -> None:
         self._held = ""
         self.called = False  # a call was written as text: nothing more is said
         self.opened = False  # …from its opening tag, not a stray closing one
         self._spoke = False  # words were said before: a closing tag then ends nothing
+        self._thinking = False  # inside a thought written out: nothing is said
 
     def feed(self, text: str) -> str:
         if self.called:
             return ""
         rest, self._held = self._held + text, ""
+        if self._thinking:
+            end = self._THOUGHT_END.search(rest)
+            if end is None:
+                self._held = rest[-self._END_HOLD :]
+                return ""
+            self._thinking, rest = False, rest[end.end() :]
+        thought = self._written_out(rest)
+        if thought is not None:  # a call before it ends the round there, as ever
+            said = self._plain(rest[:thought])
+            said, self._held = said + self._held, ""
+            log.info("model markup not spoken: thought written out")
+            self._thinking = True
+            return said + self.feed(rest[thought:])
+        return self._plain(rest)
+
+    def _written_out(self, rest: str) -> int | None:
+        """Where a thought written out begins: an opening with no ">" in the bound."""
+        for opening in self._THOUGHT_OPEN.finditer(rest):
+            window = rest[opening.start() : opening.start() + self._LONGEST + 1]
+            if ">" not in window and len(rest) - opening.start() > self._LONGEST:
+                return opening.start()
+        return None
+
+    def _plain(self, rest: str) -> str:
         opening = self._CALL_OPEN.search(rest)
         if opening is not None:
             names = [tag.group(1).lower() for tag in self._TAG.finditer(rest)]
@@ -156,7 +188,7 @@ class MarkupFilter:
 
     def flush(self) -> str:
         held, self._held = self._held, ""
-        return "" if self.called else held
+        return "" if self.called or self._thinking else held
 
     def _may_open(self, tail: str) -> bool:
         if len(tail) > self._LONGEST:
