@@ -586,14 +586,15 @@ class Turn:
     async def reply(self, question: str, lang: str) -> AsyncIterator[str]:
         """The text to speak, as it comes."""
         self._wrote_call, self._asked_at = False, None
-        before = self._made
+        before, said_at = self._made, len(self._said)
         # Closed at once with the reply (a barge-in), the model's stream with it.
         async with aclosing(self._reply(question, lang)) as pieces:
             async for piece in pieces:
                 yield piece
-        if self._wrote_call and self._made in (before, self._asked_at):
-            # The model wrote a call as text, asked again or not, and none was made:
-            # never silent, and never the claim that followed it (rule 8).
+        silent = not "".join(self._said[said_at:]).strip()
+        if self._wrote_call and (self._made in (before, self._asked_at) or silent):
+            # The model wrote a call as text, asked again or not, and none was made
+            # (since it was asked again): never silent, never the claim after it (rule 8).
             yield self._say(self._apart(t("tool.failed", lang)))
 
     @property
@@ -626,7 +627,6 @@ class Turn:
         checked = False
         told: set[str] = set()  # the claims told untrue this turn, never twice
         asked_for_the_call = False  # a call written as text asks again once
-        opened = False  # the call asked again for opened a tag, not a stray "</call>"
         unsaid = ""  # said before a call written as text: not said again when asked again
         # A halt during the turn (a round, or the model writing the next) stops it, a
         # call cut or not (M3-07).
@@ -644,6 +644,9 @@ class Turn:
             blocks = DataBlockFilter()
             repeat, unsaid = _Repeat(unsaid), ""
             after_call = 0  # characters streamed since a call written as text
+            # Asked again for its call, a round is said only once it makes one: "La liste
+            # est vide." without it would be the claim again (rule 8).
+            holding, held = self._made == self._asked_at, list[str]()
             stream = self._llm.stream_chat(messages, offered, temperature=self._temperature)
             try:
                 async for delta in stream:
@@ -672,7 +675,10 @@ class Turn:
                     elif delta.text and (piece := repeat.feed(blocks.feed(delta.text))):
                         if splitter is None:
                             round_text.append(piece)
-                            yield self._say(piece)
+                            if holding:
+                                held.append(piece)
+                            else:
+                                yield self._say(piece)
                             continue
                         for sentence in splitter.feed(piece):
                             if claimed:  # the rest of the piece: checked, never said
@@ -684,7 +690,10 @@ class Turn:
                                 calls_seen = len(requests)
                                 continue
                             round_text.append(f"{sentence}\n")
-                            yield self._say(f"{sentence}\n")
+                            if holding:
+                                held.append(f"{sentence}\n")
+                            else:
+                                yield self._say(f"{sentence}\n")
                     elif delta.tool_call is not None and offered:
                         # Without tools (the last round, or a round asked again without
                         # them), a call is dropped, as Ollama does, and not logged.
@@ -696,7 +705,10 @@ class Turn:
             rest = repeat.feed(blocks.flush())
             if splitter is None and rest:
                 round_text.append(rest)
-                yield self._say(rest)
+                if holding:
+                    held.append(rest)
+                else:
+                    yield self._say(rest)
             last = [] if splitter is None else [*splitter.feed(rest), *splitter.flush()]
             for sentence in last:
                 if claimed:  # checked, never said
@@ -707,11 +719,18 @@ class Turn:
                     found.extend(claimed.matches)
                     continue
                 round_text.append(f"{sentence}\n")
-                yield self._say(f"{sentence}\n")
+                if holding:
+                    held.append(f"{sentence}\n")
+                else:
+                    yield self._say(f"{sentence}\n")
+            if requests:  # the call came: what the round said before it is said
+                for piece in held:
+                    yield self._say(piece)
             # Asked again for its call, a round that makes none ends the turn: a round
-            # without tools after it could only answer in words, the claim included.
-            waiting = opened and self._made == self._asked_at
-            self._wrote_call = (blocks.called or waiting) and not requests
+            # without tools after it could only answer in words, the claim included. A
+            # stray "</call>" alone requested nothing: what came before it is the answer.
+            waiting = self._made == self._asked_at
+            self._wrote_call = ((blocks.called and blocks.opened) or waiting) and not requests
             if claimed and not self._acts(requests, offered):
                 self._wrote_call = False  # the claim's own message says it
                 if claimed.beside not in told:  # else said in an earlier round
@@ -736,13 +755,13 @@ class Turn:
                 # real call, which `policy` decides like any other. What it said before
                 # the tag is not said twice.
                 log.info("a call written as text: asked again with the tools")
-                asked_for_the_call, self._asked_at, opened = True, self._made, blocks.opened
+                asked_for_the_call, self._asked_at = True, self._made
                 unsaid = "".join(round_text)
                 continue
             # Spaces alone (a dropped tag, without memory) are no answer either; words
             # already said before a call written as text are one.
             said_nothing = not "".join(round_text).strip() and not repeat.repeated
-            if not requests and said_nothing and offered and not self._wrote_call:
+            if not requests and said_nothing and offered and not waiting:
                 # Nothing at all: Ollama drops a call to a tool it was not given (P-06).
                 # Ask once more, without tools, so that the model answers in words.
                 specs = []

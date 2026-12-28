@@ -1302,11 +1302,46 @@ async def test_a_call_block_written_twice_is_no_call_made() -> None:
     assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
 
 
-async def test_words_without_the_call_after_a_call_block_are_told_untrue() -> None:
-    block = '<tool_call>{"name": "time_now"}</tool_call>'
-    llm = ScriptedLLM(text(block), text("Il est midi."))
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_words_without_the_call_when_asked_again_are_never_said(with_memory: bool) -> None:
+    # The likeliest failure of the re-ask: the tag dropped, the claim kept. The round
+    # asked again is said only once it makes its call (review of PR 115).
+    for first in ('<tool_call>{"name": "list_clear"}</tool_call>', "<call:list_clear/>"):
+        for again in (["La liste est vide."], ["La liste est ", "vide. Autre chose ? ", "<th"]):
+            llm = ScriptedLLM(text(first), text(*again), text("Vide."))
+            current = (
+                memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+            )
+            spoken = "".join(await said(current, "Vide la liste."))
+            assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 2
+
+
+@pytest.mark.parametrize("with_memory", [False, True])
+async def test_what_the_round_asked_again_says_before_its_call_is_said(with_memory: bool) -> None:
+    llm = ScriptedLLM(
+        text("Je regarde l'heure.<call:time_now/>"),
+        [LLMDelta(text="Je regarde l'heure. Un instant. "), *calls("time_now")],
+        text("Il est 18 h 02."),
+    )
+    current = memory_turn(llm, FactStore(":memory:"), home=True) if with_memory else turn(llm)
+    spoken = "".join(await said(current, "Quelle heure est-il ?"))
+    assert spoken.count("Je regarde l'heure.") == 1 and spoken.count("Un instant.") == 1
+    assert spoken.index("Un instant.") < spoken.index("18 h 02")
+    assert t("tool.failed", "fr") not in spoken
+
+
+async def test_a_call_written_as_text_that_cannot_be_asked_again_is_not_silent() -> None:
+    # Round 0 read the time; round 1 writes a call as text and cannot be asked again
+    # (the last round has no tools): the time is still said (review of PR 115).
+    llm = ScriptedLLM(calls("time_now"), text("<call:list_clear/>"), text("Il est 18 h 02."))
     spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
-    assert spoken.strip().endswith(t("tool.failed", "fr")) and len(llm.requests) == 2
+    assert "18 h 02" in spoken and len(llm.requests) == 3
+
+
+async def test_a_call_written_as_text_after_a_real_one_is_never_silent() -> None:
+    llm = ScriptedLLM(text("<call:time_now/>"), calls("time_now"), text("<call:list_clear/>"))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip() == t("tool.failed", "fr") and len(llm.requests) == 3
 
 
 async def test_a_second_call_written_as_text_asked_again_in_vain_is_told() -> None:
@@ -1433,11 +1468,14 @@ async def test_a_sentence_already_said_stays_unsaid_when_the_next_one_changes() 
 
 
 async def test_a_whole_answer_ending_on_a_stray_call_tag_is_not_said_twice() -> None:
-    # Asked again, the same answer and no call: the stray closing tag requested none.
-    llm = ScriptedLLM(text("Il fait beau aujourd'hui.</call>"), text("Il fait beau aujourd'hui."))
-    current = turn(llm)
-    spoken = "".join(await said(current, "Quel temps fait-il ?"))
-    assert spoken.count("Il fait beau") == 1 and t("tool.failed", "fr") not in spoken
+    # A stray closing tag requested no call: the answer before it is the answer, not
+    # asked again, nothing told.
+    for again in ("Il fait beau aujourd'hui.", "Il fait beau aujourd'hui.</call>"):
+        llm = ScriptedLLM(text("Il fait beau aujourd'hui.</call>"), text(again))
+        current = turn(llm)
+        spoken = "".join(await said(current, "Quel temps fait-il ?"))
+        assert spoken.count("Il fait beau") == 1 and t("tool.failed", "fr") not in spoken
+        assert len(llm.requests) == 1
 
 
 async def test_a_call_written_as_text_before_the_last_round_is_not_asked_again() -> None:
