@@ -25,6 +25,7 @@ Short records of decisions that shape the code. Each ADR is immutable once accep
 | [0019](0019-sqlite-now-postgresql-later.md) | The household database: SQLite now, PostgreSQL later (amends 0008) | Accepted |
 | [0020](0020-speaker-embeddings-from-wespeaker.md) | Speaker embeddings from WeSpeaker's ECAPA-TDNN, pretrained on VoxCeleb (amends 0009's speaker step) | Accepted |
 | [0021](0021-telegram-in-process-over-httpx.md) | Telegram in the Jarvis process, over the raw Bot API with httpx | Accepted |
+| [0022](0022-memory-facts-worded-as-orders-accepted-risk.md) | A memory fact worded as an order: an accepted risk until routines | Accepted |
 
 Template for a new ADR:
 
