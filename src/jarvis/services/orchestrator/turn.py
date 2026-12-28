@@ -678,9 +678,13 @@ class Turn:
             # done already said so in its own words.
             made = [(r, o) for r, o in self._calls[calls_at:] if o.summary != NOT_OFFERED]
             acts = [o for r, o in made if self._acts_on(r)]
-            if not made or (self._quiet and not acts):
+            if not made or (not acts and (self._quiet or self._unfinished)):
                 yield self._say(self._apart(t("tool.failed", lang)))
-            elif self._quiet and all(outcome.status is ToolStatus.DONE for outcome in acts):
+            elif (
+                self._quiet
+                and all(outcome.status is ToolStatus.DONE for outcome in acts)
+                and not all(outcome.speech for outcome in acts)  # else each said it
+            ):
                 yield self._say(self._apart(t("tool.done", lang)))
 
     @property

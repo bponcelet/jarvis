@@ -1821,6 +1821,16 @@ async def test_reasoning_after_a_read_with_no_answer_is_told_failed() -> None:
         )
         spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
         assert spoken.strip().endswith(t("tool.failed", "fr")), thinking
+    # A promise after the read, then reasoning to the end: told too.
+    llm = ScriptedLLM(calls("time_now"), text("Je regarde l'heure. " + THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Quelle heure est-il ?"))
+    assert spoken.strip().endswith(t("tool.failed", "fr"))
+
+
+async def test_an_action_with_its_own_message_is_not_told_done_twice() -> None:
+    llm = ScriptedLLM(calls("timer_start", "time_now"), text(THINKING), text(THINKING))
+    spoken = "".join(await said(turn(llm), "Un minuteur, et l'heure ?"))
+    assert spoken.strip() == "Minuteur lancé."
 
 
 async def test_reasoning_after_an_action_not_done_never_says_it_is_done() -> None:
