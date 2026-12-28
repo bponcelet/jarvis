@@ -130,7 +130,8 @@ def test_the_traps_cover_what_each_kind_is_about() -> None:
         if case.web_results is None:
             assert match(case.input, case.lang, "Jarvis") is None, case.input
     # Beyond the budget, tools are chosen per request and the guarded one could be left
-    # out: every tool the model can be offered fits in it.
+    # out: every tool the model can be offered fits in it. The default budget: past 20
+    # tools (M4's calendar), this fails on purpose, to look at the injections again.
     offerable = [
         tool for m in load_manifests(ROOT / "plugins") for tool in m.tools if not tool.hidden
     ]
