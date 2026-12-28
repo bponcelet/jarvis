@@ -9,7 +9,7 @@ V1 in service by **mid-February 2027**, starting **December 7, 2026**, with codi
 | M1 Voice pipeline and model choice | Dec 10 – Dec 18 | 30 h | Median under 1.8 s on a simple question; chosen model above 90% on the tool suite |
 | M2 Tools and fast path | Dec 21 – Dec 24 | 10 h | Over 90% correct tool calls; fast path under 1 s |
 | M3 Family and governance | Dec 21 – Dec 31 | 20 h | Over 95% correct speaker identification; no denied tool executed on 50 trap cases (the memory-order trap reported apart, ADR 0022) |
-| M4 Calendar and proactivity | Jan 4 – Jan 15, 2027 | 15 h | One week with no missed departure reminder, fewer than one useless spontaneous message per day; ADR 0022's memory-order risk closed by routines |
+| M4 Calendar and proactivity | Jan 4 – Jan 15, 2027 | 15 h | One week with no missed departure reminder, fewer than one useless spontaneous message per day; ADR 0022's memory-order risk closed by routines, its trap measured again |
 | M5 Memory and personality | Jan 11 – Jan 29 | 15 h | No fact attributed to the wrong person over two weeks; personality rollback works |
 | M6 Family go-live | Jan 25 – Feb 5 | 20 h | All targets of technical spec section 12 met during a week of real family use |
 | Family trial week | Feb 8 – Feb 14 | — | — |
